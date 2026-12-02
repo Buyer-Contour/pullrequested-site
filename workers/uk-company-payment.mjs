@@ -1,5 +1,6 @@
 import { Receipt } from 'mppx';
 import { Attribution, Proof } from 'mppx/tempo';
+import { SignatureEnvelope, TxEnvelopeTempo } from 'ox/tempo';
 import { createPublicClient, decodeFunctionData, http, keccak256, parseAbi, parseEventLogs, TransactionReceiptNotFoundError } from 'viem';
 import { tempo, tempoModerato } from 'viem/chains';
 import { Addresses, Transaction } from 'viem/tempo';
@@ -45,7 +46,7 @@ export async function companyTempoPull(credential, config) {
   try {
     const tx = Transaction.deserialize(credential.payload.signature);
     const chain = config.testnet ? tempoModerato : tempo;
-    if (tx.signature?.type !== 'secp256k1' || !tx.from || tx.chainId !== chain.id ||
+    if (!tx.signature || !tx.from || tx.chainId !== chain.id ||
       !Number.isSafeInteger(tx.validBefore) || tx.feePayerSignature !== undefined) return null;
     const payer = tx.from.toLowerCase();
     if (credential.source) {
@@ -53,6 +54,13 @@ export async function companyTempoPull(credential, config) {
       if (source?.chainId !== chain.id || source.address.toLowerCase() !== payer) return null;
     }
     const hash = await companyPaymentHash(credential, config);
+    if (hash && tx.signature.type !== 'secp256k1') {
+      if (tx.signature.type !== 'keychain' || tx.signature.version !== 'v2') return null;
+      const envelope = TxEnvelopeTempo.deserialize(credential.payload.signature);
+      const client = createPublicClient({ chain, transport: http() });
+      if (!await client.verifyHash({ address: payer, hash: TxEnvelopeTempo.getSignPayload(envelope),
+        signature: SignatureEnvelope.serialize(envelope.signature), mode: 'allowAccessKey' })) return null;
+    }
     return hash ? { payer, hash, validBefore: tx.validBefore } : null;
   } catch {
     return null;

@@ -4,7 +4,7 @@ import { Challenge, Credential, Receipt } from 'mppx';
 import { Attribution } from 'mppx/tempo';
 import { encodeAbiParameters, encodeEventTopics, encodeFunctionData, keccak256, parseAbi } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { Transaction } from 'viem/tempo';
+import { Account, Addresses, Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import site, { UkCompanyResults } from '../workers/site.mjs';
@@ -261,6 +261,31 @@ test('a signed pull can be recovered by its canonical transaction hash only when
     payer: account.address.toLowerCase(), hash: keccak256(signature), validBefore: 1796259000,
   });
   assert.equal(await companyPaymentHash({ challenge: { ...challenge, id: 'another-lookup' }, payload }, { recipient }), null);
+});
+
+test('a Tempo access key must be verified on chain before it can prove payer identity', async (t) => {
+  const wallet = privateKeyToAccount(`0x${'1'.repeat(64)}`);
+  const accessKey = Account.fromSecp256k1(`0x${'2'.repeat(64)}`, { access: wallet.address });
+  const challenge = { id: 'lookup-purchase', realm: 'phantompipe.com', request: { amount: '1000' } };
+  const memo = Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm });
+  const signature = await accessKey.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: 1796259000, gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({
+      abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+      args: [recipient, 1000n, memo],
+    }) }],
+  }, { serializer: Transaction.serialize });
+  let accepted = false;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const { id, method, params } = await new Request(input, options).json();
+    assert.equal(method, 'eth_call');
+    assert.equal(params[0].to.toLowerCase(), Addresses.signatureVerifier);
+    return Response.json({ jsonrpc: '2.0', id, result: '0x' + (accepted ? '1' : '0').padStart(64, '0') });
+  });
+  const credential = { challenge, payload: { type: 'transaction', signature } };
+  assert.equal(await companyTempoPull(credential, { recipient }), null);
+  accepted = true;
+  assert.equal((await companyTempoPull(credential, { recipient }))?.payer, wallet.address.toLowerCase());
 });
 
 test('Base x402 verifies signatures and settles the same normalized filter and snapshot date only once', async (t) => {
