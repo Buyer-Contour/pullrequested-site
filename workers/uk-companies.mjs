@@ -244,6 +244,15 @@ export class UkCompanyResults {
     let saved = this.storage.kv.get(purchaseKey);
     const response = (paid) => json(paid.result, 200, paid.version
       ? x402Response(paid.hash, proof.payer, version ?? paid.version) : { 'Payment-Receipt': paid.receipt });
+    if (version && (saved || result.companies.length > 0)) {
+      const rail = this.baseRail();
+      if (!rail) return failure('base_settlement_unavailable', 503, sourceAt);
+      if (await rail.authorizationUsed(proof)) return failure('fresh_x402_authorization_required', 400, sourceAt);
+      if (proof.validAfter >= Math.floor(Date.now() / 1000) || proof.validBefore <= Math.floor(Date.now() / 1000)
+        || proof.validBefore > Math.floor(Date.now() / 1000) + 300) {
+        return failure('invalid_x402_validity_window', 400, sourceAt);
+      }
+    }
     if (saved?.paid) {
       if (!mapped) this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
       return response(saved);
@@ -293,9 +302,6 @@ export class UkCompanyResults {
         const rail = this.baseRail();
         if (!rail) return failure('base_settlement_unavailable', 503, sourceAt);
         if (!saved) {
-          if (proof.validAfter >= now || proof.validBefore <= now || proof.validBefore > now + 300) {
-            return failure('invalid_x402_validity_window', 400, sourceAt);
-          }
           if (this.storage.kv.get('base-pending')) return failure('company_receipt_pending', 503, sourceAt);
           const transaction = await rail.prepare(proof);
           saved = { ...transaction, version, identity, result, proof, expires: proof.validBefore };

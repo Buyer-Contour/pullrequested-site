@@ -287,9 +287,11 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
     return { headers: { [version === 1 ? 'X-Payment' : 'Payment-Signature']: encoded } };
   };
   let settles = 0;
+  const usedNonces = new Set();
   const call = client({ baseRail: {
+    authorizationUsed: async ({ nonce }) => usedNonces.has(nonce),
     prepare: async () => ({ hash: tx, serializedTransaction: '0xdeadbeef' }),
-    confirm: async () => { settles++; return { status: 'paid', hash: tx }; },
+    confirm: async ({ nonce }) => { settles++; usedNonces.add(nonce); return { status: 'paid', hash: tx }; },
   } });
   t.mock.method(globalThis, 'fetch', async (input) => {
     const town = new URL(input).searchParams.get('location');
@@ -319,6 +321,9 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.equal(JSON.parse(Buffer.from(first.headers.get('X-Payment-Response'), 'base64')).transaction, tx);
   assert.equal(JSON.parse(Buffer.from(second.headers.get('Payment-Response'), 'base64')).transaction, tx);
   assert.equal(settles, 1);
+  const observed = await call(filter, firstProof);
+  assert.equal(observed.status, 400);
+  assert.equal((await observed.json()).error, 'fresh_x402_authorization_required');
   const challenge = Challenge.fromResponse(await call(filter));
   const signature = await account.signTransaction({
     type: 'tempo', chainId: 4217, nonce: 0, validBefore: blockTime + 20, gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,

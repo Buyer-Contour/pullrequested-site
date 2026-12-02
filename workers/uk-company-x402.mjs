@@ -76,7 +76,11 @@ export function baseSettlement(env) {
   const transport = http();
   const rpc = createPublicClient({ chain: base, transport });
   const wallet = createWalletClient({ chain: base, transport, account });
+  const authorizationUsed = ({ payer, nonce }) => rpc.readContract({
+    address: baseUsdc, abi, functionName: 'authorizationState', args: [payer, nonce],
+  });
   return {
+    authorizationUsed,
     async prepare({ data }) {
       const transaction = { to: baseUsdc, data, account };
       const fromBlock = await rpc.getBlockNumber();
@@ -90,8 +94,7 @@ export function baseSettlement(env) {
         throw error;
       });
       if (receipt?.status === 'success') return { status: 'paid', hash };
-      const used = await rpc.readContract({ address: baseUsdc, abi, functionName: 'authorizationState',
-        args: [payer, nonce] });
+      const used = await authorizationUsed({ payer, nonce });
       if (used) {
         const start = BigInt(fromBlock);
         const latest = await rpc.getBlockNumber();
