@@ -1,4 +1,5 @@
 import { quoteServices } from './quote-intake.mjs';
+import { companiesPath, companiesPrice, parseCompanyQuery } from './uk-company-query.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const defaultProtocolVersion = '2025-03-26';
@@ -51,6 +52,21 @@ const tools = [
     annotations: readOnly,
     inputSchema: { type: 'object', properties: { signed_quote_token: string }, required: ['signed_quote_token'], additionalProperties: false },
   },
+  {
+    name: 'get_uk_new_companies_link',
+    description: 'Build a UK Companies House lookup URL from SIC codes and towns. Follow it with a Tempo MPP client; this tool does not look up results or pay.',
+    annotations: readOnly,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sic: { ...string, description: 'One to three comma-separated five-digit SIC codes.' },
+        town: { ...string, description: 'One to three comma-separated registered-office towns (optional).' },
+        days: { ...string, description: 'Days to look back, as a string from 1 to 90 (default "30").' },
+      },
+      required: ['sic'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function rpcFailure(id, code, message) {
@@ -74,6 +90,16 @@ function toolResult(data, isError = false) {
 }
 
 async function callTool(name, args, siteRequest) {
+  if (name === 'get_uk_new_companies_link') {
+    let query;
+    try { query = parseCompanyQuery(new URLSearchParams(args)); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    const url = new URL(companiesPath, 'https://phantompipe.com');
+    url.searchParams.set('days', query.days);
+    url.searchParams.set('sic', query.sic.join(','));
+    if (query.towns.length) url.searchParams.set('town', query.towns.join(','));
+    return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', amount_ousd: companiesPrice, empty_results_free: true });
+  }
   if (name === 'submit_brief' || name === 'get_quote_request_status') {
     if (name === 'get_quote_request_status' && !/^[a-f0-9-]{36}$/.test(args.request_id)) {
       return toolResult({ error: 'Quote request not found.' }, true);
@@ -103,18 +129,19 @@ async function callTool(name, args, siteRequest) {
     });
   }
 
-  const { services, evidence_brief: evidence, fixed_price_services: fixed, per_row_pricing: perRow, quote_request: intake } = offer;
+  const { services, evidence_brief: evidence, fixed_price_services: fixed, per_row_pricing: perRow, quote_request: intake, pay_per_call: payPerCall } = offer;
   const marketplace = evidence.marketplace_payment;
   const evidenceOffer = { id: 'evidence-brief', ...evidence };
   const marketplaceOffer = { id: marketplace.product_id, name: 'Evidence brief marketplace batch', ...marketplace };
   if (name === 'get_offer') {
-    const item = [...fixed.services, ...services, evidenceOffer, marketplaceOffer].find(({ id }) => id === args.id);
+    const item = [...fixed.services, ...services, ...payPerCall, evidenceOffer, marketplaceOffer].find(({ id }) => id === args.id);
     return item ? toolResult(item) : toolResult({ error: 'Offer not found.' }, true);
   }
 
   return toolResult({
     offer_url: new URL('/offer.json', offer.url).href,
     fixed_price_services: fixed.services,
+    pay_per_call: payPerCall,
     scoped_services: services.map(({ id, name: serviceName, deliverables, sample }) => ({
       id, name: serviceName, deliverables, ...(sample && { sample_price: sample.price }),
     })),

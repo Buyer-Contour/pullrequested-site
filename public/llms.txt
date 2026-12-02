@@ -13,6 +13,12 @@ Contact: dane@phantompipe.com (inbound inquiries).
 
 To submit a request programmatically, POST to https://phantompipe.com/quote with Accept: application/json and Content-Type: application/x-www-form-urlencoded. Send form-name=quote, name, email, service, and brief. You can also send a JSON object with Content-Type: application/json and omit form-name. The company field is optional; omit the honeypot field. A successful request returns HTTP 202 with request_id, status, response_window (48 hours), and status_url. GET status_url for the receipt for up to 30 days. It confirms receipt only; replies go to the supplied email. The POST does not return a quote or take payment.
 
+## UK new companies (pay per call)
+
+GET [the Companies House lookup](https://phantompipe.com/api/mpp/uk-new-companies?days=30&sic=62012,62020,63111&town=London,Manchester,Birmingham) for up to 10 active UK companies, newest first. Set `sic` to 1–3 comma-separated five-digit SIC codes and optionally `town` to 1–3 comma-separated registered-office towns. Codes are ORed, towns are ORed, and the two filters are combined. `days` is 1–90 (default 30). No addresses or contacts.
+
+Empty results return HTTP 200 without charging or challenging. Non-empty results cost 0.001 OUSD via Tempo MPP, plus network fees. Retry the same query with `Authorization: Payment …`; HTTP 200 includes `Payment-Receipt` and the saved results. Every response identifies Companies House as the source and includes `source_retrieved_at` (null if no source query was attempted or associated). Rows are licensed under OGL v3.0. Discover via `get_offer` with ID `uk-new-companies` or build a URL with `get_uk_new_companies_link`; payment happens over HTTP, outside MCP. [API guide](https://phantompipe.com/docs/#uk-new-companies).
+
 ## Fixed-price services
 
 [Browse fixed-price services](https://phantompipe.com/services/). Pay up front at cost via the selected service's Tempo MPP link (OUSD on Tempo); no custom quote is required. After payment, send the service name, transaction hash, and brief to dane@phantompipe.com or through [the project inquiry form](https://phantompipe.com/quote). In the form, use the closest category or `not-sure`. Delivery is within 48 hours after Phantom Pipe receives the brief. One revision is included; if Phantom Pipe does not deliver, the payment is refunded.

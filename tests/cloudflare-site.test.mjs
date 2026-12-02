@@ -56,6 +56,11 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   for (const [path, verbs] of Object.entries(methods)) {
     for (const verb of verbs) assert.ok(spec.paths[path][verb].responses);
   }
+  const companies = offer.pay_per_call.find(({ id }) => id === 'uk-new-companies');
+  const lookup = spec.paths[new URL(companies.url).pathname].get;
+  assert.equal(lookup['x-payment-info'].amount, companies.payment.amount);
+  assert.equal(lookup['x-payment-info'].empty_results_free, true);
+  assert.match(docsHtml, /id="uk-new-companies"/);
   for (const { page_url } of offer.fixed_price_services.services.filter((item) => item.page_url)) {
     const page = new URL(page_url).pathname;
     assert.ok(docsHtml.includes(`href="${page}"`));
@@ -67,6 +72,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.deepEqual((await card.json()).remotes, [{ type: mcp.transport, url: mcp.url }]);
   const homepage = await home.text();
   const guide = await llms.text();
+  assert.ok(guide.includes(companies.example_url));
   const sitemapXml = await sitemap.text();
   for (const url of [docs_url, openapi_url, mcp.url]) {
     assert.ok(homepage.includes(`href="${new URL(url).pathname}"`));

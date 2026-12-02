@@ -2,12 +2,17 @@ name = "phantompipe-site"
 account_id = "f125f290711526aa7f8f46232d9f4257"
 main = "workers/site.mjs"
 compatibility_date = "2026-11-25"
+compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 preview_urls = false
 routes = [
   { pattern = "phantompipe.com/*", zone_id = "454ab4be94fd5278a1e1c697c86320df" },
   { pattern = "www.phantompipe.com/*", zone_id = "454ab4be94fd5278a1e1c697c86320df" },
 ]
+
+[vars]
+MPP_NETWORK = "tempo"
+MPP_PAY_TO = "0x1f31A5bFf4F43e6a7670D1125f52d8a845d9C85F"
 
 [assets]
 directory = "public"
@@ -24,6 +29,14 @@ name = "PAYMENTS_STATE"
 class_name = "PaymentsState"
 script_name = "phantompipe-payments"
 
+[[durable_objects.bindings]]
+name = "UK_COMPANY_RESULTS"
+class_name = "UkCompanyResults"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["QuoteReceipts"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["UkCompanyResults"]

@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Challenge, Credential, Receipt } from 'mppx';
+import { Attribution } from 'mppx/tempo';
+import { encodeAbiParameters, encodeEventTopics, parseAbi } from 'viem';
+import { tempoOusd } from '../lib/payments/mpp.mjs';
+import { paymentState } from '../workers/payment-state.mjs';
+import site, { UkCompanyResults } from '../workers/site.mjs';
+
+const path = '/api/mpp/uk-new-companies';
+const query = '?days=30&sic=62012,62020,63111&town=London,Manchester,Birmingham';
+const source = 'Companies House public register';
+const recipient = '0x0000000000000000000000000000000000000042';
+const payer = '0x0000000000000000000000000000000000000043';
+const tx = '0x' + 'a'.repeat(64);
+const transfer = parseAbi(['event TransferWithMemo(address indexed from, address indexed to, uint256 amount, bytes32 indexed memo)']);
+
+function storage() {
+  const data = new Map();
+  return { kv: { get: (key) => data.get(key), put: (key, value) => data.set(key, value), delete: (key) => data.delete(key) },
+    setAlarm: async () => {}, transactionSync: (callback) => callback() };
+}
+
+function client() {
+  const results = new Map();
+  const payment = paymentState(storage());
+  const env = {
+    MPP_NETWORK: 'tempo',
+    MPP_PAY_TO: recipient,
+    MPP_SECRET_KEY: 'test only secret at least 32 bytes',
+    PAYMENTS_STATE: { getByName: () => payment },
+    COMPANIES_HOUSE_API_KEY: 'test-key',
+    UK_COMPANY_RESULTS: {
+      getByName(id) {
+        if (!results.has(id)) results.set(id, new UkCompanyResults({ storage: storage() }));
+        return { fetch: (url, init) => results.get(id).fetch(new Request(url, init)) };
+      },
+    },
+  };
+  return (search = query, init) => site.fetch(new Request('https://phantompipe.com' + path + search, init), env);
+}
+
+test('invalid, empty and unavailable lookups do not offer a charge and report source metadata', async (t) => {
+  const call = client();
+  const upstream = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  for (const invalid of ['?sic=6201&town=London', '?sic=62012&days=91', '?sic=62012&sic=62020', '?sic=62012&town=,London']) {
+    const response = await call(invalid);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+    const body = await response.json();
+    assert.equal(body.data_source, source);
+    assert.equal(body.source_retrieved_at, null);
+  }
+  assert.equal(upstream.mock.calls.length, 0);
+  const empty = await call();
+  assert.equal(empty.status, 200);
+  assert.equal(empty.headers.get('WWW-Authenticate'), null);
+  assert.equal(empty.headers.get('Payment-Receipt'), null);
+  const body = await empty.json();
+  assert.deepEqual(body.companies, []);
+  assert.equal(body.data_source, source);
+  assert.ok(Number.isFinite(Date.parse(body.source_retrieved_at)));
+  assert.equal(upstream.mock.calls.length, 3);
+  upstream.mock.mockImplementation(async () => new Response(null, { status: 429 }));
+  const failed = await call();
+  assert.equal(failed.status, 502);
+  assert.equal(failed.headers.get('WWW-Authenticate'), null);
+  assert.ok(Number.isFinite(Date.parse((await failed.json()).source_retrieved_at)));
+});
+
+test('exact multi-town query issues a query-bound 0.001 OUSD challenge and paid retries return the same sanitized snapshot', async (t) => {
+  const call = client();
+  const queried = [];
+  let challenge;
+  let rpcCalls = 0;
+  const now = new Date().toISOString().slice(0, 10);
+  const prior = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const result = (number, locality, extras = {}) => ({
+    company_number: String(number).padStart(8, '0'), company_name: 'EXAMPLE LTD',
+    date_of_creation: now, company_status: 'active', sic_codes: ['62020'],
+    registered_office_address: { locality, address_line_1: 'PRIVATE STREET', postal_code: 'DO NOT RETURN' },
+    ...extras,
+  });
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const request = new Request(input, options);
+    const url = new URL(request.url);
+    if (url.hostname === 'api.company-information.service.gov.uk') {
+      assert.equal(url.pathname, '/advanced-search/companies');
+      assert.equal(request.headers.get('Authorization'), 'Basic ' + btoa('test-key:'));
+      assert.equal(url.searchParams.get('sic_codes'), '62012,62020,63111');
+      assert.equal(url.searchParams.get('company_status'), 'active');
+      assert.equal(url.searchParams.get('incorporated_to'), now);
+      assert.equal(Date.parse(now) - Date.parse(url.searchParams.get('incorporated_from')), 29 * 86_400_000);
+      const town = url.searchParams.get('location');
+      queried.push(town);
+      assert.equal(challenge, undefined, 'the payment retry must not query the upstream again');
+      const fixtures = {
+        london: [result(1, 'London', { date_of_creation: prior }), result(13, 'London', { sic_codes: ['99999'] }), result(0, 'Different Town')],
+        manchester: [result(2, 'Manchester'), result(12, 'Manchester', { company_status: 'dissolved' })],
+        birmingham: [result(2, 'Birmingham'), ...Array.from({ length: 9 }, (_, i) => result(i + 3, 'Birmingham'))],
+      };
+      return Response.json({ hits: String(fixtures[town].length), items: fixtures[town].reverse() });
+    }
+    rpcCalls++;
+    const { id, method } = await request.json();
+    let value = null;
+    if (method === 'eth_getTransactionReceipt') {
+      const memo = Attribution.encode({ challengeId: challenge.id, serverId: 'phantompipe.com' });
+      value = {
+        from: payer, to: tempoOusd, status: '0x1', transactionHash: tx, blockHash: tx, blockNumber: '0x1',
+        logs: [{ address: tempoOusd, topics: encodeEventTopics({ abi: transfer, eventName: 'TransferWithMemo',
+          args: { from: payer, to: recipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [1000n]) }],
+      };
+    }
+    return Response.json({ jsonrpc: '2.0', id, result: value });
+  });
+
+  const offered = await call();
+  assert.equal(offered.status, 402);
+  assert.deepEqual(queried.sort(), ['birmingham', 'london', 'manchester']);
+  challenge = Challenge.fromResponse(offered);
+  assert.equal(challenge.request.amount, '1000');
+  assert.equal(challenge.request.currency.toLowerCase(), tempoOusd);
+  assert.equal(challenge.request.methodDetails.chainId, 4217);
+  assert.equal(challenge.request.recipient, recipient);
+  const offeredBody = await offered.json();
+  assert.equal(offeredBody.data_source, source);
+  assert.ok(Number.isFinite(Date.parse(offeredBody.source_retrieved_at)));
+  const authorization = Credential.serialize({ challenge, payload: { type: 'hash', hash: tx } });
+  const init = { headers: { Authorization: authorization } };
+  const changed = await call(query.replace('days=30', 'days=7'), init);
+  assert.equal(changed.status, 400);
+  assert.equal((await changed.json()).source_retrieved_at, offeredBody.source_retrieved_at);
+  assert.equal(rpcCalls, 0);
+
+  const paid = await call(query, init);
+  const paidBody = await paid.json();
+  assert.equal(paid.status, 200, JSON.stringify(paidBody));
+  assert.equal(Receipt.fromResponse(paid).reference, tx);
+  assert.equal(paidBody.source_retrieved_at, offeredBody.source_retrieved_at);
+  assert.equal(paidBody.data_source, source);
+  assert.match(paidBody.attribution, /Open Government Licence v3.0/);
+  assert.equal(paidBody.companies.length, 10);
+  assert.deepEqual(paidBody.companies.map(({ company_number }) => Number(company_number)), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(Object.keys(paidBody.companies[0]), ['company_number', 'name', 'incorporated_on', 'sic_codes', 'locality', 'register_url']);
+
+  const settledCalls = rpcCalls;
+  const retry = await call(query, init);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.headers.get('Payment-Receipt'), paid.headers.get('Payment-Receipt'));
+  assert.deepEqual(await retry.json(), paidBody);
+  const other = Credential.serialize({ challenge, payload: { type: 'hash', hash: '0x' + 'b'.repeat(64) } });
+  assert.equal((await call(query, { headers: { Authorization: other } })).status, 409);
+  assert.equal(rpcCalls, settledCalls);
+});
