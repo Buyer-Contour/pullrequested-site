@@ -2,7 +2,7 @@ import { Challenge, Credential } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { confirmedCompanyPayment } from './uk-company-payment.mjs';
+import { companyPaymentHash, confirmedCompanyPayment } from './uk-company-payment.mjs';
 import { CompaniesHouseThrottle, companiesPath, companiesPrice, companiesSource, parseCompanyQuery, searchCompanies } from './uk-company-query.mjs';
 
 const challengeMs = 5 * 60_000;
@@ -80,10 +80,10 @@ export async function handleUkCompanies(request, env) {
       } catch {
         return failure('invalid_payment_credential', 400);
       }
-      const { challenge, payload } = credential;
+      const { challenge } = credential;
       const snapshot = env.UK_COMPANY_RESULTS.getByName(challenge.id);
-      const saved = await snapshot.fetch('https://results.internal/');
       sourceAt = challenge.meta?.source_retrieved_at ?? null;
+      const saved = await snapshot.fetch('https://results.internal/');
       if (!saved.ok) return failure('company_lookup_expired', 410, sourceAt);
       const { scope: savedScope, result, receipt, credentialHash } = await saved.json();
       sourceAt = result.source_retrieved_at;
@@ -93,23 +93,27 @@ export async function handleUkCompanies(request, env) {
         if (credentialHash !== hash) return failure('payment_replayed', 409, sourceAt);
         return json(result, 200, { 'Payment-Receipt': receipt });
       }
+      const transaction = await companyPaymentHash(credential, config);
+      if (!transaction) return failure('invalid_payment_credential', 400, sourceAt);
       const claimed = await snapshot.fetch('https://results.internal/', { method: 'PATCH', body: hash });
       if (claimed.status === 409) return failure('payment_replayed', 409, sourceAt);
       if (!claimed.ok) return failure('company_lookup_expired', 410, sourceAt);
-      let response;
-      if (payload?.type === 'hash' && Date.parse(challenge.expires) <= Date.now()) {
-        const recovered = await confirmedCompanyPayment(credential, payload.hash, config);
-        if (!recovered) return failure('company_payment_expired', 410, sourceAt);
-        response = json(result, 200, { 'Payment-Receipt': recovered });
-      } else {
+      const deadline = Date.parse(challenge.expires);
+      let header = credentialHash === hash || deadline <= Date.now()
+        ? await confirmedCompanyPayment(credential, transaction, config)
+        : null;
+      if (!header && deadline > Date.now()) {
         const paid = await payment.charge({ ...terms, meta: { source_retrieved_at: sourceAt } })(request);
-        if (paid.status === 402) return paymentError(paid.challenge, sourceAt);
-        response = await paid.withReceipt(json(result));
+        if (paid.status !== 402) header = (await paid.withReceipt(json(result))).headers.get('Payment-Receipt');
+        else if (deadline > Date.now()) return paymentError(paid.challenge, sourceAt);
+        else header = await confirmedCompanyPayment(credential, transaction, config);
       }
-      await snapshot.fetch('https://results.internal/', {
-        method: 'PUT', body: JSON.stringify({ receipt: response.headers.get('Payment-Receipt'), credentialHash: hash }),
-      }).catch(() => {});
-      return response;
+      if (!header) return failure('company_payment_expired', 410, sourceAt);
+      const written = await snapshot.fetch('https://results.internal/', {
+        method: 'PUT', body: JSON.stringify({ receipt: header, credentialHash: hash }),
+      });
+      if (!written.ok) return failure('company_receipt_pending', 503, sourceAt);
+      return json(result, 200, { 'Payment-Receipt': header });
     }
 
     const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';

@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Challenge, Credential, Receipt } from 'mppx';
 import { Attribution } from 'mppx/tempo';
-import { encodeAbiParameters, encodeEventTopics, parseAbi } from 'viem';
+import { encodeAbiParameters, encodeEventTopics, encodeFunctionData, keccak256, parseAbi } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import site, { UkCompanyResults } from '../workers/site.mjs';
+import { companyPaymentHash } from '../workers/uk-company-payment.mjs';
 
 const path = '/api/mpp/uk-new-companies';
 const query = '?days=30&sic=62012,62020,63111&town=London,Manchester,Birmingham';
@@ -30,7 +33,7 @@ function storage() {
     setAlarm: async () => {}, transactionSync: (callback) => callback() };
 }
 
-function client({ limit = async () => ({ success: true }) } = {}) {
+function client({ limit = async () => ({ success: true }), failReceiptWrite = () => false } = {}) {
   const results = new Map();
   const payment = paymentState(storage());
   const env = {
@@ -43,7 +46,9 @@ function client({ limit = async () => ({ success: true }) } = {}) {
     UK_COMPANY_RESULTS: {
       getByName(id) {
         if (!results.has(id)) results.set(id, new UkCompanyResults({ storage: storage() }));
-        return { fetch: (url, init) => results.get(id).fetch(new Request(url, init)) };
+        return { fetch: (url, init) => init?.method === 'PUT' && failReceiptWrite()
+          ? new Response(null, { status: 503 })
+          : results.get(id).fetch(new Request(url, init)) };
       },
     },
   };
@@ -90,7 +95,8 @@ test('invalid, empty and unavailable lookups do not offer a charge and report so
 });
 
 test('exact multi-town query issues a query-bound 0.001 OUSD challenge and paid retries return the same sanitized snapshot', async (t) => {
-  const call = client();
+  let receiptWrites = 0;
+  const call = client({ failReceiptWrite: () => ++receiptWrites === 1 });
   const queried = [];
   let challenge;
   let rpcCalls = 0;
@@ -124,7 +130,9 @@ test('exact multi-town query issues a query-bound 0.001 OUSD challenge and paid 
     }
     rpcCalls++;
     const { id, method } = await request.json();
-    const value = method === 'eth_getTransactionReceipt' ? transferReceipt(challenge) : null;
+    const value = method === 'eth_getTransactionReceipt' ? transferReceipt(challenge)
+      : method === 'eth_getBlockByHash' ? { hash: tx, timestampMillis: '0x' + (Date.parse(challenge.expires) - 1).toString(16) }
+      : null;
     return Response.json({ jsonrpc: '2.0', id, result: value });
   });
 
@@ -146,6 +154,11 @@ test('exact multi-town query issues a query-bound 0.001 OUSD challenge and paid 
   assert.equal((await changed.json()).source_retrieved_at, offeredBody.source_retrieved_at);
   assert.equal(rpcCalls, 0);
 
+  const unsaved = await call(query, init);
+  assert.equal(unsaved.status, 503);
+  assert.deepEqual(await unsaved.json(), {
+    error: 'company_receipt_pending', data_source: source, source_retrieved_at: offeredBody.source_retrieved_at,
+  });
   const paid = await call(query, init);
   const paidBody = await paid.json();
   assert.equal(paid.status, 200, JSON.stringify(paidBody));
@@ -200,4 +213,18 @@ test('a late push proof is redeemed only if the matching transfer settled before
   assert.equal(recovered.status, 200);
   assert.equal(Receipt.fromResponse(recovered).reference, tx);
   assert.equal((await recovered.json()).companies.length, 1);
+});
+
+test('a signed pull can be recovered by its canonical transaction hash only when bound to the purchase', async () => {
+  const account = privateKeyToAccount(`0x${'1'.repeat(64)}`);
+  const challenge = { id: 'lookup-purchase', realm: 'phantompipe.com', request: { amount: '1000' } };
+  const transferWithMemo = parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']);
+  const memo = Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm });
+  const signature = await account.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({ abi: transferWithMemo, args: [recipient, 1000n, memo] }) }],
+  }, { serializer: Transaction.serialize });
+  const payload = { type: 'transaction', signature };
+  assert.equal(await companyPaymentHash({ challenge, payload }, { recipient }), keccak256(signature));
+  assert.equal(await companyPaymentHash({ challenge: { ...challenge, id: 'another-lookup' }, payload }, { recipient }), null);
 });
