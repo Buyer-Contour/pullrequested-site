@@ -94,6 +94,25 @@ test('invalid, empty and unavailable lookups do not offer a charge and report so
   assert.equal(upstream.mock.calls.length, 4);
 });
 
+test('an upstream redirect is not followed and logs only the status and error class', async (t) => {
+  const upstream = t.mock.method(globalThis, 'fetch', async (_input, options) => {
+    assert.equal(options.redirect, 'manual');
+    return new Response('private upstream body', { status: 302, headers: { Location: 'https://example.com/' } });
+  });
+  const warn = t.mock.method(console, 'warn', () => {});
+  const failed = await client()('?sic=62012');
+  assert.equal(failed.status, 502);
+  assert.equal(failed.headers.get('WWW-Authenticate'), null);
+  const body = await failed.json();
+  assert.equal(body.error, 'companies_house_unavailable');
+  assert.equal(body.data_source, source);
+  assert.ok(Number.isFinite(Date.parse(body.source_retrieved_at)));
+  assert.equal(upstream.mock.calls.length, 1);
+  assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [
+    ['Companies House lookup failed', { status: 302, errorClass: 'Error' }],
+  ]);
+});
+
 test('exact multi-town query issues a query-bound 0.001 OUSD challenge and paid retries return the same sanitized snapshot', async (t) => {
   let receiptWrites = 0;
   const call = client({ failReceiptWrite: () => ++receiptWrites === 1 });
