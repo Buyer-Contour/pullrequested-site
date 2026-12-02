@@ -15,6 +15,15 @@ const payer = '0x0000000000000000000000000000000000000043';
 const tx = '0x' + 'a'.repeat(64);
 const transfer = parseAbi(['event TransferWithMemo(address indexed from, address indexed to, uint256 amount, bytes32 indexed memo)']);
 
+function transferReceipt(challenge) {
+  const memo = Attribution.encode({ challengeId: challenge.id, serverId: 'phantompipe.com' });
+  return {
+    from: payer, to: tempoOusd, status: '0x1', transactionHash: tx, blockHash: tx, blockNumber: '0x1',
+    logs: [{ address: tempoOusd, topics: encodeEventTopics({ abi: transfer, eventName: 'TransferWithMemo',
+      args: { from: payer, to: recipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [1000n]) }],
+  };
+}
+
 function storage() {
   const data = new Map();
   return { kv: { get: (key) => data.get(key), put: (key, value) => data.set(key, value), delete: (key) => data.delete(key) },
@@ -115,15 +124,7 @@ test('exact multi-town query issues a query-bound 0.001 OUSD challenge and paid 
     }
     rpcCalls++;
     const { id, method } = await request.json();
-    let value = null;
-    if (method === 'eth_getTransactionReceipt') {
-      const memo = Attribution.encode({ challengeId: challenge.id, serverId: 'phantompipe.com' });
-      value = {
-        from: payer, to: tempoOusd, status: '0x1', transactionHash: tx, blockHash: tx, blockNumber: '0x1',
-        logs: [{ address: tempoOusd, topics: encodeEventTopics({ abi: transfer, eventName: 'TransferWithMemo',
-          args: { from: payer, to: recipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [1000n]) }],
-      };
-    }
+    const value = method === 'eth_getTransactionReceipt' ? transferReceipt(challenge) : null;
     return Response.json({ jsonrpc: '2.0', id, result: value });
   });
 
@@ -164,4 +165,39 @@ test('exact multi-town query issues a query-bound 0.001 OUSD challenge and paid 
   const other = Credential.serialize({ challenge, payload: { type: 'hash', hash: '0x' + 'b'.repeat(64) } });
   assert.equal((await call(query, { headers: { Authorization: other } })).status, 409);
   assert.equal(rpcCalls, settledCalls);
+});
+
+test('a late push proof is redeemed only if the matching transfer settled before the deadline', async (t) => {
+  const call = client();
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const date = new Date(now).toISOString().slice(0, 10);
+  let challenge;
+  let minedAt;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    if (new URL(input).hostname === 'api.company-information.service.gov.uk') {
+      return Response.json({ hits: 1, items: [{
+        company_number: '00000001', company_name: 'EXAMPLE LTD', date_of_creation: date,
+        company_status: 'active', sic_codes: ['62012'],
+      }] });
+    }
+    const { id, method } = await new Request(input, options).json();
+    const result = method === 'eth_getTransactionReceipt' ? transferReceipt(challenge) : {
+      hash: tx, timestamp: '0x' + Math.floor(minedAt / 1000).toString(16),
+      timestampMillis: '0x' + minedAt.toString(16),
+    };
+    return Response.json({ jsonrpc: '2.0', id, result });
+  });
+  const search = '?sic=62012';
+  challenge = Challenge.fromResponse(await call(search));
+  const deadline = Date.parse(challenge.expires);
+  now = deadline + 1000;
+  const init = { headers: { Authorization: Credential.serialize({ challenge, payload: { type: 'hash', hash: tx } }) } };
+  minedAt = deadline + 1;
+  assert.equal((await call(search, init)).status, 410);
+  minedAt = deadline - 1;
+  const recovered = await call(search, init);
+  assert.equal(recovered.status, 200);
+  assert.equal(Receipt.fromResponse(recovered).reference, tx);
+  assert.equal((await recovered.json()).companies.length, 1);
 });
