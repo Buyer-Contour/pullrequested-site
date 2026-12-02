@@ -316,12 +316,18 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   };
   let settles = 0;
   let funded = false;
+  let delayedNonce;
   const usedNonces = new Set();
   const call = client({ baseRail: {
     authorizationUsed: async ({ nonce }) => usedNonces.has(nonce),
     canPay: async () => funded,
     prepare: async () => ({ hash: tx, serializedTransaction: '0xdeadbeef' }),
-    confirm: async ({ nonce }) => { settles++; usedNonces.add(nonce); return { status: 'paid', hash: tx }; },
+    confirm: async ({ nonce }) => {
+      if (nonce === delayedNonce) return { status: 'pending' };
+      settles++;
+      usedNonces.add(nonce);
+      return { status: 'paid', hash: tx };
+    },
   } });
   t.mock.method(globalThis, 'fetch', async (input) => {
     const town = new URL(input).searchParams.get('location');
@@ -374,6 +380,16 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.deepEqual(await acrossRails.json(), bodies[0]);
   assert.ok(acrossRails.headers.has('X-Payment-Response') || acrossRails.headers.has('Payment-Response'));
   assert.equal((await call('?sic=62012&town=Manchester', firstProof)).status, 400);
+  assert.equal(settles, 1);
+
+  delayedNonce = '0x' + '4'.repeat(64);
+  const pending = await call('?sic=62012&town=Manchester', await authHeader('4', 2));
+  assert.equal(pending.status, 503);
+  assert.equal((await pending.json()).error, 'company_receipt_pending');
+  funded = false;
+  const rejected = await call('?sic=62012&town=Birmingham', await authHeader('5', 2));
+  assert.equal(rejected.status, 402);
+  assert.equal((await rejected.json()).error, 'insufficient_base_usdc');
   assert.equal(settles, 1);
 });
 
