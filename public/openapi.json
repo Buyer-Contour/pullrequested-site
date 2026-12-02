@@ -3,7 +3,7 @@
   "info": {
     "title": "Phantom Pipe API",
     "version": "1.0.0",
-    "description": "Public Phantom Pipe site, quote intake, signed quote and payment routes, and remote MCP. No account API key is required. Payment operations require a signed quote and provider payment credentials; the Stripe webhook requires a Stripe signature. The separately hosted Pricing Page Change Monitor uses RapidAPI authentication and limits."
+    "description": "Public Phantom Pipe site, quote intake, signed quote and payment routes, UK company lookup, and remote MCP. No account API key is required. Quote payments require a signed quote and provider payment credentials; the Stripe webhook requires a Stripe signature. The separately hosted Pricing Page Change Monitor uses RapidAPI authentication and limits."
   },
   "servers": [{"url":"https://phantompipe.com"}],
   "externalDocs": {"description":"API guide and MCP client setup", "url":"https://phantompipe.com/docs/"},
@@ -794,6 +794,51 @@
         }
       }
     },
+    "/api/mpp/uk-new-companies": {
+      "get": {
+        "summary": "Find recently incorporated UK companies",
+        "description": "Returns up to 10 active Companies House records, newest first. Each JSON response identifies the source and provides the source query timestamp, or null if no query was attempted or associated. Empty results are free; non-empty results cost 0.001 OUSD plus network fees. Retry the same query with the MPP credential to get the saved results.",
+        "security": [{}, {"MppCredential":[]}],
+        "x-payment-info": {
+          "protocol": "MPP", "method": "tempo", "intent": "charge", "network": "Tempo",
+          "currency": "OUSD", "amount": "0.001", "empty_results_free": true
+        },
+        "parameters": [
+          {"name":"sic", "in":"query", "required":true, "style":"form", "explode":false, "description":"Match any of the SIC codes.", "schema":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string","pattern":"^[0-9]{5}$"}}, "example":["62012","62020","63111"]},
+          {"name":"town", "in":"query", "style":"form", "explode":false, "description":"Match any of the exact registered-office localities, case-insensitively.", "schema":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string","maxLength":60}}, "example":["London","Manchester","Birmingham"]},
+          {"name":"days", "in":"query", "description":"Number of UTC calendar dates to search, including today.", "schema":{"type":"integer","minimum":1,"maximum":90,"default":30}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved results after payment, or an empty list with no charge or challenge.",
+            "headers": {"Payment-Receipt":{"description":"MPP receipt, present only for a settled call.", "schema":{"type":"string"}}},
+            "content": {"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/CompaniesHouseSource"},{
+              "type":"object", "required":["companies","attribution","licence_url"],
+              "properties":{
+                "companies":{"type":"array","maxItems":10,"items":{"type":"object","required":["company_number","name","incorporated_on","sic_codes","locality","register_url"],"properties":{
+                  "company_number":{"type":"string"}, "name":{"type":"string"},
+                  "incorporated_on":{"type":"string","format":"date"}, "sic_codes":{"type":"array","items":{"type":"string"}},
+                  "locality":{"type":["string","null"]}, "register_url":{"type":"string","format":"uri"}
+                }}},
+                "attribution":{"type":"string"}, "licence_url":{"type":"string","format":"uri"}
+              }
+            }]}}}
+          },
+          "400": {"description":"Invalid query or credential.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
+          "402": {
+            "description":"Payment required for non-empty results, or credential rejected.",
+            "headers":{"WWW-Authenticate":{"description":"Tempo MPP challenge on the initial request.", "schema":{"type":"string"}}},
+            "content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}
+          },
+          "405": {"description":"Only GET is supported.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
+          "409": {"description":"Another credential was already submitted for this challenge.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
+          "410": {"description":"The saved lookup is no longer available, or the payment was not confirmed by the challenge deadline.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
+          "429": {"description":"Unpaid lookup rate limit reached; retry after the indicated interval.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
+          "502": {"description":"Companies House lookup failed before payment.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
+          "503": {"description":"Lookup or payment service unavailable.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}}
+        }
+      }
+    },
     "/api/stripe-webhook": {
       "post": {
         "summary": "Receive signed Stripe Checkout completion events",
@@ -1002,6 +1047,14 @@
       }
     },
     "schemas": {
+      "CompaniesHouseSource": {
+        "type": "object",
+        "required": ["data_source", "source_retrieved_at"],
+        "properties": {
+          "data_source": {"const":"Companies House public register"},
+          "source_retrieved_at": {"type":["string","null"],"format":"date-time","description":"UTC time the source query was started, or null if no query was attempted or associated."}
+        }
+      },
       "Brief": {
         "type": "object",
         "properties": {
