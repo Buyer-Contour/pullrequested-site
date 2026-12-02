@@ -19,12 +19,12 @@ const payer = '0x0000000000000000000000000000000000000043';
 const tx = '0x' + 'a'.repeat(64);
 const transfer = parseAbi(['event TransferWithMemo(address indexed from, address indexed to, uint256 amount, bytes32 indexed memo)']);
 
-function transferReceipt(challenge) {
+function transferReceipt(challenge, from = payer) {
   const memo = Attribution.encode({ challengeId: challenge.id, serverId: 'phantompipe.com' });
   return {
-    from: payer, to: tempoOusd, status: '0x1', transactionHash: tx, blockHash: tx, blockNumber: '0x1',
+    from, to: tempoOusd, status: '0x1', transactionHash: tx, blockHash: tx, blockNumber: '0x1',
     logs: [{ address: tempoOusd, topics: encodeEventTopics({ abi: transfer, eventName: 'TransferWithMemo',
-      args: { from: payer, to: recipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [1000n]) }],
+      args: { from, to: recipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [1000n]) }],
   };
 }
 
@@ -34,7 +34,8 @@ function storage() {
     setAlarm: async () => {}, transactionSync: (callback) => callback() };
 }
 
-function client({ limit = async () => ({ success: true }), failReceiptWrite = () => false, baseRail } = {}) {
+function client({ limit = async () => ({ success: true }), failReceiptWrite = () => false, baseRail,
+  baseEnabled = () => !!baseRail } = {}) {
   const results = new Map();
   const payment = paymentState(storage());
   const env = {
@@ -43,7 +44,6 @@ function client({ limit = async () => ({ success: true }), failReceiptWrite = ()
     MPP_SECRET_KEY: 'test only secret at least 32 bytes',
     PAYMENTS_STATE: { getByName: () => payment },
     COMPANIES_HOUSE_API_KEY: 'test-key',
-    ...(baseRail && { BASE_SETTLER_PRIVATE_KEY: 'test-configured' }),
     UK_COMPANY_LOOKUPS: { limit },
     UK_COMPANY_RESULTS: {
       getByName(id) {
@@ -58,7 +58,10 @@ function client({ limit = async () => ({ success: true }), failReceiptWrite = ()
       },
     },
   };
-  return (search = query, init) => site.fetch(new Request('https://phantompipe.com' + path + search, init), env);
+  return (search = query, init) => {
+    env.BASE_SETTLER_PRIVATE_KEY = baseEnabled() ? 'test-configured' : undefined;
+    return site.fetch(new Request('https://phantompipe.com' + path + search, init), env);
+  };
 }
 
 test('invalid, empty and unavailable lookups do not offer a charge and report source metadata', async (t) => {
@@ -372,4 +375,49 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.ok(acrossRails.headers.has('X-Payment-Response') || acrossRails.headers.has('Payment-Response'));
   assert.equal((await call('?sic=62012&town=Manchester', firstProof)).status, 400);
   assert.equal(settles, 1);
+});
+
+test('a payment for a pre-x402 Tempo challenge seeds dedupe after x402 is enabled', async (t) => {
+  const account = privateKeyToAccount(`0x${'2'.repeat(64)}`);
+  const now = Date.now();
+  let enabled = false;
+  const call = client({ baseEnabled: () => enabled });
+  let legacy;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    if (new URL(input).hostname === 'api.company-information.service.gov.uk') {
+      return Response.json({ hits: 1, items: [{ company_number: '01234567', company_name: 'EXAMPLE',
+        date_of_creation: new Date(now).toISOString().slice(0, 10), company_status: 'active', sic_codes: ['62012'],
+      }] });
+    }
+    const { id, method } = await new Request(input, options).json();
+    assert.ok(['eth_getTransactionReceipt', 'eth_getBlockByHash'].includes(method), method);
+    const result = method === 'eth_getTransactionReceipt' ? transferReceipt(legacy, account.address)
+      : { hash: tx, timestampMillis: '0x' + now.toString(16) };
+    return Response.json({ jsonrpc: '2.0', id, result });
+  });
+  const search = '?sic=62012';
+  legacy = Challenge.fromResponse(await call(search));
+  enabled = true;
+  const paid = await call(search, { headers: { Authorization: Credential.serialize({
+    challenge: legacy, payload: { type: 'hash', hash: tx },
+  }) } });
+  assert.equal(paid.status, 200);
+  assert.equal(Receipt.fromResponse(paid).reference, tx);
+
+  const challenge = Challenge.fromResponse(await call(search));
+  assert.deepEqual(challenge.request.methodDetails.supportedModes, ['pull']);
+  const signature = await account.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: Math.floor(now / 1000) + 20, gas: 60_000n,
+    maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({
+      abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+      args: [recipient, 1000n, Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm })],
+    }) }],
+  }, { serializer: Transaction.serialize });
+  const repeat = await call(search, { headers: { Authorization: Credential.serialize({
+    challenge, payload: { type: 'transaction', signature },
+  }) } });
+  assert.equal(repeat.status, 200);
+  assert.equal(repeat.headers.get('Payment-Receipt'), paid.headers.get('Payment-Receipt'));
+  assert.deepEqual(await repeat.json(), await paid.json());
 });

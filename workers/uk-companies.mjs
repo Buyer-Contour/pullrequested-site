@@ -2,7 +2,7 @@ import { Challenge, Credential, Receipt } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { companyPaymentHash, companyTempoPull, confirmedCompanyPayment } from './uk-company-payment.mjs';
+import { companyPaymentHash, companyTempoPull, confirmedCompanyPayment, confirmedCompanyPaymentDetails } from './uk-company-payment.mjs';
 import { CompaniesHouseThrottle, companiesPath, companiesPrice, companiesSource, parseCompanyQuery, searchCompanies } from './uk-company-query.mjs';
 import { baseSettlement, parseX402, x402Offer, x402Response } from './uk-company-x402.mjs';
 
@@ -110,6 +110,23 @@ export async function handleUkCompanies(request, env) {
         return await settle(env, { scope, result, proof, authorization, url: request.url });
       }
       const hash = await fingerprint(authorization);
+      if (x402Enabled) {
+        if (receipt && credentialHash !== hash) return failure('payment_replayed', 409, sourceAt);
+        const transaction = await companyPaymentHash(credential, config);
+        if (!transaction) return failure('invalid_payment_credential', 400, sourceAt);
+        if (receipt || credential.payload.type === 'hash' || credentialHash === hash ||
+            Date.parse(challenge.expires) <= Date.now()) {
+          const confirmed = await confirmedCompanyPaymentDetails(credential, transaction, config);
+          if (confirmed) return await settle(env, { scope, result, proof: { payer: confirmed.payer, hash: transaction },
+            recordedReceipt: confirmed.receipt });
+          if (receipt || credential.payload.type === 'hash' || Date.parse(challenge.expires) <= Date.now()) {
+            return failure('company_payment_expired', 410, sourceAt);
+          }
+        }
+        const proof = await companyTempoPull(credential, config);
+        if (!proof) return failure('invalid_payment_credential', 400, sourceAt);
+        return await settle(env, { scope, result, proof, authorization, url: request.url, legacy: true });
+      }
       if (receipt) {
         if (credentialHash !== hash) return failure('payment_replayed', 409, sourceAt);
         return json(result, 200, { 'Payment-Receipt': receipt });
@@ -233,7 +250,7 @@ export class UkCompanyResults {
   }
 
   async settlePayment(input) {
-    const { scope, result, proof, version, authorization, url } = input;
+    const { scope, result, proof, version, authorization, url, recordedReceipt, legacy } = input;
     const sourceAt = result.source_retrieved_at;
     const key = 'purchase:' + proof.payer + ':' + sourceAt.slice(0, 10) + ':' + scope;
     const identity = version ? 'base:' + proof.nonce : 'tempo:' + proof.hash;
@@ -298,6 +315,14 @@ export class UkCompanyResults {
         saved = null;
       }
       if (!saved && result.companies.length === 0) return json(result);
+      if (recordedReceipt) {
+        const paid = { paid: true, hash: proof.hash, receipt: recordedReceipt, result };
+        this.storage.transactionSync(() => {
+          this.storage.kv.put(purchaseKey, paid);
+          this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
+        });
+        return response(paid);
+      }
       if (version) {
         const rail = this.baseRail();
         if (!rail) return failure('base_settlement_unavailable', 503, sourceAt);
@@ -317,7 +342,7 @@ export class UkCompanyResults {
         if (settlement.hash) saved.hash = settlement.hash;
       } else {
         const credential = Credential.deserialize(authorization);
-        const { config, payment } = createPayment(this.env, true);
+        const { config, payment } = createPayment(this.env, !legacy);
         const deadline = Date.parse(credential.challenge.expires);
         if (!saved && (deadline <= Date.now() || proof.validBefore <= now)) {
           return failure('company_payment_expired', 410, sourceAt);

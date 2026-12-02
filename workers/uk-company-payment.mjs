@@ -68,6 +68,10 @@ export async function companyTempoPull(credential, config) {
 }
 
 export async function confirmedCompanyPayment({ challenge, source }, hash, { recipient, testnet }) {
+  return (await confirmedCompanyPaymentDetails({ challenge, source }, hash, { recipient, testnet }))?.receipt ?? null;
+}
+
+export async function confirmedCompanyPaymentDetails({ challenge, source }, hash, { recipient, testnet }) {
   if (typeof hash !== 'string' || !hashPattern.test(hash)) return null;
   const deadline = Date.parse(challenge.expires);
   if (!Number.isFinite(deadline)) return null;
@@ -92,7 +96,8 @@ export async function confirmedCompanyPayment({ challenge, source }, hash, { rec
   if (block.timestampMillis == null) throw new Error('Cannot determine Tempo settlement time');
   const timestamp = Number(BigInt(block.timestampMillis));
   if (timestamp > deadline) return null;
-  return Receipt.serialize({
+  const header = Receipt.serialize({
     method: 'tempo', status: 'success', reference: receipt.transactionHash, timestamp: new Date(timestamp).toISOString(),
   });
+  return { payer: sender, receipt: header };
 }
