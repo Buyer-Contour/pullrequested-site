@@ -287,9 +287,11 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
     return { headers: { [version === 1 ? 'X-Payment' : 'Payment-Signature']: encoded } };
   };
   let settles = 0;
+  let funded = false;
   const usedNonces = new Set();
   const call = client({ baseRail: {
     authorizationUsed: async ({ nonce }) => usedNonces.has(nonce),
+    canPay: async () => funded,
     prepare: async () => ({ hash: tx, serializedTransaction: '0xdeadbeef' }),
     confirm: async ({ nonce }) => { settles++; usedNonces.add(nonce); return { status: 'paid', hash: tx }; },
   } });
@@ -314,6 +316,11 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.equal((await call(filter, await authHeader('1', 1, 2000n))).status, 400);
   const firstProof = await authHeader('2', 1);
   const secondProof = await authHeader('3', 2);
+  const unfunded = await call(filter, firstProof);
+  assert.equal(unfunded.status, 402);
+  assert.equal((await unfunded.json()).error, 'insufficient_base_usdc');
+  assert.equal(settles, 0);
+  funded = true;
   const [first, second] = await Promise.all([call(filter, firstProof), call('?town=london&sic=62012&days=30', secondProof)]);
   const bodies = await Promise.all([first.json(), second.json()]);
   assert.deepEqual([first.status, second.status], [200, 200], JSON.stringify(bodies));

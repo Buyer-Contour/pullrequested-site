@@ -303,6 +303,7 @@ export class UkCompanyResults {
         if (!rail) return failure('base_settlement_unavailable', 503, sourceAt);
         if (!saved) {
           if (this.storage.kv.get('base-pending')) return failure('company_receipt_pending', 503, sourceAt);
+          if (!await rail.canPay(proof.payer)) return failure('insufficient_base_usdc', 402, sourceAt);
           const transaction = await rail.prepare(proof);
           saved = { ...transaction, version, identity, result, proof, expires: proof.validBefore };
           this.storage.transactionSync(() => {

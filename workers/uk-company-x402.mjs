@@ -14,6 +14,7 @@ const extra = { name: 'USD Coin', version: '2' };
 const abi = parseAbi([
   'function transferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)',
   'function authorizationState(address authorizer, bytes32 nonce) view returns (bool)',
+  'function balanceOf(address account) view returns (uint256)',
   'event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)',
   'event Transfer(address indexed from, address indexed to, uint256 value)',
 ]);
@@ -81,6 +82,9 @@ export function baseSettlement(env) {
   });
   return {
     authorizationUsed,
+    async canPay(payer) {
+      return await rpc.readContract({ address: baseUsdc, abi, functionName: 'balanceOf', args: [payer] }) >= BigInt(baseAmount);
+    },
     async prepare({ data }) {
       const transaction = { to: baseUsdc, data, account };
       const fromBlock = await rpc.getBlockNumber();
