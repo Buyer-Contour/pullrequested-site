@@ -61,18 +61,26 @@ export async function searchCompanies(query, apiKey, now, acquire) {
       company_status: 'active', size: String(pageSize), start_index: String(index),
       ...(town && { location: town }),
     });
-    if (acquire && !await acquire()) throw new CompaniesHouseThrottle();
-    const response = await fetch(url, {
-      headers: { Authorization: authorization, Accept: 'application/json' },
-      redirect: 'error', signal: AbortSignal.timeout(5000),
-    });
-    if (response.status === 404) return [];
-    if (response.status === 429) throw new CompaniesHouseThrottle();
-    if (!response.ok) throw new Error('Companies House is unavailable');
-    const { hits, items } = await response.json();
-    const total = Number(hits);
-    if ((typeof hits !== 'string' && typeof hits !== 'number') || !Number.isSafeInteger(total) || total < 0
-      || !Array.isArray(items) || (items.length === 0 && total > index)) throw new Error('Invalid Companies House result');
+    let response, total, items;
+    try {
+      if (acquire && !await acquire()) throw new CompaniesHouseThrottle();
+      response = await fetch(url, {
+        headers: { Authorization: authorization, Accept: 'application/json' },
+        redirect: 'manual', signal: AbortSignal.timeout(5000),
+      });
+      if (response.status === 404) return [];
+      if (response.status === 429) throw new CompaniesHouseThrottle();
+      if (!response.ok) throw new Error('Companies House is unavailable');
+      const data = await response.json();
+      const { hits } = data;
+      items = data.items;
+      total = Number(hits);
+      if ((typeof hits !== 'string' && typeof hits !== 'number') || !Number.isSafeInteger(total) || total < 0
+        || !Array.isArray(items) || (items.length === 0 && total > index)) throw new Error('Invalid Companies House result');
+    } catch (error) {
+      console.warn('Companies House lookup failed', { status: response?.status ?? null, errorClass: error?.constructor?.name ?? 'Unknown' });
+      throw error;
+    }
     if (total > items.length && end > start) {
       const middle = start + Math.floor((end - start) / dayMs / 2) * dayMs;
       const later = await search(town, middle + dayMs, end);
