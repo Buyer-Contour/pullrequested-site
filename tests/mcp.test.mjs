@@ -74,11 +74,13 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal((await call('get_offer', { id: 'missing' })).isError, true);
   assert.deepEqual((await call('get_offer', { id: 'uk-new-companies' })).structuredContent, offer.pay_per_call[0]);
   const companyLink = (await call('get_uk_new_companies_link', {
-    sic: '62012,62020,63111', town: 'London,Manchester,Birmingham',
+    sic: '62012,62020,63110', town: 'London,Manchester,Birmingham',
   })).structuredContent;
   assert.equal(new URL(companyLink.url).pathname, '/api/mpp/uk-new-companies');
   assert.equal(new URL(companyLink.url).searchParams.get('town'), 'birmingham,london,manchester');
   assert.equal(companyLink.amount_ousd, '0.001');
+  assert.equal(companyLink.alternative_payment, 'Base USDC x402');
+  assert.equal(companyLink.amount_usdc, '0.001');
   assert.equal(companyLink.empty_results_free, true);
   assert.equal((await call('get_uk_new_companies_link', { sic: '62012', days: '91' })).isError, true);
   const links = (await call('get_quote_payment_links', { signed_quote_token: 'token+/=' })).structuredContent;

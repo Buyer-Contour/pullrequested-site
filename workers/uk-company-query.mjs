@@ -1,3 +1,5 @@
+import { companySicCodes } from './uk-company-sic.mjs';
+
 export const companiesPath = '/api/mpp/uk-new-companies';
 export const companiesPrice = '0.001';
 export const companiesSource = 'Companies House public register';
@@ -24,6 +26,8 @@ export function parseCompanyQuery(params) {
   const towns = params.has('town') ? params.get('town').split(',').map(normalTown) : [];
   if (!/^(?:[1-9]|[1-8][0-9]|90)$/.test(days) || sic.length > 3 || !sic.every((code) => /^\d{5}$/.test(code))
     || towns.length > 3 || !towns.every((town) => townPattern.test(town))) throw new Error(invalidQuery);
+  const unknown = [...new Set(sic.filter((code) => !companySicCodes.has(code)))];
+  if (unknown.length) throw new Error('Unknown UK SIC code(s): ' + unknown.join(', '));
   return { days: Number(days), sic: [...new Set(sic)].sort(), towns: [...new Set(towns)].sort() };
 }
 

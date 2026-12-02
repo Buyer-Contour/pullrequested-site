@@ -7,7 +7,7 @@ Static go-to-market consulting site for Phantom Pipe at [phantompipe.com](https:
 - `public/index.html`: Landing page and services.
 - `public/quote/index.html`, `public/thanks/index.html`: Quote form and confirmation page.
 - `public/offer.json`, `public/llms.txt`: Offer and submission instructions for agents.
-- `public/.well-known/x402.json`: Legacy discovery manifest pointing only to free resources; no x402 payment rail is offered.
+- `public/.well-known/x402.json`: Legacy discovery manifest pointing only to free resources. Discover the x402-enabled Companies House lookup in `public/offer.json`.
 - `public/robots.txt`, `public/sitemap.xml`: Crawler metadata.
 - `scripts/build-surge.js`: Builds a standalone Surge copy for interim hosting.
 - `netlify.toml`: Publish directory, route rewrite, and response headers.

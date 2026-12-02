@@ -40,6 +40,25 @@ export async function companyPaymentHash({ challenge, payload }, { recipient }) 
   }
 }
 
+export async function companyTempoPull(credential, config) {
+  if (credential.payload?.type !== 'transaction') return null;
+  try {
+    const tx = Transaction.deserialize(credential.payload.signature);
+    const chain = config.testnet ? tempoModerato : tempo;
+    if (tx.signature?.type !== 'secp256k1' || !tx.from || tx.chainId !== chain.id ||
+      !Number.isSafeInteger(tx.validBefore) || tx.feePayerSignature !== undefined) return null;
+    const payer = tx.from.toLowerCase();
+    if (credential.source) {
+      const source = Proof.parsePkhSource(credential.source);
+      if (source?.chainId !== chain.id || source.address.toLowerCase() !== payer) return null;
+    }
+    const hash = await companyPaymentHash(credential, config);
+    return hash ? { payer, hash, validBefore: tx.validBefore } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function confirmedCompanyPayment({ challenge, source }, hash, { recipient, testnet }) {
   if (typeof hash !== 'string' || !hashPattern.test(hash)) return null;
   const deadline = Date.parse(challenge.expires);

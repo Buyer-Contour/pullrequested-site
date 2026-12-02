@@ -8,10 +8,11 @@ import { Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import site, { UkCompanyResults } from '../workers/site.mjs';
-import { companyPaymentHash } from '../workers/uk-company-payment.mjs';
+import { companyPaymentHash, companyTempoPull } from '../workers/uk-company-payment.mjs';
+import { baseAmount, baseNetwork, basePayTo, baseUsdc } from '../workers/uk-company-x402.mjs';
 
 const path = '/api/mpp/uk-new-companies';
-const query = '?days=30&sic=62012,62020,63111&town=London,Manchester,Birmingham';
+const query = '?days=30&sic=62012,62020,63110&town=London,Manchester,Birmingham';
 const source = 'Companies House public register';
 const recipient = '0x0000000000000000000000000000000000000042';
 const payer = '0x0000000000000000000000000000000000000043';
@@ -33,7 +34,7 @@ function storage() {
     setAlarm: async () => {}, transactionSync: (callback) => callback() };
 }
 
-function client({ limit = async () => ({ success: true }), failReceiptWrite = () => false } = {}) {
+function client({ limit = async () => ({ success: true }), failReceiptWrite = () => false, baseRail } = {}) {
   const results = new Map();
   const payment = paymentState(storage());
   const env = {
@@ -42,10 +43,15 @@ function client({ limit = async () => ({ success: true }), failReceiptWrite = ()
     MPP_SECRET_KEY: 'test only secret at least 32 bytes',
     PAYMENTS_STATE: { getByName: () => payment },
     COMPANIES_HOUSE_API_KEY: 'test-key',
+    ...(baseRail && { BASE_SETTLER_PRIVATE_KEY: 'test-configured' }),
     UK_COMPANY_LOOKUPS: { limit },
     UK_COMPANY_RESULTS: {
       getByName(id) {
-        if (!results.has(id)) results.set(id, new UkCompanyResults({ storage: storage() }));
+        if (!results.has(id)) {
+          const object = new UkCompanyResults({ storage: storage() }, env);
+          if (baseRail) object.baseRail = () => baseRail;
+          results.set(id, object);
+        }
         return { fetch: (url, init) => init?.method === 'PUT' && failReceiptWrite()
           ? new Response(null, { status: 503 })
           : results.get(id).fetch(new Request(url, init)) };
@@ -66,6 +72,12 @@ test('invalid, empty and unavailable lookups do not offer a charge and report so
     assert.equal(body.data_source, source);
     assert.equal(body.source_retrieved_at, null);
   }
+  const unknown = await call('?sic=62012,63111');
+  assert.equal(unknown.status, 400);
+  assert.equal(unknown.headers.get('WWW-Authenticate'), null);
+  assert.deepEqual(await unknown.json(), {
+    error: 'Unknown UK SIC code(s): 63111', data_source: source, source_retrieved_at: null,
+  });
   assert.equal(upstream.mock.calls.length, 0);
   const empty = await call();
   assert.equal(empty.status, 200);
@@ -77,7 +89,7 @@ test('invalid, empty and unavailable lookups do not offer a charge and report so
   assert.ok(Number.isFinite(Date.parse(body.source_retrieved_at)));
   assert.equal(upstream.mock.calls.length, 3);
   upstream.mock.mockImplementation(async () => new Response(null, { status: 429 }));
-  const cached = await call('?town=Birmingham,london,Manchester&sic=63111,62020,62012');
+  const cached = await call('?town=Birmingham,london,Manchester&sic=63110,62020,62012');
   assert.deepEqual(await cached.json(), body);
   assert.equal(upstream.mock.calls.length, 3);
   const failed = await call('?sic=62012&town=London&days=20');
@@ -133,7 +145,7 @@ test('exact multi-town query issues a query-bound 0.001 OUSD challenge and paid 
     if (url.hostname === 'api.company-information.service.gov.uk') {
       assert.equal(url.pathname, '/advanced-search/companies');
       assert.equal(request.headers.get('Authorization'), 'Basic ' + btoa('test-key:'));
-      assert.equal(url.searchParams.get('sic_codes'), '62012,62020,63111');
+      assert.equal(url.searchParams.get('sic_codes'), '62012,62020,63110');
       assert.equal(url.searchParams.get('company_status'), 'active');
       assert.equal(url.searchParams.get('incorporated_to'), now);
       assert.equal(Date.parse(now) - Date.parse(url.searchParams.get('incorporated_from')), 29 * 86_400_000);
@@ -240,10 +252,87 @@ test('a signed pull can be recovered by its canonical transaction hash only when
   const transferWithMemo = parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']);
   const memo = Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm });
   const signature = await account.signTransaction({
-    type: 'tempo', chainId: 4217, nonce: 0, gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: 1796259000, gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
     calls: [{ to: tempoOusd, data: encodeFunctionData({ abi: transferWithMemo, args: [recipient, 1000n, memo] }) }],
   }, { serializer: Transaction.serialize });
   const payload = { type: 'transaction', signature };
   assert.equal(await companyPaymentHash({ challenge, payload }, { recipient }), keccak256(signature));
+  assert.deepEqual(await companyTempoPull({ challenge, payload }, { recipient }), {
+    payer: account.address.toLowerCase(), hash: keccak256(signature), validBefore: 1796259000,
+  });
   assert.equal(await companyPaymentHash({ challenge: { ...challenge, id: 'another-lookup' }, payload }, { recipient }), null);
+});
+
+test('Base x402 verifies signatures and settles the same normalized filter and snapshot date only once', async (t) => {
+  const account = privateKeyToAccount(`0x${'2'.repeat(64)}`);
+  const blockTime = Math.floor(Date.now() / 1000);
+  const day = new Date().toISOString().slice(0, 10);
+  const authHeader = async (nonce, version, value = 1000n) => {
+    const authorization = { from: account.address, to: basePayTo, value, validAfter: BigInt(blockTime - 15),
+      validBefore: BigInt(blockTime + 240), nonce: '0x' + nonce.repeat(64) };
+    const signature = await account.signTypedData({
+      domain: { name: 'USD Coin', version: '2', chainId: 8453, verifyingContract: baseUsdc },
+      primaryType: 'TransferWithAuthorization',
+      types: { TransferWithAuthorization: [
+        { name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' },
+        { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' },
+      ] },
+      message: authorization,
+    });
+    const terms = version === 1 ? { scheme: 'exact', network: 'base' } : {
+      accepted: { scheme: 'exact', network: baseNetwork, asset: baseUsdc, payTo: basePayTo, amount: baseAmount },
+    };
+    const encoded = Buffer.from(JSON.stringify({ x402Version: version, ...terms, payload: { signature, authorization } },
+      (_key, item) => typeof item === 'bigint' ? String(item) : item)).toString('base64');
+    return { headers: { [version === 1 ? 'X-Payment' : 'Payment-Signature']: encoded } };
+  };
+  let settles = 0;
+  const call = client({ baseRail: {
+    prepare: async () => ({ hash: tx, serializedTransaction: '0xdeadbeef' }),
+    confirm: async () => { settles++; return { status: 'paid', hash: tx }; },
+  } });
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const town = new URL(input).searchParams.get('location');
+    if (town === 'emptytown') return new Response(null, { status: 404 });
+    return Response.json({ hits: 1, items: [{ company_number: '01234567', company_name: 'EXAMPLE',
+      date_of_creation: day, company_status: 'active', sic_codes: ['62012'], registered_office_address: { locality: town },
+    }] });
+  });
+  const filter = '?sic=62012&town=London';
+  const quote = await call(filter);
+  assert.equal(quote.status, 402);
+  assert.deepEqual(Challenge.fromResponse(quote).request.methodDetails.supportedModes, ['pull']);
+  assert.equal((await quote.json()).accepts[0].maxAmountRequired, baseAmount);
+  assert.equal(JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64')).accepts[0].network, baseNetwork);
+  const empty = await call('?sic=62012&town=emptytown', await authHeader('0', 1));
+  assert.equal(empty.status, 200);
+  assert.equal(empty.headers.get('Payment-Required'), null);
+  assert.equal(empty.headers.get('X-Payment-Response'), null);
+  assert.deepEqual((await empty.json()).companies, []);
+  assert.equal((await call(filter, await authHeader('1', 1, 2000n))).status, 400);
+  const firstProof = await authHeader('2', 1);
+  const secondProof = await authHeader('3', 2);
+  const [first, second] = await Promise.all([call(filter, firstProof), call('?town=london&sic=62012&days=30', secondProof)]);
+  const bodies = await Promise.all([first.json(), second.json()]);
+  assert.deepEqual([first.status, second.status], [200, 200], JSON.stringify(bodies));
+  assert.deepEqual(bodies[0], bodies[1]);
+  assert.equal(JSON.parse(Buffer.from(first.headers.get('X-Payment-Response'), 'base64')).transaction, tx);
+  assert.equal(JSON.parse(Buffer.from(second.headers.get('Payment-Response'), 'base64')).transaction, tx);
+  assert.equal(settles, 1);
+  const challenge = Challenge.fromResponse(await call(filter));
+  const signature = await account.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: blockTime + 20, gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({
+      abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+      args: [recipient, 1000n, Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm })],
+    }) }],
+  }, { serializer: Transaction.serialize });
+  const acrossRails = await call(filter, { headers: { Authorization: Credential.serialize({
+    challenge, payload: { type: 'transaction', signature },
+  }) } });
+  assert.equal(acrossRails.status, 200);
+  assert.deepEqual(await acrossRails.json(), bodies[0]);
+  assert.ok(acrossRails.headers.has('X-Payment-Response') || acrossRails.headers.has('Payment-Response'));
+  assert.equal((await call('?sic=62012&town=Manchester', firstProof)).status, 400);
+  assert.equal(settles, 1);
 });

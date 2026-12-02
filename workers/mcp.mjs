@@ -54,12 +54,12 @@ const tools = [
   },
   {
     name: 'get_uk_new_companies_link',
-    description: 'Build a UK Companies House lookup URL from SIC codes and towns. Follow it with a Tempo MPP client; this tool does not look up results or pay.',
+    description: 'Build a UK Companies House lookup URL from SIC codes and towns. Follow it with Tempo MPP or Base USDC x402; this tool does not look up results or pay.',
     annotations: readOnly,
     inputSchema: {
       type: 'object',
       properties: {
-        sic: { ...string, description: 'One to three comma-separated five-digit SIC codes.' },
+        sic: { ...string, description: 'One to three comma-separated Companies House UK SIC codes, e.g. 62012,62020,63110.' },
         town: { ...string, description: 'One to three comma-separated registered-office towns (optional).' },
         days: { ...string, description: 'Days to look back, as a string from 1 to 90 (default "30").' },
       },
@@ -98,7 +98,9 @@ async function callTool(name, args, siteRequest) {
     url.searchParams.set('days', query.days);
     url.searchParams.set('sic', query.sic.join(','));
     if (query.towns.length) url.searchParams.set('town', query.towns.join(','));
-    return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', amount_ousd: companiesPrice, empty_results_free: true });
+    return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', amount_ousd: companiesPrice,
+      alternative_payment: 'Base USDC x402', amount_usdc: companiesPrice, empty_results_free: true,
+      charge_once_per: ['payer', 'normalized_filter', 'utc_source_snapshot_date'] });
   }
   if (name === 'submit_brief' || name === 'get_quote_request_status') {
     if (name === 'get_quote_request_status' && !/^[a-f0-9-]{36}$/.test(args.request_id)) {
