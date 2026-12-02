@@ -33,6 +33,11 @@ script_name = "phantompipe-payments"
 name = "UK_COMPANY_RESULTS"
 class_name = "UkCompanyResults"
 
+[[ratelimits]]
+name = "UK_COMPANY_LOOKUPS"
+namespace_id = "1001"
+simple = { limit = 6, period = 60 }
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["QuoteReceipts"]

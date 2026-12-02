@@ -833,6 +833,7 @@
           "405": {"description":"Only GET is supported.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "409": {"description":"Another credential was already submitted for this challenge.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "410": {"description":"The saved lookup is no longer available.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
+          "429": {"description":"Unpaid lookup rate limit reached; retry after the indicated interval.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "502": {"description":"Companies House lookup failed before payment.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "503": {"description":"Lookup or payment service unavailable.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}}
         }

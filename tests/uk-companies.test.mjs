@@ -21,7 +21,7 @@ function storage() {
     setAlarm: async () => {}, transactionSync: (callback) => callback() };
 }
 
-function client() {
+function client({ limit = async () => ({ success: true }) } = {}) {
   const results = new Map();
   const payment = paymentState(storage());
   const env = {
@@ -30,6 +30,7 @@ function client() {
     MPP_SECRET_KEY: 'test only secret at least 32 bytes',
     PAYMENTS_STATE: { getByName: () => payment },
     COMPANIES_HOUSE_API_KEY: 'test-key',
+    UK_COMPANY_LOOKUPS: { limit },
     UK_COMPANY_RESULTS: {
       getByName(id) {
         if (!results.has(id)) results.set(id, new UkCompanyResults({ storage: storage() }));
@@ -62,10 +63,21 @@ test('invalid, empty and unavailable lookups do not offer a charge and report so
   assert.ok(Number.isFinite(Date.parse(body.source_retrieved_at)));
   assert.equal(upstream.mock.calls.length, 3);
   upstream.mock.mockImplementation(async () => new Response(null, { status: 429 }));
-  const failed = await call();
-  assert.equal(failed.status, 502);
+  const cached = await call('?town=Birmingham,london,Manchester&sic=63111,62020,62012');
+  assert.deepEqual(await cached.json(), body);
+  assert.equal(upstream.mock.calls.length, 3);
+  const failed = await call('?sic=62012&town=London&days=20');
+  assert.equal(failed.status, 503);
   assert.equal(failed.headers.get('WWW-Authenticate'), null);
+  assert.equal(failed.headers.get('Retry-After'), '60');
   assert.ok(Number.isFinite(Date.parse((await failed.json()).source_retrieved_at)));
+  const limited = await client({ limit: async ({ key }) => {
+    assert.equal(key, '192.0.2.1');
+    return { success: false };
+  } })(query, { headers: { 'CF-Connecting-IP': '192.0.2.1' } });
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json()).data_source, source);
+  assert.equal(upstream.mock.calls.length, 4);
 });
 
 test('exact multi-town query issues a query-bound 0.001 OUSD challenge and paid retries return the same sanitized snapshot', async (t) => {

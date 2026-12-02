@@ -2,10 +2,12 @@ import { Challenge, Credential } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { companiesPath, companiesPrice, companiesSource, parseCompanyQuery, searchCompanies } from './uk-company-query.mjs';
+import { CompaniesHouseThrottle, companiesPath, companiesPrice, companiesSource, parseCompanyQuery, searchCompanies } from './uk-company-query.mjs';
 
 const challengeMs = 5 * 60_000;
 const snapshotMs = 15 * 60_000;
+const lookupCacheMs = 2 * 60_000;
+const upstreamRequestsPerMinute = 80;
 const json = (body, status = 200, headers = {}) => Response.json(body, {
   status,
   headers: { 'Cache-Control': 'no-store', ...headers },
@@ -100,14 +102,29 @@ export async function handleUkCompanies(request, env) {
       return response;
     }
 
-    const now = Date.now();
-    sourceAt = new Date(now).toISOString();
-    let result;
-    try {
-      result = await searchCompanies(query, env.COMPANIES_HOUSE_API_KEY, now);
-    } catch {
-      return failure('companies_house_unavailable', 502, sourceAt);
+    const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+    if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: ip })).success) {
+      return failure('company_lookup_rate_limited', 429, null, { 'Retry-After': '60' });
     }
+    const now = Date.now();
+    const cache = env.UK_COMPANY_RESULTS.getByName('cache:' + new Date(now).toISOString().slice(0, 10) + ':' + scope);
+    const cached = await cache.fetch('https://results.internal/');
+    let result = cached.ok ? (await cached.json()).result : null;
+    if (!result) {
+      const quota = env.UK_COMPANY_RESULTS.getByName('companies-house-quota');
+      sourceAt = new Date(now).toISOString();
+      try {
+        result = await searchCompanies(query, env.COMPANIES_HOUSE_API_KEY, now, async () =>
+          (await quota.fetch('https://results.internal/quota', { method: 'POST' })).ok);
+      } catch (error) {
+        if (error instanceof CompaniesHouseThrottle) {
+          return failure('companies_house_throttled', 503, sourceAt, { 'Retry-After': '60' });
+        }
+        return failure('companies_house_unavailable', 502, sourceAt);
+      }
+      await cache.fetch('https://results.internal/cache', { method: 'POST', body: JSON.stringify({ result }) });
+    }
+    sourceAt = result.source_retrieved_at;
     if (result.companies.length === 0) return json(result);
     const challenge = await payment.charge({
       ...terms, meta: { source_retrieved_at: sourceAt }, expires: new Date(Date.now() + challengeMs),
@@ -129,16 +146,26 @@ export class UkCompanyResults {
   }
 
   async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (request.method === 'POST' && path === '/quota') {
+      const minute = Math.floor(Date.now() / 60_000);
+      const previous = this.storage.kv.get('quota');
+      const used = previous?.minute === minute ? previous.used : 0;
+      if (used >= upstreamRequestsPerMinute) return new Response(null, { status: 429 });
+      this.storage.kv.put('quota', { minute, used: used + 1 });
+      return new Response(null, { status: 204 });
+    }
     if (request.method === 'POST') {
       const snapshot = await request.json();
-      await this.storage.setAlarm(Date.now() + snapshotMs);
-      this.storage.kv.put('result', snapshot);
+      const expiresAt = Date.now() + (path === '/cache' ? lookupCacheMs : snapshotMs);
+      await this.storage.setAlarm(expiresAt);
+      this.storage.kv.put('result', { ...snapshot, expiresAt });
       return new Response(null, { status: 204 });
     }
     const payment = request.method === 'PUT' ? await request.json() : null;
     const hash = request.method === 'PATCH' ? await request.text() : null;
     const snapshot = this.storage.kv.get('result');
-    if (!snapshot) return new Response(null, { status: 404 });
+    if (!snapshot || snapshot.expiresAt <= Date.now()) return new Response(null, { status: 404 });
     if (hash) {
       if (snapshot.credentialHash && snapshot.credentialHash !== hash) return new Response(null, { status: 409 });
       if (!snapshot.credentialHash) this.storage.kv.put('result', { ...snapshot, credentialHash: hash });

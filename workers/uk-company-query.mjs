@@ -9,6 +9,7 @@ const limit = 10;
 const dayMs = 86_400_000;
 const townPattern = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&-]{0,59}$/u;
 const invalidQuery = 'Use 1–3 comma-separated five-digit SIC codes, optionally 1–3 towns and days from 1 to 90 (default 30).';
+export class CompaniesHouseThrottle extends Error {}
 
 function normalTown(town) {
   return town.trim().normalize('NFC').replace(/\s+/g, ' ').toLowerCase();
@@ -47,7 +48,7 @@ function company(item, query, town, from, to) {
   };
 }
 
-export async function searchCompanies(query, apiKey, now) {
+export async function searchCompanies(query, apiKey, now, acquire) {
   let requests = 0;
   const authorization = 'Basic ' + btoa(apiKey + ':');
   async function search(town, start, end, index = 0) {
@@ -60,11 +61,13 @@ export async function searchCompanies(query, apiKey, now) {
       company_status: 'active', size: String(pageSize), start_index: String(index),
       ...(town && { location: town }),
     });
+    if (acquire && !await acquire()) throw new CompaniesHouseThrottle();
     const response = await fetch(url, {
       headers: { Authorization: authorization, Accept: 'application/json' },
       redirect: 'error', signal: AbortSignal.timeout(5000),
     });
     if (response.status === 404) return [];
+    if (response.status === 429) throw new CompaniesHouseThrottle();
     if (!response.ok) throw new Error('Companies House is unavailable');
     const { hits, items } = await response.json();
     const total = Number(hits);
