@@ -146,9 +146,19 @@ function getReceipt(rpc, hash) {
 
 async function inspectBasePayment(rpc, payment, recovering) {
   let used = !!payment.authorizationUsed;
+  let finalizedUsed;
   try {
     const receipt = await getReceipt(rpc, payment.hash).catch(() => null);
     if (isPaymentReceipt(receipt, payment)) return { status: 'paid', hash: payment.hash };
+    if (recovering && Date.now() >= Number(payment.validBefore) * 1000) {
+      const finalized = await rpc.getBlock({ blockTag: 'finalized' }).catch(() => null);
+      if (finalized?.hash && finalized.timestamp >= BigInt(payment.validBefore)) {
+        finalizedUsed = await authorizationUsed(rpc, payment, { blockHash: finalized.hash, requireCanonical: true })
+          .catch(() => undefined);
+        if (finalizedUsed === false) return { status: 'expired' };
+        used ||= finalizedUsed === true;
+      }
+    }
     used ||= await authorizationUsed(rpc, payment);
     if (used) {
       const fromBlock = BigInt(payment.fromBlock);
@@ -163,16 +173,10 @@ async function inspectBasePayment(rpc, payment, recovering) {
           }
         }
       }
-    } else if (recovering && Date.now() >= Number(payment.validBefore) * 1000) {
-      const finalized = await rpc.getBlock({ blockTag: 'finalized' });
-      if (finalized.hash && finalized.timestamp >= BigInt(payment.validBefore)) {
-        used = await authorizationUsed(rpc, payment, { blockHash: finalized.hash, requireCanonical: true });
-        if (!used) return { status: 'expired' };
-      }
     }
-    return { status: 'pending', authorizationUsed: used };
+    return { status: 'pending', authorizationUsed: used, finalizedUsed };
   } catch {
-    return { status: 'pending', authorizationUsed: used, unavailable: true };
+    return { status: 'pending', authorizationUsed: used, finalizedUsed, unavailable: true };
   }
 }
 
@@ -220,8 +224,9 @@ export function createBaseSettlement(account, preferredUrl) {
           inspectBasePayment(createPublicClient({ chain: base, transport: baseHttp(endpoint) }), observed, true)))];
         const paid = views.find(({ status }) => status === 'paid');
         if (paid) return paid;
-        if (views.some((view) => view.authorizationUsed)) return { status: 'pending', authorizationUsed: true };
+        if (views.some(({ finalizedUsed }) => finalizedUsed)) return { status: 'pending', authorizationUsed: true };
         if (views.some(({ status }) => status === 'expired')) return { status: 'expired' };
+        if (views.some((view) => view.authorizationUsed)) return { status: 'pending', authorizationUsed: true };
       }
       if (current.unavailable) return { status: 'pending' };
       try {

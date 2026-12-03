@@ -402,6 +402,7 @@ test('Base receipt recovery keeps a used authorization despite disagreeing RPCs 
     data: encodeAbiParameters([{ type: 'uint256' }], [1000n]) }];
   let used = true;
   let indexedReceipt = false;
+  let finalizedTimestamp = validBefore - 1;
   let finalizedRead = false;
   const methods = [];
   t.mock.method(globalThis, 'fetch', async (input, init) => {
@@ -416,7 +417,7 @@ test('Base receipt recovery keeps a used authorization despite disagreeing RPCs 
     const result = {
       eth_call: '0x' + String(Number(url === indexed && used)).padStart(64, '0'),
       eth_blockNumber: '0x44',
-      eth_getBlockByNumber: { hash: blockHash, number: '0x44', timestamp: '0x' + validBefore.toString(16) },
+      eth_getBlockByNumber: { hash: blockHash, number: '0x44', timestamp: '0x' + finalizedTimestamp.toString(16) },
       eth_getLogs: url === indexed && indexedReceipt ? [log] : [],
       eth_getTransactionReceipt: url === indexed && indexedReceipt && params?.[0] === recoveredHash
         ? { status: '0x1', logs } : null,
@@ -427,13 +428,16 @@ test('Base receipt recovery keeps a used authorization despite disagreeing RPCs 
   const rail = createBaseSettlement(null, preferred);
   assert.equal(await rail.authorizationUsed(payment), false);
   assert.deepEqual(await rail.confirm(payment, true), { status: 'pending', authorizationUsed: true });
-  assert.ok(finalizedRead);
+  assert.equal(finalizedRead, false);
   used = false;
   const observed = { ...payment, authorizationUsed: true };
   assert.deepEqual(await rail.confirm(observed, true), { status: 'pending', authorizationUsed: true });
   indexedReceipt = true;
   assert.deepEqual(await rail.confirm(observed, true), { status: 'paid', hash: recoveredHash });
   indexedReceipt = false;
+  finalizedTimestamp = validBefore;
+  assert.deepEqual(await rail.confirm(observed, true), { status: 'expired' });
+  assert.ok(finalizedRead);
   assert.deepEqual(await rail.confirm(payment, true), { status: 'expired' });
   assert.ok(!methods.includes('eth_sendRawTransaction'));
 });
