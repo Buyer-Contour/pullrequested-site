@@ -85,13 +85,12 @@ export async function chargeForResult(request, env, {
       return fail('use_one_payment_credential', 400);
     }
     const terms = { amount, scope, description };
-    const units = usdUnits(amount);
     const bearer = /^Bearer(?:\s|$)/i.test(authorization ?? '');
     const keyHash = bearer ? await prepaidKeyHash(authorization) : null;
     if (bearer && !keyHash) return fail('invalid_prepaid_key', 401);
     if (sample && !keyHash) return fail('sample_requires_prepaid_key', 401);
-    if (authorization !== null && !bearer) {
-      if (free === true) return json(withFilter(result, filter));
+    if (authorization !== null && !bearer && free !== true) {
+      const units = usdUnits(amount);
       const { config, payment } = createPayment(env, pullOnly);
       let credential;
       try {
@@ -165,6 +164,8 @@ export async function chargeForResult(request, env, {
     result = withFilter(result, filter);
     sourceAt = result.source_retrieved_at ?? null;
     const isFree = typeof free === 'function' ? free(result) : !!free;
+    if (isFree && !bearer && (!baseProof || free === true)) return json(result);
+    const units = !isFree || baseProof ? usdUnits(amount) : undefined;
     let prepaidError;
     if (bearer) {
       const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample });

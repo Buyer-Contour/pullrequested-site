@@ -269,6 +269,30 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal((await request('/api/prepaid/balance', { headers: { Authorization: 'Bearer pp_' + '0'.repeat(64) } })).status, 401);
 });
 
+test('explicitly free shared results do not validate the price or attempt payment', async () => {
+  const { env, dbs, request } = fixture();
+  const { key } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const url = origin + '/api/mpp/rival-changes';
+  const result = { changed_fields: 0, source_retrieved_at: '2026-12-03T00:00:00Z' };
+  const terms = { scope: '/api/mpp/rival-changes:2026-W49', description: 'Rival changes 2026-W49', free: true };
+  for (const [headers, amount] of [
+    [{}, '0.00'],
+    [{ 'Payment-Signature': 'ignored' }, '0.00'],
+    [{ Authorization: 'Payment ignored' }, undefined],
+    [{ Authorization: 'Bearer ' + key }, '0.00'],
+  ]) {
+    const response = await chargeForResult(new Request(url, { headers }), env, { ...terms, amount, result: async () => result });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), result);
+    for (const header of ['Payment-Required', 'WWW-Authenticate', 'Payment-Response', 'Payment-Receipt', 'Prepaid-Receipt']) {
+      assert.equal(response.headers.get(header), null);
+    }
+  }
+  assert.equal(dbs.size, 1);
+  const balance = await request('/api/prepaid/balance', { headers: { Authorization: 'Bearer ' + key } });
+  assert.equal((await balance.json()).balance, '0.000000');
+});
+
 test('shared charge accepts a sibling scope, variable price, exact Base proof and a free result', async () => {
   let paid = 0;
   const { env } = fixture({
