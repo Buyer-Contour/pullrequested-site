@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Challenge, Credential, Receipt } from 'mppx';
 import { Attribution } from 'mppx/tempo';
-import { createPublicClient, encodeAbiParameters, encodeEventTopics, encodeFunctionData, keccak256, parseAbi, parseTransaction } from 'viem';
+import { createPublicClient, encodeAbiParameters, encodeEventTopics, encodeFunctionData, keccak256, parseAbi, parseTransaction, toFunctionSelector } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { base } from 'viem/chains';
 import { Account, Addresses, Transaction } from 'viem/tempo';
@@ -392,6 +392,8 @@ test('Base settlement only re-pins after every broadcast attempt was explicitly 
   const db = storage();
   const object = new UkCompanyResults({ storage: db }, {});
   let ambiguous = false;
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
   const sends = [];
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const request = new Request(input, init);
@@ -406,6 +408,7 @@ test('Base settlement only re-pins after every broadcast attempt was explicitly 
       }
       return Response.json({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Rejected' } });
     }
+    if (ambiguous && sends.length > 0 && method === 'eth_getTransactionReceipt') now += 20_000;
     const result = {
       eth_blockNumber: '0x42', eth_call: '0x' + '0'.repeat(64), eth_chainId: '0x2105',
       eth_getTransactionCount: url === preferred ? '0x5' : '0x6', eth_getTransactionReceipt: null,
@@ -458,7 +461,8 @@ test('Base settlement re-signs after a stale nonce or mined revert only when the
       eth_blockNumber: '0x42', eth_call: '0x' + String(Number(used)).padStart(64, '0'), eth_chainId: '0x2105',
       eth_getTransactionCount: signedNonces.length === 0 ? '0x5' : params?.[1] === 'latest' ? '0x6' : '0x7',
       eth_getTransactionReceipt: originalHash && params?.[0] === originalHash
-        ? { status: '0x0', blockNumber: '0x42', transactionHash: originalHash, logs: [] } : null,
+        ? { status: '0x0', blockNumber: '0x42', transactionHash: originalHash, logs: [] }
+        : signedNonces.length === 2 ? { status: '0x1', logs: [] } : null,
       eth_getLogs: [],
       eth_fillTransaction: { tx: { chainId: '0x2105', nonce: '0x5', gas: '0x10000',
         maxFeePerGas: '0x4', maxPriorityFeePerGas: '0x1', type: '0x2' } },
@@ -477,6 +481,81 @@ test('Base settlement re-signs after a stale nonce or mined revert only when the
     assert.equal(outcome.status, 'pending');
     assert.deepEqual(signedNonces, scenario === 'used' ? [5] : [5, 7], scenario);
     if (scenario === 'used') assert.equal(db.kv.get('purchase').authorizationUsed, true);
+  }
+});
+
+test('Base settlement waits for a delayed receipt on the first request, including after an already-known broadcast', async (t) => {
+  const pinned = 'https://pinned.example';
+  const authorizationState = toFunctionSelector('authorizationState(address,bytes32)');
+  const events = parseAbi([
+    'event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)',
+    'event Transfer(address indexed from, address indexed to, uint256 value)',
+  ]);
+  const logs = [
+    { address: baseUsdc, topics: encodeEventTopics({ abi: events, eventName: 'AuthorizationUsed',
+      args: { authorizer: payer, nonce: tx } }), data: '0x' },
+    { address: baseUsdc, topics: encodeEventTopics({ abi: events, eventName: 'Transfer',
+      args: { from: payer, to: basePayTo } }), data: encodeAbiParameters([{ type: 'uint256' }], [1000n]) },
+  ];
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let scenario;
+  let sends;
+  let polls;
+  let hash;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const request = new Request(input, init);
+    assert.equal(new URL(request.url).origin, pinned);
+    const { id, method, params } = await request.json();
+    if (method === 'eth_sendRawTransaction') {
+      sends++;
+      hash = keccak256(params[0]);
+      if (scenario === 'known') {
+        return Response.json({ jsonrpc: '2.0', id, error: { code: -32602, message: 'already known' } });
+      }
+      if (scenario === 'uncertain') throw new Error('Connection lost after sending');
+      return Response.json({ jsonrpc: '2.0', id, result: hash });
+    }
+    let receipt = null;
+    if (method === 'eth_getTransactionReceipt' && sends) {
+      assert.equal(params[0], hash);
+      polls++;
+      if (scenario === 'timeout') now += 20_000;
+      else if (polls === 1) return new Response('Too many requests', { status: 429 });
+      else if (polls === 2) now += 9_000;
+      else receipt = { status: '0x1', logs };
+    }
+    const result = {
+      eth_blockNumber: '0x42', eth_call: '0x' + '0'.repeat(60) + '1000', eth_chainId: '0x2105',
+      eth_getTransactionCount: '0x5', eth_getTransactionReceipt: receipt,
+      eth_fillTransaction: { tx: { chainId: '0x2105', gas: '0x10000', maxFeePerGas: '0x4', maxPriorityFeePerGas: '0x1', type: '0x2' } },
+    };
+    if (method === 'eth_call' && params[0].data.startsWith(authorizationState)) result.eth_call = '0x' + '0'.repeat(64);
+    assert.ok(method in result, method);
+    return Response.json({ jsonrpc: '2.0', id, result: result[method] });
+  });
+  for (scenario of ['accepted', 'known', 'uncertain', 'timeout']) {
+    sends = polls = 0;
+    const db = storage();
+    const object = new UkCompanyResults({ storage: db }, {});
+    const account = privateKeyToAccount(`0x${'2'.repeat(64)}`);
+    object.baseRail = () => createBaseSettlement(account, pinned);
+    const proof = { payer, nonce: tx, data: '0xdeadbeef', validAfter: 0, validBefore: Math.floor(now / 1000) + 60 };
+    const result = { companies: [{}], source_retrieved_at: new Date(now).toISOString() };
+    const response = await object.settlePayment({ scope: 'scope', result, proof, version: 2 });
+    assert.equal(sends, scenario === 'uncertain' ? 3 : 1, scenario);
+    if (scenario === 'timeout') {
+      assert.equal(response.status, 503);
+      assert.equal((await response.json()).error, 'company_receipt_pending');
+      assert.ok(db.kv.get('base-pending'));
+      assert.equal(polls, 1);
+    } else {
+      assert.equal(response.status, 200, scenario);
+      assert.deepEqual(await response.json(), result);
+      assert.equal(JSON.parse(Buffer.from(response.headers.get('Payment-Response'), 'base64')).transaction, hash);
+      assert.equal(db.kv.get('base-pending'), undefined);
+      assert.equal(polls, 3);
+    }
   }
 });
 
