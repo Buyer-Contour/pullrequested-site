@@ -110,6 +110,7 @@ export function createRivalChanges({ charge, check = checkRivals, now = Date.now
       }
       const result = weeklyReport(snapshot, previous, selected);
       sourceAt = result.source_retrieved_at;
+      if (result.changed_fields === 0) return Response.json(result, { headers: { 'Cache-Control': 'no-store' } });
       return await charge(request, env, {
         amount: result.amount_usd,
         scope: rivalsPath + ':' + week + ':' + selected.join(','),
@@ -135,6 +136,9 @@ export class RivalSnapshots {
       this.kv.put('seeded', true);
     }
     const snapshot = this.kv.get('week:' + week) ?? null;
+    if (snapshot && 'compared_with' in snapshot) {
+      return { snapshot, previous: snapshot.compared_with ? this.kv.get('week:' + snapshot.compared_with) ?? null : null };
+    }
     const [before] = [...this.kv.list({ prefix: 'week:', end: 'week:' + week, reverse: true, limit: 1 })];
     return { snapshot, previous: before?.[1] ?? null };
   }
@@ -146,7 +150,8 @@ export class RivalSnapshots {
     if (request.method !== 'POST') return new Response(null, { status: 405 });
     const input = await request.json();
     if (!weekPattern.test(input.week) || !Array.isArray(input.rows)) return new Response(null, { status: 400 });
-    if (!this.weeks(input.week).snapshot) this.kv.put('week:' + input.week, input);
+    const { snapshot, previous } = this.weeks(input.week);
+    if (!snapshot) this.kv.put('week:' + input.week, { ...input, compared_with: previous?.week ?? null });
     return Response.json(this.weeks(input.week));
   }
 }

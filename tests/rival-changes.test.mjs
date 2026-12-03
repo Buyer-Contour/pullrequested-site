@@ -92,8 +92,18 @@ test('a week with no changed fields is free, and a rival filter prices only its 
   assert.equal(body.changed_fields, 0);
   assert.equal(body.amount_usd, '0.00');
   assert.deepEqual(body.rivals, ['botto', 'infinite-objects']);
-  assert.equal(charges[0].free, true);
-  assert.equal(charges[0].scope, '/api/mpp/rival-changes:2026-W49:botto,infinite-objects');
+  assert.equal(charges.length, 0, 'a no-change report never reaches the payment path');
+});
+
+test('a saved week keeps the comparison it was first priced against', async () => {
+  const snapshots = new RivalSnapshots({ storage: { kv: memoryKv() } });
+  const save = (week, rows) => snapshots.fetch(new Request('https://rivals.internal/week', {
+    method: 'POST', body: JSON.stringify({ week, taken_at: '2026-12-07T00:00:00.000Z', rows }) }));
+  const late = (await (await save('2026-W50', seedWeek.rows)).json()).previous.week;
+  assert.equal(late, '2026-W48');
+  await save('2026-W49', seedWeek.rows);
+  const again = await (await snapshots.fetch(new Request('https://rivals.internal/week?week=2026-W50'))).json();
+  assert.equal(again.previous.week, '2026-W48');
 });
 
 test('the next week compares against the stored week and unavailable sources are free and carried forward', async () => {
