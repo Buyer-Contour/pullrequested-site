@@ -163,10 +163,10 @@
     },
     "/.well-known/x402.json": {
       "get": {
-        "summary": "Legacy discovery manifest listing free resources only",
+        "summary": "Legacy x402 manifest: the paid UK lookup with its Base terms, plus free resources",
         "responses": {
           "200": {
-            "description": "Legacy discovery manifest listing free resources only",
+            "description": "Legacy x402 manifest: the paid UK lookup with its Base terms, plus free resources",
             "content": {"application/json":{"schema":{"type":"object"}}}
           },
           "304": {"description":"Not modified"}
@@ -175,7 +175,7 @@
       "head": {
         "summary": "Read response headers",
         "responses": {
-          "200": {"description":"Legacy discovery manifest listing free resources only"},
+          "200": {"description":"Legacy x402 manifest: the paid UK lookup with its Base terms, plus free resources"},
           "304": {"description":"Not modified"}
         }
       }
