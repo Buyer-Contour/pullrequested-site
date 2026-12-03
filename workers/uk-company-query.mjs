@@ -122,3 +122,71 @@ export async function searchCompanies(query, apiKey, now, acquire) {
     licence_url: licenceUrl,
   };
 }
+
+const companyRowSchema = {
+  type: 'object',
+  required: ['company_number', 'name', 'incorporated_on', 'sic_codes', 'locality', 'register_url'],
+  properties: {
+    company_number: { type: 'string', pattern: '^[A-Z0-9]{8}$' },
+    name: { type: 'string' },
+    incorporated_on: { type: 'string', format: 'date' },
+    sic_codes: { type: 'array', items: { type: 'string', pattern: '^[0-9]{5}$' } },
+    locality: { type: ['string', 'null'] },
+    register_url: { type: 'string', format: 'uri' },
+  },
+};
+
+export const companiesOutputSchema = {
+  type: 'object',
+  required: ['companies', 'data_source', 'source_retrieved_at', 'attribution', 'licence_url', 'filter', 'snapshot_date'],
+  properties: {
+    companies: { type: 'array', maxItems: limit, items: companyRowSchema },
+    data_source: { type: 'string', const: companiesSource },
+    source_retrieved_at: { type: 'string', format: 'date-time' },
+    attribution: { type: 'string' },
+    licence_url: { type: 'string', format: 'uri' },
+    filter: {
+      type: 'object',
+      required: ['days', 'sic', 'towns'],
+      properties: {
+        days: { type: 'integer', minimum: 1, maximum: 90 },
+        sic: { type: 'array', items: { type: 'string', pattern: '^[0-9]{5}$' } },
+        towns: { type: 'array', items: { type: 'string' } },
+      },
+    },
+    snapshot_date: { type: 'string', format: 'date' },
+  },
+};
+
+export const companiesOutputExample = {
+  companies: [{
+    company_number: '16912345',
+    name: 'EXAMPLE SOFTWARE LTD',
+    incorporated_on: '2026-12-01',
+    sic_codes: ['62012'],
+    locality: 'London',
+    register_url: registerUrl + '16912345',
+  }],
+  data_source: companiesSource,
+  source_retrieved_at: '2026-12-03T12:00:00.000Z',
+  attribution: 'Contains public sector information licensed under the Open Government Licence v3.0.',
+  licence_url: licenceUrl,
+  filter: { days: 30, sic: ['62012'], towns: [] },
+  snapshot_date: '2026-12-03',
+};
+
+export const companiesDiscovery = {
+  queryParams: { sic: '62012', days: '30' },
+  querySchema: {
+    type: 'object',
+    required: ['sic'],
+    properties: {
+      sic: { type: 'string', pattern: `^[0-9]{5}(,[0-9]{5}){0,${maxSicCodes - 1}}$`,
+        description: `1–${maxSicCodes} comma-separated Companies House condensed UK SIC codes` },
+      town: { type: 'string', description: '1–3 comma-separated registered-office localities' },
+      days: { type: 'string', pattern: '^(?:[1-9]|[1-8][0-9]|90)$', description: 'UTC calendar days to search, default 30' },
+    },
+  },
+  outputExample: companiesOutputExample,
+  outputSchema: companiesOutputSchema,
+};

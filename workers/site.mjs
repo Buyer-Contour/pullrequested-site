@@ -14,6 +14,13 @@ export { PayPerCallLedger as UkCompanyResults } from './pay-per-call.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult });
 
+function x402Discovery(request, url) {
+  const body = JSON.stringify({ version: 1, resources: [url.origin + companiesPath + '?sic=62012'] }, null, 2) + '\n';
+  return new Response(request.method === 'HEAD' ? null : body, { headers: {
+    'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
+  } });
+}
+
 const pages = new Map([
   ['/', '/index.html'],
   ['/docs', '/docs/index.html'],
@@ -131,6 +138,7 @@ const site = {
         'Cache-Control': 'no-store',
       } });
     }
+    if (pathname === '/.well-known/x402') return x402Discovery(request, url);
     const event = discoveryPaths.get(pathname);
     const personalized = url.searchParams.has('v') && (event || quotePaths.has(pathname));
     const response = await asset(request, env, pages.get(pathname) ?? pathname, personalized);

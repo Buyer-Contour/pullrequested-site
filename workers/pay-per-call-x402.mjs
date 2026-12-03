@@ -46,12 +46,45 @@ export function usdUnits(amount) {
   return value.toString();
 }
 
-export function x402Offer(url, units, description) {
+function bazaar({ queryParams, querySchema, outputExample, outputSchema }) {
+  return {
+    info: { input: { type: 'http', method: 'GET', queryParams }, output: { type: 'json', example: outputExample } },
+    schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      required: ['input'],
+      properties: {
+        input: {
+          type: 'object',
+          required: ['type', 'method'],
+          properties: {
+            type: { type: 'string', const: 'http' },
+            method: { type: 'string', enum: ['GET'] },
+            queryParams: querySchema,
+          },
+        },
+        output: {
+          type: 'object',
+          required: ['type'],
+          properties: { type: { type: 'string' }, example: outputSchema },
+        },
+      },
+    },
+  };
+}
+
+export function x402Offer(url, units, description, discovery) {
   const resource = { url, description, mimeType: 'application/json' };
+  const outputSchema = discovery && {
+    input: { type: 'http', method: 'GET', discoverable: true, queryParams: Object.fromEntries(Object.entries(discovery.querySchema.properties).map(([name, field]) =>
+      [name, { ...field, required: discovery.querySchema.required.includes(name) }])) },
+    output: { ...discovery.outputSchema, example: discovery.outputExample },
+  };
   return {
     legacy: { x402Version: 1, accepts: [{ ...requirements, network: 'base', maxAmountRequired: units,
-      resource: url, description: resource.description, mimeType: resource.mimeType }] },
-    header: encode({ x402Version: 2, resource, accepts: [{ ...requirements, network: baseNetwork, amount: units }] }),
+      resource: url, description: resource.description, mimeType: resource.mimeType, ...(outputSchema && { outputSchema }) }] },
+    header: encode({ x402Version: 2, resource, accepts: [{ ...requirements, network: baseNetwork, amount: units }],
+      ...(discovery && { extensions: { bazaar: bazaar(discovery) } }) }),
   };
 }
 
