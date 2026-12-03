@@ -84,6 +84,10 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   }
   const companies = offer.pay_per_call.find(({ id }) => id === 'uk-new-companies');
   const lookup = spec.paths[new URL(companies.url).pathname].get;
+  assert.equal(lookup.summary, 'Find recently incorporated UK companies by SIC code and registered-office town');
+  assert.match(lookup.description, /from Companies House.*SIC codes.*registered-office towns.*1–90 day window/);
+  assert.match(companies.description, /from Companies House by SIC code, optional registered-office town/);
+  assert.ok(docsHtml.includes(lookup.summary));
   assert.equal(lookup['x-payment-info'].price.amount, companies.payment.amount);
   assert.deepEqual(lookup['x-payment-info'].protocols, [
     { mpp: { method: 'tempo', intent: 'charge', currency: '0x20c0000000000000000000006a37da5c996874be' } },
@@ -121,12 +125,16 @@ test('API and MCP discovery assets agree with the public site routes', async () 
     }
   }
   const cardData = await card.json();
+  assert.match(cardData.description, /UK incorporations by SIC and town/);
+  assert.equal(cardData.description, (await (await get('/server.json')).json()).description);
   assert.deepEqual(cardData.remotes, [{ type: mcp.transport, url: mcp.url }]);
   assert.equal(cardData.version, '1.0.3');
   assert.equal(cardData.version, mcp.version);
   assert.equal(cardData.version, (await (await get('/server.json')).json()).version);
   const homepage = await home.text();
   const guide = await llms.text();
+  assert.match(homepage, /<meta name="description" content="Find recently incorporated UK companies from Companies House by SIC code, registered-office town, and date range\./);
+  assert.match(guide, /recently incorporated UK companies from Companies House by SIC code, optional registered-office town/);
   assert.ok(guide.includes(companies.example_url));
   assert.ok(guide.indexOf(rival.example_url) < guide.indexOf('## Integrate'));
   assert.match(guide, /one deposit is not enough:.*balance covers the quoted/);

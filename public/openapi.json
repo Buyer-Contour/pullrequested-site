@@ -674,8 +674,8 @@
     "/api/mpp/uk-new-companies": {
       "get": {
         "operationId": "getUkNewCompanies",
-        "summary": "Find recently incorporated UK companies",
-        "description": "Returns up to 10 active Companies House records, newest first. Empty results are free. Non-empty results cost 0.001 OUSD via Tempo MPP (network fees extra) or 0.001 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. An authenticated repeat for the same payer, normalized filter and UTC snapshot date gets the original saved result without another charge. Open a valid lookup URL in a browser to pay via Base x402.",
+        "summary": "Find recently incorporated UK companies by SIC code and registered-office town",
+        "description": "Find recently incorporated UK companies from Companies House. Filter by 1 to 10 five-digit SIC codes, optionally up to 3 registered-office towns, and a 1–90 day window (default 30). Returns up to 10 active companies, newest first. Empty results are free. Non-empty results cost 0.001 OUSD via Tempo MPP (network fees extra) or 0.001 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. An authenticated repeat for the same payer, normalized filter and UTC snapshot date gets the original saved result without another charge. Open a valid lookup URL in a browser to pay via Base x402.",
         "x-example-url": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
         "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
         "x-payment-info": {

@@ -4,7 +4,7 @@
 
 ## First call
 
-- [UK new companies](https://phantompipe.com/api/mpp/uk-new-companies?sic=62012): up to 10 companies, 0.001 per non-empty call. Open the same link in a browser to pay with a Base wallet.
+- [UK new companies](https://phantompipe.com/api/mpp/uk-new-companies?sic=62012): find recently incorporated UK companies from Companies House by SIC code, optional registered-office town, and date range. Up to 10 companies, 0.001 per non-empty call. Open the same link in a browser to pay with a Base wallet.
 - [Weekly rival changes](https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects): 0.10 per changed field, up to 0.80.
 - [Payment quickstart](https://phantompipe.com/docs/#first-call) · [OpenAPI 3.1](https://phantompipe.com/openapi.json) · [Offer catalog](https://phantompipe.com/offer.json).
 

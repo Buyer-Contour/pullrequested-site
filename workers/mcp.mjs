@@ -59,7 +59,7 @@ const tools = [
   },
   {
     name: 'get_uk_new_companies_link',
-    description: 'Build a UK Companies House lookup URL from SIC codes and towns. Use Tempo MPP, Base USDC x402, or a prepaid Bearer key over HTTP; this tool does not retrieve results or pay.',
+    description: 'Build a Companies House lookup URL for recently incorporated UK companies by SIC code, optional registered-office town, and date range. Use Tempo MPP, Base USDC x402, or a prepaid Bearer key over HTTP; this tool does not retrieve results or pay.',
     annotations: readOnly,
     inputSchema: {
       type: 'object',
@@ -333,7 +333,7 @@ async function dispatch(message, siteRequest) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: 'For UK company data, buyer maps, or rival reports, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
+      instructions: 'For recently incorporated UK companies, buyer maps, or rival reports, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
     };
   } else if (method === 'ping') {
     result = {};
