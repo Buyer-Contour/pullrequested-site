@@ -99,13 +99,13 @@ test('deposit amounts remain exclusive while pending, then can be reused without
   const first = 5001;
   const expires = Date.parse(initial.deposit.expires_at);
   const claimBy = Date.parse(initial.deposit.claim_by);
-  assert.equal(claimBy - expires, 60 * 60 * 1000);
+  assert.equal(claimBy - expires, 25 * 60 * 60 * 1000);
   assert.equal(initial.deposit.amount_usdc, '0.005001');
   env.UK_COMPANY_LOOKUPS.limit = async ({ key }) => ({ success: key !== 'prepaid:192.0.2.1' });
   assert.equal((await create()).status, 429);
   env.UK_COMPANY_LOOKUPS.limit = async () => ({ success: true });
 
-  now = expires + 1000;
+  now = claimBy - 1000;
   for (let units = first + 1; units <= 10_000; units++) stored.set('prepaid:slot:' + units, claimBy / 1000);
   stored.set('prepaid:deposit-cursor', first);
   const unavailable = await create();
@@ -240,7 +240,8 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   finalized = true;
   at = 1;
   assert.equal((await claim()).status, 400);
-  at = Date.parse(first.deposit.expires_at) / 1000;
+  const expires = Date.parse(first.deposit.expires_at) / 1000;
+  at = expires + 24 * 60 * 60;
   assert.equal((await claim()).status, 400);
   at = Math.floor(Date.now() / 1000) + 5;
   depositAsset = from;
@@ -248,6 +249,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   depositAsset = baseUsdc;
   assert.equal((await claim(second.key)).status, 400);
   authorized = true;
+  at = expires + 24 * 60 * 60 - 1;
   for (const credited of await Promise.all([claim(), claim()])) {
     assert.equal(credited.status, 200);
     assert.deepEqual(await credited.json(), { tx_hash: tx, credited_usdc: first.deposit.amount_usdc, log_indices: [3],

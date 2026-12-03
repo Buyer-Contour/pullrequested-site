@@ -14,6 +14,7 @@ const hashPattern = /^0x[\da-f]{64}$/i;
 const firstDepositUnits = 5_001;
 const lastDepositUnits = 10_000;
 const depositWindow = 24 * 60 * 60;
+const miningGrace = 24 * 60 * 60;
 const claimGrace = 60 * 60;
 
 export const payPerCallLedgerName = 'company-payment-ledger';
@@ -118,7 +119,7 @@ export async function verifyBaseDeposit(env, hash, reservation) {
   if (receipt.blockNumber > finalized.number) return { pending: true };
   const block = await rpc.getBlock({ blockNumber: receipt.blockNumber });
   if (block.hash !== receipt.blockHash) return { pending: true };
-  if (block.timestamp < BigInt(reservation.start) || block.timestamp >= BigInt(reservation.expires)) return { logs: [] };
+  if (block.timestamp < BigInt(reservation.start) || block.timestamp >= BigInt(reservation.expires + miningGrace)) return { logs: [] };
   const logs = parseEventLogs({ abi: usdcEvents, eventName: 'Transfer',
     logs: receipt.logs.filter(({ address }) => isAddressEqual(address, baseUsdc)) }).filter(({ args, removed, logIndex }) =>
     !removed && Number.isSafeInteger(logIndex) && logIndex >= 0 &&
@@ -152,7 +153,7 @@ function reserveDeposit(kv, now) {
       continue;
     }
     const expires = now + depositWindow;
-    const claimBy = expires + claimGrace;
+    const claimBy = expires + miningGrace + claimGrace;
     kv.put(key, claimBy);
     kv.put('prepaid:deposit-cursor', units === lastDepositUnits ? firstDepositUnits : units + 1);
     return { units, start: now, expires, claimBy };

@@ -874,7 +874,7 @@
     "/api/prepaid/keys": {
       "post": {
         "summary":"Create a prepaid buyer account and key",
-        "description":"Save the plaintext key; it is returned only once. Send exact amount_usdc as native USDC on Base before expires_at, then claim the finalized transfer before claim_by. After the claim window, authenticate with that key on this route for fresh deposit instructions. Never use expired deposit instructions.",
+        "description":"Save the plaintext key; it is returned only once. Send exact amount_usdc as native USDC on Base before expires_at, then claim the finalized transfer before claim_by. Transfers mined during the next 24 hours can still be claimed; do not initiate new transfers after expires_at. After the claim window, authenticate with that key on this route for fresh deposit instructions.",
         "security":[{}, {"PrepaidKey":[]}],
         "responses":{
           "200":{"description":"Existing buyer balance and deposit instructions; no key returned."},
