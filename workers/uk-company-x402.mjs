@@ -1,0 +1,128 @@
+import {
+  createPublicClient, createWalletClient, encodeFunctionData, http, isAddress, isAddressEqual, keccak256,
+  parseAbi, parseEventLogs, parseSignature, recoverTypedDataAddress, TransactionReceiptNotFoundError,
+} from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { base } from 'viem/chains';
+
+export const baseUsdc = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+export const basePayTo = '0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765';
+export const baseNetwork = 'eip155:8453';
+export const baseAmount = '1000';
+const timeoutSeconds = 300;
+const extra = { name: 'USD Coin', version: '2' };
+const abi = parseAbi([
+  'function transferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)',
+  'function authorizationState(address authorizer, bytes32 nonce) view returns (bool)',
+  'function balanceOf(address account) view returns (uint256)',
+  'event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)',
+  'event Transfer(address indexed from, address indexed to, uint256 value)',
+]);
+const types = { TransferWithAuthorization: [
+  { name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' },
+  { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' },
+] };
+const domain = { ...extra, chainId: base.id, verifyingContract: baseUsdc };
+const requirements = { scheme: 'exact', asset: baseUsdc, payTo: basePayTo, maxTimeoutSeconds: timeoutSeconds, extra };
+const hex = (bytes) => new RegExp('^0x[0-9a-f]{' + (bytes * 2) + '}$', 'i');
+const uint = /^(?:0|[1-9][0-9]{0,14})$/;
+const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64');
+
+export function x402Offer(url) {
+  const resource = { url, description: 'UK new companies lookup', mimeType: 'application/json' };
+  return {
+    legacy: { x402Version: 1, accepts: [{ ...requirements, network: 'base', maxAmountRequired: baseAmount,
+      resource: url, description: resource.description, mimeType: resource.mimeType }] },
+    header: encode({ x402Version: 2, resource, accepts: [{ ...requirements, network: baseNetwork, amount: baseAmount }] }),
+  };
+}
+
+export function x402Response(transaction, payer, version) {
+  const header = version === 1 ? 'X-PAYMENT-RESPONSE' : 'PAYMENT-RESPONSE';
+  return { [header]: encode({ success: true, transaction, payer, network: version === 1 ? 'base' : baseNetwork }) };
+}
+
+export async function parseX402(header, version) {
+  if (!header || header.length > 8192 || !/^[A-Za-z0-9+/]+={0,2}$/.test(header)) return null;
+  try {
+    const { x402Version, payload, network, scheme, accepted } = JSON.parse(Buffer.from(header, 'base64').toString());
+    if (x402Version !== version || (version === 1
+      ? scheme !== 'exact' || !['base', baseNetwork].includes(network)
+      : accepted?.scheme !== 'exact' || accepted.network !== baseNetwork || accepted.amount !== baseAmount ||
+        !isAddressEqual(accepted.asset, baseUsdc) || !isAddressEqual(accepted.payTo, basePayTo))) return null;
+    const { from, to, value, validAfter, validBefore, nonce } = payload.authorization;
+    if (!isAddress(from) || !isAddress(to) || !isAddressEqual(to, basePayTo) ||
+      value !== baseAmount || typeof validAfter !== 'string' || typeof validBefore !== 'string' ||
+      !uint.test(validAfter) || !uint.test(validBefore) || Number(validBefore) <= Number(validAfter) ||
+      !hex(32).test(nonce) || !hex(65).test(payload.signature)) return null;
+    const message = { from, to, value: BigInt(value), validAfter: BigInt(validAfter),
+      validBefore: BigInt(validBefore), nonce };
+    const signer = await recoverTypedDataAddress({ domain, types, primaryType: 'TransferWithAuthorization',
+      message, signature: payload.signature });
+    if (!isAddressEqual(from, signer)) return null;
+    const { v, yParity, r, s } = parseSignature(payload.signature);
+    return { payer: signer.toLowerCase(), nonce: nonce.toLowerCase(), validAfter: Number(validAfter),
+      validBefore: Number(validBefore), data: encodeFunctionData({ abi, functionName: 'transferWithAuthorization',
+        args: [from, to, message.value, message.validAfter, message.validBefore, nonce,
+          Number(v ?? (27 + yParity)), r, s] }) };
+  } catch {
+    return null;
+  }
+}
+
+export function baseSettlement(env) {
+  if (!env.BASE_SETTLER_PRIVATE_KEY) return null;
+  const account = privateKeyToAccount(env.BASE_SETTLER_PRIVATE_KEY);
+  if (!isAddressEqual(account.address, basePayTo)) throw new Error('Base settler does not match advertised recipient');
+  const transport = http();
+  const rpc = createPublicClient({ chain: base, transport });
+  const wallet = createWalletClient({ chain: base, transport, account });
+  const authorizationUsed = ({ payer, nonce }) => rpc.readContract({
+    address: baseUsdc, abi, functionName: 'authorizationState', args: [payer, nonce],
+  });
+  return {
+    authorizationUsed,
+    async canPay(payer) {
+      return await rpc.readContract({ address: baseUsdc, abi, functionName: 'balanceOf', args: [payer] }) >= BigInt(baseAmount);
+    },
+    async prepare({ data }) {
+      const transaction = { to: baseUsdc, data, account };
+      const fromBlock = await rpc.getBlockNumber();
+      await rpc.call(transaction);
+      const serializedTransaction = await wallet.signTransaction(await wallet.prepareTransactionRequest(transaction));
+      return { serializedTransaction, hash: keccak256(serializedTransaction), fromBlock: String(fromBlock) };
+    },
+    async confirm({ payer, nonce, validBefore, hash, serializedTransaction, fromBlock }) {
+      const receipt = await rpc.getTransactionReceipt({ hash }).catch((error) => {
+        if (error instanceof TransactionReceiptNotFoundError) return null;
+        throw error;
+      });
+      if (receipt?.status === 'success') return { status: 'paid', hash };
+      const used = await authorizationUsed({ payer, nonce });
+      if (used) {
+        const start = BigInt(fromBlock);
+        const latest = await rpc.getBlockNumber();
+        const logs = await rpc.getContractEvents({ address: baseUsdc, abi, eventName: 'AuthorizationUsed',
+          args: { authorizer: payer, nonce }, fromBlock: start, toBlock: latest < start + 1999n ? latest : start + 1999n });
+        for (const log of logs) {
+          const settled = await rpc.getTransactionReceipt({ hash: log.transactionHash });
+          const transfers = parseEventLogs({ abi, eventName: 'Transfer', logs: settled.logs });
+          if (settled.status === 'success' && transfers.some(({ address, args }) =>
+            isAddressEqual(address, baseUsdc) && isAddressEqual(args.from, payer) &&
+            isAddressEqual(args.to, basePayTo) && args.value === BigInt(baseAmount))) {
+            return { status: 'paid', hash: log.transactionHash };
+          }
+        }
+        return { status: (await rpc.getBlock()).timestamp >= BigInt(validBefore) ? 'failed' : 'pending' };
+      }
+      if (receipt || (await rpc.getBlock()).timestamp >= BigInt(validBefore)) return { status: 'failed' };
+      try {
+        await rpc.sendRawTransaction({ serializedTransaction });
+      } catch {
+        // The RPC may already have accepted this exact transaction.
+      }
+      const settled = await rpc.waitForTransactionReceipt({ hash, timeout: 8000, checkReplacement: false });
+      return settled.status === 'success' ? { status: 'paid', hash } : { status: 'pending' };
+    },
+  };
+}

@@ -1,5 +1,6 @@
 import { Receipt } from 'mppx';
 import { Attribution, Proof } from 'mppx/tempo';
+import { SignatureEnvelope, TxEnvelopeTempo } from 'ox/tempo';
 import { createPublicClient, decodeFunctionData, http, keccak256, parseAbi, parseEventLogs, TransactionReceiptNotFoundError } from 'viem';
 import { tempo, tempoModerato } from 'viem/chains';
 import { Addresses, Transaction } from 'viem/tempo';
@@ -40,7 +41,37 @@ export async function companyPaymentHash({ challenge, payload }, { recipient }) 
   }
 }
 
+export async function companyTempoPull(credential, config) {
+  if (credential.payload?.type !== 'transaction') return null;
+  try {
+    const tx = Transaction.deserialize(credential.payload.signature);
+    const chain = config.testnet ? tempoModerato : tempo;
+    if (!tx.signature || !tx.from || tx.chainId !== chain.id ||
+      !Number.isSafeInteger(tx.validBefore) || tx.feePayerSignature !== undefined) return null;
+    const payer = tx.from.toLowerCase();
+    if (credential.source) {
+      const source = Proof.parsePkhSource(credential.source);
+      if (source?.chainId !== chain.id || source.address.toLowerCase() !== payer) return null;
+    }
+    const hash = await companyPaymentHash(credential, config);
+    if (hash && tx.signature.type !== 'secp256k1') {
+      if (tx.signature.type !== 'keychain' || tx.signature.version !== 'v2') return null;
+      const envelope = TxEnvelopeTempo.deserialize(credential.payload.signature);
+      const client = createPublicClient({ chain, transport: http() });
+      if (!await client.verifyHash({ address: payer, hash: TxEnvelopeTempo.getSignPayload(envelope),
+        signature: SignatureEnvelope.serialize(envelope.signature), mode: 'allowAccessKey' })) return null;
+    }
+    return hash ? { payer, hash, validBefore: tx.validBefore } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function confirmedCompanyPayment({ challenge, source }, hash, { recipient, testnet }) {
+  return (await confirmedCompanyPaymentDetails({ challenge, source }, hash, { recipient, testnet }))?.receipt ?? null;
+}
+
+export async function confirmedCompanyPaymentDetails({ challenge, source }, hash, { recipient, testnet }) {
   if (typeof hash !== 'string' || !hashPattern.test(hash)) return null;
   const deadline = Date.parse(challenge.expires);
   if (!Number.isFinite(deadline)) return null;
@@ -65,7 +96,8 @@ export async function confirmedCompanyPayment({ challenge, source }, hash, { rec
   if (block.timestampMillis == null) throw new Error('Cannot determine Tempo settlement time');
   const timestamp = Number(BigInt(block.timestampMillis));
   if (timestamp > deadline) return null;
-  return Receipt.serialize({
+  const header = Receipt.serialize({
     method: 'tempo', status: 'success', reference: receipt.transactionHash, timestamp: new Date(timestamp).toISOString(),
   });
+  return { payer: sender, receipt: header };
 }

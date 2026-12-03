@@ -1,9 +1,10 @@
-import { Challenge, Credential } from 'mppx';
+import { Challenge, Credential, Receipt } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { companyPaymentHash, confirmedCompanyPayment } from './uk-company-payment.mjs';
+import { companyPaymentHash, companyTempoPull, confirmedCompanyPayment, confirmedCompanyPaymentDetails } from './uk-company-payment.mjs';
 import { CompaniesHouseThrottle, companiesPath, companiesPrice, companiesSource, parseCompanyQuery, searchCompanies } from './uk-company-query.mjs';
+import { baseSettlement, parseX402, x402Offer, x402Response } from './uk-company-x402.mjs';
 
 const challengeMs = 5 * 60_000;
 const snapshotMs = 15 * 60_000;
@@ -18,7 +19,7 @@ function failure(error, status, sourceAt = null, headers) {
   return json({ error, data_source: companiesSource, source_retrieved_at: sourceAt }, status, headers);
 }
 
-async function paymentError(response, sourceAt, advertise = false) {
+async function paymentError(response, sourceAt, advertise = false, x402) {
   const headers = new Headers(response.headers);
   headers.delete('Content-Length');
   if (!advertise) headers.delete('WWW-Authenticate');
@@ -26,12 +27,13 @@ async function paymentError(response, sourceAt, advertise = false) {
   headers.set('Content-Type', 'application/problem+json');
   let data = {};
   try { data = await response.json(); } catch {}
-  return new Response(JSON.stringify({ ...data, data_source: companiesSource, source_retrieved_at: sourceAt }), {
+  if (x402) headers.set('Payment-Required', x402.header);
+  return new Response(JSON.stringify({ ...data, ...x402?.legacy, data_source: companiesSource, source_retrieved_at: sourceAt }), {
     status: response.status, headers,
   });
 }
 
-function createPayment(env) {
+function createPayment(env, pullOnly = false) {
   const config = mppConfig(env);
   if (!config || !env.UK_COMPANY_RESULTS || !env.COMPANIES_HOUSE_API_KEY) throw new Error('Missing company lookup configuration');
   const state = env.PAYMENTS_STATE.getByName(config.testnet ? 'companies-mpp-moderato' : 'companies-mpp-tempo');
@@ -42,10 +44,17 @@ function createPayment(env) {
       secretKey: config.secretKey,
       methods: [tempo.charge({
         recipient: config.recipient, testnet: config.testnet, currencies: [tempoOusd],
+        ...(pullOnly && { supportedModes: ['pull'] }),
         machineTokenEnabled: false, store: paymentStores(state).mpp,
       })],
     }),
   };
+}
+
+function settle(env, input) {
+  return env.UK_COMPANY_RESULTS.getByName('company-payment-ledger').fetch('https://results.internal/settle', {
+    method: 'POST', body: JSON.stringify(input),
+  });
 }
 
 async function fingerprint(authorization) {
@@ -67,9 +76,16 @@ export async function handleUkCompanies(request, env) {
 
   const scope = companiesPath + ':' + JSON.stringify(query);
   const authorization = request.headers.get('Authorization');
+  const legacyX402 = request.headers.get('X-Payment');
+  const modernX402 = request.headers.get('Payment-Signature');
   let sourceAt = null;
   try {
-    const { config, payment } = createPayment(env);
+    const x402Enabled = !!env.BASE_SETTLER_PRIVATE_KEY;
+    const { config, payment } = createPayment(env, x402Enabled);
+    const baseProof = legacyX402 !== null || modernX402 !== null;
+    if ((legacyX402 !== null && modernX402 !== null) || (authorization !== null && baseProof)) {
+      return failure('use_one_payment_credential', 400);
+    }
     const terms = { amount: companiesPrice, scope, description: 'UK new companies lookup' };
     if (authorization !== null) {
       let credential;
@@ -88,7 +104,29 @@ export async function handleUkCompanies(request, env) {
       const { scope: savedScope, result, receipt, credentialHash } = await saved.json();
       sourceAt = result.source_retrieved_at;
       if (savedScope !== scope) return failure('payment_query_mismatch', 400, sourceAt);
+      if (challenge.request.methodDetails?.supportedModes?.join(',') === 'pull') {
+        const proof = await companyTempoPull(credential, config);
+        if (!proof) return failure('invalid_payment_credential', 400, sourceAt);
+        return await settle(env, { scope, result, proof, authorization, url: request.url });
+      }
       const hash = await fingerprint(authorization);
+      if (x402Enabled) {
+        if (receipt && credentialHash !== hash) return failure('payment_replayed', 409, sourceAt);
+        const transaction = await companyPaymentHash(credential, config);
+        if (!transaction) return failure('invalid_payment_credential', 400, sourceAt);
+        if (receipt || credential.payload.type === 'hash' || credentialHash === hash ||
+            Date.parse(challenge.expires) <= Date.now()) {
+          const confirmed = await confirmedCompanyPaymentDetails(credential, transaction, config);
+          if (confirmed) return await settle(env, { scope, result, proof: { payer: confirmed.payer, hash: transaction },
+            recordedReceipt: confirmed.receipt });
+          if (receipt || credential.payload.type === 'hash' || Date.parse(challenge.expires) <= Date.now()) {
+            return failure('company_payment_expired', 410, sourceAt);
+          }
+        }
+        const proof = await companyTempoPull(credential, config);
+        if (!proof) return failure('invalid_payment_credential', 400, sourceAt);
+        return await settle(env, { scope, result, proof, authorization, url: request.url, legacy: true });
+      }
       if (receipt) {
         if (credentialHash !== hash) return failure('payment_replayed', 409, sourceAt);
         return json(result, 200, { 'Payment-Receipt': receipt });
@@ -139,7 +177,14 @@ export async function handleUkCompanies(request, env) {
       await cache.fetch('https://results.internal/cache', { method: 'POST', body: JSON.stringify({ result }) });
     }
     sourceAt = result.source_retrieved_at;
-    if (result.companies.length === 0) return json(result);
+    if (result.companies.length === 0 && !baseProof) return json(result);
+    if (baseProof) {
+      if (!x402Enabled) return result.companies.length === 0 ? json(result) : failure('base_settlement_unavailable', 503, sourceAt);
+      const version = legacyX402 !== null ? 1 : 2;
+      const proof = await parseX402(legacyX402 ?? modernX402, version);
+      if (!proof) return result.companies.length === 0 ? json(result) : failure('invalid_x402_credential', 400, sourceAt);
+      return await settle(env, { scope, result, proof, version });
+    }
     const challenge = await payment.charge({
       ...terms, meta: { source_retrieved_at: sourceAt }, expires: new Date(Date.now() + challengeMs),
     })(request);
@@ -148,19 +193,31 @@ export async function handleUkCompanies(request, env) {
       method: 'POST', body: JSON.stringify({ scope, result }),
     });
     if (!saved.ok) return failure('company_lookup_unavailable', 503, sourceAt);
-    return paymentError(challenge.challenge, sourceAt, true);
+    return paymentError(challenge.challenge, sourceAt, true, x402Enabled ? x402Offer(request.url) : undefined);
   } catch {
     return failure('company_lookup_unavailable', 503, sourceAt);
   }
 }
 
 export class UkCompanyResults {
-  constructor(ctx) {
+  constructor(ctx, env) {
     this.storage = ctx.storage;
+    this.env = env;
+    this.paymentQueue = Promise.resolve();
+  }
+
+  baseRail() {
+    return baseSettlement(this.env);
   }
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
+    if (request.method === 'POST' && path === '/settle') {
+      const input = await request.json();
+      const next = this.paymentQueue.then(() => this.settlePayment(input));
+      this.paymentQueue = next.catch(() => {});
+      return next;
+    }
     if (request.method === 'POST' && path === '/quota') {
       const minute = Math.floor(Date.now() / 60_000);
       const previous = this.storage.kv.get('quota');
@@ -190,6 +247,143 @@ export class UkCompanyResults {
       return new Response(null, { status: 204 });
     }
     return json(snapshot);
+  }
+
+  async settlePayment(input) {
+    const { scope, result, proof, version, authorization, url, recordedReceipt, legacy } = input;
+    const sourceAt = result.source_retrieved_at;
+    const key = 'purchase:' + proof.payer + ':' + sourceAt.slice(0, 10) + ':' + scope;
+    const identity = version ? 'base:' + proof.nonce : 'tempo:' + proof.hash;
+    const nonceKey = 'nonce:' + proof.payer + ':' + identity;
+    const mapped = this.storage.kv.get(nonceKey);
+    if (mapped && mapped.scope !== scope) return failure('payment_query_mismatch', 400, sourceAt);
+    const purchaseKey = mapped?.key ?? key;
+    let saved = this.storage.kv.get(purchaseKey);
+    const response = (paid) => json(paid.result, 200, paid.version
+      ? x402Response(paid.hash, proof.payer, version ?? paid.version) : { 'Payment-Receipt': paid.receipt });
+    if (version && (saved || result.companies.length > 0)) {
+      const rail = this.baseRail();
+      if (!rail) return failure('base_settlement_unavailable', 503, sourceAt);
+      if (await rail.authorizationUsed(proof)) return failure('fresh_x402_authorization_required', 400, sourceAt);
+      if (proof.validAfter >= Math.floor(Date.now() / 1000) || proof.validBefore <= Math.floor(Date.now() / 1000)
+        || proof.validBefore > Math.floor(Date.now() / 1000) + 300) {
+        return failure('invalid_x402_validity_window', 400, sourceAt);
+      }
+    }
+    if (saved?.paid) {
+      if (!mapped) this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
+      return response(saved);
+    }
+    if (!saved && purchaseKey !== key) return failure('payment_replayed', 409, sourceAt);
+    if (!saved && result.companies.length === 0) return json(result);
+    try {
+      if (version && !saved && !await this.baseRail().canPay(proof.payer)) {
+        return failure('insufficient_base_usdc', 402, sourceAt);
+      }
+      const now = Math.floor(Date.now() / 1000);
+      let outcome;
+      const basePending = this.storage.kv.get('base-pending');
+      if (basePending && (version || basePending === purchaseKey)) {
+        const rail = this.baseRail();
+        const pending = this.storage.kv.get(basePending);
+        const settlement = await rail.confirm({ ...pending.proof, ...pending });
+        if (settlement.status !== 'pending') {
+          this.storage.transactionSync(() => {
+            if (settlement.status === 'paid') {
+              this.storage.kv.put(basePending, { paid: true, hash: settlement.hash, result: pending.result, version: pending.version });
+            } else {
+              this.storage.kv.delete(basePending);
+            }
+            this.storage.kv.delete('base-pending');
+          });
+        }
+        if (basePending === purchaseKey) {
+          if (settlement.status === 'paid') return response(this.storage.kv.get(basePending));
+          if (settlement.status === 'pending') return failure('company_receipt_pending', 503, sourceAt);
+          if (saved.identity === identity) return failure('company_payment_failed', 402, sourceAt);
+          saved = null;
+        } else if (version && settlement.status === 'pending') {
+          return failure('company_receipt_pending', 503, sourceAt);
+        }
+      }
+      if (saved && saved.identity !== identity) {
+        if (saved.version || saved.expires + 30 > now) return failure('company_receipt_pending', 503, sourceAt);
+        const { config } = createPayment(this.env, true);
+        const receipt = await confirmedCompanyPayment({ challenge: saved.challenge }, saved.hash, config);
+        if (receipt) {
+          const paid = { paid: true, receipt, result: saved.result };
+          this.storage.kv.put(purchaseKey, paid);
+          return response(paid);
+        }
+        saved = null;
+      }
+      if (!saved && result.companies.length === 0) return json(result);
+      if (recordedReceipt) {
+        const paid = { paid: true, hash: proof.hash, receipt: recordedReceipt, result };
+        this.storage.transactionSync(() => {
+          this.storage.kv.put(purchaseKey, paid);
+          this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
+        });
+        return response(paid);
+      }
+      if (version) {
+        const rail = this.baseRail();
+        if (!rail) return failure('base_settlement_unavailable', 503, sourceAt);
+        if (!saved) {
+          if (this.storage.kv.get('base-pending')) return failure('company_receipt_pending', 503, sourceAt);
+          const transaction = await rail.prepare(proof);
+          saved = { ...transaction, version, identity, result, proof, expires: proof.validBefore };
+          this.storage.transactionSync(() => {
+            this.storage.kv.put(purchaseKey, saved);
+            this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
+            this.storage.kv.put('base-pending', purchaseKey);
+          });
+        }
+        const settlement = await rail.confirm({ ...proof, ...saved });
+        outcome = settlement.status;
+        if (settlement.hash) saved.hash = settlement.hash;
+      } else {
+        const credential = Credential.deserialize(authorization);
+        const { config, payment } = createPayment(this.env, !legacy);
+        const deadline = Date.parse(credential.challenge.expires);
+        if (!saved && (deadline <= Date.now() || proof.validBefore <= now)) {
+          return failure('company_payment_expired', 410, sourceAt);
+        }
+        if (!saved) {
+          saved = { hash: proof.hash, identity, result, expires: proof.validBefore, challenge: credential.challenge };
+          this.storage.transactionSync(() => {
+            this.storage.kv.put(purchaseKey, saved);
+            this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
+          });
+        } else {
+          saved.receipt = await confirmedCompanyPayment(credential, saved.hash, config);
+        }
+        if (!saved.receipt && deadline > Date.now() && saved.expires > now) {
+          const retry = new Request(url, { headers: { Authorization: authorization } });
+          const paid = await payment.charge({ amount: companiesPrice, scope, description: 'UK new companies lookup',
+            meta: { source_retrieved_at: sourceAt } })(retry);
+          if (paid.status !== 402) saved.receipt = (await paid.withReceipt(json(result))).headers.get('Payment-Receipt');
+        }
+        outcome = saved.receipt ? 'paid' : saved.expires + 30 <= now ? 'failed' : 'pending';
+        if (saved.receipt) saved.hash = Receipt.deserialize(saved.receipt).reference;
+      }
+      if (outcome === 'pending') return failure('company_receipt_pending', 503, sourceAt);
+      if (outcome === 'failed') {
+        this.storage.transactionSync(() => {
+          this.storage.kv.delete(purchaseKey);
+          if (version) this.storage.kv.delete('base-pending');
+        });
+        return failure('company_payment_failed', 402, sourceAt);
+      }
+      const paid = { paid: true, hash: saved.hash, receipt: saved.receipt, result: saved.result, version: saved.version };
+      this.storage.transactionSync(() => {
+        this.storage.kv.put(purchaseKey, paid);
+        if (version) this.storage.kv.delete('base-pending');
+      });
+      return response(paid);
+    } catch {
+      return failure('company_receipt_pending', 503, sourceAt);
+    }
   }
 
   async alarm() {
