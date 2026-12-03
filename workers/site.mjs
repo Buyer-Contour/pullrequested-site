@@ -1,11 +1,12 @@
 import { withVariant } from '../lib/variants.mjs';
 import { handleMcp } from './mcp.mjs';
+import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
 import { companiesPath } from './uk-company-query.mjs';
 import { readVariants, recordVariant } from './variant-stats.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
-export { UkCompanyResults } from './uk-companies.mjs';
+export { PayPerCallLedger as UkCompanyResults } from './pay-per-call.mjs';
 
 const pages = new Map([
   ['/', '/index.html'],
@@ -94,6 +95,10 @@ const site = {
     }
     const { pathname } = url;
     if (pathname === companiesPath) return handleUkCompanies(request, env);
+    if (pathname.startsWith('/api/prepaid/')) {
+      const prepaid = await handlePrepaid(request, env);
+      if (prepaid) return prepaid;
+    }
     if (pathname === '/mcp') {
       return handleMcp(request, (path, init) => site.fetch(new Request(new URL(path, url), init), env));
     }

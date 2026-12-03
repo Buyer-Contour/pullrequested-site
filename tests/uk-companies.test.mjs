@@ -9,10 +9,11 @@ import { Account, Addresses, Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import site, { UkCompanyResults } from '../workers/site.mjs';
-import { companyPaymentHash, companyTempoPull } from '../workers/uk-company-payment.mjs';
-import { baseAmount, baseNetwork, basePayTo, baseRpcTransport, baseUsdc, broadcastBaseTransaction, createBaseSettlement } from '../workers/uk-company-x402.mjs';
+import { tempoPaymentHash as companyPaymentHash, tempoPull as companyTempoPull } from '../workers/pay-per-call-tempo.mjs';
+import { baseNetwork, basePayTo, baseRpcTransport, baseUsdc, broadcastBaseTransaction, createBaseSettlement } from '../workers/pay-per-call-x402.mjs';
 
 const path = '/api/mpp/uk-new-companies';
+const baseAmount = '1000';
 const query = '?days=30&sic=62012,62020,63110&town=London,Manchester,Birmingham';
 const source = 'Companies House public register';
 const recipient = '0x0000000000000000000000000000000000000042';
@@ -46,7 +47,7 @@ function client({ limit = async () => ({ success: true }), failReceiptWrite = ()
     PAYMENTS_STATE: { getByName: () => payment },
     COMPANIES_HOUSE_API_KEY: 'test-key',
     UK_COMPANY_LOOKUPS: { limit },
-    UK_COMPANY_RESULTS: {
+    PAY_PER_CALL_STATE: {
       getByName(id) {
         if (!results.has(id)) {
           const object = new UkCompanyResults({ storage: storage() }, env);
@@ -590,7 +591,7 @@ test('Base settlement waits for a delayed receipt on the first request after acc
     object.baseRail = () => createBaseSettlement(account, pinned);
     const proof = { payer, nonce: tx, data: '0xdeadbeef', validAfter: 0, validBefore: Math.floor(now / 1000) + 60 };
     const result = { companies: [{}], source_retrieved_at: new Date(now).toISOString() };
-    const response = await object.settlePayment({ scope: 'scope', result, proof, version: 2 });
+    const response = await object.settlePayment({ amount: '0.001', scope: 'scope', result, proof, version: 2 });
     assert.equal(sends, scenario === 'uncertain' ? 3 : 1, scenario);
     if (scenario === 'timeout') {
       assert.equal(response.status, 503);
@@ -613,7 +614,7 @@ test('Base receipt recovery keeps a used authorization despite disagreeing RPCs 
   const blockHash = '0x' + 'b'.repeat(64);
   const recoveredHash = '0x' + 'c'.repeat(64);
   const validBefore = Math.floor(Date.now() / 1000) - 1;
-  const payment = { payer, nonce: tx, hash: tx, fromBlock: '66', validBefore, serializedTransaction: '0xdeadbeef' };
+  const payment = { payer, nonce: tx, hash: tx, fromBlock: '66', validBefore, units: baseAmount, serializedTransaction: '0xdeadbeef' };
   const events = parseAbi([
     'event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)',
     'event Transfer(address indexed from, address indexed to, uint256 value)',

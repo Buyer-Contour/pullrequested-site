@@ -18,7 +18,7 @@ function boundToChallenge(memo, challenge) {
   return Attribution.verifyServer(memo, challenge.realm) && Attribution.verifyChallengeBinding(memo, challenge.id);
 }
 
-export async function companyPaymentHash({ challenge, payload }, { recipient }) {
+export async function tempoPaymentHash({ challenge, payload }, { recipient }) {
   if (payload?.type === 'hash') {
     return typeof payload.hash === 'string' && hashPattern.test(payload.hash) ? payload.hash : null;
   }
@@ -41,7 +41,7 @@ export async function companyPaymentHash({ challenge, payload }, { recipient }) 
   }
 }
 
-export async function companyTempoPull(credential, config) {
+export async function tempoPull(credential, config) {
   if (credential.payload?.type !== 'transaction') return null;
   try {
     const tx = Transaction.deserialize(credential.payload.signature);
@@ -53,7 +53,7 @@ export async function companyTempoPull(credential, config) {
       const source = Proof.parsePkhSource(credential.source);
       if (source?.chainId !== chain.id || source.address.toLowerCase() !== payer) return null;
     }
-    const hash = await companyPaymentHash(credential, config);
+    const hash = await tempoPaymentHash(credential, config);
     if (hash && tx.signature.type !== 'secp256k1') {
       if (tx.signature.type !== 'keychain' || tx.signature.version !== 'v2') return null;
       const envelope = TxEnvelopeTempo.deserialize(credential.payload.signature);
@@ -67,11 +67,11 @@ export async function companyTempoPull(credential, config) {
   }
 }
 
-export async function confirmedCompanyPayment({ challenge, source }, hash, { recipient, testnet }) {
-  return (await confirmedCompanyPaymentDetails({ challenge, source }, hash, { recipient, testnet }))?.receipt ?? null;
+export async function confirmedTempoPayment({ challenge, source }, hash, { recipient, testnet }) {
+  return (await confirmedTempoPaymentDetails({ challenge, source }, hash, { recipient, testnet }))?.receipt ?? null;
 }
 
-export async function confirmedCompanyPaymentDetails({ challenge, source }, hash, { recipient, testnet }) {
+export async function confirmedTempoPaymentDetails({ challenge, source }, hash, { recipient, testnet }) {
   if (typeof hash !== 'string' || !hashPattern.test(hash)) return null;
   const deadline = Date.parse(challenge.expires);
   if (!Number.isFinite(deadline)) return null;

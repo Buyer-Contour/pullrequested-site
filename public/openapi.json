@@ -804,8 +804,8 @@
       "get": {
         "operationId": "getUkNewCompanies",
         "summary": "Find recently incorporated UK companies",
-        "description": "Returns up to 10 active Companies House records, newest first. Empty results are free. Non-empty results cost 0.001 OUSD via Tempo MPP (network fees extra) or 0.001 USDC via Base x402 (gas paid by the service). An authenticated repeat for the same payer, normalized filter and UTC snapshot date gets the original saved result without another charge.",
-        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}],
+        "description": "Returns up to 10 active Companies House records, newest first. Empty results are free. Non-empty results cost 0.001 OUSD via Tempo MPP (network fees extra) or 0.001 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. An authenticated repeat for the same payer, normalized filter and UTC snapshot date gets the original saved result without another charge.",
+        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
         "x-payment-info": {
           "offers": [
             {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1000", "description":"UK new companies lookup"}
@@ -815,13 +815,15 @@
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
           ],
+          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "sample_query":"sample=true"},
           "empty_results_free": true,
           "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
         },
         "parameters": [
           {"name":"sic", "in":"query", "required":true, "style":"form", "explode":false, "description":"Match any of 1 to 10 Companies House condensed UK SIC codes. Unknown or extra codes return HTTP 400 without a payment challenge.", "schema":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string","pattern":"^[0-9]{5}$"},"examples":[["62012"]]}, "example":["62012","62020","63110","63120"]},
           {"name":"town", "in":"query", "style":"form", "explode":false, "description":"Match any of the exact registered-office localities, case-insensitively.", "schema":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string","maxLength":60}}, "example":["London","Manchester","Birmingham"]},
-          {"name":"days", "in":"query", "description":"Number of UTC calendar dates to search, including today.", "schema":{"type":"integer","minimum":1,"maximum":90,"default":30}}
+          {"name":"days", "in":"query", "description":"Number of UTC calendar dates to search, including today.", "schema":{"type":"integer","minimum":1,"maximum":90,"default":30}},
+          {"name":"sample", "in":"query", "description":"Set to true for one free non-empty sample per prepaid buyer account. Requires a prepaid Bearer key.", "schema":{"type":"string","const":"true"}}
         ],
         "responses": {
           "200": {
@@ -829,10 +831,11 @@
             "headers": {
               "Payment-Receipt":{"description":"Tempo MPP receipt for a settled lookup.", "schema":{"type":"string"}},
               "Payment-Response":{"description":"Base64-encoded x402 v2 Base settlement receipt.", "schema":{"type":"string"}},
-              "X-Payment-Response":{"description":"Base64-encoded x402 v1 Base settlement receipt.", "schema":{"type":"string"}}
+              "X-Payment-Response":{"description":"Base64-encoded x402 v1 Base settlement receipt.", "schema":{"type":"string"}},
+              "Prepaid-Receipt":{"description":"Prepaid purchase or sample receipt ID, stable on replay.", "schema":{"type":"string"}}
             },
             "content": {"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/CompaniesHouseSource"},{
-              "type":"object", "required":["companies","attribution","licence_url"],
+              "type":"object", "required":["companies","attribution","licence_url","filter","snapshot_date"],
               "properties":{
                 "companies":{"type":"array","maxItems":10,"items":{"type":"object","required":["company_number","name","incorporated_on","sic_codes","locality","register_url"],"properties":{
                   "company_number":{"type":"string"}, "name":{"type":"string"},
@@ -851,19 +854,60 @@
             }
           }]}}}},
           "402": {
-            "description":"Payment required for non-empty results, or credential rejected.",
+            "description":"Payment required for non-empty results, including insufficient prepaid balance. The initial and insufficient-prepaid challenges advertise available rails; the prepaid option is in the response body.",
             "headers":{
               "WWW-Authenticate":{"description":"Tempo MPP signed-pull challenge on the initial request.", "schema":{"type":"string"}},
               "Payment-Required":{"description":"Base64-encoded x402 v2 Base USDC requirements. For v1 read accepts in the response body.", "schema":{"type":"string"}}
             },
             "content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}
           },
+          "401": {"description":"Invalid or missing prepaid Bearer key.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "405": {"description":"Only GET is supported.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
-          "409": {"description":"Another credential was already submitted for this challenge.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
+          "409": {"description":"Payment credential conflict or the prepaid buyer has already used the sample for a different filter.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "410": {"description":"The saved lookup is no longer available, or the payment was not confirmed by the challenge deadline.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "429": {"description":"Unpaid lookup rate limit reached; retry after the indicated interval.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "502": {"description":"Companies House lookup failed before payment.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "503": {"description":"Lookup or payment service unavailable.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}}
+        }
+      }
+    },
+    "/api/prepaid/keys": {
+      "post": {
+        "summary":"Create a prepaid buyer account and key",
+        "description":"Save the plaintext key; it is returned only once. Send exact amount_usdc as native USDC on Base before expires_at, then claim the finalized transfer before claim_by. Transfers mined during the next 24 hours can still be claimed; do not initiate new transfers after expires_at. After the claim window, authenticate with that key on this route for fresh deposit instructions.",
+        "security":[{}, {"PrepaidKey":[]}],
+        "responses":{
+          "200":{"description":"Existing buyer balance and deposit instructions; no key returned."},
+          "201":{"description":"Prepaid key and deposit instructions.", "content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/PrepaidBalance"},{"type":"object","required":["key","deposit"],"properties":{"key":{"type":"string"},"deposit":{"type":"object","required":["network","asset","pay_to","amount_usdc","expires_at","claim_by"],"properties":{"network":{"const":"eip155:8453"},"asset":{"type":"string"},"pay_to":{"type":"string"},"amount_usdc":{"type":"string","example":"0.005001"},"expires_at":{"type":"string","format":"date-time"},"claim_by":{"type":"string","format":"date-time"}}}}}]}}}},
+          "401":{"description":"Invalid prepaid key."},
+          "429":{"description":"Key creation rate limited."},
+          "503":{"description":"Key creation unavailable or all deposit slots currently reserved."}
+        }
+      }
+    },
+    "/api/prepaid/top-up": {
+      "post": {
+        "summary":"Claim a finalized Base USDC deposit for the prepaid key",
+        "security":[{"PrepaidKey":[]}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["tx_hash"],"properties":{"tx_hash":{"type":"string","pattern":"^0x[0-9a-fA-F]{64}$"}}}}}},
+        "responses":{
+          "200":{"description":"Deposit credited or already credited for this account, with tx_hash, credited_usdc, log_indices and current balance."},
+          "400":{"description":"Invalid transaction hash or no qualifying transfer."},
+          "401":{"description":"Invalid or missing prepaid key."},
+          "409":{"description":"Deposit not finalized, claim window expired, or already claimed by another account."},
+          "429":{"description":"Deposit claim rate limited."},
+          "503":{"description":"Could not verify deposit."}
+        }
+      }
+    },
+    "/api/prepaid/balance": {
+      "get": {
+        "summary":"Check the prepaid buyer account's USDC balance",
+        "security":[{"PrepaidKey":[]}],
+        "responses":{
+          "200":{"description":"Current prepaid balance.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/PrepaidBalance"}}}},
+          "401":{"description":"Invalid or missing prepaid key."},
+          "503":{"description":"Balance unavailable."}
         }
       }
     },
@@ -1036,6 +1080,7 @@
   },
   "components": {
     "securitySchemes": {
+      "PrepaidKey": {"type":"http","scheme":"bearer","description":"Prepaid key returned only by POST /api/prepaid/keys."},
       "X402Credential": {"type":"apiKey","in":"header","name":"Payment-Signature","description":"Base64-encoded x402 v2 payment payload."},
       "X402LegacyCredential": {"type":"apiKey","in":"header","name":"X-Payment","description":"Base64-encoded x402 v1 payment payload."},
       "MppCredential": {
@@ -1077,12 +1122,19 @@
       }
     },
     "schemas": {
+      "PrepaidBalance": {
+        "type":"object",
+        "required":["buyer_id","currency","balance"],
+        "properties":{"buyer_id":{"type":"string","format":"uuid"},"currency":{"const":"USDC"},"balance":{"type":"string","example":"0.004001"}}
+      },
       "CompaniesHouseSource": {
         "type": "object",
         "required": ["data_source", "source_retrieved_at"],
         "properties": {
           "data_source": {"const":"Companies House public register"},
-          "source_retrieved_at": {"type":["string","null"],"format":"date-time","description":"UTC time the source query was started, or null if no query was attempted or associated."}
+          "source_retrieved_at": {"type":["string","null"],"format":"date-time","description":"UTC time the source query was started, or null if no query was attempted or associated."},
+          "snapshot_date": {"type":"string","format":"date","description":"UTC date of the source snapshot."},
+          "filter": {"type":"object","required":["days","sic","towns"],"properties":{"days":{"type":"integer"},"sic":{"type":"array","items":{"type":"string"}},"towns":{"type":"array","items":{"type":"string"}}}}
         }
       },
       "Brief": {

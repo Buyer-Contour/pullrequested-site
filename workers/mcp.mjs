@@ -1,5 +1,6 @@
 import { quoteServices } from './quote-intake.mjs';
 import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
+import { prepaidOffer } from './prepaid.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const defaultProtocolVersion = '2025-03-26';
@@ -54,7 +55,7 @@ const tools = [
   },
   {
     name: 'get_uk_new_companies_link',
-    description: 'Build a UK Companies House lookup URL from SIC codes and towns. Follow it with Tempo MPP or Base USDC x402; this tool does not look up results or pay.',
+    description: 'Build a UK Companies House lookup URL from SIC codes and towns. Use Tempo MPP, Base USDC x402, or a prepaid Bearer key over HTTP; this tool does not retrieve results or pay.',
     annotations: readOnly,
     inputSchema: {
       type: 'object',
@@ -100,6 +101,7 @@ async function callTool(name, args, siteRequest) {
     if (query.towns.length) url.searchParams.set('town', query.towns.join(','));
     return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', amount_ousd: companiesPrice,
       alternative_payment: 'Base USDC x402', amount_usdc: companiesPrice, empty_results_free: true,
+      prepaid: { ...prepaidOffer, sample_query: 'sample=true' },
       charge_once_per: ['payer', 'normalized_filter', 'utc_source_snapshot_date'] });
   }
   if (name === 'submit_brief' || name === 'get_quote_request_status') {

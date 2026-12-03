@@ -2,12 +2,12 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.phantompipe/phantom-pipe",
   "title": "Phantom Pipe",
-  "description": "Build UK Companies House lookup URLs (Tempo MPP or Base x402), find GTM services, request quotes.",
+  "description": "Build UK Companies House lookup URLs (Tempo MPP, Base x402, prepaid), find GTM services and quotes.",
   "repository": {
     "url": "https://github.com/Buyer-Contour/pullrequested-site",
     "source": "github"
   },
-  "version": "1.0.1",
+  "version": "1.0.2",
   "websiteUrl": "https://phantompipe.com/docs/",
   "remotes": [
     {

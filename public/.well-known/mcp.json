@@ -1,7 +1,7 @@
 {
   "name": "phantom-pipe",
   "title": "Phantom Pipe",
-  "description": "Discover services and the UK new-companies API (up to 10 SIC codes; Tempo MPP or Base USDC x402), request a quote, and look up intake receipts.",
+  "description": "Discover services and the UK new-companies API (Tempo MPP, Base USDC x402, or prepaid keys), request a quote, and look up intake receipts.",
   "version": "1.0.0",
   "websiteUrl": "https://phantompipe.com/docs/",
   "remotes": [
