@@ -1,6 +1,6 @@
 import {
   createPublicClient, createWalletClient, encodeFunctionData, fallback, http, isAddress, isAddressEqual, keccak256,
-  parseAbi, parseEventLogs, parseSignature, recoverTypedDataAddress, TransactionReceiptNotFoundError,
+  parseAbi, parseEventLogs, parseSignature, parseTransaction, recoverTypedDataAddress, TransactionReceiptNotFoundError,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { base } from 'viem/chains';
@@ -76,9 +76,25 @@ export async function parseX402(header, version) {
   }
 }
 
+function baseRpcEndpoints(preferredUrl) {
+  return [...new Set([preferredUrl?.trim(), ...baseRpcUrls].filter(Boolean))];
+}
+
 export function baseRpcTransport(preferredUrl) {
-  const urls = new Set([preferredUrl?.trim(), ...baseRpcUrls].filter(Boolean));
-  return fallback([...urls].map((url) => http(url, { timeout: 2000 })), { retryCount: 2, retryDelay: 150 });
+  return fallback(baseRpcEndpoints(preferredUrl).map((url) => http(url, { timeout: 2000 })), { retryCount: 2, retryDelay: 150 });
+}
+
+export async function baseSettlerNonce(preferredUrl, address, blockTag) {
+  const counts = await Promise.allSettled(baseRpcEndpoints(preferredUrl).map((url) => {
+    const client = createPublicClient({ chain: base, transport: http(url, { timeout: 2000, retryCount: 0 }) });
+    return client.getTransactionCount({ address, blockTag });
+  }));
+  const responding = counts.filter(({ status }) => status === 'fulfilled').map(({ value }) => value);
+  if (responding.length === 0) {
+    const client = createPublicClient({ chain: base, transport: baseRpcTransport(preferredUrl) });
+    return client.getTransactionCount({ address, blockTag });
+  }
+  return Math.max(...responding);
 }
 
 export function baseSettlement(env) {
@@ -96,14 +112,19 @@ export function baseSettlement(env) {
     async canPay(payer) {
       return await rpc.readContract({ address: baseUsdc, abi, functionName: 'balanceOf', args: [payer] }) >= BigInt(baseAmount);
     },
-    async prepare({ data }) {
+    async prepare({ data }, minimumNonce = 0) {
       const transaction = { to: baseUsdc, data, account };
-      const fromBlock = await rpc.getBlockNumber();
+      const [fromBlock, pendingNonce] = await Promise.all([
+        rpc.getBlockNumber(), baseSettlerNonce(env.BASE_RPC_URL, account.address, 'pending'),
+      ]);
       await rpc.call(transaction);
-      const serializedTransaction = await wallet.signTransaction(await wallet.prepareTransactionRequest(transaction));
+      const serializedTransaction = await wallet.signTransaction(await wallet.prepareTransactionRequest({
+        ...transaction, nonce: Math.max(pendingNonce, minimumNonce),
+      }));
       return { serializedTransaction, hash: keccak256(serializedTransaction), fromBlock: String(fromBlock) };
     },
-    async confirm({ payer, nonce, validBefore, hash, serializedTransaction, fromBlock }) {
+    async confirm(payment, checkOnly = false) {
+      const { payer, nonce, validBefore, hash, serializedTransaction, fromBlock } = payment;
       const receipt = await rpc.getTransactionReceipt({ hash }).catch((error) => {
         if (error instanceof TransactionReceiptNotFoundError) return null;
         throw error;
@@ -127,10 +148,14 @@ export function baseSettlement(env) {
         return { status: (await rpc.getBlock()).timestamp >= BigInt(validBefore) ? 'failed' : 'pending' };
       }
       if (receipt || (await rpc.getBlock()).timestamp >= BigInt(validBefore)) return { status: 'failed' };
+      if (checkOnly) return null;
       try {
         await rpc.request({ method: 'eth_sendRawTransaction', params: [serializedTransaction] });
       } catch {
-        // The RPC may already have accepted this exact transaction.
+        const latestNonce = await baseSettlerNonce(env.BASE_RPC_URL, account.address, 'latest').catch(() => null);
+        if (latestNonce !== null && latestNonce > parseTransaction(serializedTransaction).nonce) {
+          return await this.confirm(payment, true) ?? { status: 'stale_nonce', minimumNonce: latestNonce };
+        }
       }
       const settled = await rpc.waitForTransactionReceipt({ hash, timeout: 8000, checkReplacement: false });
       return settled.status === 'success' ? { status: 'paid', hash } : { status: 'pending' };

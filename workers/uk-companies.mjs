@@ -249,6 +249,22 @@ export class UkCompanyResults {
     return json(snapshot);
   }
 
+  async confirmBasePayment(rail, key, saved) {
+    let settlement = await rail.confirm({ ...saved.proof, ...saved });
+    if (settlement.status !== 'stale_nonce') return settlement;
+    this.storage.transactionSync(() => {
+      this.storage.kv.delete(key);
+      this.storage.kv.delete('base-pending');
+    });
+    const transaction = await rail.prepare(saved.proof, settlement.minimumNonce);
+    const replacement = { ...saved, ...transaction };
+    this.storage.transactionSync(() => {
+      this.storage.kv.put(key, replacement);
+      this.storage.kv.put('base-pending', key);
+    });
+    return rail.confirm({ ...replacement.proof, ...replacement });
+  }
+
   async settlePayment(input) {
     const { scope, result, proof, version, authorization, url, recordedReceipt, legacy } = input;
     const sourceAt = result.source_retrieved_at;
@@ -286,7 +302,7 @@ export class UkCompanyResults {
       if (basePending && (version || basePending === purchaseKey)) {
         const rail = this.baseRail();
         const pending = this.storage.kv.get(basePending);
-        const settlement = await rail.confirm({ ...pending.proof, ...pending });
+        const settlement = await this.confirmBasePayment(rail, basePending, pending);
         if (settlement.status !== 'pending') {
           this.storage.transactionSync(() => {
             if (settlement.status === 'paid') {
@@ -300,6 +316,7 @@ export class UkCompanyResults {
         if (basePending === purchaseKey) {
           if (settlement.status === 'paid') return response(this.storage.kv.get(basePending));
           if (settlement.status === 'pending') return failure('company_receipt_pending', 503, sourceAt);
+          if (settlement.status === 'stale_nonce') return failure('base_settlement_unavailable', 503, sourceAt);
           if (saved.identity === identity) return failure('company_payment_failed', 402, sourceAt);
           saved = null;
         } else if (version && settlement.status === 'pending') {
@@ -339,7 +356,7 @@ export class UkCompanyResults {
             this.storage.kv.put('base-pending', purchaseKey);
           });
         }
-        const settlement = await rail.confirm({ ...proof, ...saved });
+        const settlement = await this.confirmBasePayment(rail, purchaseKey, saved);
         outcome = settlement.status;
         if (settlement.hash) saved.hash = settlement.hash;
       } else {
@@ -368,11 +385,12 @@ export class UkCompanyResults {
         if (saved.receipt) saved.hash = Receipt.deserialize(saved.receipt).reference;
       }
       if (outcome === 'pending') return failure('company_receipt_pending', 503, sourceAt);
-      if (outcome === 'failed') {
+      if (outcome === 'failed' || outcome === 'stale_nonce') {
         this.storage.transactionSync(() => {
           this.storage.kv.delete(purchaseKey);
           if (version) this.storage.kv.delete('base-pending');
         });
+        if (outcome === 'stale_nonce') return failure('base_settlement_unavailable', 503, sourceAt);
         return failure('company_payment_failed', 402, sourceAt);
       }
       const paid = { paid: true, hash: saved.hash, receipt: saved.receipt, result: saved.result, version: saved.version };

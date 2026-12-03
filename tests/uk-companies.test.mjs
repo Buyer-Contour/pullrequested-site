@@ -10,7 +10,7 @@ import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import site, { UkCompanyResults } from '../workers/site.mjs';
 import { companyPaymentHash, companyTempoPull } from '../workers/uk-company-payment.mjs';
-import { baseAmount, baseNetwork, basePayTo, baseRpcTransport, baseUsdc } from '../workers/uk-company-x402.mjs';
+import { baseAmount, baseNetwork, basePayTo, baseRpcTransport, baseSettlerNonce, baseUsdc } from '../workers/uk-company-x402.mjs';
 
 const path = '/api/mpp/uk-new-companies';
 const query = '?days=30&sic=62012,62020,63110&town=London,Manchester,Birmingham';
@@ -329,6 +329,25 @@ test('Base RPC backs off before retrying rate-limited broadcasts with the same t
   assert.ok(attempts.at(-1).time - attempts.at(-2).time >= 100);
 });
 
+test('Base settlement uses the highest responding pending nonce despite a lagging preferred RPC', async (t) => {
+  const preferred = 'https://preferred.example';
+  const counts = new Map([[preferred, '0x2'], ['https://base.drpc.org', '0x5'], ['https://base-rpc.publicnode.com', '0x3']]);
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const request = new Request(input, init);
+    const { id, method, params } = await request.json();
+    assert.equal(method, 'eth_getTransactionCount');
+    assert.deepEqual(params, [basePayTo, 'pending']);
+    const url = new URL(request.url).origin;
+    urls.push(url);
+    return counts.has(url) ? Response.json({ jsonrpc: '2.0', id, result: counts.get(url) })
+      : new Response('Too many requests', { status: 429 });
+  });
+  assert.equal(await baseSettlerNonce(preferred, basePayTo, 'pending'), 5);
+  assert.ok(urls.includes(preferred));
+  assert.ok(urls.length > counts.size);
+});
+
 test('Base x402 verifies signatures and settles the same normalized filter and snapshot date only once', async (t) => {
   const account = privateKeyToAccount(`0x${'2'.repeat(64)}`);
   const blockTime = Math.floor(Date.now() / 1000);
@@ -356,6 +375,9 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   let funded = false;
   let delayedNonce;
   let baseRpcUnavailable = false;
+  const preparedNonces = [];
+  const staleNonce = '0x' + '2'.repeat(64);
+  const alwaysStaleNonce = '0x' + '6'.repeat(64);
   const usedNonces = new Set();
   const call = client({ baseRail: {
     authorizationUsed: async ({ nonce }) => {
@@ -363,8 +385,14 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
       return usedNonces.has(nonce);
     },
     canPay: async () => funded,
-    prepare: async () => ({ hash: tx, serializedTransaction: '0xdeadbeef' }),
-    confirm: async ({ nonce }) => {
+    prepare: async ({ nonce }, minimumNonce) => {
+      if (nonce === staleNonce) preparedNonces.push(minimumNonce);
+      return { hash: tx, serializedTransaction: minimumNonce ? '0xfeedbeef' : '0xdeadbeef' };
+    },
+    confirm: async ({ nonce, serializedTransaction }) => {
+      if (nonce === alwaysStaleNonce || (nonce === staleNonce && serializedTransaction === '0xdeadbeef')) {
+        return { status: 'stale_nonce', minimumNonce: 5 };
+      }
       if (nonce === delayedNonce) return { status: 'pending' };
       settles++;
       usedNonces.add(nonce);
@@ -411,6 +439,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.equal(JSON.parse(Buffer.from(first.headers.get('X-Payment-Response'), 'base64')).transaction, tx);
   assert.equal(JSON.parse(Buffer.from(second.headers.get('Payment-Response'), 'base64')).transaction, tx);
   assert.equal(settles, 1);
+  assert.deepEqual(preparedNonces, [undefined, 5]);
   const observed = await call(filter, firstProof);
   assert.equal(observed.status, 400);
   assert.equal((await observed.json()).error, 'fresh_x402_authorization_required');
@@ -430,6 +459,10 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.ok(acrossRails.headers.has('X-Payment-Response') || acrossRails.headers.has('Payment-Response'));
   assert.equal((await call('?sic=62012&town=Manchester', firstProof)).status, 400);
   assert.equal(settles, 1);
+
+  const stale = await call('?sic=62012&town=Manchester', await authHeader('6', 2));
+  assert.equal(stale.status, 503);
+  assert.ok(!usedNonces.has(alwaysStaleNonce));
 
   delayedNonce = '0x' + '4'.repeat(64);
   const pending = await call('?sic=62012&town=Manchester', await authHeader('4', 2));
