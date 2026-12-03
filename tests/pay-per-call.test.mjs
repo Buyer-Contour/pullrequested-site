@@ -19,6 +19,7 @@ const blockHash = '0x' + '2'.repeat(64);
 const from = '0x0000000000000000000000000000000000000043';
 const transfer = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)']);
 const authorizationUsed = parseAbi(['event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)']);
+const depositUnits = ({ deposit }) => Number(deposit.amount_usdc.replace('.', ''));
 
 function storage() {
   const values = new Map();
@@ -196,8 +197,9 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
     const headers = { Authorization: 'Bearer ' + created.key };
     const keyHash = await prepaidKeyHash(headers.Authorization);
     const db = dbs.get('company-payment-ledger');
-    assert.equal((await handlePrepaidLedger(db, '/prepaid/top-up', { keyHash, hash }, async () =>
-      ({ logs: [{ index: 0, from }] }))).status, 200);
+    const units = depositUnits(created);
+    assert.equal((await handlePrepaidLedger(db, '/prepaid/top-up', { keyHash, hash }, async (_, find) =>
+      ({ logs: [{ index: 0, from, units, start: find(units).start }] }))).status, 200);
     return headers;
   };
   const headers = await funded(tx);
@@ -297,7 +299,9 @@ test('deposit amounts remain exclusive while pending, then can be reused without
     method: 'POST', headers: { Authorization: 'Bearer ' + initial.key }, body: JSON.stringify({ tx_hash: tx }),
   });
   assert.equal(expiredClaim.status, 409);
-  assert.equal((await expiredClaim.json()).error, 'deposit_claim_window_expired');
+  const expiredBody = await expiredClaim.json();
+  assert.equal(expiredBody.error, 'deposit_claim_window_expired');
+  assert.match(expiredBody.next_step, /\/api\/prepaid\/keys\?amount=0\.10/);
   const renewed = await create(initial.key);
   assert.equal(renewed.status, 200);
   const buyer = await renewed.json();
@@ -320,7 +324,16 @@ test('explicit prepaid quotes stay unique across requested amounts and the defau
   const minimum = await (await create('?amount=0.005001')).json();
   assert.equal(minimum.deposit.amount_usdc, '0.005001');
   assert.equal((await (await create()).json()).deposit.amount_usdc, '0.005002');
-  const target = await (await create('?amount=0.10')).json();
+  const defaultQuote = await (await create()).json();
+  const headers = { Authorization: 'Bearer ' + defaultQuote.key };
+  const topUp = (amount, init) => request('/api/prepaid/top-up?amount=' + amount, { method: 'POST', ...init });
+  const upgraded = await topUp('0.10', { headers });
+  assert.equal(upgraded.status, 200);
+  const target = await upgraded.json();
+  assert.equal(target.buyer_id, defaultQuote.buyer_id);
+  assert.equal(target.key, undefined);
+  const overlapping = await (await create('?amount=' + defaultQuote.deposit.amount_usdc)).json();
+  assert.notEqual(overlapping.deposit.amount_usdc, defaultQuote.deposit.amount_usdc);
   assert.equal(target.deposit.amount_usdc, '0.100000');
   assert.equal((await (await create('?amount=0.100001')).json()).deposit.amount_usdc, '0.100001');
   assert.equal((await (await create('?amount=0.10')).json()).deposit.amount_usdc, '0.100002');
@@ -328,8 +341,6 @@ test('explicit prepaid quotes stay unique across requested amounts and the defau
   assert.deepEqual(new Set(await Promise.all(atCap.map(async (response) => (await response.json()).deposit.amount_usdc))),
     new Set(['1.000000', '0.999999']));
 
-  const topUp = (amount, init) => request('/api/prepaid/top-up?amount=' + amount, { method: 'POST', ...init });
-  const headers = { Authorization: 'Bearer ' + target.key };
   assert.equal((await topUp('0.10')).status, 401);
   const mixed = await topUp('0.10', { headers, body: JSON.stringify({ tx_hash: tx }) });
   assert.equal(mixed.status, 400);
@@ -337,11 +348,12 @@ test('explicit prepaid quotes stay unique across requested amounts and the defau
   const same = await topUp('0.100000', { headers });
   assert.equal(same.status, 200);
   assert.deepEqual((await same.json()).deposit, target.deposit);
-  const conflicting = await topUp('0.20', { headers });
-  assert.equal(conflicting.status, 409);
-  assert.equal((await conflicting.json()).error, 'prepaid_deposit_already_reserved');
+  const changed = await topUp('0.20', { headers });
+  assert.equal(changed.status, 200);
+  const changedQuote = await changed.json();
+  assert.equal(changedQuote.deposit.amount_usdc, '0.200000');
 
-  t.mock.method(Date, 'now', () => Date.parse(target.deposit.claim_by));
+  t.mock.method(Date, 'now', () => Date.parse(changedQuote.deposit.claim_by));
   const renewed = await topUp('0.20', { headers });
   assert.equal(renewed.status, 200);
   const quote = await renewed.json();
@@ -356,6 +368,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   let queries = 0;
   let finalized = false;
   let amount;
+  let additionalAmount;
   let at = Math.floor(Date.now() / 1000) + 5;
   let depositAsset = baseUsdc;
   let authorized = false;
@@ -383,6 +396,9 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
           data: numberToHex(amount, { size: 32 }),
         }],
       };
+      if (additionalAmount) result.logs.push({
+        ...result.logs[0], logIndex: '0x4', data: numberToHex(additionalAmount, { size: 32 }),
+      });
       if (authorized) result.logs.unshift({
         address: baseUsdc, transactionHash: tx, blockNumber: '0x42', blockHash, logIndex: '0x2',
         topics: encodeEventTopics({ abi: authorizationUsed, eventName: 'AuthorizationUsed', args: { authorizer: from, nonce: tx } }),
@@ -464,14 +480,17 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal((await claim()).status, 400);
   depositAsset = baseUsdc;
   assert.equal((await claim(second.key)).status, 400);
+  const updated = await (await request('/api/prepaid/top-up?amount=0.20', { method: 'POST', headers })).json();
+  additionalAmount = BigInt(depositUnits(updated));
+  assert.equal(additionalAmount, 200_000n);
   authorized = true;
   at = expires + 24 * 60 * 60 - 1;
   for (const credited of await Promise.all([claim(), claim()])) {
     assert.equal(credited.status, 200);
-    assert.deepEqual(await credited.json(), { tx_hash: tx, credited_usdc: first.deposit.amount_usdc, log_indices: [3],
-      buyer_id: first.buyer_id, currency: 'USDC', balance: first.deposit.amount_usdc });
+    assert.deepEqual(await credited.json(), { tx_hash: tx, credited_usdc: '0.300000', log_indices: [3, 4],
+      buyer_id: first.buyer_id, currency: 'USDC', balance: '0.300000' });
   }
-  assert.equal(await balance(), first.deposit.amount_usdc);
+  assert.equal(await balance(), '0.300000');
   const sample = await request(buyerQuery + '&sample=true', { headers });
   assert.equal(sample.status, 200);
   assert.ok(sample.headers.has('Prepaid-Receipt'));
@@ -483,7 +502,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   const secondSample = await request(path + '?sic=62012&town=London&sample=true', { headers });
   assert.equal(secondSample.status, 409);
   assert.equal((await secondSample.json()).error, 'sample_already_used');
-  assert.equal(await balance(), first.deposit.amount_usdc);
+  assert.equal(await balance(), '0.300000');
   const paid = await request(buyerQuery, { headers });
   assert.equal(paid.status, 200);
   assert.ok(paid.headers.has('Prepaid-Receipt'));
@@ -493,7 +512,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal(repeat.headers.get('Prepaid-Receipt'), paid.headers.get('Prepaid-Receipt'));
   assert.deepEqual(await repeat.json(), paidBody);
   const after = await balance();
-  assert.equal(BigInt(after.replace('.', '')), amount - 1000n);
+  assert.equal(BigInt(after.replace('.', '')), amount + additionalAmount - 1000n);
   assert.equal((await claim()).status, 200);
   assert.equal(await balance(), after);
   const accountKey = 'prepaid:account:' + first.buyer_id;
@@ -528,14 +547,17 @@ test('new samples wait for historical credits and reject a sender that sampled b
   }
   const freshTx = '0x' + '2'.repeat(64);
   let available = false;
-  const ledger = (operation, input) => handlePrepaidLedger(db, '/prepaid/' + operation, input, async (hash, reservation, indices) => {
-    if (hash === freshTx) return { logs: [{ index: 3, from }] };
+  let units;
+  const ledger = (operation, input) => handlePrepaidLedger(db, '/prepaid/' + operation, input, async (hash, find, indices) => {
+    if (hash === freshTx) return { logs: [{ index: 3, from, units, start: find(units).start }] };
     assert.equal(hash, tx);
-    assert.equal(reservation, undefined);
+    assert.equal(find, undefined);
     assert.deepEqual(indices, [3]);
     return available ? { logs: [{ index: 3, from }] } : { pending: true };
   });
-  const { key } = await (await ledger('create', {})).json();
+  const created = await (await ledger('create', {})).json();
+  const { key } = created;
+  units = depositUnits(created);
   const keyHash = await prepaidKeyHash('Bearer ' + key);
   assert.equal((await ledger('top-up', { keyHash, hash: freshTx })).status, 200);
   const sample = () => ledger('purchase', { keyHash, sample: true, scope: '/new', result: { companies: [{}] } });
@@ -552,15 +574,20 @@ test('new samples wait for historical credits and reject a sender that sampled b
 test('sample limits follow every credited sender across accounts, including later deposits', async () => {
   const db = storage();
   let logs = [];
-  const ledger = (operation, input) => handlePrepaidLedger(db, '/prepaid/' + operation, input, async () => ({ logs }));
+  const ledger = (operation, input) => handlePrepaidLedger(db, '/prepaid/' + operation, input, async (_, find) => ({
+    logs: logs.map((log) => ({ ...log, start: find(log.units).start })),
+  }));
+  const amounts = new Map();
   const create = async () => {
-    const { key } = await (await ledger('create', {})).json();
-    return prepaidKeyHash('Bearer ' + key);
+    const created = await (await ledger('create', {})).json();
+    const keyHash = await prepaidKeyHash('Bearer ' + created.key);
+    amounts.set(keyHash, depositUnits(created));
+    return keyHash;
   };
   const wallets = ['1', '2', '3', '4', '5'].map((digit) => '0x' + digit.repeat(40));
   let txCount = 0;
   const fund = (keyHash, ...senders) => {
-    logs = senders.map((from, index) => ({ from, index }));
+    logs = senders.map((from, index) => ({ from, index, units: amounts.get(keyHash) }));
     return ledger('top-up', { keyHash, hash: '0x' + String(++txCount).padStart(64, '0') });
   };
   const sample = (keyHash, free = false) => ledger('purchase', {

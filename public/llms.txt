@@ -47,7 +47,7 @@ curl -fsS "$BASE/api/prepaid/balance" -H "Authorization: Bearer $PREPAID_KEY"
 curl -i "$URL" -H "Authorization: Bearer $PREPAID_KEY"
 ```
 
-To quote a top-up for an existing key, use `POST /api/prepaid/top-up?amount=0.10` with `Authorization: Bearer <key>` and no body. Repeat the same requested amount to retrieve an active quote; wait until `claim_by` to request a different amount. Claim without the amount query parameter, using the transaction hash as shown above.
+To quote a top-up for an existing key, use `POST /api/prepaid/top-up?amount=0.10` with `Authorization: Bearer <key>` and no body. Repeating the latest requested amount returns that quote while it is active. You can request a different amount at any time; earlier transfers remain claimable until their own `claim_by`. Claim without the amount query parameter, using the transaction hash as shown above.
 
 ## UK new companies (pay per call)
 

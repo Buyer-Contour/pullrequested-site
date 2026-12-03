@@ -747,7 +747,7 @@
     "/api/prepaid/keys": {
       "post": {
         "summary":"Create a prepaid buyer account and key",
-        "description":"Save the plaintext key; it is returned only once. With amount, the unique quote may differ slightly from the request. If omitted, new quotes range from 0.005001 to 0.010000 native USDC on Base. Send the exact returned amount_usdc before expires_at, then claim the finalized transfer before claim_by. Transfers mined during the next 24 hours can still be claimed; do not initiate new transfers after expires_at. To change the amount for an existing key, wait until claim_by passes. Unused balance never expires and is refunded on request to the wallet that paid.",
+        "description":"Save the plaintext key; it is returned only once. With amount, the unique quote may differ slightly from the request. If omitted, new quotes range from 0.005001 to 0.010000 native USDC on Base. Send the exact returned amount_usdc before expires_at, then claim the finalized transfer before claim_by. Transfers mined during the next 24 hours can still be claimed; do not initiate new transfers after expires_at. An existing key can request a different amount without invalidating earlier quotes. Unused balance never expires and is refunded on request to the wallet that paid.",
         "parameters":[{"$ref":"#/components/parameters/PrepaidAmount"}],
         "security":[{}, {"PrepaidKey":[]}],
         "responses":{
@@ -755,7 +755,6 @@
           "201":{"description":"Prepaid key and deposit instructions.", "content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/PrepaidBalance"},{"type":"object","required":["key","deposit"],"properties":{"key":{"type":"string"},"deposit":{"type":"object","required":["network","asset","pay_to","amount_usdc","expires_at","claim_by"],"properties":{"network":{"const":"eip155:8453"},"asset":{"type":"string"},"pay_to":{"type":"string"},"amount_usdc":{"type":"string","example":"0.100001"},"expires_at":{"type":"string","format":"date-time"},"claim_by":{"type":"string","format":"date-time"}}}}}]}}}},
           "400":{"description":"Invalid amount query parameter."},
           "401":{"description":"Invalid prepaid key."},
-          "409":{"description":"The key already has an active quote for a different amount."},
           "429":{"description":"Key creation rate limited."},
           "503":{"description":"Key creation unavailable or all deposit slots currently reserved."}
         }
@@ -764,7 +763,7 @@
     "/api/prepaid/top-up": {
       "post": {
         "summary":"Quote or claim a Base USDC deposit for the prepaid key",
-        "description":"Request a quote with amount and no request body, or claim a finalized transfer with a tx_hash body and no amount. The transfer must match the exact reserved amount. To change the amount for an existing key, wait until claim_by passes. Unused balance never expires and is refunded on request to the wallet that paid.",
+        "description":"Request a quote with amount and no request body, or claim a finalized transfer with a tx_hash body and no amount. The transfer must match the exact reserved amount. Requesting a different amount leaves earlier transfers claimable until their own claim_by. Unused balance never expires and is refunded on request to the wallet that paid.",
         "parameters":[{"$ref":"#/components/parameters/PrepaidAmount"}],
         "security":[{"PrepaidKey":[]}],
         "requestBody":{"description":"Required to claim; omit when requesting a quote with amount.","content":{"application/json":{"schema":{"type":"object","required":["tx_hash"],"properties":{"tx_hash":{"type":"string","pattern":"^0x[0-9a-fA-F]{64}$"}}}}}},
@@ -772,7 +771,7 @@
           "200":{"description":"Quote: current balance and deposit instructions. Claim: tx_hash, credited_usdc, log_indices and current balance."},
           "400":{"description":"Invalid amount, quote with a request body, invalid transaction hash or no qualifying transfer."},
           "401":{"description":"Invalid or missing prepaid key."},
-          "409":{"description":"A different quote is still active, deposit not finalized, claim window expired, or already claimed by another account."},
+          "409":{"description":"Deposit not finalized, claim window expired, or already claimed by another account."},
           "429":{"description":"Deposit quote or claim rate limited."},
           "503":{"description":"Deposit quote or verification unavailable."}
         }
