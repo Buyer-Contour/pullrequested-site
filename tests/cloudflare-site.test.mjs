@@ -34,6 +34,11 @@ test('Cloudflare serves the MCP Registry ownership proof as a plain-text Ed25519
   assert.equal(Buffer.from(proof.split('p=')[1], 'base64').length, 32);
 });
 
+test('MCP Registry description fits the server schema limit', async () => {
+  const { description } = JSON.parse(await readFile(new URL('../server.json', import.meta.url), 'utf8'));
+  assert.ok([...description].length <= 100);
+});
+
 test('API and MCP discovery assets agree with the public site routes', async () => {
   const offer = await (await get('/offer.json')).json();
   const { docs_url, openapi_url, mcp } = offer.integrations;
@@ -58,7 +63,15 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   }
   const companies = offer.pay_per_call.find(({ id }) => id === 'uk-new-companies');
   const lookup = spec.paths[new URL(companies.url).pathname].get;
-  assert.equal(lookup['x-payment-info'].amount, companies.payment.amount);
+  assert.equal(lookup['x-payment-info'].price.amount, companies.payment.amount);
+  assert.deepEqual(lookup['x-payment-info'].protocols, [
+    { mpp: { method: 'tempo', intent: 'charge', currency: '0x20c0000000000000000000006a37da5c996874be' } },
+    { x402: {} },
+  ]);
+  assert.deepEqual(lookup['x-payment-info'].offers.map(({ method, intent, currency, amount }) => ({
+    method, intent, currency, amount,
+  })), [{ method: 'tempo', intent: 'charge', currency: '0x20c0000000000000000000006a37da5c996874be', amount: '1000' }]);
+  assert.deepEqual(lookup.parameters.find(({ name }) => name === 'sic').schema.examples, [['62012']]);
   assert.equal(lookup['x-payment-info'].empty_results_free, true);
   assert.match(docsHtml, /id="uk-new-companies"/);
   for (const { page_url } of offer.fixed_price_services.services.filter((item) => item.page_url)) {
