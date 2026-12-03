@@ -105,7 +105,7 @@ export async function handlePrepaid(request, env) {
   }
 }
 
-export async function verifyBaseDeposit(env, hash, reservation) {
+export async function verifyBaseDeposit(env, hash, reservation, creditedIndices) {
   const rpc = createPublicClient({ chain: base, transport: baseRpcTransport(env.BASE_RPC_URL) });
   let receipt;
   try {
@@ -119,17 +119,29 @@ export async function verifyBaseDeposit(env, hash, reservation) {
   if (receipt.blockNumber > finalized.number) return { pending: true };
   const block = await rpc.getBlock({ blockNumber: receipt.blockNumber });
   if (block.hash !== receipt.blockHash) return { pending: true };
-  if (block.timestamp < BigInt(reservation.start) || block.timestamp >= BigInt(reservation.expires + miningGrace)) return { logs: [] };
+  if (!creditedIndices && (block.timestamp < BigInt(reservation.start) ||
+      block.timestamp >= BigInt(reservation.expires + miningGrace))) return { logs: [] };
   const logs = parseEventLogs({ abi: usdcEvents, eventName: 'Transfer',
     logs: receipt.logs.filter(({ address }) => isAddressEqual(address, baseUsdc)) }).filter(({ args, removed, logIndex }) =>
     !removed && Number.isSafeInteger(logIndex) && logIndex >= 0 &&
     !isAddressEqual(args.from, zeroAddress) && isAddressEqual(args.to, basePayTo) &&
-    args.value === BigInt(reservation.units));
-  return { logs: [...new Set(logs.map(({ logIndex }) => logIndex))] };
+    (creditedIndices ? creditedIndices.includes(logIndex) : args.value === BigInt(reservation.units)));
+  return { logs: [...new Map(logs.map(({ logIndex, args }) =>
+    [logIndex, { index: logIndex, from: args.from.toLowerCase() }])).values()] };
 }
 
 function balance(account) {
   return { buyer_id: account.id, currency: 'USDC', balance: usdc(account.balanceUnits) };
+}
+
+const buyerSampleKey = (id) => 'prepaid:sample:' + id;
+const walletSampleKey = (address) => 'prepaid:sample-wallet:' + address;
+
+function recordSampleWallets(kv, id, wallets) {
+  for (const wallet of wallets) {
+    const key = walletSampleKey(wallet);
+    if (!kv.get(key)) kv.put(key, id);
+  }
 }
 
 function depositInstructions({ units, expires, claimBy }) {
@@ -192,27 +204,39 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
   if (path === '/prepaid/top-up') {
     const receiptKey = 'prepaid:top-up:' + id + ':' + input.hash;
     const prior = kv.get(receiptKey);
-    if (prior) return json({ ...prior, ...balance(account) });
+    const fundersKey = 'prepaid:top-up-funders:' + id + ':' + input.hash;
+    if (prior && kv.get(fundersKey)) return json({ ...prior, ...balance(account) });
     const reservation = account.deposit;
-    if (!reservation || Date.now() >= reservation.claimBy * 1000) return error('deposit_claim_window_expired', 409);
+    if (!prior && (!reservation || Date.now() >= reservation.claimBy * 1000)) return error('deposit_claim_window_expired', 409);
     let deposit;
-    try { deposit = await verifyDeposit(input.hash, reservation); } catch {
+    try { deposit = await verifyDeposit(input.hash, reservation, prior?.log_indices); } catch {
       return error('prepaid_rpc_unavailable', 503);
     }
     if (deposit.pending) return error('deposit_not_finalized', 409);
     if (!deposit.logs.length) return error('no_matching_deposit', 400);
     return storage.transactionSync(() => {
       const current = kv.get(accountKey);
-      const prior = kv.get(receiptKey);
-      if (prior) return json({ ...prior, ...balance(current) });
-      if (current.deposit.start !== reservation.start || Date.now() >= reservation.claimBy * 1000) {
+      const credited = kv.get(receiptKey);
+      if (credited && kv.get(fundersKey)) return json({ ...credited, ...balance(current) });
+      if (!credited && (current.deposit.start !== reservation.start || Date.now() >= reservation.claimBy * 1000)) {
         return error('deposit_claim_window_expired', 409);
       }
-      const keys = deposit.logs.map((index) => 'prepaid:credit:' + baseNetwork + ':' + input.hash + ':' + index);
-      if (keys.some((key) => kv.get(key))) return error('deposit_already_claimed', 409);
+      const keys = deposit.logs.map(({ index }) => 'prepaid:credit:' + baseNetwork + ':' + input.hash + ':' + index);
+      if (credited && (keys.length !== credited.log_indices.length || keys.some((key) => kv.get(key) !== id))) {
+        return error('no_matching_deposit', 400);
+      }
+      if (!credited && keys.some((key) => kv.get(key))) return error('deposit_already_claimed', 409);
+      const wallets = [...new Set(deposit.logs.map(({ from }) => from))];
+      current.fundingWallets = [...new Set([...(current.fundingWallets ?? []), ...wallets])];
+      if (kv.get(buyerSampleKey(id))) recordSampleWallets(kv, id, wallets);
+      kv.put(fundersKey, true);
+      if (credited) {
+        kv.put(accountKey, current);
+        return json({ ...credited, ...balance(current) });
+      }
       const units = BigInt(reservation.units) * BigInt(keys.length);
       current.balanceUnits = String(BigInt(current.balanceUnits) + units);
-      const topUp = { tx_hash: input.hash, credited_usdc: usdc(units), log_indices: deposit.logs };
+      const topUp = { tx_hash: input.hash, credited_usdc: usdc(units), log_indices: deposit.logs.map(({ index }) => index) };
       for (const key of keys) kv.put(key, id);
       kv.put(accountKey, current);
       kv.put(receiptKey, topUp);
@@ -223,8 +247,16 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
   const { scope, result, units, free, sample } = input;
   return storage.transactionSync(() => {
     const snapshot = result.snapshot_date ?? result.source_retrieved_at?.slice(0, 10) ?? '';
-    const key = sample ? 'prepaid:sample:' + id : 'prepaid:purchase:' + id + ':' + snapshot + ':' + scope;
+    const key = sample ? buyerSampleKey(id) : 'prepaid:purchase:' + id + ':' + snapshot + ':' + scope;
     const purchased = kv.get(key);
+    if (sample) {
+      const wallets = account.fundingWallets;
+      if (!wallets?.length) return free ? json(result) : error('sample_requires_top_up', 403);
+      if (wallets.some((wallet) => {
+        const redeemedBy = kv.get(walletSampleKey(wallet));
+        return redeemedBy && redeemedBy !== id;
+      })) return free ? json(result) : error('sample_already_used', 409);
+    }
     if (purchased?.scope === scope) {
       return json(purchased.result, 200, { 'Prepaid-Receipt': purchased.receipt });
     }
@@ -236,6 +268,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
       kv.put(accountKey, account);
     }
     const receipt = crypto.randomUUID();
+    if (sample) recordSampleWallets(kv, id, account.fundingWallets);
     kv.put(key, { scope, result, receipt });
     return json(result, 200, { 'Prepaid-Receipt': receipt });
   });

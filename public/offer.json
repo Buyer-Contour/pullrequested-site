@@ -23,7 +23,7 @@
       "example_url": "https://phantompipe.com/api/mpp/uk-new-companies?days=7&sic=62012,62020,63110,63120&town=London,Manchester,Birmingham",
       "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.001", "empty_results_free": true },
       "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.001" },
-      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "sample_query":"sample=true"},
+      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
       "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
     }
   ],
