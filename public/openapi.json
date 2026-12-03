@@ -536,7 +536,7 @@
             "name": "quote_or_product",
             "in": "path",
             "required": true,
-            "description": "Signed quote token, a fixed-price service ID, or the card marketplace product ID in offer.json.",
+            "description": "Signed quote token or fixed-price service ID.",
             "schema": {"type":"string"}
           },
           {"$ref":"#/components/parameters/Variant"}
@@ -759,7 +759,7 @@
             "name": "product",
             "in": "query",
             "required": false,
-            "description": "MPP marketplace product ID from offer.json; omit when using the signed quote.",
+            "description": "Fixed-price service ID from offer.json; omit when using the signed quote.",
             "schema": {"type":"string"}
           },
           {"$ref":"#/components/parameters/Variant"}
