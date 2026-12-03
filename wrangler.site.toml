@@ -30,7 +30,7 @@ class_name = "PaymentsState"
 script_name = "phantompipe-payments"
 
 [[durable_objects.bindings]]
-name = "UK_COMPANY_RESULTS"
+name = "PAY_PER_CALL_STATE"
 class_name = "UkCompanyResults"
 
 [[ratelimits]]

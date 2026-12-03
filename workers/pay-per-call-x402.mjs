@@ -1,5 +1,5 @@
 import {
-  createPublicClient, createWalletClient, encodeFunctionData, fallback, formatTransactionReceipt, http, HttpRequestError,
+  createPublicClient, createWalletClient, decodeFunctionData, encodeFunctionData, fallback, formatTransactionReceipt, http, HttpRequestError,
   isAddress, isAddressEqual, keccak256, parseAbi, parseEventLogs, parseSignature, parseTransaction, recoverTypedDataAddress,
   TimeoutError, TransactionReceiptNotFoundError,
 } from 'viem';
@@ -9,7 +9,6 @@ import { base } from 'viem/chains';
 export const baseUsdc = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 export const basePayTo = '0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765';
 export const baseNetwork = 'eip155:8453';
-export const baseAmount = '1000';
 const baseRpcUrls = [
   'https://base.drpc.org',
   'https://base-rpc.publicnode.com',
@@ -39,12 +38,20 @@ const hex = (bytes) => new RegExp('^0x[0-9a-f]{' + (bytes * 2) + '}$', 'i');
 const uint = /^(?:0|[1-9][0-9]{0,14})$/;
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64');
 
-export function x402Offer(url) {
-  const resource = { url, description: 'UK new companies lookup', mimeType: 'application/json' };
+export function usdUnits(amount) {
+  if (typeof amount !== 'string' || !/^(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,6})?$/.test(amount)) throw new Error('Invalid pay-per-call amount');
+  const [whole, fraction = ''] = amount.split('.');
+  const value = BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, '0'));
+  if (value === 0n) throw new Error('Invalid pay-per-call amount');
+  return value.toString();
+}
+
+export function x402Offer(url, units, description) {
+  const resource = { url, description, mimeType: 'application/json' };
   return {
-    legacy: { x402Version: 1, accepts: [{ ...requirements, network: 'base', maxAmountRequired: baseAmount,
+    legacy: { x402Version: 1, accepts: [{ ...requirements, network: 'base', maxAmountRequired: units,
       resource: url, description: resource.description, mimeType: resource.mimeType }] },
-    header: encode({ x402Version: 2, resource, accepts: [{ ...requirements, network: baseNetwork, amount: baseAmount }] }),
+    header: encode({ x402Version: 2, resource, accepts: [{ ...requirements, network: baseNetwork, amount: units }] }),
   };
 }
 
@@ -53,17 +60,17 @@ export function x402Response(transaction, payer, version) {
   return { [header]: encode({ success: true, transaction, payer, network: version === 1 ? 'base' : baseNetwork }) };
 }
 
-export async function parseX402(header, version) {
+export async function parseX402(header, version, units) {
   if (!header || header.length > 8192 || !/^[A-Za-z0-9+/]+={0,2}$/.test(header)) return null;
   try {
     const { x402Version, payload, network, scheme, accepted } = JSON.parse(Buffer.from(header, 'base64').toString());
     if (x402Version !== version || (version === 1
       ? scheme !== 'exact' || !['base', baseNetwork].includes(network)
-      : accepted?.scheme !== 'exact' || accepted.network !== baseNetwork || accepted.amount !== baseAmount ||
+      : accepted?.scheme !== 'exact' || accepted.network !== baseNetwork || accepted.amount !== units ||
         !isAddressEqual(accepted.asset, baseUsdc) || !isAddressEqual(accepted.payTo, basePayTo))) return null;
     const { from, to, value, validAfter, validBefore, nonce } = payload.authorization;
     if (!isAddress(from) || !isAddress(to) || !isAddressEqual(to, basePayTo) ||
-      value !== baseAmount || typeof validAfter !== 'string' || typeof validBefore !== 'string' ||
+      value !== units || typeof validAfter !== 'string' || typeof validBefore !== 'string' ||
       !uint.test(validAfter) || !uint.test(validBefore) || Number(validBefore) <= Number(validAfter) ||
       !hex(32).test(nonce) || !hex(65).test(payload.signature)) return null;
     const message = { from, to, value: BigInt(value), validAfter: BigInt(validAfter),
@@ -72,7 +79,7 @@ export async function parseX402(header, version) {
       message, signature: payload.signature });
     if (!isAddressEqual(from, signer)) return null;
     const { v, yParity, r, s } = parseSignature(payload.signature);
-    return { payer: signer.toLowerCase(), nonce: nonce.toLowerCase(), validAfter: Number(validAfter),
+    return { payer: signer.toLowerCase(), nonce: nonce.toLowerCase(), units, validAfter: Number(validAfter),
       validBefore: Number(validBefore), data: encodeFunctionData({ abi, functionName: 'transferWithAuthorization',
         args: [from, to, message.value, message.validAfter, message.validBefore, nonce,
           Number(v ?? (27 + yParity)), r, s] }) };
@@ -161,13 +168,15 @@ const authorizationUsed = (rpc, { payer, nonce }, block = {}) => rpc.readContrac
   address: baseUsdc, abi, functionName: 'authorizationState', args: [payer, nonce], ...block,
 });
 
-function isPaymentReceipt(receipt, { payer, nonce }) {
+function isPaymentReceipt(receipt, { payer, nonce, units, data }) {
   if (receipt?.status !== 'success') return false;
   const logs = receipt.logs.filter(({ address }) => isAddressEqual(address, baseUsdc));
   const usesNonce = parseEventLogs({ abi, eventName: 'AuthorizationUsed', logs }).some(({ args }) =>
     isAddressEqual(args.authorizer, payer) && args.nonce.toLowerCase() === nonce.toLowerCase());
-  return usesNonce && parseEventLogs({ abi, eventName: 'Transfer', logs }).some(({ args }) =>
-    isAddressEqual(args.from, payer) && isAddressEqual(args.to, basePayTo) && args.value === BigInt(baseAmount));
+  if (!usesNonce) return false;
+  const value = units === undefined ? decodeFunctionData({ abi, data }).args[2] : BigInt(units);
+  return parseEventLogs({ abi, eventName: 'Transfer', logs }).some(({ args }) =>
+    isAddressEqual(args.from, payer) && isAddressEqual(args.to, basePayTo) && args.value === value);
 }
 
 function getReceipt(rpc, hash) {
@@ -276,8 +285,8 @@ export function createBaseSettlement(account, preferredUrl) {
       rejected.add(rpc.transport.url);
       return pin(proof);
     },
-    async canPay(payer) {
-      return await rpc.readContract({ address: baseUsdc, abi, functionName: 'balanceOf', args: [payer] }) >= BigInt(baseAmount);
+    async canPay(payer, units) {
+      return await rpc.readContract({ address: baseUsdc, abi, functionName: 'balanceOf', args: [payer] }) >= BigInt(units);
     },
     async prepare({ data }, minimumNonce) {
       const transaction = { to: baseUsdc, data, account };

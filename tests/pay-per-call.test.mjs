@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Challenge } from 'mppx';
+import { encodeEventTopics, numberToHex, parseAbi } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import site from '../workers/site.mjs';
+import { paymentState } from '../workers/payment-state.mjs';
+import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
+import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
+import { prepaidKeyHash } from '../workers/prepaid.mjs';
+
+const origin = 'https://phantompipe.com';
+const path = '/api/mpp/uk-new-companies';
+const buyerQuery = path + '?days=7&sic=62012,62020,63110,63120&town=London,Manchester,Birmingham';
+const tx = '0x' + '1'.repeat(64);
+const blockHash = '0x' + '2'.repeat(64);
+const from = '0x0000000000000000000000000000000000000043';
+const transfer = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)']);
+
+function storage() {
+  const values = new Map();
+  return {
+    kv: {
+      get: (key) => structuredClone(values.get(key)),
+      put: (key, value) => values.set(key, structuredClone(value)),
+      delete: (key) => values.delete(key),
+    },
+    setAlarm: async () => {},
+    transactionSync: (fn) => fn(),
+    values,
+  };
+}
+
+function fixture(baseRail) {
+  const dbs = new Map();
+  const objects = new Map();
+  const payments = paymentState(storage());
+  const env = {
+    MPP_NETWORK: 'tempo', MPP_PAY_TO: basePayTo, MPP_SECRET_KEY: 'test-only secret with more than 32 bytes',
+    COMPANIES_HOUSE_API_KEY: 'test-only',
+    PAYMENTS_STATE: { getByName: () => payments },
+    UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
+    BASE_SETTLER_PRIVATE_KEY: 'test-only',
+    BASE_RPC_URL: 'https://base.example',
+    PAY_PER_CALL_STATE: {
+      getByName(name) {
+        if (!objects.has(name)) {
+          const db = storage();
+          dbs.set(name, db);
+          const object = new PayPerCallLedger({ storage: db }, env);
+          if (baseRail) object.baseRail = () => baseRail;
+          objects.set(name, object);
+        }
+        return { fetch: (url, init) => objects.get(name).fetch(new Request(url, init)) };
+      },
+    },
+  };
+  return { env, dbs, request: (path, init) => site.fetch(new Request(origin + path, init), env) };
+}
+
+test('Base prepaid deposits credit one buyer once; purchases, empty results, and one sample are distinct', async (t) => {
+  const { request, dbs } = fixture();
+  const snapshotDate = new Date().toISOString().slice(0, 10);
+  let queries = 0;
+  let finalized = false;
+  let amount;
+  let at = Math.floor(Date.now() / 1000) + 5;
+  let depositAsset = baseUsdc;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    if (url.hostname === 'api.company-information.service.gov.uk') {
+      queries++;
+      const town = url.searchParams.get('location');
+      if (town === 'emptytown') return new Response(null, { status: 404 });
+      return Response.json({ hits: 1, items: [{
+        company_number: '01234567', company_name: 'EXAMPLE LTD', date_of_creation: snapshotDate,
+        company_status: 'active', sic_codes: ['62012'], registered_office_address: { locality: town },
+      }] });
+    }
+    assert.equal(url.hostname, 'base.example');
+    const { id, method, params } = JSON.parse(init.body);
+    let result;
+    if (method === 'eth_getTransactionReceipt') {
+      assert.equal(params[0], tx);
+      result = {
+        transactionHash: tx, blockNumber: '0x42', blockHash, status: '0x1',
+        logs: [{
+          address: depositAsset, transactionHash: tx, blockNumber: '0x42', blockHash, logIndex: '0x3',
+          topics: encodeEventTopics({ abi: transfer, eventName: 'Transfer', args: { from, to: basePayTo } }),
+          data: numberToHex(amount, { size: 32 }),
+        }],
+      };
+    } else {
+      assert.equal(method, 'eth_getBlockByNumber');
+      assert.ok(['finalized', '0x42'].includes(params[0]));
+      result = { number: finalized ? '0x42' : '0x41', hash: blockHash, timestamp: numberToHex(at) };
+    }
+    return Response.json({ jsonrpc: '2.0', id, result });
+  });
+  const create = () => request('/api/prepaid/keys', { method: 'POST' });
+  const created = await create();
+  assert.equal(created.status, 201);
+  assert.equal(created.headers.get('Cache-Control'), 'no-store');
+  const first = await created.json();
+  const second = await (await create()).json();
+  const stored = dbs.get('company-payment-ledger').values;
+  assert.equal(stored.get('prepaid:key:' + await prepaidKeyHash('Bearer ' + first.key)), first.buyer_id);
+  assert.ok(!JSON.stringify([...stored]).includes(first.key));
+  assert.notEqual(first.buyer_id, second.buyer_id);
+  assert.notEqual(first.deposit.amount_usdc, second.deposit.amount_usdc);
+  assert.ok(Number(first.deposit.amount_usdc) <= 0.01);
+  assert.equal(first.deposit.asset, baseUsdc);
+  assert.equal(first.deposit.pay_to, basePayTo);
+  assert.equal(first.deposit.network, 'eip155:8453');
+  amount = BigInt(first.deposit.amount_usdc.replace('.', ''));
+
+  const headers = { Authorization: 'Bearer ' + first.key };
+  const balance = async () => (await (await request('/api/prepaid/balance', { headers })).json()).balance;
+  const claim = (key = first.key) => request('/api/prepaid/top-up', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tx_hash: tx }),
+  });
+  const invalid = await request(path + '?sic=62020,00000&sample=true', { headers });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.headers.get('Payment-Required'), null);
+  assert.deepEqual((await invalid.json()).invalid_sic_codes, ['00000']);
+  assert.equal(queries, 0);
+  assert.equal((await request(buyerQuery + '&sample=true')).status, 401);
+
+  const unfunded = await request(buyerQuery, { headers });
+  assert.equal(unfunded.status, 402);
+  assert.ok(unfunded.headers.has('WWW-Authenticate'));
+  assert.ok(unfunded.headers.has('Payment-Required'));
+  const challenge = await unfunded.json();
+  assert.equal(challenge.error, 'insufficient_prepaid_balance');
+  assert.equal(challenge.prepaid.scheme, 'Bearer');
+  assert.equal(challenge.snapshot_date, snapshotDate);
+  assert.deepEqual(challenge.filter, { days: 7, sic: ['62012', '62020', '63110', '63120'], towns: ['birmingham', 'london', 'manchester'] });
+  assert.equal(challenge.source_retrieved_at.slice(0, 10), snapshotDate);
+
+  const empty = await request(path + '?sic=62012&town=emptytown&sample=true', { headers });
+  assert.equal(empty.status, 200);
+  assert.equal(empty.headers.get('Prepaid-Receipt'), null);
+  assert.deepEqual((await empty.json()).companies, []);
+  const sample = await request(buyerQuery + '&sample=true', { headers });
+  assert.equal(sample.status, 200);
+  assert.ok(sample.headers.has('Prepaid-Receipt'));
+  const sampleBody = await sample.json();
+  assert.equal(sampleBody.snapshot_date, snapshotDate);
+  assert.ok(sampleBody.companies.length > 0 && sampleBody.companies.length <= 10);
+  const sampleAgain = await request(buyerQuery + '&sample=true', { headers });
+  assert.equal(sampleAgain.headers.get('Prepaid-Receipt'), sample.headers.get('Prepaid-Receipt'));
+  const secondSample = await request(path + '?sic=62012&town=London&sample=true', { headers });
+  assert.equal(secondSample.status, 409);
+  assert.equal((await secondSample.json()).error, 'sample_already_used');
+  assert.equal((await request(path + '?sic=62012&town=emptytown&sample=true', { headers })).status, 200);
+  assert.equal(await balance(), '0.000000');
+
+  const pending = await claim();
+  assert.equal(pending.status, 409);
+  assert.equal((await pending.json()).error, 'deposit_not_finalized');
+  finalized = true;
+  at = 1;
+  assert.equal((await claim()).status, 400);
+  at = Math.floor(Date.now() / 1000) + 5;
+  depositAsset = from;
+  assert.equal((await claim()).status, 400);
+  depositAsset = baseUsdc;
+  assert.equal((await claim(second.key)).status, 400);
+  for (const credited of await Promise.all([claim(), claim()])) {
+    assert.equal(credited.status, 200);
+    assert.deepEqual(await credited.json(), { tx_hash: tx, credited_usdc: first.deposit.amount_usdc, log_indices: [3],
+      buyer_id: first.buyer_id, currency: 'USDC', balance: first.deposit.amount_usdc });
+  }
+  assert.equal(await balance(), first.deposit.amount_usdc);
+  const paid = await request(buyerQuery, { headers });
+  assert.equal(paid.status, 200);
+  assert.ok(paid.headers.has('Prepaid-Receipt'));
+  const paidBody = await paid.json();
+  assert.deepEqual(paidBody, sampleBody);
+  const repeat = await request(path + '?town=Manchester,LONDON,Birmingham&sic=63120,63110,62020,62012&days=7', { headers });
+  assert.equal(repeat.headers.get('Prepaid-Receipt'), paid.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(await repeat.json(), paidBody);
+  const after = await balance();
+  assert.equal(BigInt(after.replace('.', '')), amount - 1000n);
+  assert.equal((await claim()).status, 200);
+  assert.equal(await balance(), after);
+  assert.equal((await request('/api/prepaid/balance', { headers: { Authorization: 'Bearer pp_' + '0'.repeat(64) } })).status, 401);
+});
+
+test('shared charge accepts a sibling scope, variable price, exact Base proof and a free result', async () => {
+  let paid = 0;
+  const { env } = fixture({
+    authorizationUsed: async () => false,
+    canPay: async (_payer, units) => { assert.equal(units, '300000'); return true; },
+    prepare: async ({ units }) => { assert.equal(units, '300000'); return { hash: tx }; },
+    confirm: async ({ units }) => { assert.equal(units, '300000'); paid++; return { status: 'paid', hash: tx }; },
+  });
+  const payer = privateKeyToAccount('0x' + '1'.repeat(64));
+  const url = origin + '/api/mpp/rival-changes';
+  const result = { changed_fields: 2, source_retrieved_at: '2026-12-03T00:00:00Z' };
+  const terms = { amount: '0.30', scope: '/api/mpp/rival-changes:2026-W49', description: 'Rival changes 2026-W49', result };
+  const call = (headers, free = false) => chargeForResult(new Request(url, { headers }), env, { ...terms, free });
+  const quote = await call();
+  assert.equal(quote.status, 402);
+  assert.equal(Challenge.fromResponse(quote).request.amount, '300000');
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  assert.deepEqual(offer.resource, { url, description: terms.description, mimeType: 'application/json' });
+  assert.equal(offer.accepts[0].amount, '300000');
+  const legacy = await quote.json();
+  assert.equal(legacy.accepts[0].maxAmountRequired, '300000');
+  assert.equal(legacy.accepts[0].description, terms.description);
+  const signed = async (nonce, value) => {
+    const authorization = { from: payer.address, to: basePayTo, value, validAfter: '0',
+      validBefore: String(Math.floor(Date.now() / 1000) + 240), nonce: '0x' + nonce.repeat(64) };
+    const signature = await payer.signTypedData({
+      domain: { name: 'USD Coin', version: '2', chainId: 8453, verifyingContract: baseUsdc },
+      primaryType: 'TransferWithAuthorization',
+      types: { TransferWithAuthorization: [
+        { name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' },
+        { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' },
+      ] },
+      message: { ...authorization, value: BigInt(value), validAfter: 0n, validBefore: BigInt(authorization.validBefore) },
+    });
+    const proof = { x402Version: 2, accepted: offer.accepts[0], resource: offer.resource, payload: { authorization, signature } };
+    return { 'Payment-Signature': Buffer.from(JSON.stringify(proof)).toString('base64') };
+  };
+  const invalid = await call(await signed('1', '1000'));
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(await invalid.json(), { error: 'invalid_x402_credential', source_retrieved_at: result.source_retrieved_at });
+  assert.equal((await call(undefined, true)).status, 200);
+  assert.equal(paid, 0);
+  for (const nonce of ['2', '3']) {
+    const reply = await call(await signed(nonce, '300000'));
+    assert.equal(reply.status, 200);
+    assert.deepEqual(await reply.json(), result);
+    assert.equal(JSON.parse(Buffer.from(reply.headers.get('Payment-Response'), 'base64')).transaction, tx);
+  }
+  assert.equal(paid, 1);
+});
