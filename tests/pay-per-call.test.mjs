@@ -66,12 +66,21 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
   const { dbs, request } = fixture();
   const dated = (time, precision) => ({ time, precision });
   const statement = (value, qualifiers) => ({ mainsnak: { datavalue: { value } }, qualifiers });
+  const headcount = (amount, date, rank = 'normal') => ({
+    ...statement({ amount }, { P585: [{ datavalue: { value: dated(`+${date}-00T00:00:00Z`, 10) } }] }), rank,
+  });
   const label = (value) => ({ labels: { en: { value } } });
   const item = { ...label('Example Co'), claims: {
     P856: ['example.com', 'example.org'].map((domain) => statement('https://' + domain)),
     P452: [statement({ id: 'Q2' })], P159: [statement({ id: 'Q3' })],
     P571: [statement(dated('+2012-00-00T00:00:00Z', 9))],
-    P1128: [statement({ amount: '+300' }, { P585: [{ datavalue: { value: dated('+2025-03-00T00:00:00Z', 10) } }] })],
+    P1128: [
+      headcount('+300', '2020-03', 'preferred'),
+      ...['2021-03', '2022-03', '2023-03', '2024-03'].map((date) => headcount('+400', date)),
+      headcount('+500', '2025-03'),
+      headcount('+700', '2026-03', 'deprecated'),
+      statement({ amount: '+800' }),
+    ],
     P749: [
       { ...statement({ id: 'Q4' }, { P582: [{ datavalue: { value: dated('+2020-00-00T00:00:00Z', 9) } }] }), rank: 'preferred' },
       { ...statement({ id: 'Q5' }), rank: 'deprecated' },
@@ -147,6 +156,7 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
   }
   assert.ok(report.buyer_roles.every(({ status }) => status === 'inferred'));
   assert.deepEqual(report.signals.map(({ event_date }) => event_date), ['2025-03', '2012']);
+  assert.equal(report.signals.find(({ type }) => type === 'reported_headcount').value, 500);
   const paid = await request(url, { headers });
   assert.equal(paid.status, 200);
   const receipt = paid.headers.get('Prepaid-Receipt');

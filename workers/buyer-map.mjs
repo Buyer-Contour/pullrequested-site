@@ -6,7 +6,7 @@ const source = 'Wikidata (CC0 1.0)';
 const entityId = /^Q[1-9]\d*$/;
 const fields = {
   industry: 'P452', headquarters: 'P159', founded: 'P571',
-  products: 'P1056', parent: 'P749', employees: 'P1128',
+  products: 'P1056', parent: 'P749',
 };
 
 export function parseBuyerMapQuery(params) {
@@ -108,9 +108,10 @@ export async function researchBuyerMap(domain, sourceAt) {
     role: 'Parent-company procurement or finance', evidence: `Wikidata lists a parent organization: ${facts.parent.join(', ')}.`,
     verify: 'Does the parent approve vendor onboarding or sign contracts?',
   });
-  const signals = selected.employees.flatMap(({ mainsnak, qualifiers }) => {
+  const signals = (item.claims.P1128 ?? []).flatMap(({ rank, mainsnak, qualifiers }) => {
+    if (rank === 'deprecated') return [];
     const date = wikidate(qualifiers?.P585?.[0]?.datavalue?.value);
-    const value = Number(mainsnak.datavalue.value?.amount);
+    const value = Number(mainsnak?.datavalue?.value?.amount);
     return date && Number.isSafeInteger(value) && value >= 0 ? [{ type: 'reported_headcount', value, event_date: date, ...sourceFields }] : [];
   }).sort((a, b) => b.event_date.localeCompare(a.event_date)).slice(0, 1);
   if (facts.founded) signals.push({ type: 'founded', value: facts.founded, event_date: facts.founded, ...sourceFields });
