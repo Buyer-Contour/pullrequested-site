@@ -7,8 +7,6 @@ export const seedWeek = {
   week: '2026-W48',
   taken_at: '2026-11-26T00:00:00.000Z',
   rows: [
-    ['milo', 'shop_offer', 'November 2026 offer (title not recorded in the 2026-11-26 sample)'],
-    ['milo', 'home', '6 rooms · 2 storeys · nine kinds growing · 1 part built by hand · 7 aims finished'],
     ['botto', 'auction', 'No live auction'],
     ['botto', 'current_period', "Period 16 'Borrowed Light', began 2026-10-06"],
     ['infinite-objects', 'xxl_wood_price', 'US$1,399'],
@@ -22,7 +20,18 @@ export const seedWeek = {
   })),
 };
 
-const seedVersion = 2;
+// Milo was first recorded live in 2026-W49 (served as baseline). The report that compares with 2026-W49
+// compares these fields with the 2026-11-26 sample instead, so changes since then are counted once, later.
+export const baselineCorrections = {
+  week: '2026-W49',
+  rows: [
+    ['milo', 'shop_offer', 'November 2026 offer (title not recorded in the 2026-11-26 sample)'],
+    ['milo', 'home', '6 rooms · 2 storeys · nine kinds growing · 1 part built by hand · 7 aims finished'],
+  ].map(([rival, field, value]) => ({
+    rival, field, value, checked_at: '2026-11-26T00:00:00.000Z',
+    source_url: trackedFields.find((tracked) => tracked.rival.id === rival && tracked.field === field).source,
+  })),
+};
 
 export function isoWeek(time) {
   const date = new Date(time);
@@ -53,7 +62,8 @@ export function carryForward(rows, previous) {
 }
 
 export function weeklyReport(snapshot, previous, selected) {
-  const before = new Map((previous?.rows ?? []).map((row) => [key(row), row]));
+  const corrections = previous?.week === baselineCorrections.week ? baselineCorrections.rows : [];
+  const before = new Map([...(previous?.rows ?? []), ...corrections].map((row) => [key(row), row]));
   const names = new Map(rivals.map((rival) => [rival.id, rival.name]));
   const rows = snapshot.rows.filter((row) => selected.includes(row.rival)).map((row) => {
     const prior = before.get(key(row));
@@ -136,9 +146,9 @@ export class RivalSnapshots {
   }
 
   weeks(week) {
-    if (this.kv.get('seeded') !== seedVersion) {
+    if (!this.kv.get('seeded')) {
       this.kv.put('week:' + seedWeek.week, seedWeek);
-      this.kv.put('seeded', seedVersion);
+      this.kv.put('seeded', true);
     }
     const snapshot = this.kv.get('week:' + week) ?? null;
     if (snapshot && 'compared_with' in snapshot) {
