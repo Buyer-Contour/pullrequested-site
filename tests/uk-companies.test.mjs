@@ -10,7 +10,7 @@ import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import site, { UkCompanyResults } from '../workers/site.mjs';
 import { companyPaymentHash, companyTempoPull } from '../workers/uk-company-payment.mjs';
-import { baseAmount, baseNetwork, basePayTo, baseRpcTransport, baseSettlerNonce, baseUsdc, broadcastBaseTransaction } from '../workers/uk-company-x402.mjs';
+import { baseAmount, baseNetwork, basePayTo, baseRpcTransport, baseUsdc, broadcastBaseTransaction, createBaseSettlement } from '../workers/uk-company-x402.mjs';
 
 const path = '/api/mpp/uk-new-companies';
 const query = '?days=30&sic=62012,62020,63110&town=London,Manchester,Birmingham';
@@ -322,8 +322,8 @@ test('Base RPC caps oversized retry delays and retries with the same signed tran
     }
     return Response.json({ jsonrpc: '2.0', id, result: tx });
   });
-  assert.equal(await broadcastBaseTransaction(undefined, '0xdeadbeef', Math.floor(Date.now() / 1000) + 60), true);
-  assert.ok(attempts.length > 2);
+  assert.equal(await broadcastBaseTransaction('https://pinned.example', '0xdeadbeef', Math.floor(Date.now() / 1000) + 60), true);
+  assert.equal(attempts.length, 2);
   assert.equal(attempts[0].url, attempts.at(-1).url);
   assert.ok(attempts.at(-1).time - attempts.at(-2).time >= 100);
 });
@@ -336,34 +336,106 @@ test('Base RPC stops broadcasting when the authorization deadline is too close, 
   t.mock.method(globalThis, 'fetch', async (input) => {
     const url = new URL(input).origin;
     urls.push(url);
-    if (url === 'https://base-mainnet.public.blastapi.io') now = validBefore * 1000 - 4000;
+    now = validBefore * 1000 - 4000;
     return new Response('Too many requests', { status: 429 });
   });
-  assert.equal(await broadcastBaseTransaction(undefined, '0xdeadbeef', validBefore), false);
-  assert.ok(urls.length > 1);
-  assert.equal(urls.length, new Set(urls).size);
-  const sent = urls.length;
-  assert.equal(await broadcastBaseTransaction(undefined, '0xdeadbeef', validBefore), false);
-  assert.equal(urls.length, sent);
+  assert.equal(await broadcastBaseTransaction('https://pinned.example', '0xdeadbeef', validBefore), false);
+  assert.deepEqual(urls, ['https://pinned.example']);
+  assert.equal(await broadcastBaseTransaction('https://pinned.example', '0xdeadbeef', validBefore), false);
+  assert.deepEqual(urls, ['https://pinned.example']);
 });
 
-test('Base settlement uses the highest responding pending nonce despite a lagging preferred RPC', async (t) => {
+test('Base settlement picks one RPC for its nonce, signing, broadcast and receipt reads', async (t) => {
   const preferred = 'https://preferred.example';
-  const counts = new Map([[preferred, '0x2'], ['https://base.drpc.org', '0x5'], ['https://base-rpc.publicnode.com', '0x3']]);
-  const urls = [];
+  const pinned = 'https://base.drpc.org';
+  const calls = [];
+  const account = privateKeyToAccount(`0x${'2'.repeat(64)}`);
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const request = new Request(input, init);
     const { id, method, params } = await request.json();
-    assert.equal(method, 'eth_getTransactionCount');
-    assert.deepEqual(params, [basePayTo, 'pending']);
     const url = new URL(request.url).origin;
-    urls.push(url);
-    return counts.has(url) ? Response.json({ jsonrpc: '2.0', id, result: counts.get(url) })
-      : new Response('Too many requests', { status: 429 });
+    calls.push([url, method]);
+    if (url === preferred) return new Response('Too many requests', { status: 429 });
+    assert.equal(url, pinned);
+    if (method === 'eth_getTransactionCount') assert.deepEqual(params, [account.address, 'pending']);
+    const result = {
+      eth_blockNumber: '0x42', eth_call: '0x' + '0'.repeat(64), eth_chainId: '0x2105', eth_getTransactionCount: '0x5',
+      eth_getTransactionReceipt: null,
+      eth_fillTransaction: { tx: { chainId: '0x2105', gas: '0x10000', maxFeePerGas: '0x4', maxPriorityFeePerGas: '0x1', type: '0x2' } },
+    };
+    if (method === 'eth_sendRawTransaction') {
+      return Response.json({ jsonrpc: '2.0', id, error: { code: -32602, message: 'nonce too low' } });
+    }
+    assert.ok(method in result, method);
+    return Response.json({ jsonrpc: '2.0', id, result: result[method] });
   });
-  assert.equal(await baseSettlerNonce(preferred, basePayTo, 'pending'), 5);
-  assert.ok(urls.includes(preferred));
-  assert.ok(urls.length > counts.size);
+  const rail = createBaseSettlement(account, preferred);
+  const proof = { payer, nonce: tx, data: '0xdeadbeef', validBefore: Math.floor(Date.now() / 1000) + 60 };
+  assert.equal(await rail.authorizationUsed(proof), false);
+  const signed = await rail.prepare(proof);
+  assert.deepEqual(await rail.confirm({ ...proof, ...signed }), { status: 'pending' });
+  assert.deepEqual(calls[0], [preferred, 'eth_call']);
+  assert.ok(calls.slice(1).every(([url]) => url === pinned));
+  for (const method of ['eth_getTransactionCount', 'eth_sendRawTransaction', 'eth_getTransactionReceipt']) {
+    assert.ok(calls.some(([, called]) => called === method), method);
+  }
+});
+
+test('Base receipt recovery keeps a used authorization despite disagreeing RPCs and finds its transfer', async (t) => {
+  const preferred = 'https://lagging.example';
+  const indexed = 'https://base.drpc.org';
+  const blockHash = '0x' + 'b'.repeat(64);
+  const recoveredHash = '0x' + 'c'.repeat(64);
+  const validBefore = Math.floor(Date.now() / 1000) - 1;
+  const payment = { payer, nonce: tx, hash: tx, fromBlock: '66', validBefore, serializedTransaction: '0xdeadbeef' };
+  const events = parseAbi([
+    'event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)',
+    'event Transfer(address indexed from, address indexed to, uint256 value)',
+  ]);
+  const log = {
+    address: baseUsdc, blockHash, blockNumber: '0x43', transactionHash: recoveredHash,
+    logIndex: '0x0', transactionIndex: '0x0', data: '0x',
+    topics: encodeEventTopics({ abi: events, eventName: 'AuthorizationUsed', args: { authorizer: payer, nonce: tx } }),
+  };
+  const logs = [log, { ...log, logIndex: '0x1',
+    topics: encodeEventTopics({ abi: events, eventName: 'Transfer', args: { from: payer, to: basePayTo } }),
+    data: encodeAbiParameters([{ type: 'uint256' }], [1000n]) }];
+  let used = true;
+  let indexedReceipt = false;
+  let finalizedRead = false;
+  const methods = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url).origin;
+    const { id, method, params } = await request.json();
+    methods.push(method);
+    if (method === 'eth_call' && typeof params[1] === 'object') {
+      assert.deepEqual(params[1], { blockHash, requireCanonical: true });
+      finalizedRead = true;
+    }
+    const result = {
+      eth_call: '0x' + String(Number(url === indexed && used)).padStart(64, '0'),
+      eth_blockNumber: '0x44',
+      eth_getBlockByNumber: { hash: blockHash, number: '0x44', timestamp: '0x' + validBefore.toString(16) },
+      eth_getLogs: url === indexed && indexedReceipt ? [log] : [],
+      eth_getTransactionReceipt: url === indexed && indexedReceipt && params?.[0] === recoveredHash
+        ? { status: '0x1', logs } : null,
+    };
+    assert.ok(method in result, method);
+    return Response.json({ jsonrpc: '2.0', id, result: result[method] });
+  });
+  const rail = createBaseSettlement(null, preferred);
+  assert.equal(await rail.authorizationUsed(payment), false);
+  assert.deepEqual(await rail.confirm(payment, true), { status: 'pending', authorizationUsed: true });
+  assert.ok(finalizedRead);
+  used = false;
+  const observed = { ...payment, authorizationUsed: true };
+  assert.deepEqual(await rail.confirm(observed, true), { status: 'pending', authorizationUsed: true });
+  indexedReceipt = true;
+  assert.deepEqual(await rail.confirm(observed, true), { status: 'paid', hash: recoveredHash });
+  indexedReceipt = false;
+  assert.deepEqual(await rail.confirm(payment, true), { status: 'expired' });
+  assert.ok(!methods.includes('eth_sendRawTransaction'));
 });
 
 test('Base x402 verifies signatures and settles the same normalized filter and snapshot date only once', async (t) => {
@@ -394,8 +466,8 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   let delayedNonce;
   let baseRpcUnavailable = false;
   const preparedNonces = [];
-  const staleNonce = '0x' + '2'.repeat(64);
-  const alwaysStaleNonce = '0x' + '6'.repeat(64);
+  const recoveringNonce = '0x' + '6'.repeat(64);
+  let receiptAvailable = false;
   const usedNonces = new Set();
   const call = client({ baseRail: {
     authorizationUsed: async ({ nonce }) => {
@@ -403,13 +475,15 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
       return usedNonces.has(nonce);
     },
     canPay: async () => funded,
-    prepare: async ({ nonce }, minimumNonce) => {
-      if (nonce === staleNonce) preparedNonces.push(minimumNonce);
-      return { hash: tx, serializedTransaction: minimumNonce ? '0xfeedbeef' : '0xdeadbeef' };
+    prepare: async ({ nonce }) => {
+      preparedNonces.push(nonce);
+      return { hash: tx, serializedTransaction: '0xdeadbeef' };
     },
-    confirm: async ({ nonce, serializedTransaction }) => {
-      if (nonce === alwaysStaleNonce || (nonce === staleNonce && serializedTransaction === '0xdeadbeef')) {
-        return { status: 'stale_nonce', minimumNonce: 5 };
+    confirm: async ({ nonce, authorizationUsed }) => {
+      if (nonce === recoveringNonce) {
+        if (usedNonces.has(nonce)) assert.equal(authorizationUsed, true);
+        usedNonces.add(nonce);
+        return receiptAvailable ? { status: 'paid', hash: tx } : { status: 'pending', authorizationUsed: true };
       }
       if (nonce === delayedNonce) return { status: 'pending' };
       settles++;
@@ -457,7 +531,6 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.equal(JSON.parse(Buffer.from(first.headers.get('X-Payment-Response'), 'base64')).transaction, tx);
   assert.equal(JSON.parse(Buffer.from(second.headers.get('Payment-Response'), 'base64')).transaction, tx);
   assert.equal(settles, 1);
-  assert.deepEqual(preparedNonces, [undefined, 5]);
   const observed = await call(filter, firstProof);
   assert.equal(observed.status, 400);
   assert.equal((await observed.json()).error, 'fresh_x402_authorization_required');
@@ -478,9 +551,18 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.equal((await call('?sic=62012&town=Manchester', firstProof)).status, 400);
   assert.equal(settles, 1);
 
-  const stale = await call('?sic=62012&town=Manchester', await authHeader('6', 2));
-  assert.equal(stale.status, 503);
-  assert.ok(!usedNonces.has(alwaysStaleNonce));
+  const recoveringFilter = '?sic=62012&town=Leeds';
+  const waiting = await call(recoveringFilter, await authHeader('6', 2));
+  assert.equal(waiting.status, 503);
+  const fresh = await authHeader('7', 2);
+  assert.equal((await call(recoveringFilter, fresh)).status, 503);
+  assert.equal(preparedNonces.filter((nonce) => nonce === recoveringNonce).length, 1);
+  assert.ok(!preparedNonces.includes('0x' + '7'.repeat(64)));
+  receiptAvailable = true;
+  const recovered = await call(recoveringFilter, fresh);
+  assert.equal(recovered.status, 200);
+  assert.equal(JSON.parse(Buffer.from(recovered.headers.get('Payment-Response'), 'base64')).transaction, tx);
+  assert.ok(!usedNonces.has('0x' + '7'.repeat(64)));
 
   delayedNonce = '0x' + '4'.repeat(64);
   const pending = await call('?sic=62012&town=Manchester', await authHeader('4', 2));

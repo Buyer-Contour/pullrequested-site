@@ -1,6 +1,6 @@
 import {
   createPublicClient, createWalletClient, encodeFunctionData, fallback, http, isAddress, isAddressEqual, keccak256,
-  parseAbi, parseEventLogs, parseSignature, parseTransaction, recoverTypedDataAddress, TransactionReceiptNotFoundError,
+  parseAbi, parseEventLogs, parseSignature, recoverTypedDataAddress, TransactionReceiptNotFoundError,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { base } from 'viem/chains';
@@ -94,16 +94,20 @@ async function baseRpcFetch(input, init) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-export function baseRpcTransport(preferredUrl, fetchFn = baseRpcFetch) {
-  const transports = baseRpcEndpoints(preferredUrl).map((url) => http(url, { timeout: 2000, fetchFn }));
+function baseHttp(url, fetchFn = baseRpcFetch) {
+  return http(url, { timeout: 2000, fetchFn, retryCount: 2, retryDelay: 150 });
+}
+
+export function baseRpcTransport(preferredUrl) {
+  const transports = baseRpcEndpoints(preferredUrl).map((url) => http(url, { timeout: 2000, fetchFn: baseRpcFetch }));
   return fallback(transports, { retryCount: 2, retryDelay: 150 });
 }
 
-export async function broadcastBaseTransaction(preferredUrl, serializedTransaction, validBefore) {
+export async function broadcastBaseTransaction(url, serializedTransaction, validBefore) {
   const deadline = Number(validBefore) * 1000 - broadcastMarginMs;
   if (Date.now() >= deadline) return false;
   const controller = new AbortController();
-  const transport = baseRpcTransport(preferredUrl, (input, init) => {
+  const transport = baseHttp(url, (input, init) => {
     if (Date.now() >= deadline) {
       controller.abort();
       throw controller.signal.reason;
@@ -120,82 +124,115 @@ export async function broadcastBaseTransaction(preferredUrl, serializedTransacti
   }
 }
 
-export async function baseSettlerNonce(preferredUrl, address, blockTag) {
-  const counts = await Promise.allSettled(baseRpcEndpoints(preferredUrl).map((url) => {
-    const client = createPublicClient({ chain: base, transport: http(url, { timeout: 2000, retryCount: 0 }) });
-    return client.getTransactionCount({ address, blockTag });
-  }));
-  const responding = counts.filter(({ status }) => status === 'fulfilled').map(({ value }) => value);
-  if (responding.length === 0) {
-    const client = createPublicClient({ chain: base, transport: baseRpcTransport(preferredUrl) });
-    return client.getTransactionCount({ address, blockTag });
+const authorizationUsed = (rpc, { payer, nonce }, block = {}) => rpc.readContract({
+  address: baseUsdc, abi, functionName: 'authorizationState', args: [payer, nonce], ...block,
+});
+
+function isPaymentReceipt(receipt, { payer, nonce }) {
+  if (receipt?.status !== 'success') return false;
+  const logs = receipt.logs.filter(({ address }) => isAddressEqual(address, baseUsdc));
+  const usesNonce = parseEventLogs({ abi, eventName: 'AuthorizationUsed', logs }).some(({ args }) =>
+    isAddressEqual(args.authorizer, payer) && args.nonce.toLowerCase() === nonce.toLowerCase());
+  return usesNonce && parseEventLogs({ abi, eventName: 'Transfer', logs }).some(({ args }) =>
+    isAddressEqual(args.from, payer) && isAddressEqual(args.to, basePayTo) && args.value === BigInt(baseAmount));
+}
+
+function getReceipt(rpc, hash) {
+  return rpc.getTransactionReceipt({ hash }).catch((error) => {
+    if (error instanceof TransactionReceiptNotFoundError) return null;
+    throw error;
+  });
+}
+
+async function inspectBasePayment(rpc, payment, recovering) {
+  let used = !!payment.authorizationUsed;
+  try {
+    const receipt = await getReceipt(rpc, payment.hash).catch(() => null);
+    if (isPaymentReceipt(receipt, payment)) return { status: 'paid', hash: payment.hash };
+    used ||= await authorizationUsed(rpc, payment);
+    if (used) {
+      const fromBlock = BigInt(payment.fromBlock);
+      const latest = await rpc.getBlockNumber();
+      if (latest >= fromBlock) {
+        const logs = await rpc.getContractEvents({ address: baseUsdc, abi, eventName: 'AuthorizationUsed',
+          args: { authorizer: payment.payer, nonce: payment.nonce }, fromBlock,
+          toBlock: latest < fromBlock + 1999n ? latest : fromBlock + 1999n });
+        for (const { transactionHash } of logs) {
+          if (isPaymentReceipt(await getReceipt(rpc, transactionHash), payment)) {
+            return { status: 'paid', hash: transactionHash };
+          }
+        }
+      }
+    } else if (recovering && Date.now() >= Number(payment.validBefore) * 1000) {
+      const finalized = await rpc.getBlock({ blockTag: 'finalized' });
+      if (finalized.hash && finalized.timestamp >= BigInt(payment.validBefore)) {
+        used = await authorizationUsed(rpc, payment, { blockHash: finalized.hash, requireCanonical: true });
+        if (!used) return { status: 'expired' };
+      }
+    }
+    return { status: 'pending', authorizationUsed: used };
+  } catch {
+    return { status: 'pending', authorizationUsed: used, unavailable: true };
   }
-  return Math.max(...responding);
 }
 
 export function baseSettlement(env) {
   if (!env.BASE_SETTLER_PRIVATE_KEY) return null;
   const account = privateKeyToAccount(env.BASE_SETTLER_PRIVATE_KEY);
   if (!isAddressEqual(account.address, basePayTo)) throw new Error('Base settler does not match advertised recipient');
-  const transport = baseRpcTransport(env.BASE_RPC_URL);
-  const rpc = createPublicClient({ chain: base, transport });
-  const wallet = createWalletClient({ chain: base, transport, account });
-  const authorizationUsed = ({ payer, nonce }) => rpc.readContract({
-    address: baseUsdc, abi, functionName: 'authorizationState', args: [payer, nonce],
-  });
+  return createBaseSettlement(account, env.BASE_RPC_URL);
+}
+
+export function createBaseSettlement(account, preferredUrl) {
+  let rpc;
   return {
-    authorizationUsed,
+    async authorizationUsed(proof) {
+      if (rpc) return authorizationUsed(rpc, proof);
+      const selector = createPublicClient({ chain: base, transport: baseRpcTransport(preferredUrl) });
+      let url;
+      selector.transport.onResponse(({ status, transport }) => {
+        if (status === 'success') url = transport.value.url;
+      });
+      const used = await authorizationUsed(selector, proof);
+      rpc = createPublicClient({ chain: base, transport: baseHttp(url) });
+      return used;
+    },
     async canPay(payer) {
       return await rpc.readContract({ address: baseUsdc, abi, functionName: 'balanceOf', args: [payer] }) >= BigInt(baseAmount);
     },
-    async prepare({ data }, minimumNonce = 0) {
+    async prepare({ data }) {
       const transaction = { to: baseUsdc, data, account };
-      const [fromBlock, pendingNonce] = await Promise.all([
-        rpc.getBlockNumber(), baseSettlerNonce(env.BASE_RPC_URL, account.address, 'pending'),
-      ]);
+      const fromBlock = await rpc.getBlockNumber();
       await rpc.call(transaction);
-      const serializedTransaction = await wallet.signTransaction(await wallet.prepareTransactionRequest({
-        ...transaction, nonce: Math.max(pendingNonce, minimumNonce),
-      }));
+      const wallet = createWalletClient({ chain: base, transport: baseHttp(rpc.transport.url), account });
+      const serializedTransaction = await wallet.signTransaction(await wallet.prepareTransactionRequest(transaction));
       return { serializedTransaction, hash: keccak256(serializedTransaction), fromBlock: String(fromBlock) };
     },
-    async confirm(payment, checkOnly = false) {
-      const { payer, nonce, validBefore, hash, serializedTransaction, fromBlock } = payment;
-      const receipt = await rpc.getTransactionReceipt({ hash }).catch((error) => {
-        if (error instanceof TransactionReceiptNotFoundError) return null;
-        throw error;
-      });
-      if (receipt?.status === 'success') return { status: 'paid', hash };
-      const used = await authorizationUsed({ payer, nonce });
-      if (used) {
-        const start = BigInt(fromBlock);
-        const latest = await rpc.getBlockNumber();
-        const logs = await rpc.getContractEvents({ address: baseUsdc, abi, eventName: 'AuthorizationUsed',
-          args: { authorizer: payer, nonce }, fromBlock: start, toBlock: latest < start + 1999n ? latest : start + 1999n });
-        for (const log of logs) {
-          const settled = await rpc.getTransactionReceipt({ hash: log.transactionHash });
-          const transfers = parseEventLogs({ abi, eventName: 'Transfer', logs: settled.logs });
-          if (settled.status === 'success' && transfers.some(({ address, args }) =>
-            isAddressEqual(address, baseUsdc) && isAddressEqual(args.from, payer) &&
-            isAddressEqual(args.to, basePayTo) && args.value === BigInt(baseAmount))) {
-            return { status: 'paid', hash: log.transactionHash };
-          }
-        }
-        return { status: (await rpc.getBlock()).timestamp >= BigInt(validBefore) ? 'failed' : 'pending' };
+    async confirm(payment, recovering = false) {
+      if (!rpc) await this.authorizationUsed(payment);
+      const url = rpc.transport.url;
+      const current = await inspectBasePayment(rpc, payment, recovering);
+      if (current.status === 'paid') return current;
+      if (recovering || current.authorizationUsed) {
+        const observed = { ...payment, authorizationUsed: current.authorizationUsed };
+        const alternatives = baseRpcEndpoints(preferredUrl).filter((endpoint) => endpoint !== url);
+        const views = [current, ...await Promise.all(alternatives.map((endpoint) =>
+          inspectBasePayment(createPublicClient({ chain: base, transport: baseHttp(endpoint) }), observed, true)))];
+        const paid = views.find(({ status }) => status === 'paid');
+        if (paid) return paid;
+        if (views.some((view) => view.authorizationUsed)) return { status: 'pending', authorizationUsed: true };
+        if (views.some(({ status }) => status === 'expired')) return { status: 'expired' };
       }
-      if (receipt) return { status: 'failed' };
-      if ((await rpc.getBlock()).timestamp >= BigInt(validBefore)) return { status: 'expired' };
-      if (checkOnly) return null;
+      if (current.unavailable) return { status: 'pending' };
       try {
-        if (!await broadcastBaseTransaction(env.BASE_RPC_URL, serializedTransaction, validBefore)) return { status: 'pending' };
-      } catch {
-        const latestNonce = await baseSettlerNonce(env.BASE_RPC_URL, account.address, 'latest').catch(() => null);
-        if (latestNonce !== null && latestNonce > parseTransaction(serializedTransaction).nonce) {
-          return await this.confirm(payment, true) ?? { status: 'stale_nonce', minimumNonce: latestNonce };
+        if (await broadcastBaseTransaction(url, payment.serializedTransaction, payment.validBefore)) {
+          const receipt = await rpc.waitForTransactionReceipt({ hash: payment.hash, timeout: 8000, checkReplacement: false });
+          if (isPaymentReceipt(receipt, payment)) return { status: 'paid', hash: payment.hash };
         }
+      } catch {
+        // Neither a broadcast error nor a missing receipt proves the authorization is unused.
       }
-      const settled = await rpc.waitForTransactionReceipt({ hash, timeout: 8000, checkReplacement: false });
-      return settled.status === 'success' ? { status: 'paid', hash } : { status: 'pending' };
+      return { status: 'pending' };
     },
   };
 }

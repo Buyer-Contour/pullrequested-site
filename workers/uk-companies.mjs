@@ -249,22 +249,6 @@ export class UkCompanyResults {
     return json(snapshot);
   }
 
-  async confirmBasePayment(rail, key, saved) {
-    let settlement = await rail.confirm({ ...saved.proof, ...saved });
-    if (settlement.status !== 'stale_nonce') return settlement;
-    this.storage.transactionSync(() => {
-      this.storage.kv.delete(key);
-      this.storage.kv.delete('base-pending');
-    });
-    const transaction = await rail.prepare(saved.proof, settlement.minimumNonce);
-    const replacement = { ...saved, ...transaction };
-    this.storage.transactionSync(() => {
-      this.storage.kv.put(key, replacement);
-      this.storage.kv.put('base-pending', key);
-    });
-    return rail.confirm({ ...replacement.proof, ...replacement });
-  }
-
   async settlePayment(input) {
     const { scope, result, proof, version, authorization, url, recordedReceipt, legacy } = input;
     const sourceAt = result.source_retrieved_at;
@@ -277,8 +261,8 @@ export class UkCompanyResults {
     let saved = this.storage.kv.get(purchaseKey);
     const response = (paid) => json(paid.result, 200, paid.version
       ? x402Response(paid.hash, proof.payer, version ?? paid.version) : { 'Payment-Receipt': paid.receipt });
+    const rail = version ? this.baseRail() : null;
     if (version && (saved || result.companies.length > 0)) {
-      const rail = this.baseRail();
       if (!rail) return failure('base_settlement_unavailable', 503, sourceAt);
       if (await rail.authorizationUsed(proof)) return failure('fresh_x402_authorization_required', 400, sourceAt);
       if (proof.validAfter >= Math.floor(Date.now() / 1000) || proof.validBefore <= Math.floor(Date.now() / 1000)
@@ -293,36 +277,33 @@ export class UkCompanyResults {
     if (!saved && purchaseKey !== key) return failure('payment_replayed', 409, sourceAt);
     if (!saved && result.companies.length === 0) return json(result);
     try {
-      if (version && !saved && !await this.baseRail().canPay(proof.payer)) {
+      if (version && !saved && !await rail.canPay(proof.payer)) {
         return failure('insufficient_base_usdc', 402, sourceAt);
       }
       const now = Math.floor(Date.now() / 1000);
       let outcome;
       const basePending = this.storage.kv.get('base-pending');
       if (basePending && (version || basePending === purchaseKey)) {
-        const rail = this.baseRail();
         const pending = this.storage.kv.get(basePending);
-        const settlement = await this.confirmBasePayment(rail, basePending, pending);
-        if (settlement.status !== 'pending') {
-          this.storage.transactionSync(() => {
-            if (settlement.status === 'paid') {
-              this.storage.kv.put(basePending, { paid: true, hash: settlement.hash, result: pending.result, version: pending.version });
-            } else {
-              this.storage.kv.delete(basePending);
-            }
-            this.storage.kv.delete('base-pending');
-          });
-        }
-        if (basePending === purchaseKey) {
-          if (settlement.status === 'paid') return response(this.storage.kv.get(basePending));
-          if (settlement.status === 'pending') return failure('company_receipt_pending', 503, sourceAt);
-          if (settlement.status === 'stale_nonce' || settlement.status === 'expired') {
-            return failure('base_settlement_unavailable', 503, sourceAt);
+        const pendingRail = rail ?? this.baseRail();
+        const settlement = await pendingRail.confirm({ ...pending.proof, ...pending }, true);
+        if (settlement.status === 'pending') {
+          if (settlement.authorizationUsed && !pending.authorizationUsed) {
+            this.storage.kv.put(basePending, { ...pending, authorizationUsed: true });
           }
-          if (saved.identity === identity) return failure('company_payment_failed', 402, sourceAt);
-          saved = null;
-        } else if (version && settlement.status === 'pending') {
           return failure('company_receipt_pending', 503, sourceAt);
+        }
+        const paid = settlement.status === 'paid'
+          ? { paid: true, hash: settlement.hash, result: pending.result, version: pending.version } : null;
+        this.storage.transactionSync(() => {
+          if (paid) this.storage.kv.put(basePending, paid);
+          else this.storage.kv.delete(basePending);
+          this.storage.kv.delete('base-pending');
+        });
+        if (basePending === purchaseKey) {
+          if (paid) return response(paid);
+          if (saved.identity === identity) return failure('base_settlement_unavailable', 503, sourceAt);
+          saved = null;
         }
       }
       if (saved && saved.identity !== identity) {
@@ -346,7 +327,6 @@ export class UkCompanyResults {
         return response(paid);
       }
       if (version) {
-        const rail = this.baseRail();
         if (!rail) return failure('base_settlement_unavailable', 503, sourceAt);
         if (!saved) {
           if (this.storage.kv.get('base-pending')) return failure('company_receipt_pending', 503, sourceAt);
@@ -358,8 +338,11 @@ export class UkCompanyResults {
             this.storage.kv.put('base-pending', purchaseKey);
           });
         }
-        const settlement = await this.confirmBasePayment(rail, purchaseKey, saved);
+        const settlement = await rail.confirm({ ...saved.proof, ...saved });
         outcome = settlement.status;
+        if (settlement.authorizationUsed && !saved.authorizationUsed) {
+          this.storage.kv.put(purchaseKey, { ...saved, authorizationUsed: true });
+        }
         if (settlement.hash) saved.hash = settlement.hash;
       } else {
         const credential = Credential.deserialize(authorization);
@@ -387,12 +370,11 @@ export class UkCompanyResults {
         if (saved.receipt) saved.hash = Receipt.deserialize(saved.receipt).reference;
       }
       if (outcome === 'pending') return failure('company_receipt_pending', 503, sourceAt);
-      if (outcome === 'failed' || outcome === 'stale_nonce' || outcome === 'expired') {
+      if (outcome === 'failed') {
         this.storage.transactionSync(() => {
           this.storage.kv.delete(purchaseKey);
           if (version) this.storage.kv.delete('base-pending');
         });
-        if (outcome !== 'failed') return failure('base_settlement_unavailable', 503, sourceAt);
         return failure('company_payment_failed', 402, sourceAt);
       }
       const paid = { paid: true, hash: saved.hash, receipt: saved.receipt, result: saved.result, version: saved.version };
