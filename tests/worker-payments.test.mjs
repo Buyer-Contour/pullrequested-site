@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { Challenge } from 'mppx';
 import { createPaymentHandlers } from '../lib/payments/handlers.mjs';
 import { makeQuote, readQuote } from '../lib/payments/quotes.mjs';
 import { workerPaymentConfig } from '../workers/payment-config.mjs';
+import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import { paymentState, paymentStores } from '../workers/payment-state.mjs';
 
 function stores() {
@@ -73,7 +76,7 @@ test('the Worker quote page renders with Tempo configured and no Stripe credenti
     PAYMENTS_ORIGIN: 'https://phantompipe-payments.example.com',
     WORKER_QUOTE_SIGNING_SECRET: 'worker-test-signer-that-is-long-enough',
     MPP_NETWORK: 'tempo',
-    MPP_PAY_TO: '0x0000000000000000000000000000000000000042',
+    MPP_PAY_TO: /^MPP_PAY_TO = "([^"]+)"$/m.exec(readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8'))[1],
     MPP_SECRET_KEY: 'test MPP secret at least 32 bytes',
     PAYMENTS_STATE: { getByName: () => stats },
   };
@@ -118,6 +121,9 @@ test('the Worker quote page renders with Tempo configured and no Stripe credenti
   for (const response of await Promise.all([1, 2].map(() => worker.fetch(new Request(mppQuote), env)))) {
     assert.equal(response.status, 402);
     assert.match(response.headers.get('WWW-Authenticate'), /^Payment /);
+    const { request } = Challenge.fromResponse(response);
+    assert.equal(request.recipient, basePayTo);
+    assert.equal(request.amount, '1000000');
   }
   const invalid = await worker.fetch(new Request(`${env.PAYMENTS_ORIGIN}/api/mpp/pay?quote=invalid&v=media-1`), env);
   assert.equal(invalid.status, 400);

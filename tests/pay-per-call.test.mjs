@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Challenge } from 'mppx';
 import { encodeEventTopics, numberToHex, parseAbi } from 'viem';
@@ -10,6 +11,7 @@ import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
 import { handlePrepaidLedger, prepaidKeyHash } from '../workers/prepaid.mjs';
 
 const origin = 'https://phantompipe.com';
+const tempoRecipient = /^MPP_PAY_TO = "([^"]+)"$/m.exec(readFileSync(new URL('../wrangler.site.toml', import.meta.url), 'utf8'))[1];
 const path = '/api/mpp/uk-new-companies';
 const buyerQuery = path + '?days=7&sic=62012,62020,63110,63120&town=London,Manchester,Birmingham';
 const tx = '0x' + '1'.repeat(64);
@@ -40,7 +42,7 @@ function fixture(baseRail) {
   const objects = new Map();
   const payments = paymentState(storage());
   const env = {
-    MPP_NETWORK: 'tempo', MPP_PAY_TO: basePayTo, MPP_SECRET_KEY: 'test-only secret with more than 32 bytes',
+    MPP_NETWORK: 'tempo', MPP_PAY_TO: tempoRecipient, MPP_SECRET_KEY: 'test-only secret with more than 32 bytes',
     COMPANIES_HOUSE_API_KEY: 'test-only',
     PAYMENTS_STATE: { getByName: () => payments },
     UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
@@ -415,6 +417,7 @@ test('shared charge accepts a sibling scope, variable price, exact Base proof an
   const quote = await call();
   assert.equal(quote.status, 402);
   assert.equal(Challenge.fromResponse(quote).request.amount, '300000');
+  assert.equal(Challenge.fromResponse(quote).request.recipient, basePayTo);
   const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
   assert.deepEqual(offer.resource, { url, description: terms.description, mimeType: 'application/json' });
   assert.equal(offer.accepts[0].amount, '300000');
