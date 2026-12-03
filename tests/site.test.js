@@ -276,21 +276,27 @@ test('quote request link keeps a contrasting label on hover', () => {
   assert.match(read('public/styles.css'), /\.button:hover\s*\{[^}]*background:\s*var\(--accent\);[^}]*color:\s*var\(--paper\);/);
 });
 
-test('legacy x402 manifest points to free resources without offering payment', () => {
+test('x402 manifest lists the paid UK lookup with the live Base terms and the free resources', async () => {
   const manifest = JSON.parse(read('public/.well-known/x402.json'));
   const offer = JSON.parse(read('public/offer.json'));
+  const { basePayTo, baseUsdc, baseNetwork, usdUnits } = await import('../workers/pay-per-call-x402.mjs');
+  const { companiesPath, companiesPrice } = await import('../workers/uk-company-query.mjs');
 
   assert.equal(manifest.x402Version, 2);
   assert.equal(manifest.name, offer.name);
   assert.equal(manifest.url, offer.url);
-  assert.equal(manifest.payment, 'removed');
-  assert.deepEqual(manifest.services, []);
-  assert.ok(!('pending_payment' in manifest));
-  assert.ok(!('payTo' in manifest));
+  assert.equal(manifest.discovery_url, offer.integrations.x402_discovery_url);
+  assert.ok(!('payment' in manifest));
   assert.deepEqual(manifest.resources.map(({ method, path }) => [method, path]), [
+    ['GET', companiesPath],
     ['GET', '/offer.json'],
     ['GET', '/quote/'],
   ]);
+  const [paid, ...free] = manifest.resources;
+  assert.equal(paid.url, offer.url.replace(/\/$/, '') + companiesPath + '?sic=62012');
+  assert.deepEqual(paid.payment, { scheme: 'exact', network: baseNetwork, asset: baseUsdc, payTo: basePayTo,
+    amount: usdUnits(companiesPrice), amount_usdc: companiesPrice });
+  assert.ok(free.every((resource) => !('payment' in resource)));
 });
 
 test('offer and llms document issued-quote payment rails without claiming live availability', () => {
