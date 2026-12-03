@@ -45,6 +45,7 @@ curl -i "$URL" -H "X-PAYMENT: $X402_V1_CREDENTIAL"</code></pre>
 # Or retry with the credential produced by your Tempo wallet.
 curl -i "$URL" -H "Authorization: Payment $MPP_CREDENTIAL"</code></pre>
         <p><strong>Prepaid Base USDC:</strong> Your agent need not hold a wallet key. Keep the returned key private; it is only shown once. Have a sponsor send the exact amount in native Base USDC before <code>expires_at</code>. Once finalized, claim before <code>claim_by</code>.</p>
+        <p><strong>Rival reports need multiple deposits:</strong> each deposit is capped at 0.01 USDC, but even one changed field costs 0.10 USDC. Repeat the transfer and claim with a fresh transaction hash each time, using the same Bearer key, until the balance covers the quoted <code>amount_usd</code>. If the deposit window has expired, use another rail or wait until <code>claim_by</code> passes and request fresh instructions with <code>POST /api/prepaid/keys</code> and the same Bearer key.</p>
         <pre><code>BASE='https://phantompipe.com'
 reply=$(curl -fsS -X POST "$BASE/api/prepaid/keys")
 PREPAID_KEY=$(printf '%s\n' "$reply" | jq -er .key)
@@ -55,6 +56,7 @@ curl -fsS "$BASE/api/prepaid/top-up" \
   -H "Authorization: Bearer $PREPAID_KEY" -H 'Content-Type: application/json' \
   --data "$(jq -nc --arg tx_hash "$TX_HASH" '{tx_hash:$tx_hash}')"
 curl -fsS "$BASE/api/prepaid/balance" -H "Authorization: Bearer $PREPAID_KEY"
+# For rival reports, retry only once the balance covers the quoted amount.
 curl -i "$URL" -H "Authorization: Bearer $PREPAID_KEY"
 # Optional: one free non-empty UK sample after a credited top-up.
 curl -i "$BASE/api/mpp/uk-new-companies?sic=62012&amp;sample=true" \

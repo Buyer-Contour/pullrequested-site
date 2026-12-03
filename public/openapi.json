@@ -845,7 +845,7 @@
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
           ],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance"},
+          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "funding_note":"Rival reports require enough claimed deposits on the same Bearer key to cover the quoted amount; each deposit is capped at 0.01 USDC."},
           "empty_results_free": true,
           "charge_once_per": ["payer", "iso_week", "rival_set"]
         },

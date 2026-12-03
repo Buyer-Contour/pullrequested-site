@@ -103,6 +103,9 @@ test('API and MCP discovery assets agree with the public site routes', async () 
     amount_per_changed_field: fieldPrice,
   });
   assert.ok(rivalLookup.security.some((entry) => 'PrepaidKey' in entry));
+  assert.match(rival.prepaid.funding_note, /same Bearer key.*capped at 0\.01 USDC/);
+  assert.equal(rivalLookup['x-payment-info'].prepaid.funding_note, rival.prepaid.funding_note);
+  assert.match(docsHtml, /Rival reports need multiple deposits:.*balance covers the quoted/);
   assert.match(docsHtml, /id="uk-new-companies"/);
   assert.match(docsHtml, /get_rival_changes_link/);
   assert.match(docsHtml, /"id":"uk-new-companies"/);
@@ -124,6 +127,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   const guide = await llms.text();
   assert.ok(guide.includes(companies.example_url));
   assert.ok(guide.indexOf(rival.example_url) < guide.indexOf('## Integrate'));
+  assert.match(guide, /one deposit is not enough:.*balance covers the quoted/);
   for (const asset of [docsHtml, guide, JSON.stringify(offer)]) {
     assert.doesNotMatch(asset, /stripe|checkout|quote-pay-v1/i);
   }

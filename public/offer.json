@@ -40,7 +40,7 @@
       "example_url": "https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects",
       "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount_per_changed_field": "0.10", "empty_results_free": true },
       "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount_per_changed_field": "0.10" },
-      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount_per_changed_field":"0.10", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance"},
+      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount_per_changed_field":"0.10", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "funding_note":"Rival reports require enough claimed deposits on the same Bearer key to cover the quoted amount; each deposit is capped at 0.01 USDC."},
       "charge_once_per": ["payer", "iso_week", "rival_set"]
     },
     {
