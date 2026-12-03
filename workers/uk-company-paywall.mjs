@@ -1,5 +1,8 @@
 import { evmPaywall } from '@x402/paywall/evm';
 
+const coinbaseConnector = 'TE({appName:window.x402.appName||"x402 Paywall"})';
+const coinbaseEoaConnector = 'TE({appName:window.x402.appName||"x402 Paywall",preference:"eoaOnly"})';
+
 const retryAccept = `<script>
 const paymentFetch = window.fetch.bind(window);
 window.fetch = (input, init) => {
@@ -33,7 +36,9 @@ function htmlResponse(content, response) {
 
 export function renderCompanyPaywall(response, offer) {
   const html = evmPaywall.generateHtml(offer.accepts[0], offer, { appName: 'Phantom Pipe', testnet: false });
+  if (!html.includes(coinbaseConnector)) throw new Error('Unsupported x402 paywall template');
   return htmlResponse(html.replace('</head>', () => retryAccept + '</head>')
+    .replace(coinbaseConnector, coinbaseEoaConnector)
     .replace('<body>', '<body><p style="margin:0;padding:.75rem;text-align:center;background:#fff;color:#111">Payment network: <strong>Base</strong></p>'), response);
 }
 
