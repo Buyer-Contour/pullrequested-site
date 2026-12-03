@@ -111,12 +111,13 @@ export async function researchBuyerMap(domain, sourceAt) {
     role: 'Parent-company procurement or finance', evidence: `Wikidata lists a parent organization: ${facts.parent.join(', ')}.`,
     verify: 'Does the parent approve vendor onboarding or sign contracts?',
   });
-  const signals = (item.claims.P1128 ?? []).flatMap(({ rank, mainsnak, qualifiers }) => {
+  const [headcount] = (item.claims.P1128 ?? []).flatMap(({ rank, mainsnak, qualifiers }) => {
     if (rank === 'deprecated') return [];
     const date = wikidate(qualifiers?.P585?.[0]?.datavalue?.value);
     const value = Number(mainsnak?.datavalue?.value?.amount);
-    return date && Number.isSafeInteger(value) && value >= 0 ? [{ type: 'reported_headcount', value, event_date: date, ...sourceFields }] : [];
-  }).sort((a, b) => b.event_date.localeCompare(a.event_date)).slice(0, 1);
+    return date && Number.isSafeInteger(value) && value >= 0 ? [{ date, value, preferred: rank === 'preferred' }] : [];
+  }).sort((a, b) => b.date.localeCompare(a.date) || Number(b.preferred) - Number(a.preferred));
+  const signals = headcount ? [{ type: 'reported_headcount', value: headcount.value, event_date: headcount.date, ...sourceFields }] : [];
   if (facts.founded) signals.push({ type: 'founded', value: facts.founded, event_date: facts.founded, ...sourceFields });
   return {
     account: { name, ...facts, ...sourceFields },

@@ -78,6 +78,7 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
       headcount('+300', '2020-03', 'preferred'),
       ...['2021-03', '2022-03', '2023-03', '2024-03'].map((date) => headcount('+400', date)),
       headcount('+500', '2025-03'),
+      headcount('+600', '2025-03', 'preferred'),
       headcount('+700', '2026-03', 'deprecated'),
       statement({ amount: '+800' }),
     ],
@@ -157,7 +158,7 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
   }
   assert.ok(report.buyer_roles.every(({ status }) => status === 'inferred'));
   assert.deepEqual(report.signals.map(({ event_date }) => event_date), ['2025-03', '2012']);
-  assert.equal(report.signals.find(({ type }) => type === 'reported_headcount').value, 500);
+  assert.equal(report.signals.find(({ type }) => type === 'reported_headcount').value, 600);
   const paid = await request(url, { headers });
   assert.equal(paid.status, 200);
   const receipt = paid.headers.get('Prepaid-Receipt');
