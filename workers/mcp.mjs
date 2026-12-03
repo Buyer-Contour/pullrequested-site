@@ -51,7 +51,7 @@ const tools = [
   },
   {
     name: 'get_quote_payment_links',
-    description: 'Build payment links for an already-issued signed quote token. Does not validate the token, check payment status, or initiate payment. Use only the rail specified for your quote.',
+    description: 'Build the quote page and Tempo MPP payment links for an already-issued signed quote token. Does not validate the token, check payment status, or initiate payment.',
     annotations: readOnly,
     inputSchema: { type: 'object', properties: { signed_quote_token: string }, required: ['signed_quote_token'], additionalProperties: false },
   },
@@ -181,11 +181,10 @@ async function callTool(name, args, siteRequest) {
 
   if (name === 'get_quote_payment_links') {
     const token = encodeURIComponent(args.signed_quote_token);
-    const { human, agent, agent_mpp: mpp } = offer.quote_payment;
+    const { human, agent_mpp: mpp } = offer.quote_payment;
     return toolResult({
       card_url: human.url_template.replace('{signed_quote_token}', token),
       mpp_url: mpp.url_template.replace('{signed_quote_token}', token),
-      stripe_agent_url: agent.url_template.replace('{signed_quote_token}', token),
     });
   }
 

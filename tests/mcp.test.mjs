@@ -110,7 +110,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const links = (await call('get_quote_payment_links', { signed_quote_token: 'token+/=' })).structuredContent;
   assert.equal(links.card_url, origin + '/q/token%2B%2F%3D');
   assert.equal(new URL(links.mpp_url).searchParams.get('quote'), 'token+/=');
-  assert.equal(new URL(links.stripe_agent_url).searchParams.get('quote'), 'token+/=');
+  assert.deepEqual(Object.keys(links).sort(), ['card_url', 'mpp_url']);
   assert.equal(forwarded.length, 0);
 
   const args = { name: 'Test Buyer', email: 'buyer@example.com', service: 'pipeline-research', brief: 'Please send the three free sample rows.' };

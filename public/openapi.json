@@ -1,14 +1,17 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Phantom Pipe API",
+    "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
-    "description": "Public Phantom Pipe site, quote intake, signed quote and payment routes, UK company lookup, and remote MCP. No account API key is required. Quote payments require a signed quote and provider payment credentials; the Stripe webhook requires a Stripe signature. The separately hosted Pricing Page Change Monitor uses RapidAPI authentication and limits.",
-    "x-guidance": "For a buyer map, start with GET /api/mpp/buyer-map?domain=cloudflare.com; for Companies House data use GET /api/mpp/uk-new-companies?sic=62012. Follow the HTTP 402 challenge for your payment protocol; empty results are free.",
+    "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.001 per non-empty result via x402 (Base USDC) or Tempo MPP; empty results are free; repeats of the same filter on the same day are not charged again.",
+    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. Pay the HTTP 402 challenge with x402 or MPP.",
     "contact": {"email":"dane@phantompipe.com"}
   },
   "servers": [{"url":"https://phantompipe.com"}],
   "externalDocs": {"description":"API guide and MCP client setup", "url":"https://phantompipe.com/docs/"},
+  "x-discovery": {
+    "ownershipProofs": ["0x0c4d8aed24b4c70fe800925e3e51c0447856116bb28de060dfe39f367f3ec9c3579992dc673d2237d6f56eceba3480fafed047335fc818f703f9665e8132f7af1c"]
+  },
   "x-service-info": {
     "categories": ["company-data"],
     "docs": {"homepage":"https://phantompipe.com/", "apiReference":"https://phantompipe.com/docs/#uk-new-companies", "llms":"https://phantompipe.com/llms.txt"}
@@ -40,12 +43,12 @@
     },
     "/services/": {
       "get": {
-        "summary": "Fixed-price services with Checkout links",
+        "summary": "Fixed-price services with Tempo MPP payment links",
         "responses": {
-          "200": {"description":"Fixed-price services with Checkout links", "content":{"text/html":{"schema":{"type":"string"}}}}
+          "200": {"description":"Fixed-price services with Tempo MPP payment links", "content":{"text/html":{"schema":{"type":"string"}}}}
         }
       },
-      "head": {"summary":"Read response headers", "responses":{"200":{"description":"Fixed-price services with Checkout links"}}}
+      "head": {"summary":"Read response headers", "responses":{"200":{"description":"Fixed-price services with Tempo MPP payment links"}}}
     },
     "/services": {
       "get": {
@@ -57,7 +60,7 @@
     "/agent-bill-audit/": {
       "get": {
         "summary": "Fixed-price AI agent API and hosting bill audit offer",
-        "responses": {"200":{"description":"Offer terms, card link, and brief instructions.", "content":{"text/html":{"schema":{"type":"string"}}}}}
+        "responses": {"200":{"description":"Offer terms, Tempo MPP payment link, and brief instructions.", "content":{"text/html":{"schema":{"type":"string"}}}}}
       },
       "head": {"summary":"Read response headers", "responses":{"200":{"description":"Bill audit offer page."}}}
     },
@@ -71,7 +74,7 @@
     "/scraper-parser/": {
       "get": {
         "summary": "Fixed-price scraper and parser offer",
-        "responses": {"200":{"description":"Offer terms, card link, and five-row sample instructions.", "content":{"text/html":{"schema":{"type":"string"}}}}}
+        "responses": {"200":{"description":"Offer terms and Tempo MPP payment link.", "content":{"text/html":{"schema":{"type":"string"}}}}}
       },
       "head": {"summary":"Read response headers", "responses":{"200":{"description":"Scraper and parser offer page."}}}
     },
@@ -545,7 +548,7 @@
     },
     "/q/{quote_or_product}": {
       "get": {
-        "summary": "Open a quote payment page or fixed-price card listing",
+        "summary": "Open a quote payment page or fixed-price listing",
         "parameters": [
           {
             "name": "quote_or_product",
@@ -558,7 +561,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Signed quote, price, and applicable payment link or Checkout form.",
+            "description": "Signed quote, price, and Tempo MPP payment link.",
             "content": {"text/html":{"schema":{"type":"string"}}}
           },
           "303": {
@@ -594,163 +597,8 @@
         ],
         "responses": {
           "200": {
-            "description": "Checkout return instructions, not proof of payment.",
+            "description": "Post-payment instructions, not proof of payment.",
             "content": {"text/html":{"schema":{"type":"string"}}}
-          },
-          "502": {"$ref":"#/components/responses/PaymentUnavailable"},
-          "503": {"$ref":"#/components/responses/PaymentUnavailable"}
-        }
-      }
-    },
-    "/api/checkout": {
-      "parameters": [{"$ref":"#/components/parameters/SignedQuote"}, {"$ref":"#/components/parameters/Variant"}],
-      "get": {
-        "summary": "Redirect legacy checkout link to the quote payment page",
-        "description": "Stripe Checkout is disabled. Redirects valid quotes to /q/{signed_quote_token}, which links to Tempo MPP and quote intake.",
-        "responses": {
-          "303": {
-            "description": "Quote payment page URL.",
-            "headers": {"Location":{"description":"Redirect target.", "schema":{"type":"string"}}}
-          },
-          "400": {"$ref":"#/components/responses/InvalidQuote"},
-          "409": {
-            "description": "Quote already paid or reserved for another payment.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-          },
-          "410": {
-            "description": "Quote expired or too close to expiry for Checkout.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-          },
-          "422": {"$ref":"#/components/responses/MppRequired"},
-          "502": {"$ref":"#/components/responses/PaymentUnavailable"},
-          "503": {"$ref":"#/components/responses/PaymentUnavailable"}
-        }
-      },
-      "post": {
-        "summary": "Redirect legacy checkout link to the quote payment page",
-        "description": "Stripe Checkout is disabled. Redirects valid quotes to /q/{signed_quote_token}, which links to Tempo MPP and quote intake.",
-        "responses": {
-          "303": {
-            "description": "Quote payment page URL.",
-            "headers": {"Location":{"description":"Redirect target.", "schema":{"type":"string"}}}
-          },
-          "400": {"$ref":"#/components/responses/InvalidQuote"},
-          "409": {
-            "description": "Quote already paid or reserved for another payment.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-          },
-          "410": {
-            "description": "Quote expired or too close to expiry for Checkout.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-          },
-          "422": {"$ref":"#/components/responses/MppRequired"},
-          "502": {"$ref":"#/components/responses/PaymentUnavailable"},
-          "503": {"$ref":"#/components/responses/PaymentUnavailable"}
-        }
-      }
-    },
-    "/api/pay": {
-      "parameters": [{"$ref":"#/components/parameters/SignedQuote"}],
-      "get": {
-        "summary": "Request a Stripe agent challenge or redeem a Stripe PaymentIntent",
-        "parameters": [
-          {
-            "name": "X-PAYMENT",
-            "in": "header",
-            "required": false,
-            "description": "Existing Stripe PaymentIntent ID from POST /api/pay. When supplied, the request redeems proof instead of returning a challenge or processing the body.",
-            "schema": {"type":"string"}
-          }
-        ],
-        "description": "Custom quote-pay-v1 protocol, not x402 or MPP. The X-PAYMENT header redeems proof; omitting it requests a challenge.",
-        "responses": {
-          "200": {
-            "description": "Verified redemption receipt.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/PaymentReceipt"}}}
-          },
-          "400": {
-            "description": "Invalid quote, JSON, proof, or credential.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-          },
-          "402": {
-            "description": "quote-pay-v1 challenge when no credential is submitted, or error if proof or payment was not accepted.",
-            "content": {
-              "application/json": {"schema":{"oneOf":[{"$ref":"#/components/schemas/StripeChallenge"}, {"$ref":"#/components/schemas/Error"}]}}
-            }
-          },
-          "409": {
-            "description": "Already paid, reserved, or replayed.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-          },
-          "410": {"$ref":"#/components/responses/ExpiredQuote"},
-          "422": {
-            "description": "Quote requires Tempo MPP or Stripe Checkout instead.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-          },
-          "502": {"$ref":"#/components/responses/PaymentUnavailable"},
-          "503": {"$ref":"#/components/responses/PaymentUnavailable"}
-        }
-      },
-      "post": {
-        "summary": "Pay an eligible signed quote with a Stripe credential",
-        "parameters": [
-          {
-            "name": "X-PAYMENT",
-            "in": "header",
-            "required": false,
-            "description": "Existing Stripe PaymentIntent ID from POST /api/pay. When supplied, the request redeems proof instead of returning a challenge or processing the body.",
-            "schema": {"type":"string"}
-          }
-        ],
-        "description": "Send the quote nonce and one eligible Stripe credential. JSON bodies over 2,048 characters are rejected. With no body or proof this returns a challenge. Never send raw card details.",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {"nonce":{"type":"string"}, "shared_payment_token":{"type":"string"}, "payment_method":{"type":"string"}},
-                "required": ["nonce"],
-                "oneOf": [{"required":["shared_payment_token"]}, {"required":["payment_method"]}]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "PaymentIntent ID after charge, or receipt when redeeming proof.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {"type":"object", "properties":{"payment_intent_id":{"type":"string"}}, "required":["payment_intent_id"]},
-                    {"$ref":"#/components/schemas/PaymentReceipt"}
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid quote, JSON, proof, or credential.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-          },
-          "402": {
-            "description": "quote-pay-v1 challenge when no credential is submitted, or error if proof or payment was not accepted.",
-            "content": {
-              "application/json": {"schema":{"oneOf":[{"$ref":"#/components/schemas/StripeChallenge"}, {"$ref":"#/components/schemas/Error"}]}}
-            }
-          },
-          "409": {
-            "description": "Already paid, reserved, or replayed.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-          },
-          "410": {"$ref":"#/components/responses/ExpiredQuote"},
-          "415": {
-            "description": "Payment credential body must be application/json.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-          },
-          "422": {
-            "description": "Quote requires Tempo MPP or Stripe Checkout instead.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
           },
           "502": {"$ref":"#/components/responses/PaymentUnavailable"},
           "503": {"$ref":"#/components/responses/PaymentUnavailable"}
@@ -1004,54 +852,6 @@
         }
       }
     },
-    "/api/stripe-webhook": {
-      "post": {
-        "summary": "Receive signed Stripe Checkout completion events",
-        "parameters": [
-          {
-            "name": "Stripe-Signature",
-            "in": "header",
-            "required": true,
-            "description": "Stripe-generated signature for the original request body.",
-            "schema": {"type":"string"}
-          }
-        ],
-        "requestBody": {"required":true, "content":{"application/json":{"schema":{"type":"object"}}}},
-        "responses": {
-          "200": {
-            "description": "Event acknowledged (unrelated events can also be acknowledged).",
-            "content": {"application/json":{"schema":{"type":"object", "properties":{"received":{"const":true}}, "required":["received"]}}}
-          },
-          "400": {
-            "description": "Invalid Stripe signature.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-          },
-          "502": {"$ref":"#/components/responses/PaymentUnavailable"},
-          "503": {"$ref":"#/components/responses/PaymentUnavailable"}
-        }
-      }
-    },
-    "/agent-pay-test": {
-      "get": {
-        "summary": "Legacy Stripe agent verification page",
-        "parameters": [{"$ref":"#/components/parameters/SignedQuote"}],
-        "description": "Legacy route proxied to the old backend on the apex; not used by normal buyers.",
-        "responses": {
-          "200": {
-            "description": "Verification page for the matching live verification quote.",
-            "content": {"text/html":{"schema":{"type":"string"}}}
-          },
-          "400": {"$ref":"#/components/responses/InvalidQuote"},
-          "404": {
-            "description": "Verification quote not found.",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-          },
-          "410": {"$ref":"#/components/responses/ExpiredQuote"},
-          "502": {"$ref":"#/components/responses/PaymentUnavailable"},
-          "503": {"$ref":"#/components/responses/PaymentUnavailable"}
-        }
-      }
-    },
     "/api/stats/variants": {
       "get": {
         "summary": "Read aggregate UTC daily pitch-variant event counts",
@@ -1190,13 +990,6 @@
         "required": false,
         "description": "Optional lowercase pitch variant (1–40 letters, digits, or hyphens). Tagged discovery and payment counts are aggregate.",
         "schema": {"type":"string"}
-      },
-      "SignedQuote": {
-        "name": "quote",
-        "in": "query",
-        "required": true,
-        "description": "Private signed quote token issued by Phantom Pipe.",
-        "schema": {"type":"string"}
       }
     },
     "responses": {
@@ -1205,10 +998,6 @@
         "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
       },
       "ExpiredQuote": {"description":"Quote expired.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
-      "MppRequired": {
-        "description": "Quote amount requires Tempo MPP instead of Stripe.",
-        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
-      },
       "PaymentUnavailable": {
         "description": "Payment service or rail unavailable.",
         "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
@@ -1307,25 +1096,11 @@
         "properties": {
           "quote_id": {"type":"string", "format":"uuid"},
           "payment_id": {"type":"string"},
-          "channel": {"type":"string", "enum":["agent", "mpp"]},
+          "channel": {"const":"mpp"},
           "status": {"const":"paid"},
           "paid_at": {"type":"string", "format":"date-time"}
         },
         "required": ["quote_id", "payment_id", "channel", "status", "paid_at"]
-      },
-      "StripeChallenge": {
-        "type": "object",
-        "properties": {
-          "protocol": {"const":"quote-pay-v1"},
-          "quote_id": {"type":"string", "format":"uuid"},
-          "amount_cents": {"type":"integer"},
-          "currency": {"const":"usd"},
-          "nonce": {"type":"string"},
-          "expires_at": {"type":"integer", "description":"UNIX time in seconds."},
-          "payment": {"type":"object"},
-          "redeem": {"type":"object"}
-        },
-        "required": ["protocol", "quote_id", "amount_cents", "currency", "nonce", "expires_at", "payment", "redeem"]
       },
       "RpcMessage": {
         "anyOf": [
