@@ -211,7 +211,7 @@ export class PayPerCallLedger {
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (request.method === 'POST' && path.startsWith('/prepaid/')) {
-      return handlePrepaidLedger(this.storage, path, await request.json(), (hash, account) => verifyBaseDeposit(this.env, hash, account));
+      return handlePrepaidLedger(this.storage, path, await request.json(), (hash, reservation) => verifyBaseDeposit(this.env, hash, reservation));
     }
     if (request.method === 'POST' && path === '/settle') {
       const input = await request.json();

@@ -874,11 +874,14 @@
     "/api/prepaid/keys": {
       "post": {
         "summary":"Create a prepaid buyer account and key",
-        "description":"Save the plaintext key; it is returned only once. Send the exact amount_usdc in the deposit instructions as native USDC on Base (at most 0.01 USDC) after key creation.",
+        "description":"Save the plaintext key; it is returned only once. Send exact amount_usdc as native USDC on Base before expires_at, then claim the finalized transfer before claim_by. After the claim window, authenticate with that key on this route for fresh deposit instructions. Never use expired deposit instructions.",
+        "security":[{}, {"PrepaidKey":[]}],
         "responses":{
-          "201":{"description":"Prepaid key and deposit instructions.", "content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/PrepaidBalance"},{"type":"object","required":["key","deposit"],"properties":{"key":{"type":"string"},"deposit":{"type":"object","required":["network","asset","pay_to","amount_usdc"],"properties":{"network":{"const":"eip155:8453"},"asset":{"type":"string"},"pay_to":{"type":"string"},"amount_usdc":{"type":"string","example":"0.005001"}}}}}]}}}},
+          "200":{"description":"Existing buyer balance and deposit instructions; no key returned."},
+          "201":{"description":"Prepaid key and deposit instructions.", "content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/PrepaidBalance"},{"type":"object","required":["key","deposit"],"properties":{"key":{"type":"string"},"deposit":{"type":"object","required":["network","asset","pay_to","amount_usdc","expires_at","claim_by"],"properties":{"network":{"const":"eip155:8453"},"asset":{"type":"string"},"pay_to":{"type":"string"},"amount_usdc":{"type":"string","example":"0.005001"},"expires_at":{"type":"string","format":"date-time"},"claim_by":{"type":"string","format":"date-time"}}}}}]}}}},
+          "401":{"description":"Invalid prepaid key."},
           "429":{"description":"Key creation rate limited."},
-          "503":{"description":"Key creation unavailable."}
+          "503":{"description":"Key creation unavailable or all deposit slots currently reserved."}
         }
       }
     },
@@ -891,7 +894,8 @@
           "200":{"description":"Deposit credited or already credited for this account, with tx_hash, credited_usdc, log_indices and current balance."},
           "400":{"description":"Invalid transaction hash or no qualifying transfer."},
           "401":{"description":"Invalid or missing prepaid key."},
-          "409":{"description":"Deposit not finalized or already claimed by another account."},
+          "409":{"description":"Deposit not finalized, claim window expired, or already claimed by another account."},
+          "429":{"description":"Deposit claim rate limited."},
           "503":{"description":"Could not verify deposit."}
         }
       }

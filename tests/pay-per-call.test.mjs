@@ -86,6 +86,49 @@ test('top-up rejects malformed hashes and limits valid claims by IP and credenti
   assert.equal(rpc.mock.callCount(), 0);
 });
 
+test('deposit amounts remain exclusive while pending, then can be reused without changing buyer identity', async (t) => {
+  const { dbs, env, request } = fixture();
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const create = (key) => request('/api/prepaid/keys', { method: 'POST', headers: {
+    'CF-Connecting-IP': '192.0.2.1', ...(key && { Authorization: 'Bearer ' + key }),
+  } });
+  const initial = await (await create()).json();
+  const stored = dbs.get('company-payment-ledger').values;
+  const first = 5001;
+  const expires = Date.parse(initial.deposit.expires_at);
+  const claimBy = Date.parse(initial.deposit.claim_by);
+  assert.equal(claimBy - expires, 60 * 60 * 1000);
+  assert.equal(initial.deposit.amount_usdc, '0.005001');
+  env.UK_COMPANY_LOOKUPS.limit = async ({ key }) => ({ success: key !== 'prepaid:192.0.2.1' });
+  assert.equal((await create()).status, 429);
+  env.UK_COMPANY_LOOKUPS.limit = async () => ({ success: true });
+
+  now = expires + 1000;
+  for (let units = first + 1; units <= 10_000; units++) stored.set('prepaid:slot:' + units, claimBy / 1000);
+  stored.set('prepaid:deposit-cursor', first);
+  const unavailable = await create();
+  assert.equal(unavailable.status, 503);
+  assert.equal((await unavailable.json()).error, 'prepaid_deposit_slots_full');
+  now = claimBy;
+  const second = await (await create()).json();
+  assert.equal(second.deposit.amount_usdc, initial.deposit.amount_usdc);
+  assert.notEqual(second.buyer_id, initial.buyer_id);
+
+  const expiredClaim = await request('/api/prepaid/top-up', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + initial.key }, body: JSON.stringify({ tx_hash: tx }),
+  });
+  assert.equal(expiredClaim.status, 409);
+  assert.equal((await expiredClaim.json()).error, 'deposit_claim_window_expired');
+  const renewed = await create(initial.key);
+  assert.equal(renewed.status, 200);
+  const buyer = await renewed.json();
+  assert.equal(buyer.buyer_id, initial.buyer_id);
+  assert.equal(buyer.key, undefined);
+  assert.notEqual(buyer.deposit.amount_usdc, second.deposit.amount_usdc);
+  assert.equal(Date.parse(buyer.deposit.expires_at), now + 24 * 60 * 60 * 1000);
+});
+
 test('Base prepaid deposits credit one buyer once; purchases, empty results, and one sample are distinct', async (t) => {
   const { request, dbs } = fixture();
   const snapshotDate = new Date().toISOString().slice(0, 10);
@@ -189,6 +232,8 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal((await pending.json()).error, 'deposit_not_finalized');
   finalized = true;
   at = 1;
+  assert.equal((await claim()).status, 400);
+  at = Date.parse(first.deposit.expires_at) / 1000;
   assert.equal((await claim()).status, 400);
   at = Math.floor(Date.now() / 1000) + 5;
   depositAsset = from;

@@ -14,6 +14,8 @@ const usdcEvents = parseAbi([
 const hashPattern = /^0x[\da-f]{64}$/i;
 const firstDepositUnits = 5_001;
 const lastDepositUnits = 10_000;
+const depositWindow = 24 * 60 * 60;
+const claimGrace = 60 * 60;
 
 export const payPerCallLedgerName = 'company-payment-ledger';
 export const prepaidOffer = {
@@ -82,7 +84,10 @@ export async function handlePrepaid(request, env) {
       if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'prepaid:' + ip })).success) {
         return error('prepaid_key_creation_rate_limited', 429, { 'Retry-After': '60' });
       }
-      return await prepaidRequest(env, path, {});
+      const authorization = request.headers.get('Authorization');
+      const keyHash = await prepaidKeyHash(authorization);
+      if (authorization !== null && !keyHash) return error('invalid_prepaid_key', 401);
+      return await prepaidRequest(env, path, { keyHash });
     }
     const keyHash = await prepaidKeyHash(request.headers.get('Authorization'));
     if (!keyHash) return error('invalid_prepaid_key', 401);
@@ -100,7 +105,7 @@ export async function handlePrepaid(request, env) {
   }
 }
 
-export async function verifyBaseDeposit(env, hash, account) {
+export async function verifyBaseDeposit(env, hash, reservation) {
   const rpc = createPublicClient({ chain: base, transport: baseRpcTransport(env.BASE_RPC_URL) });
   let receipt;
   try {
@@ -114,13 +119,13 @@ export async function verifyBaseDeposit(env, hash, account) {
   if (receipt.blockNumber > finalized.number) return { pending: true };
   const block = await rpc.getBlock({ blockNumber: receipt.blockNumber });
   if (block.hash !== receipt.blockHash) return { pending: true };
-  if (block.timestamp < BigInt(account.createdAt)) return { logs: [] };
+  if (block.timestamp < BigInt(reservation.start) || block.timestamp >= BigInt(reservation.expires)) return { logs: [] };
   const events = parseEventLogs({ abi: usdcEvents, logs: receipt.logs.filter(({ address }) => isAddressEqual(address, baseUsdc)) });
   if (events.some(({ eventName }) => eventName === 'AuthorizationUsed')) return { logs: [] };
   const logs = events.filter(({ args, removed, logIndex }) =>
     !removed && Number.isSafeInteger(logIndex) && logIndex >= 0 &&
     !isAddressEqual(args.from, zeroAddress) && isAddressEqual(args.to, basePayTo) &&
-    args.value === BigInt(account.depositUnits));
+    args.value === BigInt(reservation.units));
   return { logs: [...new Set(logs.map(({ logIndex }) => logIndex))] };
 }
 
@@ -128,22 +133,56 @@ function balance(account) {
   return { buyer_id: account.id, currency: 'USDC', balance: usdc(account.balanceUnits) };
 }
 
+function depositInstructions({ units, expires, claimBy }) {
+  return {
+    network: baseNetwork, asset: baseUsdc, pay_to: basePayTo, amount_usdc: usdc(units),
+    expires_at: new Date(expires * 1000).toISOString(), claim_by: new Date(claimBy * 1000).toISOString(),
+  };
+}
+
+function reserveDeposit(kv, now) {
+  if ((kv.get('prepaid:slots-full-until') ?? 0) > now) return null;
+  const size = lastDepositUnits - firstDepositUnits + 1;
+  const cursor = kv.get('prepaid:deposit-cursor') ?? firstDepositUnits;
+  let earliest = Infinity;
+  for (let offset = 0; offset < size; offset++) {
+    const units = firstDepositUnits + (cursor - firstDepositUnits + offset) % size;
+    const key = 'prepaid:slot:' + units;
+    const availableAt = kv.get(key) ?? 0;
+    if (availableAt > now) {
+      earliest = Math.min(earliest, availableAt);
+      continue;
+    }
+    const expires = now + depositWindow;
+    const claimBy = expires + claimGrace;
+    kv.put(key, claimBy);
+    kv.put('prepaid:deposit-cursor', units === lastDepositUnits ? firstDepositUnits : units + 1);
+    return { units, start: now, expires, claimBy };
+  }
+  kv.put('prepaid:slots-full-until', earliest);
+  return null;
+}
+
 export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
   const { kv } = storage;
   if (path === '/prepaid/create') {
-    const key = 'pp_' + Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex');
-    const keyHash = await prepaidKeyHash('Bearer ' + key);
+    const key = input.keyHash ? null : 'pp_' + Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex');
+    const keyHash = input.keyHash ?? await prepaidKeyHash('Bearer ' + key);
     return storage.transactionSync(() => {
-      const depositUnits = kv.get('prepaid:next-deposit') ?? firstDepositUnits;
-      if (depositUnits > lastDepositUnits) return error('prepaid_keys_unavailable', 503);
-      const id = crypto.randomUUID();
-      const account = { id, depositUnits, balanceUnits: '0', createdAt: Math.floor(Date.now() / 1000) };
-      kv.put('prepaid:next-deposit', depositUnits + 1);
-      kv.put('prepaid:key:' + keyHash, id);
-      kv.put('prepaid:account:' + id, account);
-      return json({ key, ...balance(account), deposit: {
-        network: baseNetwork, asset: baseUsdc, pay_to: basePayTo, amount_usdc: usdc(depositUnits),
-      } }, 201);
+      const id = key ? crypto.randomUUID() : kv.get('prepaid:key:' + keyHash);
+      const accountKey = 'prepaid:account:' + id;
+      const account = key ? { id, balanceUnits: '0' } : id && kv.get(accountKey);
+      if (!account) return error('invalid_prepaid_key', 401);
+      const now = Math.floor(Date.now() / 1000);
+      if (!account.deposit || now >= account.deposit.claimBy) {
+        const deposit = reserveDeposit(kv, now);
+        if (!deposit) return error('prepaid_deposit_slots_full', 503, { 'Retry-After': '60' });
+        account.deposit = deposit;
+        kv.put(accountKey, account);
+        if (key) kv.put('prepaid:key:' + keyHash, id);
+      }
+      const details = { ...balance(account), deposit: depositInstructions(account.deposit) };
+      return key ? json({ key, ...details }, 201) : json(details);
     });
   }
   const id = kv.get('prepaid:key:' + input.keyHash);
@@ -155,8 +194,10 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
     const receiptKey = 'prepaid:top-up:' + id + ':' + input.hash;
     const prior = kv.get(receiptKey);
     if (prior) return json({ ...prior, ...balance(account) });
+    const reservation = account.deposit;
+    if (!reservation || Date.now() >= reservation.claimBy * 1000) return error('deposit_claim_window_expired', 409);
     let deposit;
-    try { deposit = await verifyDeposit(input.hash, account); } catch {
+    try { deposit = await verifyDeposit(input.hash, reservation); } catch {
       return error('prepaid_rpc_unavailable', 503);
     }
     if (deposit.pending) return error('deposit_not_finalized', 409);
@@ -165,9 +206,12 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
       const current = kv.get(accountKey);
       const prior = kv.get(receiptKey);
       if (prior) return json({ ...prior, ...balance(current) });
+      if (current.deposit.start !== reservation.start || Date.now() >= reservation.claimBy * 1000) {
+        return error('deposit_claim_window_expired', 409);
+      }
       const keys = deposit.logs.map((index) => 'prepaid:credit:' + baseNetwork + ':' + input.hash + ':' + index);
       if (keys.some((key) => kv.get(key))) return error('deposit_already_claimed', 409);
-      const units = BigInt(account.depositUnits) * BigInt(keys.length);
+      const units = BigInt(reservation.units) * BigInt(keys.length);
       current.balanceUnits = String(BigInt(current.balanceUnits) + units);
       const topUp = { tx_hash: input.hash, credited_usdc: usdc(units), log_indices: deposit.logs };
       for (const key of keys) kv.put(key, id);
