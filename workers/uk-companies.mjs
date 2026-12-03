@@ -249,6 +249,26 @@ export class UkCompanyResults {
     return json(snapshot);
   }
 
+  async confirmBaseAttempt(rail, key, saved, recovering = false) {
+    let settlement = await rail.confirm({ ...saved.proof, ...saved }, recovering);
+    while (settlement.status === 'retry_provider') {
+      const used = await rail.repin(saved.proof);
+      if (used === null) return { status: 'pending' };
+      if (used) {
+        settlement = { status: 'pending', authorizationUsed: true };
+        break;
+      }
+      const transaction = await rail.prepare(saved.proof);
+      saved = { ...saved, ...transaction };
+      this.storage.kv.put(key, saved);
+      settlement = await rail.confirm({ ...saved.proof, ...saved });
+    }
+    if (settlement.authorizationUsed && !saved.authorizationUsed) {
+      this.storage.kv.put(key, { ...saved, authorizationUsed: true });
+    }
+    return settlement;
+  }
+
   async settlePayment(input) {
     const { scope, result, proof, version, authorization, url, recordedReceipt, legacy } = input;
     const sourceAt = result.source_retrieved_at;
@@ -286,11 +306,8 @@ export class UkCompanyResults {
       if (basePending && (version || basePending === purchaseKey)) {
         const pending = this.storage.kv.get(basePending);
         const pendingRail = rail ?? this.baseRail();
-        const settlement = await pendingRail.confirm({ ...pending.proof, ...pending }, true);
+        const settlement = await this.confirmBaseAttempt(pendingRail, basePending, pending, true);
         if (settlement.status === 'pending') {
-          if (settlement.authorizationUsed && !pending.authorizationUsed) {
-            this.storage.kv.put(basePending, { ...pending, authorizationUsed: true });
-          }
           return failure('company_receipt_pending', 503, sourceAt);
         }
         const paid = settlement.status === 'paid'
@@ -338,11 +355,8 @@ export class UkCompanyResults {
             this.storage.kv.put('base-pending', purchaseKey);
           });
         }
-        const settlement = await rail.confirm({ ...saved.proof, ...saved });
+        const settlement = await this.confirmBaseAttempt(rail, purchaseKey, saved);
         outcome = settlement.status;
-        if (settlement.authorizationUsed && !saved.authorizationUsed) {
-          this.storage.kv.put(purchaseKey, { ...saved, authorizationUsed: true });
-        }
         if (settlement.hash) saved.hash = settlement.hash;
       } else {
         const credential = Credential.deserialize(authorization);

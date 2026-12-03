@@ -381,6 +381,52 @@ test('Base settlement picks one RPC for its nonce, signing, broadcast and receip
   }
 });
 
+test('Base settlement only re-pins after every broadcast attempt was explicitly refused', async (t) => {
+  const preferred = 'https://read-only.example';
+  const alternate = 'https://base.drpc.org';
+  const account = privateKeyToAccount(`0x${'2'.repeat(64)}`);
+  const proof = { payer, nonce: tx, data: '0xdeadbeef', validBefore: Math.floor(Date.now() / 1000) + 60 };
+  const db = storage();
+  const object = new UkCompanyResults({ storage: db }, {});
+  let ambiguous = false;
+  const sends = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const request = new Request(input, init);
+    const { id, method, params } = await request.json();
+    const url = new URL(request.url).origin;
+    if (method === 'eth_sendRawTransaction') {
+      assert.equal(db.kv.get('purchase').serializedTransaction, params[0]);
+      sends.push({ url, raw: params[0] });
+      if (url === preferred) {
+        if (ambiguous && sends.length === 1) throw new Error('Connection lost after sending');
+        return new Response('Too many requests', { status: 429 });
+      }
+      return Response.json({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Rejected' } });
+    }
+    const result = {
+      eth_blockNumber: '0x42', eth_call: '0x' + '0'.repeat(64), eth_chainId: '0x2105',
+      eth_getTransactionCount: url === preferred ? '0x5' : '0x6', eth_getTransactionReceipt: null,
+      eth_fillTransaction: { tx: { chainId: '0x2105', gas: '0x10000', maxFeePerGas: '0x4', maxPriorityFeePerGas: '0x1', type: '0x2' } },
+    };
+    assert.ok(method in result, method);
+    return Response.json({ jsonrpc: '2.0', id, result: result[method] });
+  });
+  async function attempt() {
+    const rail = createBaseSettlement(account, preferred);
+    assert.equal(await rail.authorizationUsed(proof), false);
+    const saved = { ...await rail.prepare(proof), proof };
+    db.kv.put('purchase', saved);
+    assert.deepEqual(await object.confirmBaseAttempt(rail, 'purchase', saved), { status: 'pending' });
+  }
+  await attempt();
+  assert.deepEqual(sends.map(({ url }) => url), [preferred, preferred, preferred, alternate]);
+  assert.notEqual(sends[0].raw, sends.at(-1).raw);
+  ambiguous = true;
+  sends.length = 0;
+  await attempt();
+  assert.deepEqual(sends.map(({ url }) => url), [preferred, preferred, preferred]);
+});
+
 test('Base receipt recovery keeps a used authorization despite disagreeing RPCs and finds its transfer', async (t) => {
   const preferred = 'https://lagging.example';
   const indexed = 'https://base.drpc.org';

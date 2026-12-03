@@ -99,20 +99,36 @@ function baseHttp(url, fetchFn = baseRpcFetch) {
 }
 
 export function baseRpcTransport(preferredUrl) {
-  const transports = baseRpcEndpoints(preferredUrl).map((url) => http(url, { timeout: 2000, fetchFn: baseRpcFetch }));
+  return baseRpcCandidates(baseRpcEndpoints(preferredUrl));
+}
+
+function baseRpcCandidates(urls) {
+  const transports = urls.map((url) => http(url, { timeout: 2000, fetchFn: baseRpcFetch }));
   return fallback(transports, { retryCount: 2, retryDelay: 150 });
+}
+
+async function isBroadcastRefusal(response) {
+  if ([401, 403, 405, 429].includes(response.status)) return true;
+  if (!response.ok) return false;
+  const body = await response.clone().json().catch(() => null);
+  return [429, -32005, -32007, -32601, -32004].includes(body?.error?.code);
 }
 
 export async function broadcastBaseTransaction(url, serializedTransaction, validBefore) {
   const deadline = Number(validBefore) * 1000 - broadcastMarginMs;
   if (Date.now() >= deadline) return false;
   const controller = new AbortController();
-  const transport = baseHttp(url, (input, init) => {
+  let attempts = 0;
+  let refusals = 0;
+  const transport = baseHttp(url, async (input, init) => {
     if (Date.now() >= deadline) {
       controller.abort();
       throw controller.signal.reason;
     }
-    return baseRpcFetch(input, init);
+    attempts++;
+    const response = await baseRpcFetch(input, init);
+    if (await isBroadcastRefusal(response)) refusals++;
+    return response;
   });
   const rpc = createPublicClient({ chain: base, transport });
   try {
@@ -120,6 +136,7 @@ export async function broadcastBaseTransaction(url, serializedTransaction, valid
     return true;
   } catch (error) {
     if (controller.signal.aborted) return false;
+    if (attempts > 0 && refusals === attempts) return 'unavailable';
     throw error;
   }
 }
@@ -189,17 +206,26 @@ export function baseSettlement(env) {
 
 export function createBaseSettlement(account, preferredUrl) {
   let rpc;
+  const rejected = new Set();
+  async function pin(proof) {
+    const urls = baseRpcEndpoints(preferredUrl).filter((url) => !rejected.has(url));
+    if (!urls.length) return null;
+    const selector = createPublicClient({ chain: base, transport: baseRpcCandidates(urls) });
+    let url;
+    selector.transport.onResponse(({ status, transport }) => {
+      if (status === 'success') url = transport.value.url;
+    });
+    const used = await authorizationUsed(selector, proof);
+    rpc = createPublicClient({ chain: base, transport: baseHttp(url) });
+    return used;
+  }
   return {
     async authorizationUsed(proof) {
-      if (rpc) return authorizationUsed(rpc, proof);
-      const selector = createPublicClient({ chain: base, transport: baseRpcTransport(preferredUrl) });
-      let url;
-      selector.transport.onResponse(({ status, transport }) => {
-        if (status === 'success') url = transport.value.url;
-      });
-      const used = await authorizationUsed(selector, proof);
-      rpc = createPublicClient({ chain: base, transport: baseHttp(url) });
-      return used;
+      return rpc ? authorizationUsed(rpc, proof) : pin(proof);
+    },
+    async repin(proof) {
+      rejected.add(rpc.transport.url);
+      return pin(proof);
     },
     async canPay(payer) {
       return await rpc.readContract({ address: baseUsdc, abi, functionName: 'balanceOf', args: [payer] }) >= BigInt(baseAmount);
@@ -230,7 +256,9 @@ export function createBaseSettlement(account, preferredUrl) {
       }
       if (current.unavailable) return { status: 'pending' };
       try {
-        if (await broadcastBaseTransaction(url, payment.serializedTransaction, payment.validBefore)) {
+        const broadcast = await broadcastBaseTransaction(url, payment.serializedTransaction, payment.validBefore);
+        if (broadcast === 'unavailable' && !recovering) return { status: 'retry_provider' };
+        if (broadcast === true) {
           const receipt = await rpc.waitForTransactionReceipt({ hash: payment.hash, timeout: 8000, checkReplacement: false });
           if (isPaymentReceipt(receipt, payment)) return { status: 'paid', hash: payment.hash };
         }
