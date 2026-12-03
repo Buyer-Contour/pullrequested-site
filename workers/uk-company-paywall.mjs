@@ -33,7 +33,8 @@ function htmlResponse(content, response) {
 
 export function renderCompanyPaywall(response, offer) {
   const html = evmPaywall.generateHtml(offer.accepts[0], offer, { appName: 'Phantom Pipe', testnet: false });
-  return htmlResponse(html.replace('</head>', () => retryAccept + '</head>'), response);
+  return htmlResponse(html.replace('</head>', () => retryAccept + '</head>')
+    .replace('<body>', '<body><p style="margin:0;padding:.75rem;text-align:center;background:#fff;color:#111">Payment network: <strong>Base</strong></p>'), response);
 }
 
 export async function renderCompanyResults(response) {

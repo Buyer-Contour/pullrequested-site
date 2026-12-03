@@ -207,6 +207,7 @@ test('UK lookup negotiates a Base paywall after validation and only for unpaid b
   const page = await browser.text();
   assert.match(page, /appName: "Phantom Pipe"/);
   assert.match(page, /amount: 0\.001/);
+  assert.match(page, /<body>\s*<p[^>]*>Payment network: <strong>Base<\/strong><\/p>/);
   assert.match(page, /headers\.set\('Accept', 'text\/html'\)/);
   const body = await api.json();
   assert.equal(body.pay_in_browser, 'https://phantompipe.com' + path + query);
