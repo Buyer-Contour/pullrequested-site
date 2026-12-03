@@ -11,11 +11,12 @@ const usdcEvents = parseAbi([
   'event Transfer(address indexed from, address indexed to, uint256 value)',
 ]);
 const hashPattern = /^0x[\da-f]{64}$/i;
+const firstDepositUnits = 5_001;
+const defaultLastDepositUnits = 10_000;
 const lastDepositUnits = 1_000_000;
-const depositSlotCount = 5_000;
-const firstDepositUnits = lastDepositUnits - depositSlotCount + 1;
-const depositCursorKey = 'prepaid:deposit-cursor:' + lastDepositUnits;
-const depositSlotsFullKey = 'prepaid:slots-full-until:' + lastDepositUnits;
+const depositSlotCount = defaultLastDepositUnits - firstDepositUnits + 1;
+const depositCursorKey = 'prepaid:deposit-cursor';
+const depositSlotsFullKey = 'prepaid:slots-full-until';
 const depositWindow = 24 * 60 * 60;
 const miningGrace = 24 * 60 * 60;
 const claimGrace = 60 * 60;
@@ -28,7 +29,9 @@ export const prepaidOffer = {
   balance: '/api/prepaid/balance',
   network: baseNetwork,
   currency: 'USDC',
+  min_deposit_usdc: usdc(firstDepositUnits),
   max_deposit_usdc: usdc(lastDepositUnits),
+  deposit_quote: 'Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.',
   balance_policy: 'Unused balance never expires and is refunded on request to the wallet that paid.',
 };
 
@@ -37,7 +40,7 @@ export const prepaidSteps = {
   request_header: 'Authorization: Bearer <key>',
   receipt_header: 'Prepaid-Receipt',
   steps: [
-    'POST /api/prepaid/keys and save the key, which is shown once.',
+    'POST /api/prepaid/keys (optionally with ?amount=0.10) and save the key, which is shown once.',
     'Send the exact deposit.amount_usdc in native Base USDC to deposit.pay_to before deposit.expires_at.',
     'After finalization, POST /api/prepaid/top-up with the Bearer key and JSON {"tx_hash":"0x…"} before deposit.claim_by.',
     'Check GET /api/prepaid/balance and retry the same data URL with the Bearer key.',
@@ -46,7 +49,10 @@ export const prepaidSteps = {
 
 export const prepaidRecovery = {
   invalid_prepaid_key: 'Use Authorization: Bearer <key> with the key returned by POST /api/prepaid/keys.',
+  invalid_deposit_amount: 'Pass one amount query parameter as a decimal in USDC from 0.005001 to 1.000000, with at most six fractional digits.',
+  prepaid_deposit_already_reserved: 'Use the existing deposit instructions or wait for claim_by to pass before requesting a different amount on this key.',
   invalid_top_up: 'POST JSON {"tx_hash":"0x…"} with the Bearer key and the 32-byte Base transaction hash.',
+  prepaid_quote_requires_empty_body: 'Request a quote with ?amount and no body. To claim a transfer, remove the amount query parameter and send JSON {"tx_hash":"0x…"}.',
   deposit_not_finalized: 'Wait for Base finalization and retry the same claim with the same hash and key. Do not send another transfer.',
   deposit_claim_window_expired: 'POST /api/prepaid/keys with the same Bearer key for fresh deposit instructions.',
   no_matching_deposit: 'Check that the finalized Base USDC transfer used the exact reserved amount and address before expires_at.',
@@ -69,6 +75,13 @@ const error = (name, status, headers) => json({
 function usdc(units) {
   const value = BigInt(units);
   return String(value / 1_000_000n) + '.' + String(value % 1_000_000n).padStart(6, '0');
+}
+
+function depositAmountUnits(amount) {
+  if (!/^[01](?:\.\d{1,6})?$/.test(amount)) return null;
+  const [whole, fraction = ''] = amount.split('.');
+  const units = Number(whole) * 1_000_000 + Number(fraction.padEnd(6, '0'));
+  return units >= firstDepositUnits && units <= lastDepositUnits ? units : null;
 }
 
 export async function prepaidKeyHash(authorization) {
@@ -108,20 +121,26 @@ async function topUpHash(request) {
 }
 
 export async function handlePrepaid(request, env) {
-  const route = routes.get(new URL(request.url).pathname);
+  const { pathname, searchParams } = new URL(request.url);
+  const route = routes.get(pathname);
   if (!route) return null;
   const [method, path] = route;
   if (request.method !== method) return error('method_not_allowed', 405, { Allow: method });
   try {
     const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-    if (path === '/prepaid/create') {
+    const quoteTopUp = path === '/prepaid/top-up' && searchParams.has('amount');
+    if (path === '/prepaid/create' || quoteTopUp) {
       if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'prepaid:' + ip })).success) {
         return error('prepaid_key_creation_rate_limited', 429, { 'Retry-After': '60' });
       }
       const authorization = request.headers.get('Authorization');
       const keyHash = await prepaidKeyHash(authorization);
-      if (authorization !== null && !keyHash) return error('invalid_prepaid_key', 401);
-      return await prepaidRequest(env, path, { keyHash });
+      if ((quoteTopUp || authorization !== null) && !keyHash) return error('invalid_prepaid_key', 401);
+      const amounts = searchParams.getAll('amount');
+      const requestedUnits = amounts.length === 1 ? depositAmountUnits(amounts[0]) : undefined;
+      if (amounts.length > 1 || requestedUnits === null) return error('invalid_deposit_amount', 400);
+      if (quoteTopUp && request.body) return error('prepaid_quote_requires_empty_body', 400);
+      return await prepaidRequest(env, '/prepaid/create', { keyHash, requestedUnits });
     }
     const keyHash = await prepaidKeyHash(request.headers.get('Authorization'));
     if (!keyHash) return error('invalid_prepaid_key', 401);
@@ -235,12 +254,15 @@ function depositInstructions({ units, expires, claimBy }) {
   };
 }
 
-function reserveDeposit(kv, now) {
-  if ((kv.get(depositSlotsFullKey) ?? 0) > now) return null;
-  const cursor = kv.get(depositCursorKey) ?? firstDepositUnits;
+function reserveDeposit(kv, now, requestedUnits) {
+  const useDefault = requestedUnits === undefined;
+  if (useDefault && (kv.get(depositSlotsFullKey) ?? 0) > now) return null;
+  const cursor = useDefault ? kv.get(depositCursorKey) ?? firstDepositUnits : requestedUnits;
+  const roomAbove = lastDepositUnits - cursor;
   let earliest = Infinity;
   for (let offset = 0; offset < depositSlotCount; offset++) {
-    const units = firstDepositUnits + (cursor - firstDepositUnits + offset) % depositSlotCount;
+    const units = useDefault ? firstDepositUnits + (cursor - firstDepositUnits + offset) % depositSlotCount
+      : offset <= roomAbove ? cursor + offset : cursor - (offset - roomAbove);
     const key = 'prepaid:slot:' + units;
     const availableAt = kv.get(key) ?? 0;
     if (availableAt > now) {
@@ -250,10 +272,10 @@ function reserveDeposit(kv, now) {
     const expires = now + depositWindow;
     const claimBy = expires + miningGrace + claimGrace;
     kv.put(key, claimBy);
-    kv.put(depositCursorKey, units === lastDepositUnits ? firstDepositUnits : units + 1);
-    return { units, start: now, expires, claimBy };
+    if (useDefault) kv.put(depositCursorKey, units === defaultLastDepositUnits ? firstDepositUnits : units + 1);
+    return { units, start: now, expires, claimBy, ...(useDefault ? {} : { requestedUnits }) };
   }
-  kv.put(depositSlotsFullKey, earliest);
+  if (useDefault) kv.put(depositSlotsFullKey, earliest);
   return null;
 }
 
@@ -268,12 +290,16 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
       const account = key ? { id, balanceUnits: '0' } : id && kv.get(accountKey);
       if (!account) return error('invalid_prepaid_key', 401);
       const now = Math.floor(Date.now() / 1000);
+      const { requestedUnits } = input;
       if (!account.deposit || now >= account.deposit.claimBy) {
-        const deposit = reserveDeposit(kv, now);
+        const deposit = reserveDeposit(kv, now, requestedUnits);
         if (!deposit) return error('prepaid_deposit_slots_full', 503, { 'Retry-After': '60' });
         account.deposit = deposit;
         kv.put(accountKey, account);
         if (key) kv.put('prepaid:key:' + keyHash, id);
+      } else if (requestedUnits !== undefined &&
+          requestedUnits !== (account.deposit.requestedUnits ?? account.deposit.units)) {
+        return error('prepaid_deposit_already_reserved', 409);
       }
       const details = { ...balance(account), deposit: depositInstructions(account.deposit) };
       return key ? json({ key, ...details }, 201) : json(details);

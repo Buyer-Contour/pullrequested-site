@@ -266,41 +266,25 @@ test('top-up rejects malformed hashes and limits valid claims by IP and credenti
 
 test('deposit amounts remain exclusive while pending, then can be reused without changing buyer identity', async (t) => {
   const { dbs, env, request } = fixture();
-  const legacyKey = 'pp_' + 'a'.repeat(64);
-  const keyHash = await prepaidKeyHash('Bearer ' + legacyKey);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   const create = (key) => request('/api/prepaid/keys', { method: 'POST', headers: {
     'CF-Connecting-IP': '192.0.2.1', ...(key && { Authorization: 'Bearer ' + key }),
   } });
-  const legacy = { id: 'legacy-buyer', balanceUnits: '2000', deposit: {
-    units: 5001, start: Math.floor(now / 1000), expires: Math.floor(now / 1000) + 86_400,
-    claimBy: Math.floor(now / 1000) + 49 * 60 * 60,
-  } };
-  env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
-  const db = dbs.get('company-payment-ledger');
-  db.kv.put('prepaid:deposit-cursor', 5002);
-  db.kv.put('prepaid:slots-full-until', legacy.deposit.claimBy);
-  db.kv.put('prepaid:key:' + keyHash, legacy.id);
-  db.kv.put('prepaid:account:' + legacy.id, legacy);
   const initial = await (await create()).json();
-  const stored = db.values;
-  const first = 995_001;
+  const stored = dbs.get('company-payment-ledger').values;
+  const first = 5001;
   const expires = Date.parse(initial.deposit.expires_at);
   const claimBy = Date.parse(initial.deposit.claim_by);
   assert.equal(claimBy - expires, 25 * 60 * 60 * 1000);
-  assert.equal(initial.deposit.amount_usdc, '0.995001');
-  const existing = await (await create(legacyKey)).json();
-  assert.equal(existing.deposit.amount_usdc, '0.005001');
-  assert.equal(existing.balance, '0.002000');
+  assert.equal(initial.deposit.amount_usdc, '0.005001');
   env.UK_COMPANY_LOOKUPS.limit = async ({ key }) => ({ success: key !== 'prepaid:192.0.2.1' });
   assert.equal((await create()).status, 429);
   env.UK_COMPANY_LOOKUPS.limit = async () => ({ success: true });
 
   now = claimBy - 1000;
-  for (let units = first + 1; units < 1_000_000; units++) stored.set('prepaid:slot:' + units, claimBy / 1000);
-  const atCap = await (await create()).json();
-  assert.equal(atCap.deposit.amount_usdc, '1.000000');
+  for (let units = first + 1; units <= 10_000; units++) stored.set('prepaid:slot:' + units, claimBy / 1000);
+  stored.set('prepaid:deposit-cursor', first);
   const unavailable = await create();
   assert.equal(unavailable.status, 503);
   assert.equal((await unavailable.json()).error, 'prepaid_deposit_slots_full');
@@ -321,6 +305,49 @@ test('deposit amounts remain exclusive while pending, then can be reused without
   assert.equal(buyer.key, undefined);
   assert.notEqual(buyer.deposit.amount_usdc, second.deposit.amount_usdc);
   assert.equal(Date.parse(buyer.deposit.expires_at), now + 24 * 60 * 60 * 1000);
+});
+
+test('explicit prepaid quotes stay unique across requested amounts and the default range', async (t) => {
+  const { request } = fixture();
+  const create = (query = '') => request('/api/prepaid/keys' + query, { method: 'POST' });
+  for (const query of ['?amount=', '?amount=0.005000', '?amount=1.000001', '?amount=0.1000000',
+    '?amount=NaN', '?amount=1e-1', '?amount=0.10&amount=0.10']) {
+    const response = await create(query);
+    assert.equal(response.status, 400, query);
+    assert.equal((await response.json()).error, 'invalid_deposit_amount');
+  }
+
+  const minimum = await (await create('?amount=0.005001')).json();
+  assert.equal(minimum.deposit.amount_usdc, '0.005001');
+  assert.equal((await (await create()).json()).deposit.amount_usdc, '0.005002');
+  const target = await (await create('?amount=0.10')).json();
+  assert.equal(target.deposit.amount_usdc, '0.100000');
+  assert.equal((await (await create('?amount=0.100001')).json()).deposit.amount_usdc, '0.100001');
+  assert.equal((await (await create('?amount=0.10')).json()).deposit.amount_usdc, '0.100002');
+  const atCap = await Promise.all([create('?amount=1.00'), create('?amount=1.00')]);
+  assert.deepEqual(new Set(await Promise.all(atCap.map(async (response) => (await response.json()).deposit.amount_usdc))),
+    new Set(['1.000000', '0.999999']));
+
+  const topUp = (amount, init) => request('/api/prepaid/top-up?amount=' + amount, { method: 'POST', ...init });
+  const headers = { Authorization: 'Bearer ' + target.key };
+  assert.equal((await topUp('0.10')).status, 401);
+  const mixed = await topUp('0.10', { headers, body: JSON.stringify({ tx_hash: tx }) });
+  assert.equal(mixed.status, 400);
+  assert.equal((await mixed.json()).error, 'prepaid_quote_requires_empty_body');
+  const same = await topUp('0.100000', { headers });
+  assert.equal(same.status, 200);
+  assert.deepEqual((await same.json()).deposit, target.deposit);
+  const conflicting = await topUp('0.20', { headers });
+  assert.equal(conflicting.status, 409);
+  assert.equal((await conflicting.json()).error, 'prepaid_deposit_already_reserved');
+
+  t.mock.method(Date, 'now', () => Date.parse(target.deposit.claim_by));
+  const renewed = await topUp('0.20', { headers });
+  assert.equal(renewed.status, 200);
+  const quote = await renewed.json();
+  assert.equal(quote.buyer_id, target.buyer_id);
+  assert.equal(quote.key, undefined);
+  assert.equal(quote.deposit.amount_usdc, '0.200000');
 });
 
 test('Base prepaid deposits credit one buyer once; purchases, empty results, and one sample are distinct', async (t) => {
@@ -368,7 +395,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
     }
     return Response.json({ jsonrpc: '2.0', id, result });
   });
-  const create = () => request('/api/prepaid/keys', { method: 'POST' });
+  const create = () => request('/api/prepaid/keys?amount=0.10', { method: 'POST' });
   const created = await create();
   assert.equal(created.status, 201);
   assert.equal(created.headers.get('Cache-Control'), 'no-store');
@@ -379,7 +406,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.ok(!JSON.stringify([...stored]).includes(first.key));
   assert.notEqual(first.buyer_id, second.buyer_id);
   assert.notEqual(first.deposit.amount_usdc, second.deposit.amount_usdc);
-  assert.ok(Number(first.deposit.amount_usdc) > 0.01 && Number(first.deposit.amount_usdc) <= 1);
+  assert.equal(first.deposit.amount_usdc, '0.100000');
   assert.equal(first.deposit.asset, baseUsdc);
   assert.equal(first.deposit.pay_to, basePayTo);
   assert.equal(first.deposit.network, 'eip155:8453');

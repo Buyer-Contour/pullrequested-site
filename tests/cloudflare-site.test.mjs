@@ -115,10 +115,16 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(docsHtml, /Funding rival reports:.*must cover the quoted/);
   const balancePolicy = 'Unused balance never expires and is refunded on request to the wallet that paid.';
   assert.ok(docsHtml.includes(balancePolicy));
+  assert.equal(spec.components.parameters.PrepaidAmount.name, 'amount');
+  for (const path of ['/api/prepaid/keys', '/api/prepaid/top-up']) {
+    assert.deepEqual(spec.paths[path].post.parameters, [{ $ref: '#/components/parameters/PrepaidAmount' }]);
+  }
   for (const product of offer.pay_per_call.filter(({ prepaid }) => prepaid)) {
     const prepaid = spec.paths[new URL(product.url).pathname].get['x-payment-info'].prepaid;
     for (const terms of [product.prepaid, prepaid]) {
+      assert.equal(terms.min_deposit_usdc, '0.005001');
       assert.equal(terms.max_deposit_usdc, '1.000000');
+      assert.match(terms.deposit_quote, /\?amount=0\.10.*default 0\.005001–0\.010000/);
       assert.equal(terms.balance_policy, balancePolicy);
     }
   }
@@ -149,7 +155,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(guide, /lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town/);
   assert.ok(guide.includes(companies.example_url));
   assert.ok(guide.indexOf(rival.example_url) < guide.indexOf('## Integrate'));
-  assert.match(guide, /One new deposit can cover the maximum report price of 0\.80 USDC/);
+  assert.match(guide, /Use `amount` to request a deposit large enough to cover the report/);
   for (const asset of [docsHtml, guide, JSON.stringify(offer)]) {
     assert.doesNotMatch(asset, /stripe|checkout|quote-pay-v1/i);
   }

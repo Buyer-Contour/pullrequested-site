@@ -28,13 +28,13 @@ npx --yes mppx@0.22.0 "$URL" --protocol mpp --network mainnet --confirm -i
 
 For manual retries, use `PAYMENT-SIGNATURE` from an x402 v2 client (or `X-PAYMENT` for v1), or `Authorization: Payment …` from a Tempo MPP wallet. Save the result and receipt. If a receipt is pending, observe `Retry-After` and retry the same URL with the original credential; do not send another transfer.
 
-For prepaid, create a key, have a sponsor send the exact returned native Base USDC amount before expiry, and claim the finalized transfer before `claim_by`. New deposit quotes range from 0.995001 to 1.000000 USDC (up to 1,000 calls at 0.001 USDC each). Keep the key private. Unused balance never expires and is refunded on request to the wallet that paid.
+For prepaid, create a key and keep it private. Pass `?amount=0.10` on `POST /api/prepaid/keys` to request about 100 calls at 0.001 USDC each. Request from 0.005001 to 1.000000 USDC (up to 1,000 calls), with at most six decimal places; if omitted, a new quote is in the default 0.005001–0.010000 USDC range. The reserved amount may differ slightly from your request. Have a sponsor send the exact returned native Base USDC amount before expiry and claim the finalized transfer before `claim_by`. Unused balance never expires and is refunded on request to the wallet that paid.
 
-For a paid rival report, the balance on the same key must cover the quoted `amount_usd`. One new deposit can cover the maximum report price of 0.80 USDC.
+For a paid rival report, the balance on the same key must cover the quoted `amount_usd`. Use `amount` to request a deposit large enough to cover the report.
 
 ```sh
 BASE='https://phantompipe.com'
-reply=$(curl -fsS -X POST "$BASE/api/prepaid/keys")
+reply=$(curl -fsS -X POST "$BASE/api/prepaid/keys?amount=0.10")
 PREPAID_KEY=$(printf '%s\n' "$reply" | jq -er .key)
 printf '%s\n' "$reply" | jq .deposit
 # After finalization, paste the transaction hash and press Enter.
@@ -46,6 +46,8 @@ curl -fsS "$BASE/api/prepaid/balance" -H "Authorization: Bearer $PREPAID_KEY"
 # For rival reports, retry only once the balance covers the quoted amount.
 curl -i "$URL" -H "Authorization: Bearer $PREPAID_KEY"
 ```
+
+To quote a top-up for an existing key, use `POST /api/prepaid/top-up?amount=0.10` with `Authorization: Bearer <key>` and no body. Repeat the same requested amount to retrieve an active quote; wait until `claim_by` to request a different amount. Claim without the amount query parameter, using the transaction hash as shown above.
 
 ## UK new companies (pay per call)
 
