@@ -25,6 +25,18 @@
       "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.001" },
       "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "sample_query":"sample=true"},
       "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
+    },
+    {
+      "id": "rival-changes",
+      "name": "Weekly rival change tracking",
+      "description": "Weekly changes for Milo (Plazmi), Botto and Infinite Objects from public pages. Every row includes its source URL and last-checked date; 0.10 per changed field, and unchanged, baseline and unavailable rows are free, so a week with no changes is free.",
+      "method": "GET",
+      "url": "https://phantompipe.com/api/mpp/rival-changes",
+      "docs_url": "https://phantompipe.com/docs/#rival-changes",
+      "example_url": "https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects",
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount_per_changed_field": "0.10", "empty_results_free": true },
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount_per_changed_field": "0.10" },
+      "charge_once_per": ["payer", "iso_week", "rival_set"]
     }
   ],
   "fixed_price_services": {

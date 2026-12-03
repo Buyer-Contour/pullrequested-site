@@ -49,6 +49,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
+    'get_rival_changes_link',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
   const { inputSchema: briefSchema } = tools.find(({ name }) => name === 'submit_brief');
@@ -89,6 +90,13 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(invalidSic.structuredContent.max_sic_codes, 10);
   assert.deepEqual(invalidSic.structuredContent.invalid_sic_codes, ['63111']);
   assert.equal((await call('get_uk_new_companies_link', { sic: '62012', days: '91' })).isError, true);
+  const rivalLink = (await call('get_rival_changes_link', { week: '2026-W49', rivals: 'infinite-objects,botto' }))
+    .structuredContent;
+  assert.equal(rivalLink.url, 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&rivals=botto%2Cinfinite-objects');
+  assert.equal(rivalLink.amount_per_changed_field, '0.10');
+  assert.equal((await call('get_rival_changes_link', {})).structuredContent.url, 'https://phantompipe.com/api/mpp/rival-changes');
+  assert.equal((await call('get_rival_changes_link', { rivals: 'acme' })).isError, true);
+  assert.equal((await call('get_rival_changes_link', { week: '49' })).isError, true);
   const links = (await call('get_quote_payment_links', { signed_quote_token: 'token+/=' })).structuredContent;
   assert.equal(links.card_url, origin + '/q/token%2B%2F%3D');
   assert.equal(new URL(links.mpp_url).searchParams.get('quote'), 'token+/=');
