@@ -2,7 +2,7 @@ import { Challenge, Credential, Receipt } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRequest, verifyBaseDeposit } from './prepaid.mjs';
+import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
 import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails } from './pay-per-call-tempo.mjs';
 import { baseSettlement, parseX402, usdUnits, x402Offer, x402Response } from './pay-per-call-x402.mjs';
 
@@ -14,9 +14,39 @@ const json = (body, status = 200, headers = {}) => Response.json(body, {
   headers: { 'Cache-Control': 'no-store', ...headers },
 });
 
-export function failure(error, status, sourceAt = null, headers, source) {
-  return json({ ...(typeof error === 'string' ? { error } : { error: error.message, ...error.details }),
-    data_source: source, source_retrieved_at: sourceAt }, status, headers);
+const mppSteps = {
+  currency: 'OUSD', network: 'Tempo',
+  challenge_header: 'WWW-Authenticate', request_header: 'Authorization: Payment <credential>', receipt_header: 'Payment-Receipt',
+  steps: ['Use an MPP-compatible Tempo wallet to sign the challenge, then retry the same URL with the Payment credential.'],
+};
+const x402Steps = {
+  currency: 'USDC', network: 'eip155:8453', scheme: 'exact',
+  steps: ['Use an x402 client to sign the exact EIP-3009 authorization from the challenge, then retry the same URL. The service submits the transfer and pays Base gas.'],
+  v2: { challenge_header: 'PAYMENT-REQUIRED', request_header: 'PAYMENT-SIGNATURE', receipt_header: 'PAYMENT-RESPONSE' },
+  v1: { challenge_body_field: 'accepts', request_header: 'X-PAYMENT', receipt_header: 'X-PAYMENT-RESPONSE' },
+};
+const paymentRecovery = {
+  ...prepaidRecovery,
+  use_one_payment_credential: 'Send only one payment credential: Authorization, PAYMENT-SIGNATURE, or X-PAYMENT.',
+  invalid_payment_credential: 'GET the same URL without a credential for a fresh WWW-Authenticate challenge, then use your Tempo MPP wallet to sign it.',
+  invalid_x402_credential: 'GET the same URL without a credential and sign the exact offer. Use PAYMENT-SIGNATURE for v2 or X-PAYMENT for v1.',
+  invalid_x402_validity_window: 'Get a fresh x402 offer and sign an authorization valid now for at most five minutes into the future.',
+  fresh_x402_authorization_required: 'Sign a fresh x402 authorization with the same wallet and retry the same URL. A saved purchase will not be charged again.',
+  insufficient_base_usdc: 'Check your native Base USDC balance, then GET the same URL without a credential for a fresh offer.',
+  payment_query_mismatch: 'Retry the URL and filter associated with this credential; get a fresh challenge to change the query.',
+  company_lookup_expired: 'The saved result expired. Check the original payment status before fetching a new challenge on the same URL.',
+  company_payment_expired: 'Check whether the original payment settled before fetching a new challenge on the same URL.',
+  company_receipt_pending: 'Wait for Retry-After, then retry the same URL with the original credential to check settlement. Do not send another transfer.',
+  company_payment_failed: 'Check the original payment status before fetching a fresh challenge on the same URL.',
+};
+
+export function failure(error, status, sourceAt = null, headers, source, filter) {
+  const details = typeof error === 'string' ? { error } : { error: error.message, ...error.details };
+  const nextStep = Object.hasOwn(paymentRecovery, details.error) ? paymentRecovery[details.error] : undefined;
+  return json({ ...details, ...(nextStep && { next_step: nextStep }),
+    ...(filter && { filter, snapshot_date: sourceAt?.slice(0, 10) ?? null }),
+    data_source: source, source_retrieved_at: sourceAt }, status,
+  details.error === 'company_receipt_pending' ? { 'Retry-After': '5', ...headers } : headers);
 }
 
 async function paymentError(response, sourceAt, advertise = false, x402, source, metadata) {
@@ -68,12 +98,13 @@ async function fingerprint(authorization) {
 }
 
 export async function chargeForResult(request, env, {
-  amount, scope, description, result: suppliedResult, free, source, filter, sample = false, legacyTempoFallback = false, discovery,
+  amount, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
+  sample = false, supportsSample = false, legacyTempoFallback = false,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
   let sourceAt = result?.source_retrieved_at ?? null;
-  const fail = (error, status, date = sourceAt, headers) => failure(error, status, date, headers, source);
+  const fail = (error, status, date = sourceAt, headers) => failure(error, status, date, headers, source, filter);
   const authorization = request.headers.get('Authorization');
   const legacyX402 = request.headers.get('X-Payment');
   const modernX402 = request.headers.get('Payment-Signature');
@@ -172,7 +203,7 @@ export async function chargeForResult(request, env, {
       if (response.ok) return response;
       const { error } = await response.json();
       if (error === 'sample_requires_top_up') {
-        return fail({ message: error, details: { prepaid: prepaidOffer } }, response.status);
+        return fail({ message: error, details: { prepaid: prepaidOffer, docs_url: docsUrl } }, response.status);
       }
       if (error === 'sample_funding_history_unavailable') {
         return fail(error, response.status, sourceAt, { 'Retry-After': response.headers.get('Retry-After') });
@@ -197,8 +228,29 @@ export async function chargeForResult(request, env, {
       method: 'POST', body: JSON.stringify({ scope, result }),
     });
     if (!saved.ok) return fail('company_lookup_unavailable', 503, sourceAt);
-    return paymentError(challenge.challenge, sourceAt, true, x402Enabled ? x402Offer(request.url, units, description, discovery) : undefined,
-      source, { ...(prepaidError && { error: prepaidError }), filter: result.filter, snapshot_date: result.snapshot_date });
+    const prepaid = { ...prepaidSteps, amount, ...(supportsSample && {
+      sample: { query: 'sample=true', requires_credited_top_up: true, once_per: ['buyer_id', 'funding_wallet'],
+        next_step: 'After a credited top-up, add sample=true to the lookup URL for one free non-empty sample of up to 10 rows.' },
+    }) };
+    const mpp = { ...mppSteps, amount, ...(pullOnly && {
+      steps: ['Sign the Tempo pull challenge; do not send a separate transfer. Retry the same URL with the Payment credential.'],
+    }) };
+    const x402 = x402Enabled ? x402Offer(request.url, units, description, discovery) : undefined;
+    const payInBrowser = x402 && browserPaywall ? request.url : undefined;
+    const response = await paymentError(challenge.challenge, sourceAt, true, x402,
+      source, {
+        hint: prepaidError ? paymentRecovery[prepaidError] : 'Choose one payment rail and retry the same URL with only that credential.',
+        ...(prepaidError && { error: prepaidError, next_step: paymentRecovery[prepaidError] }),
+        docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: {
+          mpp, ...(x402Enabled && { x402: { ...x402Steps, amount } }), prepaid,
+        },
+        filter: result.filter, snapshot_date: result.snapshot_date,
+      });
+    if (payInBrowser) {
+      response.headers.set('Vary', 'Accept');
+      if (authorization === null) return browserPaywall(response, x402.v2);
+    }
+    return response;
   } catch {
     return fail('company_lookup_unavailable', 503, sourceAt);
   }
@@ -297,7 +349,7 @@ export class PayPerCallLedger {
   async settlePayment(input) {
     const { scope, amount, description, result, proof, version, authorization, url, recordedReceipt, legacy, free: isFree, filter } = input;
     const sourceAt = result.source_retrieved_at ?? null;
-    const fail = (error, status, date = sourceAt) => failure(error, status, date, undefined, result.data_source);
+    const fail = (error, status, date = sourceAt) => failure(error, status, date, undefined, result.data_source, filter);
     const key = 'purchase:' + proof.payer + ':' + (result.snapshot_date ?? sourceAt?.slice(0, 10) ?? '') + ':' + scope;
     const identity = version ? 'base:' + proof.nonce : 'tempo:' + proof.hash;
     const nonceKey = 'nonce:' + proof.payer + ':' + identity;

@@ -80,11 +80,13 @@ export function x402Offer(url, units, description, discovery) {
       [name, { ...field, required: discovery.querySchema.required.includes(name) }])) },
     output: { ...discovery.outputSchema, example: discovery.outputExample },
   };
+  const v2 = { x402Version: 2, resource, accepts: [{ ...requirements, network: baseNetwork, amount: units }],
+    ...(discovery && { extensions: { bazaar: bazaar(discovery) } }) };
   return {
     legacy: { x402Version: 1, accepts: [{ ...requirements, network: 'base', maxAmountRequired: units,
       resource: url, description: resource.description, mimeType: resource.mimeType, ...(outputSchema && { outputSchema }) }] },
-    header: encode({ x402Version: 2, resource, accepts: [{ ...requirements, network: baseNetwork, amount: units }],
-      ...(discovery && { extensions: { bazaar: bazaar(discovery) } }) }),
+    v2,
+    header: encode(v2),
   };
 }
 

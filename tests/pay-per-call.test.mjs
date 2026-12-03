@@ -533,6 +533,12 @@ test('shared charge accepts a sibling scope, variable price, exact Base proof an
   assert.deepEqual(offer.resource, { url, description: terms.description, mimeType: 'application/json' });
   assert.equal(offer.accepts[0].amount, '300000');
   const legacy = await quote.json();
+  assert.equal(legacy.amount_usd, '0.30');
+  assert.equal(legacy.changed_fields, 2);
+  assert.equal(legacy.payment_options.mpp.request_header, 'Authorization: Payment <credential>');
+  assert.equal(legacy.payment_options.x402.v2.request_header, 'PAYMENT-SIGNATURE');
+  assert.equal(legacy.payment_options.x402.v1.request_header, 'X-PAYMENT');
+  assert.ok(!legacy.payment_options.prepaid.sample);
   assert.equal(legacy.accepts[0].maxAmountRequired, '300000');
   assert.equal(legacy.accepts[0].description, terms.description);
   const signed = async (nonce, value) => {
@@ -552,7 +558,9 @@ test('shared charge accepts a sibling scope, variable price, exact Base proof an
   };
   const invalid = await call(await signed('1', '1000'));
   assert.equal(invalid.status, 400);
-  assert.deepEqual(await invalid.json(), { error: 'invalid_x402_credential', source_retrieved_at: result.source_retrieved_at });
+  const { next_step, ...error } = await invalid.json();
+  assert.match(next_step, /PAYMENT-SIGNATURE/);
+  assert.deepEqual(error, { error: 'invalid_x402_credential', source_retrieved_at: result.source_retrieved_at });
   assert.equal((await call(undefined, true)).status, 200);
   assert.equal(paid, 0);
   for (const nonce of ['2', '3']) {

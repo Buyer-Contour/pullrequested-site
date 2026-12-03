@@ -64,6 +64,8 @@ test('a changed field is charged 0.10 and every row carries a source URL and las
   assert.equal(result.week, '2026-W49');
   assert.equal(result.compared_with, '2026-W48');
   assert.equal(result.changed_fields, 1);
+  assert.deepEqual(result.filter, { week: '2026-W49', rivals: ['milo', 'botto', 'infinite-objects'] });
+  assert.equal(result.snapshot_date, '2026-12-03');
   assert.equal(result.source_retrieved_at, '2026-12-03T17:00:00.000Z');
   for (const row of result.rows) {
     assert.match(row.source_url, /^https:\/\//);
@@ -92,6 +94,8 @@ test('a week with no changed fields is free, and a rival filter prices only its 
   assert.equal(body.changed_fields, 0);
   assert.equal(body.amount_usd, '0.00');
   assert.deepEqual(body.rivals, ['botto', 'infinite-objects']);
+  assert.deepEqual(body.filter, { week: '2026-W49', rivals: ['botto', 'infinite-objects'] });
+  assert.equal(body.snapshot_date, '2026-12-03');
   assert.equal(charges.length, 0, 'a no-change report never reaches the payment path');
 });
 
@@ -143,6 +147,10 @@ test('bad parameters, untracked weeks and dead sources are rejected without a ch
     return [response.status, body.error];
   };
   assert.deepEqual(await status('?week=2026-49'), [400, 'invalid_week']);
+  assert.deepEqual(await status('?week=2026-W00'), [400, 'invalid_week']);
+  assert.deepEqual(await status('?week=2025-W53'), [400, 'invalid_week']);
+  assert.deepEqual(await status('?rival=botto'), [400, 'invalid_query']);
+  assert.deepEqual(await status('?rivals=botto&rivals=milo'), [400, 'invalid_query']);
   assert.deepEqual(await status('?week=2026-W50'), [400, 'week_not_started']);
   assert.deepEqual(await status('?week=2026-W40'), [404, 'week_not_tracked']);
   assert.deepEqual(await status('?rivals=acme'), [400, 'invalid_rivals']);

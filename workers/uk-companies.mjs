@@ -1,4 +1,5 @@
 import { chargeForResult, failure } from './pay-per-call.mjs';
+import { acceptsBrowserHtml, renderCompanyPaywall, renderCompanyResults } from './uk-company-paywall.mjs';
 import { CompaniesHouseThrottle, companiesDiscovery, companiesPath, companiesPrice, companiesSource, parseCompanyQuery, searchCompanies } from './uk-company-query.mjs';
 
 const fail = (error, status, sourceAt, headers) => failure(error, status, sourceAt, headers, companiesSource);
@@ -19,11 +20,16 @@ export async function handleUkCompanies(request, env) {
     return fail(error, 400);
   }
   const scope = companiesPath + ':' + JSON.stringify(query);
-  return chargeForResult(request, env, {
+  const wantsHtml = acceptsBrowserHtml(request);
+  const response = await chargeForResult(request, env, {
     amount: companiesPrice, scope, description: 'UK new companies lookup',
-    source: companiesSource, filter: query, free: (result) => result.companies.length === 0, sample, legacyTempoFallback: true, discovery: companiesDiscovery,
+    source: companiesSource, filter: query, free: (result) => result.companies.length === 0, sample, legacyTempoFallback: true,
+    docsUrl: 'https://phantompipe.com/docs/#uk-new-companies', supportsSample: true, discovery: companiesDiscovery,
+    browserPaywall: wantsHtml ? renderCompanyPaywall : (response) => response,
     result: () => lookup(request, env, query, scope),
   });
+  return wantsHtml && request.headers.has('Payment-Signature') && response.ok
+    ? renderCompanyResults(response) : response;
 }
 
 async function lookup(request, env, query, scope) {

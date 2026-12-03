@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@netlify/blobs": "^10.7.13",
+    "@x402/paywall": "2.33.0",
     "mppx": "0.22.0",
     "ox": "0.14.67",
     "stripe": "^23.2.0",
