@@ -16,6 +16,7 @@ const tx = '0x' + '1'.repeat(64);
 const blockHash = '0x' + '2'.repeat(64);
 const from = '0x0000000000000000000000000000000000000043';
 const transfer = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)']);
+const authorizationUsed = parseAbi(['event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)']);
 
 function storage() {
   const values = new Map();
@@ -137,6 +138,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   let amount;
   let at = Math.floor(Date.now() / 1000) + 5;
   let depositAsset = baseUsdc;
+  let authorized = false;
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(input);
     if (url.hostname === 'api.company-information.service.gov.uk') {
@@ -161,6 +163,11 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
           data: numberToHex(amount, { size: 32 }),
         }],
       };
+      if (authorized) result.logs.unshift({
+        address: baseUsdc, transactionHash: tx, blockNumber: '0x42', blockHash, logIndex: '0x2',
+        topics: encodeEventTopics({ abi: authorizationUsed, eventName: 'AuthorizationUsed', args: { authorizer: from, nonce: tx } }),
+        data: '0x',
+      });
     } else {
       assert.equal(method, 'eth_getBlockByNumber');
       assert.ok(['finalized', '0x42'].includes(params[0]));
@@ -240,6 +247,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal((await claim()).status, 400);
   depositAsset = baseUsdc;
   assert.equal((await claim(second.key)).status, 400);
+  authorized = true;
   for (const credited of await Promise.all([claim(), claim()])) {
     assert.equal(credited.status, 200);
     assert.deepEqual(await credited.json(), { tx_hash: tx, credited_usdc: first.deposit.amount_usdc, log_indices: [3],

@@ -9,7 +9,6 @@ const routes = new Map([
 ]);
 const usdcEvents = parseAbi([
   'event Transfer(address indexed from, address indexed to, uint256 value)',
-  'event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)',
 ]);
 const hashPattern = /^0x[\da-f]{64}$/i;
 const firstDepositUnits = 5_001;
@@ -120,9 +119,8 @@ export async function verifyBaseDeposit(env, hash, reservation) {
   const block = await rpc.getBlock({ blockNumber: receipt.blockNumber });
   if (block.hash !== receipt.blockHash) return { pending: true };
   if (block.timestamp < BigInt(reservation.start) || block.timestamp >= BigInt(reservation.expires)) return { logs: [] };
-  const events = parseEventLogs({ abi: usdcEvents, logs: receipt.logs.filter(({ address }) => isAddressEqual(address, baseUsdc)) });
-  if (events.some(({ eventName }) => eventName === 'AuthorizationUsed')) return { logs: [] };
-  const logs = events.filter(({ args, removed, logIndex }) =>
+  const logs = parseEventLogs({ abi: usdcEvents, eventName: 'Transfer',
+    logs: receipt.logs.filter(({ address }) => isAddressEqual(address, baseUsdc)) }).filter(({ args, removed, logIndex }) =>
     !removed && Number.isSafeInteger(logIndex) && logIndex >= 0 &&
     !isAddressEqual(args.from, zeroAddress) && isAddressEqual(args.to, basePayTo) &&
     args.value === BigInt(reservation.units));
