@@ -40,7 +40,8 @@ async function entities(ids, props, signal) {
 }
 
 function statements(claims, property) {
-  const rows = (claims[property] ?? []).filter((row) => row.rank !== 'deprecated');
+  const rows = (claims[property] ?? []).filter((row) =>
+    row.rank !== 'deprecated' && (property !== fields.parent || !row.qualifiers?.P582?.length));
   return rows.some((row) => row.rank === 'preferred') ? rows.filter((row) => row.rank === 'preferred') : rows;
 }
 

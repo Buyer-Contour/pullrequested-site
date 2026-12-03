@@ -72,6 +72,11 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
     P452: [statement({ id: 'Q2' })], P159: [statement({ id: 'Q3' })],
     P571: [statement(dated('+2012-00-00T00:00:00Z', 9))],
     P1128: [statement({ amount: '+300' }, { P585: [{ datavalue: { value: dated('+2025-03-00T00:00:00Z', 10) } }] })],
+    P749: [
+      { ...statement({ id: 'Q4' }, { P582: [{ datavalue: { value: dated('+2020-00-00T00:00:00Z', 9) } }] }), rank: 'preferred' },
+      { ...statement({ id: 'Q5' }), rank: 'deprecated' },
+      { ...statement({ id: 'Q6' }), rank: 'normal' },
+    ],
   } };
   const fetchMock = t.mock.method(globalThis, 'fetch', async (url) => {
     if (url.origin === 'https://query.wikidata.org') {
@@ -82,7 +87,8 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
     }
     assert.equal(url.origin, 'https://www.wikidata.org');
     return Response.json({ success: 1, entities: url.searchParams.get('ids') === 'Q1'
-      ? { Q1: item } : { Q2: label('Technology'), Q3: label('London') } });
+      ? { Q1: item } : { Q2: label('Technology'), Q3: label('London'),
+        Q4: label('Former Parent'), Q5: label('Deprecated Parent'), Q6: label('Current Parent') } });
   });
   const route = '/api/mpp/buyer-map';
   const url = route + '?domain=example.com';
@@ -132,6 +138,8 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
   assert.deepEqual(report.filter, { domain: 'example.com' });
   assert.equal(report.source_retrieved_at.slice(0, 10), report.snapshot_date);
   assert.equal(report.account.name, 'Example Co');
+  assert.deepEqual(report.account.parent, ['Current Parent']);
+  assert.match(report.buyer_roles.find(({ role }) => role.startsWith('Parent-company')).evidence, /Current Parent/);
   assert.equal(report.amount_usd, '0.001');
   for (const row of [report.account, ...report.buyer_roles, ...report.signals]) {
     assert.equal(row.source_date, report.snapshot_date);
