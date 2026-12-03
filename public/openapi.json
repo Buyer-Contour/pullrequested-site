@@ -815,7 +815,7 @@
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
           ],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "sample_query":"sample=true"},
+          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
           "empty_results_free": true,
           "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
         },
@@ -823,7 +823,7 @@
           {"name":"sic", "in":"query", "required":true, "style":"form", "explode":false, "description":"Match any of 1 to 10 Companies House condensed UK SIC codes. Unknown or extra codes return HTTP 400 without a payment challenge.", "schema":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string","pattern":"^[0-9]{5}$"},"examples":[["62012"]]}, "example":["62012","62020","63110","63120"]},
           {"name":"town", "in":"query", "style":"form", "explode":false, "description":"Match any of the exact registered-office localities, case-insensitively.", "schema":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string","maxLength":60}}, "example":["London","Manchester","Birmingham"]},
           {"name":"days", "in":"query", "description":"Number of UTC calendar dates to search, including today.", "schema":{"type":"integer","minimum":1,"maximum":90,"default":30}},
-          {"name":"sample", "in":"query", "description":"Set to true for one free non-empty sample per prepaid buyer account. Requires a prepaid Bearer key.", "schema":{"type":"string","const":"true"}}
+          {"name":"sample", "in":"query", "description":"Set to true for one free non-empty sample. Requires a prepaid Bearer key with a credited Base USDC top-up. The sample is limited by buyer account and all funding wallet addresses, including across keys.", "schema":{"type":"string","const":"true"}}
         ],
         "responses": {
           "200": {
@@ -862,8 +862,9 @@
             "content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}
           },
           "401": {"description":"Invalid or missing prepaid Bearer key.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
+          "403": {"description":"sample_requires_top_up: claim a finalized Base USDC deposit using the prepaid instructions in the response.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "405": {"description":"Only GET is supported.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
-          "409": {"description":"Payment credential conflict or the prepaid buyer has already used the sample for a different filter.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
+          "409": {"description":"Payment credential conflict, the prepaid buyer already sampled a different filter, or a funding wallet was used to claim a sample under another key.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "410": {"description":"The saved lookup is no longer available, or the payment was not confirmed by the challenge deadline.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "429": {"description":"Unpaid lookup rate limit reached; retry after the indicated interval.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "502": {"description":"Companies House lookup failed before payment.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},

@@ -171,6 +171,12 @@ export async function chargeForResult(request, env, {
       const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample });
       if (response.ok) return response;
       const { error } = await response.json();
+      if (error === 'sample_requires_top_up') {
+        return fail({ message: error, details: { prepaid: prepaidOffer } }, response.status);
+      }
+      if (error === 'sample_funding_history_unavailable') {
+        return fail(error, response.status, sourceAt, { 'Retry-After': response.headers.get('Retry-After') });
+      }
       if (response.status !== 402) return fail(error, response.status);
       prepaidError = error;
     }
@@ -212,7 +218,7 @@ export class PayPerCallLedger {
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (request.method === 'POST' && path.startsWith('/prepaid/')) {
-      return handlePrepaidLedger(this.storage, path, await request.json(), (hash, reservation) => verifyBaseDeposit(this.env, hash, reservation));
+      return handlePrepaidLedger(this.storage, path, await request.json(), (...args) => verifyBaseDeposit(this.env, ...args));
     }
     if (request.method === 'POST' && path === '/settle') {
       const input = await request.json();

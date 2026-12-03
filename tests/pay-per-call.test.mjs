@@ -7,7 +7,7 @@ import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
-import { prepaidKeyHash } from '../workers/prepaid.mjs';
+import { handlePrepaidLedger, prepaidKeyHash } from '../workers/prepaid.mjs';
 
 const origin = 'https://phantompipe.com';
 const path = '/api/mpp/uk-new-companies';
@@ -25,6 +25,9 @@ function storage() {
       get: (key) => structuredClone(values.get(key)),
       put: (key, value) => values.set(key, structuredClone(value)),
       delete: (key) => values.delete(key),
+      list: ({ prefix, startAfter, limit }) => new Map([...values.keys()].sort()
+        .filter((key) => key.startsWith(prefix) && (!startAfter || key > startAfter)).slice(0, limit)
+        .map((key) => [key, structuredClone(values.get(key))])),
     },
     setAlarm: async () => {},
     transactionSync: (fn) => fn(),
@@ -220,17 +223,13 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal(empty.status, 200);
   assert.equal(empty.headers.get('Prepaid-Receipt'), null);
   assert.deepEqual((await empty.json()).companies, []);
-  const sample = await request(buyerQuery + '&sample=true', { headers });
-  assert.equal(sample.status, 200);
-  assert.ok(sample.headers.has('Prepaid-Receipt'));
-  const sampleBody = await sample.json();
-  assert.equal(sampleBody.snapshot_date, snapshotDate);
-  assert.ok(sampleBody.companies.length > 0 && sampleBody.companies.length <= 10);
-  const sampleAgain = await request(buyerQuery + '&sample=true', { headers });
-  assert.equal(sampleAgain.headers.get('Prepaid-Receipt'), sample.headers.get('Prepaid-Receipt'));
-  const secondSample = await request(path + '?sic=62012&town=London&sample=true', { headers });
-  assert.equal(secondSample.status, 409);
-  assert.equal((await secondSample.json()).error, 'sample_already_used');
+  const unfundedSample = await request(buyerQuery + '&sample=true', { headers });
+  assert.equal(unfundedSample.status, 403);
+  assert.equal(unfundedSample.headers.get('Payment-Required'), null);
+  const sampleError = await unfundedSample.json();
+  assert.equal(sampleError.error, 'sample_requires_top_up');
+  assert.equal(sampleError.prepaid.claim_top_up, '/api/prepaid/top-up');
+  assert.equal(sampleError.source_retrieved_at.slice(0, 10), snapshotDate);
   assert.equal((await request(path + '?sic=62012&town=emptytown&sample=true', { headers })).status, 200);
   assert.equal(await balance(), '0.000000');
 
@@ -256,6 +255,18 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
       buyer_id: first.buyer_id, currency: 'USDC', balance: first.deposit.amount_usdc });
   }
   assert.equal(await balance(), first.deposit.amount_usdc);
+  const sample = await request(buyerQuery + '&sample=true', { headers });
+  assert.equal(sample.status, 200);
+  assert.ok(sample.headers.has('Prepaid-Receipt'));
+  const sampleBody = await sample.json();
+  assert.equal(sampleBody.snapshot_date, snapshotDate);
+  assert.ok(sampleBody.companies.length > 0 && sampleBody.companies.length <= 10);
+  const sampleAgain = await request(buyerQuery + '&sample=true', { headers });
+  assert.equal(sampleAgain.headers.get('Prepaid-Receipt'), sample.headers.get('Prepaid-Receipt'));
+  const secondSample = await request(path + '?sic=62012&town=London&sample=true', { headers });
+  assert.equal(secondSample.status, 409);
+  assert.equal((await secondSample.json()).error, 'sample_already_used');
+  assert.equal(await balance(), first.deposit.amount_usdc);
   const paid = await request(buyerQuery, { headers });
   assert.equal(paid.status, 200);
   assert.ok(paid.headers.has('Prepaid-Receipt'));
@@ -268,7 +279,100 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal(BigInt(after.replace('.', '')), amount - 1000n);
   assert.equal((await claim()).status, 200);
   assert.equal(await balance(), after);
+  const accountKey = 'prepaid:account:' + first.buyer_id;
+  const account = stored.get(accountKey);
+  delete account.fundingWallets;
+  stored.set(accountKey, account);
+  stored.delete('prepaid:top-up-funders:' + first.buyer_id + ':' + tx);
+  stored.delete('prepaid:sample-wallet:' + from);
+  assert.equal((await request(buyerQuery + '&sample=true', { headers })).headers.get('Prepaid-Receipt'), sample.headers.get('Prepaid-Receipt'));
+  const recovered = await claim();
+  assert.equal(recovered.status, 200);
+  assert.equal((await recovered.json()).balance, after);
+  assert.equal(stored.get('prepaid:sample-wallet:' + from), first.buyer_id);
+  assert.equal((await request(buyerQuery + '&sample=true', { headers })).headers.get('Prepaid-Receipt'), sample.headers.get('Prepaid-Receipt'));
   assert.equal((await request('/api/prepaid/balance', { headers: { Authorization: 'Bearer pp_' + '0'.repeat(64) } })).status, 401);
+});
+
+test('new samples wait for historical credits and reject a sender that sampled before wallet tracking', async () => {
+  const db = storage();
+  const legacyId = '0-legacy';
+  const legacyKey = 'prepaid:account:' + legacyId;
+  const legacyReceipt = 'prepaid:top-up:' + legacyId + ':' + tx;
+  db.kv.put(legacyKey, { id: legacyId, balanceUnits: '0' });
+  db.kv.put('prepaid:sample:' + legacyId, { scope: '/old', result: { companies: [{}] }, receipt: 'legacy-sample' });
+  db.kv.put(legacyReceipt, { tx_hash: tx, log_indices: [3], credited_usdc: '0.005001' });
+  db.kv.put('prepaid:credit:eip155:8453:' + tx + ':3', legacyId);
+  for (let i = 0; i < 7; i++) {
+    db.kv.put('prepaid:top-up:0-known:' + i, { log_indices: [0] });
+    db.kv.put('prepaid:top-up-funders:0-known:' + i, true);
+  }
+  const freshTx = '0x' + '2'.repeat(64);
+  let available = false;
+  const ledger = (operation, input) => handlePrepaidLedger(db, '/prepaid/' + operation, input, async (hash, reservation, indices) => {
+    if (hash === freshTx) return { logs: [{ index: 3, from }] };
+    assert.equal(hash, tx);
+    assert.equal(reservation, undefined);
+    assert.deepEqual(indices, [3]);
+    return available ? { logs: [{ index: 3, from }] } : { pending: true };
+  });
+  const { key } = await (await ledger('create', {})).json();
+  const keyHash = await prepaidKeyHash('Bearer ' + key);
+  assert.equal((await ledger('top-up', { keyHash, hash: freshTx })).status, 200);
+  const sample = () => ledger('purchase', { keyHash, sample: true, scope: '/new', result: { companies: [{}] } });
+  assert.equal((await sample()).status, 503);
+  assert.equal(db.kv.get('prepaid:funding-backfill'), undefined);
+  available = true;
+  assert.equal((await sample()).status, 503);
+  assert.ok(db.kv.get('prepaid:funding-backfill').startsWith('prepaid:top-up:'));
+  assert.equal((await sample()).status, 409);
+  assert.equal(db.kv.get('prepaid:funding-backfill'), true);
+  assert.equal(db.kv.get(legacyKey).balanceUnits, '0');
+});
+
+test('sample limits follow every credited sender across accounts, including later deposits', async () => {
+  const db = storage();
+  let logs = [];
+  const ledger = (operation, input) => handlePrepaidLedger(db, '/prepaid/' + operation, input, async () => ({ logs }));
+  const create = async () => {
+    const { key } = await (await ledger('create', {})).json();
+    return prepaidKeyHash('Bearer ' + key);
+  };
+  const wallets = ['1', '2', '3', '4', '5'].map((digit) => '0x' + digit.repeat(40));
+  let txCount = 0;
+  const fund = (keyHash, ...senders) => {
+    logs = senders.map((from, index) => ({ from, index }));
+    return ledger('top-up', { keyHash, hash: '0x' + String(++txCount).padStart(64, '0') });
+  };
+  const sample = (keyHash, free = false) => ledger('purchase', {
+    keyHash, free, sample: true, scope: '/sample', result: { companies: free ? [] : [{ name: 'Example' }] },
+  });
+  const first = await create();
+  const second = await create();
+  const third = await create();
+  const fourth = await create();
+  assert.equal((await fund(first, wallets[0], wallets[1])).status, 200);
+  const firstSample = await sample(first);
+  assert.equal(firstSample.status, 200);
+  assert.equal((await fund(second, wallets[1])).status, 200);
+  assert.equal((await sample(second)).status, 409);
+  assert.equal((await sample(second, true)).status, 200);
+  assert.equal((await fund(third, wallets[2])).status, 200);
+  assert.equal((await fund(third, wallets[0])).status, 200);
+  assert.equal((await sample(third)).status, 409);
+  assert.equal((await fund(first, wallets[3])).status, 200);
+  assert.equal((await fund(fourth, wallets[3])).status, 200);
+  assert.equal((await sample(fourth)).status, 409);
+  const other = await create();
+  assert.equal((await fund(other, wallets[4])).status, 200);
+  assert.equal((await sample(other)).status, 200);
+  assert.equal((await fund(first, wallets[4])).status, 200);
+  for (const free of [false, true]) {
+    const replay = await sample(first, free);
+    assert.equal(replay.status, 200);
+    assert.equal(replay.headers.get('Prepaid-Receipt'), firstSample.headers.get('Prepaid-Receipt'));
+    assert.deepEqual(await replay.json(), { companies: [{ name: 'Example' }] });
+  }
 });
 
 test('explicitly free shared results do not validate the price or attempt payment', async () => {
