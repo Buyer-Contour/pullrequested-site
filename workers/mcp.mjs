@@ -1,3 +1,4 @@
+import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
 import { prepaidOffer } from './prepaid.mjs';
@@ -82,6 +83,20 @@ const tools = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'get_buyer_map_link',
+    description: 'Build a buyer-map URL for a company domain. The HTTP API returns dated Wikidata facts and inferred buyer roles; this tool does not fetch the map or pay.',
+    annotations: readOnly,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain: { ...string, description: 'Company hostname, e.g. cloudflare.com. Do not include a URL or path.' },
+        sample: { ...string, enum: ['true'], description: 'Use a funded prepaid key over HTTP to redeem the shared free sample.' },
+      },
+      required: ['domain'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function rpcFailure(id, code, message) {
@@ -105,6 +120,19 @@ function toolResult(data, isError = false) {
 }
 
 async function callTool(name, args, siteRequest) {
+  if (name === 'get_buyer_map_link') {
+    let query;
+    try { query = parseBuyerMapQuery(new URLSearchParams(args)); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    const url = new URL(buyerMapPath, 'https://phantompipe.com');
+    url.searchParams.set('domain', query.domain);
+    if (args.sample) url.searchParams.set('sample', args.sample);
+    return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', amount_ousd: buyerMapPrice,
+      alternative_payment: 'Base USDC x402', amount_usdc: buyerMapPrice, empty_results_free: true,
+      prepaid: { ...prepaidOffer, sample_query: 'sample=true', sample_requires_top_up: true,
+        sample_once_per: ['buyer_id', 'funding_wallet'] },
+      charge_once_per: ['payer', 'normalized_domain', 'utc_source_snapshot_date'] });
+  }
   if (name === 'get_rival_changes_link') {
     const ids = rivals.map(({ id }) => id);
     const selected = args.rivals?.split(',').map((id) => id.trim());

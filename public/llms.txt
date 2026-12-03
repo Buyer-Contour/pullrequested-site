@@ -21,6 +21,12 @@ Empty results return HTTP 200 without charging or challenging. Non-empty results
 
 No wallet key in the agent? `POST /api/prepaid/keys` and save the returned key. A sponsor sends the exact returned amount (at most 0.01 native Base USDC) to the returned address before `expires_at`. Once finalized, claim before `claim_by` via `POST /api/prepaid/top-up` with `{"tx_hash":"0x…"}` and `Authorization: Bearer <key>`. Once that window closes, send the same header to `POST /api/prepaid/keys` for fresh instructions. Use that header for lookups and `GET /api/prepaid/balance`. After a credited top-up, use `sample=true` for one free non-empty sample of up to 10 rows with no balance debit. The limit applies to the buyer account and each funding wallet across keys.
 
+## Account research buyer map (pay per call)
+
+GET [a buyer map](https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com) for one company hostname (no URL or path). The API returns account facts, dated signals, inferred buyer roles with evidence and verification questions, and gaps, from [CC0 Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing). Each result echoes the normalized domain in `filter` and gives `snapshot_date` and `source_retrieved_at`; facts, signals and roles also carry `source_url` and `source_date`. Roles are hypotheses, not verified contacts or intent.
+
+Invalid input gets a free HTTP 400; empty or ambiguous results get a free HTTP 200. A non-empty result costs 0.001 OUSD via Tempo MPP (network fees extra) or 0.001 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. Authenticated repeats for the same payer, normalized domain and UTC snapshot date do not charge again. Add `sample=true` with a funded prepaid Bearer key for one free non-empty sample, shared with the UK lookup and limited to one per buyer and funding wallet. Use `get_buyer_map_link` in MCP to build the URL; pay and receive the map over HTTP. [Guide](https://phantompipe.com/docs/#buyer-map).
+
 ## Weekly rival changes (pay per call)
 
 GET [the rival change report](https://phantompipe.com/api/mpp/rival-changes) for this ISO week's changes on Milo (Plazmi), Botto and Infinite Objects versus the previous stored week. Optional `week` (e.g. 2026-W49, tracked weeks only) and `rivals` (comma-separated subset of milo, botto, infinite-objects). Every row has `source_url`, `last_checked`, `status` (changed, unchanged, baseline, unavailable), `value` and `previous_value`; each response has `source_retrieved_at`.

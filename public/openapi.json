@@ -4,7 +4,7 @@
     "title": "Phantom Pipe API",
     "version": "1.0.0",
     "description": "Public Phantom Pipe site, quote intake, signed quote and payment routes, UK company lookup, and remote MCP. No account API key is required. Quote payments require a signed quote and provider payment credentials; the Stripe webhook requires a Stripe signature. The separately hosted Pricing Page Change Monitor uses RapidAPI authentication and limits.",
-    "x-guidance": "For pay-per-call Companies House data, start with GET /api/mpp/uk-new-companies?sic=62012. Follow the HTTP 402 challenge for your payment protocol; an empty result is returned without payment.",
+    "x-guidance": "For a buyer map, start with GET /api/mpp/buyer-map?domain=cloudflare.com; for Companies House data use GET /api/mpp/uk-new-companies?sic=62012. Follow the HTTP 402 challenge for your payment protocol; empty results are free.",
     "contact": {"email":"dane@phantompipe.com"}
   },
   "servers": [{"url":"https://phantompipe.com"}],
@@ -927,6 +927,52 @@
         }
       }
     },
+    "/api/mpp/buyer-map": {
+      "get": {
+        "operationId": "getBuyerMap",
+        "summary": "Get a one-call account research buyer map",
+        "description": "Returns dated CC0 Wikidata account facts, signals, evidence-backed role hypotheses and gaps for one domain. Empty and ambiguous matches are free. Non-empty results cost 0.001 OUSD via Tempo MPP (network fees extra) or 0.001 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. An authenticated repeat for the same payer, normalized domain and UTC snapshot date returns the saved result without another charge.",
+        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "x-payment-info": {
+          "offers": [
+            {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1000", "description":"Account research buyer map"}
+          ],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.001"},
+          "protocols": [
+            {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
+            {"x402":{}}
+          ],
+          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
+          "empty_results_free": true,
+          "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"]
+        },
+        "parameters": [
+          {"name":"domain", "in":"query", "required":true, "description":"Company hostname, not a URL, IP address or path. Case, leading www. and a trailing dot are normalized.", "schema":{"type":"string"}, "example":"cloudflare.com"},
+          {"name":"sample", "in":"query", "description":"Set to true with a funded prepaid Bearer key for one free non-empty sample. Shared with the UK lookup and limited per buyer account and funding wallet.", "schema":{"type":"string","const":"true"}}
+        ],
+        "responses": {
+          "200": {
+            "description":"Saved result after payment, a free sample, or an empty report without a charge.",
+            "headers": {
+              "Payment-Receipt":{"schema":{"type":"string"}},
+              "Payment-Response":{"schema":{"type":"string"}},
+              "X-Payment-Response":{"schema":{"type":"string"}},
+              "Prepaid-Receipt":{"schema":{"type":"string"}}
+            },
+            "content":{"application/json":{"schema":{"$ref":"#/components/schemas/BuyerMap"}}}
+          },
+          "400": {"description":"Invalid domain, query, sample value or payment credential. No charge."},
+          "401": {"description":"Invalid prepaid key or sample requires a prepaid key."},
+          "402": {"description":"Payment required; use WWW-Authenticate for Tempo MPP, Payment-Required for Base x402 v2, accepts in the JSON body for x402 v1, or a funded prepaid key.",
+            "headers":{"WWW-Authenticate":{"schema":{"type":"string"}}, "Payment-Required":{"schema":{"type":"string"}}}},
+          "403": {"description":"Sample requires a credited Base USDC top-up."},
+          "409": {"description":"Sample already used by the buyer or a funding wallet, or payment replay conflict."},
+          "429": {"description":"Lookup rate limited; no charge."},
+          "502": {"description":"Wikidata unavailable; no charge."},
+          "503": {"description":"Service or settlement unavailable."}
+        }
+      }
+    },
     "/api/mpp/rival-changes": {
       "get": {
         "operationId": "getRivalChanges",
@@ -1173,6 +1219,35 @@
         "type":"object",
         "required":["buyer_id","currency","balance"],
         "properties":{"buyer_id":{"type":"string","format":"uuid"},"currency":{"const":"USDC"},"balance":{"type":"string","example":"0.004001"}}
+      },
+      "BuyerMapSource": {
+        "type":"object", "required":["source_url","source_date"],
+        "properties":{"source_url":{"type":"string","format":"uri"}, "source_date":{"type":"string","format":"date"}}
+      },
+      "BuyerMap": {
+        "type":"object", "required":["account","buyer_roles","signals","gaps","amount_usd","filter","snapshot_date","data_source","source_retrieved_at"],
+        "properties":{
+          "account":{"oneOf":[{"type":"null"},{"allOf":[{"$ref":"#/components/schemas/BuyerMapSource"},{
+            "type":"object", "required":["name","industry","headquarters","founded","products","parent"],
+            "properties":{
+              "name":{"type":"string"}, "industry":{"type":"array","items":{"type":"string"}},
+              "headquarters":{"type":"array","items":{"type":"string"}}, "founded":{"type":["string","null"]},
+              "products":{"type":"array","items":{"type":"string"}}, "parent":{"type":"array","items":{"type":"string"}}
+            }
+          }]}]},
+          "buyer_roles":{"type":"array","items":{"allOf":[{"$ref":"#/components/schemas/BuyerMapSource"},{
+            "type":"object","required":["role","evidence","verify","status"],
+            "properties":{"role":{"type":"string"},"evidence":{"type":"string"},"verify":{"type":"string"},"status":{"const":"inferred"}}
+          }]}},
+          "signals":{"type":"array","items":{"allOf":[{"$ref":"#/components/schemas/BuyerMapSource"},{
+            "type":"object","required":["type","value","event_date"],
+            "properties":{"type":{"enum":["founded","reported_headcount"]},"value":{"type":["integer","string"]},"event_date":{"type":"string","description":"Source date at the source's precision: year, year and month, or full date."}}
+          }]}},
+          "gaps":{"type":"array","items":{"type":"string"}}, "amount_usd":{"type":"string","enum":["0.000","0.001"],"description":"List price, zero for empty reports."},
+          "filter":{"type":"object","required":["domain"],"properties":{"domain":{"type":"string"}}},
+          "snapshot_date":{"type":"string","format":"date"}, "data_source":{"const":"Wikidata (CC0 1.0)"},
+          "source_retrieved_at":{"type":"string","format":"date-time"}
+        }
       },
       "RivalChanges": {
         "type": "object",

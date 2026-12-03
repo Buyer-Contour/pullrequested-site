@@ -7,7 +7,7 @@ Static go-to-market consulting site for Phantom Pipe at [phantompipe.com](https:
 - `public/index.html`: Landing page and services.
 - `public/quote/index.html`, `public/thanks/index.html`: Quote form and confirmation page.
 - `public/offer.json`, `public/llms.txt`: Offer and submission instructions for agents.
-- `public/.well-known/x402.json`: Legacy discovery manifest pointing only to free resources. Discover the x402-enabled Companies House lookup in `public/offer.json`.
+- `public/.well-known/x402.json`: Legacy discovery manifest pointing only to free resources. Discover paid routes, including buyer maps and the Companies House lookup, in `public/offer.json`.
 - `public/robots.txt`, `public/sitemap.xml`: Crawler metadata.
 - `scripts/build-surge.js`: Builds a standalone Surge copy for interim hosting.
 - `netlify.toml`: Publish directory, route rewrite, and response headers.
@@ -31,6 +31,8 @@ npx wrangler@4 deploy --config wrangler.site.toml
 Keep the more specific apex payment routes on the separate `phantompipe-payments` Worker (see [quote payments](docs/quote-payments.md)). Do not change its secret bindings or Durable Object. Compare browser and agent submission responses and payment responses before and after any routing change. Both the apex and `www` need proxied DNS records. The site Worker redirects `www` to the apex with HTTP 308, preserving the path, query, and request method.
 
 The Companies House x402 settlement on the site Worker can take an optional `BASE_RPC_URL` environment variable. It tries that Base mainnet RPC first, then uses the built-in public RPC fallbacks. Store it as a Worker secret if the URL contains an API key.
+
+The [buyer map](https://phantompipe.com/docs/#buyer-map) uses the site Worker's existing `PAY_PER_CALL_STATE` binding and rail configuration. Deploy `wrangler.site.toml` only; no new Worker secrets, payment Worker change, or Durable Object migration is needed for this route.
 
 ### Pitch variant counts
 

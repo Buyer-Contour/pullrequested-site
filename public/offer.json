@@ -38,6 +38,20 @@
       "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount_per_changed_field": "0.10", "empty_results_free": true },
       "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount_per_changed_field": "0.10" },
       "charge_once_per": ["payer", "iso_week", "rival_set"]
+    },
+    {
+      "id": "buyer-map",
+      "name": "One-call account research buyer map",
+      "description": "Send one company domain for dated Wikidata facts, evidence-backed buyer-role hypotheses, verification questions and gaps. No named contacts or verified buying intent. Empty and ambiguous matches are free.",
+      "method": "GET",
+      "url": "https://phantompipe.com/api/mpp/buyer-map",
+      "docs_url": "https://phantompipe.com/docs/#buyer-map",
+      "example_url": "https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com",
+      "data_licence_url": "https://www.wikidata.org/wiki/Wikidata:Licensing",
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.001", "empty_results_free": true },
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.001" },
+      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
+      "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"]
     }
   ],
   "fixed_price_services": {

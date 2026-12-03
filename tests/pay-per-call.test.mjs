@@ -62,6 +62,117 @@ function fixture(baseRail) {
   return { env, dbs, request: (path, init) => site.fetch(new Request(origin + path, init), env) };
 }
 
+test('buyer map validates before payment, offers all rails, and returns a dated, idempotent report', async (t) => {
+  const { dbs, request } = fixture();
+  const dated = (time, precision) => ({ time, precision });
+  const statement = (value, qualifiers) => ({ mainsnak: { datavalue: { value } }, qualifiers });
+  const headcount = (amount, date, rank = 'normal') => ({
+    ...statement({ amount }, { P585: [{ datavalue: { value: dated(`+${date}-00T00:00:00Z`, 10) } }] }), rank,
+  });
+  const label = (value) => ({ labels: { en: { value } } });
+  const item = { ...label('Example Co'), claims: {
+    P856: ['example.com', 'example.org'].map((domain) => statement('https://' + domain)),
+    P452: [statement({ id: 'Q2' })], P159: [statement({ id: 'Q3' })],
+    P571: [statement(dated('+2012-00-00T00:00:00Z', 9))],
+    P1128: [
+      headcount('+300', '2020-03', 'preferred'),
+      ...['2021-03', '2022-03', '2023-03', '2024-03'].map((date) => headcount('+400', date)),
+      headcount('+500', '2025-03'),
+      headcount('+600', '2025-03', 'preferred'),
+      headcount('+700', '2026-03', 'deprecated'),
+      statement({ amount: '+800' }),
+    ],
+    P749: [
+      { ...statement({ id: 'Q4' }, { P582: [{ datavalue: { value: dated('+2020-00-00T00:00:00Z', 9) } }] }), rank: 'preferred' },
+      { ...statement({ id: 'Q5' }), rank: 'deprecated' },
+      { ...statement({ id: 'Q6' }), rank: 'normal' },
+      { ...statement({ id: 'Q7' }, { P582: [{ datavalue: { value: dated('+2099-12-31T00:00:00Z', 11) } }] }), rank: 'normal' },
+    ],
+  } };
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.origin === 'https://query.wikidata.org') {
+      const query = url.searchParams.get('query');
+      if (query.includes('fail.example')) return new Response(null, { status: 429 });
+      return Response.json({ results: { bindings: query.includes('empty.example') ? []
+        : [{ company: { value: 'http://www.wikidata.org/entity/Q1' } }] } });
+    }
+    assert.equal(url.origin, 'https://www.wikidata.org');
+    return Response.json({ success: 1, entities: url.searchParams.get('ids') === 'Q1'
+      ? { Q1: item } : { Q2: label('Technology'), Q3: label('London'),
+        Q4: label('Former Parent'), Q5: label('Deprecated Parent'), Q6: label('Current Parent'), Q7: label('Parent Until 2099') } });
+  });
+  const route = '/api/mpp/buyer-map';
+  const url = route + '?domain=example.com';
+  for (const query of ['', '?domain=127.0.0.1', '?domain=https%3A%2F%2Fexample.com', '?domain=example.com&sample=false',
+    '?domain=example.com&domain=other.com', '?domain=example.com&extra=true']) {
+    const response = await request(route + query);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.has('WWW-Authenticate'), false);
+  }
+  assert.equal((await request(url + '&sample=true')).status, 401);
+  assert.equal(fetchMock.mock.callCount(), 0);
+  const empty = await request(route + '?domain=empty.example');
+  assert.equal(empty.status, 200);
+  assert.equal(empty.headers.has('Payment-Required'), false);
+  const emptyBody = await empty.json();
+  assert.equal(emptyBody.amount_usd, '0.000');
+  assert.equal(emptyBody.account, null);
+  assert.deepEqual(emptyBody.filter, { domain: 'empty.example' });
+  assert.equal(emptyBody.snapshot_date, emptyBody.source_retrieved_at.slice(0, 10));
+  const failed = await request(route + '?domain=fail.example');
+  assert.equal(failed.status, 502);
+  assert.equal(failed.headers.has('WWW-Authenticate'), false);
+
+  const challenge = await request(url);
+  assert.equal(challenge.status, 402);
+  assert.equal(Challenge.fromResponse(challenge).request.amount, '1000');
+  assert.ok(challenge.headers.has('Payment-Required'));
+  const terms = await challenge.json();
+  assert.equal(terms.prepaid.scheme, 'Bearer');
+  assert.deepEqual(terms.filter, { domain: 'example.com' });
+
+  const funded = async (hash) => {
+    const created = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+    const headers = { Authorization: 'Bearer ' + created.key };
+    const keyHash = await prepaidKeyHash(headers.Authorization);
+    const db = dbs.get('company-payment-ledger');
+    assert.equal((await handlePrepaidLedger(db, '/prepaid/top-up', { keyHash, hash }, async () =>
+      ({ logs: [{ index: 0, from }] }))).status, 200);
+    return headers;
+  };
+  const headers = await funded(tx);
+  const sample = await request(url + '&sample=true', { headers });
+  assert.equal(sample.status, 200);
+  const sampleReceipt = sample.headers.get('Prepaid-Receipt');
+  assert.ok(sampleReceipt);
+  const report = await sample.json();
+  assert.deepEqual(report.filter, { domain: 'example.com' });
+  assert.equal(report.source_retrieved_at.slice(0, 10), report.snapshot_date);
+  assert.equal(report.account.name, 'Example Co');
+  assert.deepEqual(report.account.parent, ['Current Parent', 'Parent Until 2099']);
+  assert.match(report.buyer_roles.find(({ role }) => role.startsWith('Parent-company')).evidence, /Current Parent, Parent Until 2099/);
+  assert.equal(report.amount_usd, '0.001');
+  for (const row of [report.account, ...report.buyer_roles, ...report.signals]) {
+    assert.equal(row.source_date, report.snapshot_date);
+    assert.equal(row.source_url, 'https://www.wikidata.org/wiki/Q1');
+  }
+  assert.ok(report.buyer_roles.every(({ status }) => status === 'inferred'));
+  assert.deepEqual(report.signals.map(({ event_date }) => event_date), ['2025-03', '2012']);
+  assert.equal(report.signals.find(({ type }) => type === 'reported_headcount').value, 600);
+  const paid = await request(url, { headers });
+  assert.equal(paid.status, 200);
+  const receipt = paid.headers.get('Prepaid-Receipt');
+  assert.ok(receipt && receipt !== sampleReceipt);
+  const upstreamCalls = fetchMock.mock.callCount();
+  const repeat = await request(route + '?domain=WWW.EXAMPLE.COM.', { headers });
+  assert.equal(repeat.headers.get('Prepaid-Receipt'), receipt);
+  assert.deepEqual(await repeat.json(), report);
+  assert.equal(fetchMock.mock.callCount(), upstreamCalls);
+  const other = await funded('0x' + '9'.repeat(64));
+  assert.equal((await request(url + '&sample=true', { headers: other })).status, 409);
+  assert.equal((await request(route + '?domain=example.org&sample=true', { headers })).status, 409);
+});
+
 test('top-up rejects malformed hashes and limits valid claims by IP and credential before RPC', async (t) => {
   const { env, request } = fixture();
   const { key } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();

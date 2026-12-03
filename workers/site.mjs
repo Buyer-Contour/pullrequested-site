@@ -1,4 +1,5 @@
 import { withVariant } from '../lib/variants.mjs';
+import { buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { handleMcp } from './mcp.mjs';
 import { chargeForResult } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
@@ -107,6 +108,7 @@ const site = {
     }
     const { pathname } = url;
     if (pathname === companiesPath) return handleUkCompanies(request, env);
+    if (pathname === buyerMapPath) return handleBuyerMap(request, env);
     if (pathname === rivalsPath) return handleRivalChanges(request, env);
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);
