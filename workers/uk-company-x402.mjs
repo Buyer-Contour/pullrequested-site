@@ -1,6 +1,7 @@
 import {
-  createPublicClient, createWalletClient, encodeFunctionData, fallback, http, isAddress, isAddressEqual, keccak256,
-  parseAbi, parseEventLogs, parseSignature, parseTransaction, recoverTypedDataAddress, TransactionReceiptNotFoundError,
+  createPublicClient, createWalletClient, encodeFunctionData, fallback, formatTransactionReceipt, http, HttpRequestError,
+  isAddress, isAddressEqual, keccak256, parseAbi, parseEventLogs, parseSignature, parseTransaction, recoverTypedDataAddress,
+  TimeoutError, TransactionReceiptNotFoundError,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { base } from 'viem/chains';
@@ -17,6 +18,8 @@ const baseRpcUrls = [
 ];
 const timeoutSeconds = 300;
 const broadcastMarginMs = 5_000;
+const receiptWaitMs = 20_000;
+const receiptPollMs = 1_000;
 const maxRetryAfterMs = 1_000;
 const extra = { name: 'USD Coin', version: '2' };
 const abi = parseAbi([
@@ -107,11 +110,17 @@ function baseRpcCandidates(urls) {
   return fallback(transports, { retryCount: 2, retryDelay: 150 });
 }
 
-async function isBroadcastRefusal(response) {
-  if ([401, 403, 405, 429].includes(response.status)) return true;
-  if (!response.ok) return false;
-  const body = await response.clone().json().catch(() => null);
-  return [429, -32005, -32007, -32601, -32004].includes(body?.error?.code);
+async function classifyBroadcastResponse(response) {
+  const error = (await response.clone().json().catch(() => null))?.error;
+  const message = typeof error?.message === 'string' ? error.message : '';
+  if (/\balready known\b/i.test(message)) return 'known';
+  if (/\b(?:nonce too low|nonce (?:has )?(?:already been |already )?used|insufficient funds|invalid (?:sender|signature)|intrinsic gas too low|authorization (?:is used or canceled|(?:has )?already (?:been )?used))\b/i.test(message)) {
+    return 'rejected';
+  }
+  if ([401, 403, 405, 429].includes(response.status) || [429, -32005, -32007, -32601, -32004].includes(error?.code)) {
+    return 'unavailable';
+  }
+  return 'uncertain';
 }
 
 export async function broadcastBaseTransaction(url, serializedTransaction, validBefore) {
@@ -120,6 +129,8 @@ export async function broadcastBaseTransaction(url, serializedTransaction, valid
   const controller = new AbortController();
   let attempts = 0;
   let refusals = 0;
+  let rejections = 0;
+  let known = false;
   const transport = baseHttp(url, async (input, init) => {
     if (Date.now() >= deadline) {
       controller.abort();
@@ -127,7 +138,10 @@ export async function broadcastBaseTransaction(url, serializedTransaction, valid
     }
     attempts++;
     const response = await baseRpcFetch(input, init);
-    if (await isBroadcastRefusal(response)) refusals++;
+    const classification = await classifyBroadcastResponse(response);
+    if (classification === 'unavailable') refusals++;
+    if (classification === 'rejected') rejections++;
+    if (classification === 'known') known = true;
     return response;
   });
   const rpc = createPublicClient({ chain: base, transport });
@@ -135,6 +149,8 @@ export async function broadcastBaseTransaction(url, serializedTransaction, valid
     await rpc.request({ method: 'eth_sendRawTransaction', params: [serializedTransaction] }, { signal: controller.signal });
     return true;
   } catch (error) {
+    if (known) return true;
+    if (attempts > refusals + rejections) return 'uncertain';
     if (controller.signal.aborted) return false;
     if (attempts > 0 && refusals === attempts) return 'unavailable';
     throw error;
@@ -159,6 +175,26 @@ function getReceipt(rpc, hash) {
     if (error instanceof TransactionReceiptNotFoundError) return null;
     throw error;
   });
+}
+
+async function waitForBaseReceipt(rpc, { hash, validBefore }) {
+  const waitMs = Math.min(receiptWaitMs, Number(validBefore) * 1000 - Date.now());
+  if (waitMs <= 0) return null;
+  const signal = AbortSignal.timeout(waitMs);
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline && !signal.aborted) {
+    try {
+      const receipt = await rpc.request({ method: 'eth_getTransactionReceipt', params: [hash] }, { signal, retryCount: 0 });
+      if (receipt) return formatTransactionReceipt(receipt);
+    } catch (error) {
+      if (!signal.aborted && !(error instanceof HttpRequestError || error instanceof TimeoutError || error.code)) throw error;
+    }
+    const remaining = deadline - Date.now();
+    if (remaining > 0 && !signal.aborted) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(receiptPollMs, remaining)));
+    }
+  }
+  return null;
 }
 
 async function inspectBasePayment(rpc, payment, recovering) {
@@ -192,7 +228,8 @@ async function inspectBasePayment(rpc, payment, recovering) {
       }
     }
     return { status: 'pending', authorizationUsed: used, finalizedUsed, reverted: receipt?.status === 'reverted' };
-  } catch {
+  } catch (error) {
+    console.warn('Base payment inspection failed', { errorClass: error.name });
     return { status: 'pending', authorizationUsed: used, finalizedUsed, unavailable: true };
   }
 }
@@ -276,14 +313,16 @@ export function createBaseSettlement(account, preferredUrl) {
         if (!nonceConsumed) {
           const broadcast = await broadcastBaseTransaction(url, payment.serializedTransaction, payment.validBefore);
           if (broadcast === 'unavailable' && !recovering) return { status: 'retry_provider' };
-          if (broadcast === true) {
-            const receipt = await rpc.waitForTransactionReceipt({ hash: payment.hash, timeout: 8000, checkReplacement: false });
+          if (broadcast === true || broadcast === 'uncertain') {
+            const receipt = await waitForBaseReceipt(rpc, payment);
             if (isPaymentReceipt(receipt, payment)) return { status: 'paid', hash: payment.hash };
-            nonceConsumed = receipt.status === 'reverted';
+            if (!receipt) console.warn('Base payment receipt timed out', { broadcast: broadcast === true ? 'accepted' : 'uncertain' });
+            nonceConsumed = receipt?.status === 'reverted';
           }
         }
       } catch (error) {
         nonceConsumed = /\bnonce too low\b/i.test(error.message);
+        if (!nonceConsumed) console.warn('Base payment confirmation failed', { errorClass: error.name });
       }
       if (nonceConsumed) return recoverConsumedNonce(rpc, account.address, payment);
       return { status: 'pending' };

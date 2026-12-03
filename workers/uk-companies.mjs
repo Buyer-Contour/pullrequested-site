@@ -404,7 +404,8 @@ export class UkCompanyResults {
         if (version) this.storage.kv.delete('base-pending');
       });
       return response(paid);
-    } catch {
+    } catch (error) {
+      if (version) console.warn('Base payment settlement failed', { errorClass: error.name });
       return failure('company_receipt_pending', 503, sourceAt);
     }
   }
