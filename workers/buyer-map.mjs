@@ -25,7 +25,7 @@ async function wikiJson(origin, path, params, signal, accept = 'application/json
   const url = new URL(path, origin);
   url.search = new URLSearchParams(params);
   const response = await fetch(url, {
-    redirect: 'error', signal, headers: { Accept: accept, 'User-Agent': 'PhantomPipe/1.0 (https://phantompipe.com/)' },
+    redirect: 'manual', signal, headers: { Accept: accept, 'User-Agent': 'PhantomPipe/1.0 (https://phantompipe.com/)' },
   });
   if (!response.ok) throw new Error('upstream_error');
   return response.json();
