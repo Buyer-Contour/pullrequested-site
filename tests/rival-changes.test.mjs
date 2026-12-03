@@ -188,3 +188,39 @@ test('source extractors read the public pages', async () => {
   assert.ok(failed.every((row) => row.value === null && row.source_url));
   assert.equal(pageText('<b>a&amp;b</b>&nbsp;c'), 'a&b c');
 });
+
+test('Infinite Objects price and availability come from the product page, with JSON and reader fallbacks', async () => {
+  const page = '<meta property="og:price:amount" content="1,499.00">' +
+    '<script type="application/ld+json">{"offers":[{"availability": "https:\\/\\/schema.org\\/OutOfStock"}]}</script>';
+  const fromPage = await checkRivals(async (source) => source === 'https://infiniteobjects.com/products/xxl-wood'
+    ? new Response(page) : new Response('', { status: 403 }), thursday);
+  const io = (checked) => Object.fromEntries(checked.filter((row) => row.field.startsWith('xxl'))
+    .map((row) => [row.field, [row.value, row.source_url]]));
+  assert.deepEqual(io(fromPage), {
+    xxl_wood_price: ['US$1,499', 'https://infiniteobjects.com/products/xxl-wood'],
+    xxl_wood_availability: ['sold out', 'https://infiniteobjects.com/products/xxl-wood'],
+  });
+  const fromReader = await checkRivals(async (source, init) =>
+    source === 'https://r.jina.ai/https://infiniteobjects.com/products/xxl-wood' && init.headers['X-Return-Format'] === 'html'
+      ? new Response(page) : new Response('', { status: 403 }), thursday);
+  assert.deepEqual(io(fromReader), io(fromPage));
+});
+
+test('an old seed is replaced so Milo rows compare with the 2026-11-26 sample', async () => {
+  const kv = memoryKv();
+  const oldSeed = { ...seedWeek, rows: seedWeek.rows.filter((row) => row.rival !== 'milo') };
+  kv.put('week:2026-W48', oldSeed);
+  kv.put('seeded', true);
+  const snapshots = new RivalSnapshots({ storage: { kv } });
+  const week = rows({ 'milo:shop_offer': 'December 2026 Patron gift: Gingersnap house' });
+  await snapshots.fetch(new Request('https://rivals.internal/week', { method: 'POST',
+    body: JSON.stringify({ week: '2026-W49', taken_at: week[0].checked_at, rows: week }) }));
+  const env = { RIVAL_SNAPSHOTS: { getByName: () => ({ fetch: (u, init) => snapshots.fetch(new Request(u, init)) }) } };
+  charges.length = 0;
+  const handler = createRivalChanges({ charge, now: () => thursday, check: async () => assert.fail('no recheck') });
+  const response = await handler(new Request(url + '?rivals=milo'), env);
+  assert.equal(response.status, 402);
+  const offer = charges[0].result.rows.find((row) => row.field === 'shop_offer');
+  assert.equal(offer.status, 'changed');
+  assert.equal(offer.previous_checked, '2026-11-26');
+});
