@@ -236,7 +236,17 @@ export class PayPerCallLedger {
     }
     if (request.method === 'POST') {
       const snapshot = await request.json();
-      const expiresAt = Date.now() + (path === '/cache' ? 2 * 60_000 : snapshotMs);
+      const now = Date.now();
+      if (path === '/daily-cache') {
+        const expiresAt = Math.max(now, Date.parse(snapshot.result.source_retrieved_at.slice(0, 10)) + 86_400_000);
+        await this.storage.setAlarm(expiresAt);
+        const current = this.storage.kv.get('result');
+        if (current?.expiresAt > now) return json(current);
+        const saved = { result: snapshot.result, expiresAt };
+        this.storage.kv.put('result', saved);
+        return json(saved);
+      }
+      const expiresAt = now + (path === '/cache' ? 2 * 60_000 : snapshotMs);
       await this.storage.setAlarm(expiresAt);
       this.storage.kv.put('result', { ...snapshot, expiresAt });
       return new Response(null, { status: 204 });

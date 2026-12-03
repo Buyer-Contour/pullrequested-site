@@ -49,7 +49,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
-    'get_rival_changes_link',
+    'get_rival_changes_link', 'get_buyer_map_link',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
   const { inputSchema: briefSchema } = tools.find(({ name }) => name === 'submit_brief');
@@ -100,6 +100,13 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal((await call('get_rival_changes_link', {})).structuredContent.url, 'https://phantompipe.com/api/mpp/rival-changes');
   assert.equal((await call('get_rival_changes_link', { rivals: 'acme' })).isError, true);
   assert.equal((await call('get_rival_changes_link', { week: '49' })).isError, true);
+  const buyerMap = offer.pay_per_call.find(({ id }) => id === 'buyer-map');
+  assert.deepEqual((await call('get_offer', { id: 'buyer-map' })).structuredContent, buyerMap);
+  const buyerMapLink = (await call('get_buyer_map_link', { domain: 'WWW.Cloudflare.com.', sample: 'true' })).structuredContent;
+  assert.equal(buyerMapLink.url, buyerMap.example_url + '&sample=true');
+  assert.equal(buyerMapLink.amount_usdc, buyerMap.alternative_payment.amount);
+  assert.deepEqual(buyerMapLink.prepaid.sample_once_per, ['buyer_id', 'funding_wallet']);
+  assert.equal((await call('get_buyer_map_link', { domain: 'https://cloudflare.com' })).isError, true);
   const links = (await call('get_quote_payment_links', { signed_quote_token: 'token+/=' })).structuredContent;
   assert.equal(links.card_url, origin + '/q/token%2B%2F%3D');
   assert.equal(new URL(links.mpp_url).searchParams.get('quote'), 'token+/=');
