@@ -10,7 +10,7 @@ import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import site, { UkCompanyResults } from '../workers/site.mjs';
 import { companyPaymentHash, companyTempoPull } from '../workers/uk-company-payment.mjs';
-import { baseAmount, baseNetwork, basePayTo, baseRpcTransport, baseSettlerNonce, baseUsdc } from '../workers/uk-company-x402.mjs';
+import { baseAmount, baseNetwork, basePayTo, baseRpcTransport, baseSettlerNonce, baseUsdc, broadcastBaseTransaction } from '../workers/uk-company-x402.mjs';
 
 const path = '/api/mpp/uk-new-companies';
 const query = '?days=30&sic=62012,62020,63110&town=London,Manchester,Birmingham';
@@ -308,7 +308,7 @@ test('Base RPC tries the configured URL first and falls back on rate limits', as
   assert.deepEqual(urls, [preferred, 'https://base.drpc.org']);
 });
 
-test('Base RPC backs off before retrying rate-limited broadcasts with the same transaction', async (t) => {
+test('Base RPC caps oversized retry delays and retries with the same signed transaction', { timeout: 3500 }, async (t) => {
   const attempts = [];
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const request = new Request(input, init);
@@ -318,15 +318,33 @@ test('Base RPC backs off before retrying rate-limited broadcasts with the same t
     const url = request.url;
     attempts.push({ url, time: performance.now() });
     if (attempts.filter((attempt) => attempt.url === url).length === 1) {
-      return new Response('Too many requests', { status: 429 });
+      return new Response('Too many requests', { status: 429, headers: { 'Retry-After': '600' } });
     }
     return Response.json({ jsonrpc: '2.0', id, result: tx });
   });
-  const rpc = createPublicClient({ chain: base, transport: baseRpcTransport() });
-  assert.equal(await rpc.request({ method: 'eth_sendRawTransaction', params: ['0xdeadbeef'] }), tx);
+  assert.equal(await broadcastBaseTransaction(undefined, '0xdeadbeef', Math.floor(Date.now() / 1000) + 60), true);
   assert.ok(attempts.length > 2);
   assert.equal(attempts[0].url, attempts.at(-1).url);
   assert.ok(attempts.at(-1).time - attempts.at(-2).time >= 100);
+});
+
+test('Base RPC stops broadcasting when the authorization deadline is too close, including after backoff', async (t) => {
+  let now = Date.now();
+  const validBefore = Math.floor(now / 1000) + 60;
+  t.mock.method(Date, 'now', () => now);
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input).origin;
+    urls.push(url);
+    if (url === 'https://base-mainnet.public.blastapi.io') now = validBefore * 1000 - 4000;
+    return new Response('Too many requests', { status: 429 });
+  });
+  assert.equal(await broadcastBaseTransaction(undefined, '0xdeadbeef', validBefore), false);
+  assert.ok(urls.length > 1);
+  assert.equal(urls.length, new Set(urls).size);
+  const sent = urls.length;
+  assert.equal(await broadcastBaseTransaction(undefined, '0xdeadbeef', validBefore), false);
+  assert.equal(urls.length, sent);
 });
 
 test('Base settlement uses the highest responding pending nonce despite a lagging preferred RPC', async (t) => {

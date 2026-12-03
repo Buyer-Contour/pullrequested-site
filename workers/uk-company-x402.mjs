@@ -16,6 +16,8 @@ const baseRpcUrls = [
   'https://base-mainnet.public.blastapi.io',
 ];
 const timeoutSeconds = 300;
+const broadcastMarginMs = 5_000;
+const maxRetryAfterMs = 1_000;
 const extra = { name: 'USD Coin', version: '2' };
 const abi = parseAbi([
   'function transferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)',
@@ -80,8 +82,42 @@ function baseRpcEndpoints(preferredUrl) {
   return [...new Set([preferredUrl?.trim(), ...baseRpcUrls].filter(Boolean))];
 }
 
-export function baseRpcTransport(preferredUrl) {
-  return fallback(baseRpcEndpoints(preferredUrl).map((url) => http(url, { timeout: 2000 })), { retryCount: 2, retryDelay: 150 });
+async function baseRpcFetch(input, init) {
+  const response = await fetch(input, init);
+  const retryAfter = response.headers.get('Retry-After');
+  if (!retryAfter) return response;
+  const seconds = Number.parseInt(retryAfter, 10);
+  const delay = Number.isNaN(seconds) ? Date.parse(retryAfter) - Date.now() : seconds * 1000;
+  if (!(delay > maxRetryAfterMs)) return response;
+  const headers = new Headers(response.headers);
+  headers.set('Retry-After', String(maxRetryAfterMs / 1000));
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+export function baseRpcTransport(preferredUrl, fetchFn = baseRpcFetch) {
+  const transports = baseRpcEndpoints(preferredUrl).map((url) => http(url, { timeout: 2000, fetchFn }));
+  return fallback(transports, { retryCount: 2, retryDelay: 150 });
+}
+
+export async function broadcastBaseTransaction(preferredUrl, serializedTransaction, validBefore) {
+  const deadline = Number(validBefore) * 1000 - broadcastMarginMs;
+  if (Date.now() >= deadline) return false;
+  const controller = new AbortController();
+  const transport = baseRpcTransport(preferredUrl, (input, init) => {
+    if (Date.now() >= deadline) {
+      controller.abort();
+      throw controller.signal.reason;
+    }
+    return baseRpcFetch(input, init);
+  });
+  const rpc = createPublicClient({ chain: base, transport });
+  try {
+    await rpc.request({ method: 'eth_sendRawTransaction', params: [serializedTransaction] }, { signal: controller.signal });
+    return true;
+  } catch (error) {
+    if (controller.signal.aborted) return false;
+    throw error;
+  }
 }
 
 export async function baseSettlerNonce(preferredUrl, address, blockTag) {
@@ -147,10 +183,11 @@ export function baseSettlement(env) {
         }
         return { status: (await rpc.getBlock()).timestamp >= BigInt(validBefore) ? 'failed' : 'pending' };
       }
-      if (receipt || (await rpc.getBlock()).timestamp >= BigInt(validBefore)) return { status: 'failed' };
+      if (receipt) return { status: 'failed' };
+      if ((await rpc.getBlock()).timestamp >= BigInt(validBefore)) return { status: 'expired' };
       if (checkOnly) return null;
       try {
-        await rpc.request({ method: 'eth_sendRawTransaction', params: [serializedTransaction] });
+        if (!await broadcastBaseTransaction(env.BASE_RPC_URL, serializedTransaction, validBefore)) return { status: 'pending' };
       } catch {
         const latestNonce = await baseSettlerNonce(env.BASE_RPC_URL, account.address, 'latest').catch(() => null);
         if (latestNonce !== null && latestNonce > parseTransaction(serializedTransaction).nonce) {

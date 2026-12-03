@@ -316,7 +316,9 @@ export class UkCompanyResults {
         if (basePending === purchaseKey) {
           if (settlement.status === 'paid') return response(this.storage.kv.get(basePending));
           if (settlement.status === 'pending') return failure('company_receipt_pending', 503, sourceAt);
-          if (settlement.status === 'stale_nonce') return failure('base_settlement_unavailable', 503, sourceAt);
+          if (settlement.status === 'stale_nonce' || settlement.status === 'expired') {
+            return failure('base_settlement_unavailable', 503, sourceAt);
+          }
           if (saved.identity === identity) return failure('company_payment_failed', 402, sourceAt);
           saved = null;
         } else if (version && settlement.status === 'pending') {
@@ -385,12 +387,12 @@ export class UkCompanyResults {
         if (saved.receipt) saved.hash = Receipt.deserialize(saved.receipt).reference;
       }
       if (outcome === 'pending') return failure('company_receipt_pending', 503, sourceAt);
-      if (outcome === 'failed' || outcome === 'stale_nonce') {
+      if (outcome === 'failed' || outcome === 'stale_nonce' || outcome === 'expired') {
         this.storage.transactionSync(() => {
           this.storage.kv.delete(purchaseKey);
           if (version) this.storage.kv.delete('base-pending');
         });
-        if (outcome === 'stale_nonce') return failure('base_settlement_unavailable', 503, sourceAt);
+        if (outcome !== 'failed') return failure('base_settlement_unavailable', 503, sourceAt);
         return failure('company_payment_failed', 402, sourceAt);
       }
       const paid = { paid: true, hash: saved.hash, receipt: saved.receipt, result: saved.result, version: saved.version };
