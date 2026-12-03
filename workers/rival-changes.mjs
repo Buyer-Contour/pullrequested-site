@@ -20,8 +20,9 @@ export const seedWeek = {
   })),
 };
 
-// Milo was first recorded live in 2026-W49 (served as baseline). The report that compares with 2026-W49
-// compares these fields with the 2026-11-26 sample instead, so changes since then are counted once, later.
+// Milo was first recorded live in 2026-W49 (served as baseline). The first later report whose previous value
+// was still checked in 2026-W49 compares these fields with the 2026-11-26 sample instead, so changes since
+// then are counted once, even after an outage carried the 2026-W49 value forward.
 export const baselineCorrections = {
   week: '2026-W49',
   rows: [
@@ -62,8 +63,11 @@ export function carryForward(rows, previous) {
 }
 
 export function weeklyReport(snapshot, previous, selected) {
-  const corrections = previous?.week === baselineCorrections.week ? baselineCorrections.rows : [];
-  const before = new Map([...(previous?.rows ?? []), ...corrections].map((row) => [key(row), row]));
+  const before = new Map((previous?.rows ?? []).map((row) => [key(row), row]));
+  for (const correction of baselineCorrections.rows) {
+    const prior = before.get(key(correction));
+    if (prior?.checked_at && isoWeek(prior.checked_at) === baselineCorrections.week) before.set(key(correction), correction);
+  }
   const names = new Map(rivals.map((rival) => [rival.id, rival.name]));
   const rows = snapshot.rows.filter((row) => selected.includes(row.rival)).map((row) => {
     const prior = before.get(key(row));
