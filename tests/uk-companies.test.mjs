@@ -453,6 +453,12 @@ test('Base settlement re-signs after a stale nonce or mined revert only when the
         originalHash = keccak256(params[0]);
         return Response.json({ jsonrpc: '2.0', id, result: originalHash });
       }
+      if (signedNonces.length === 1 && scenario === 'http-400') {
+        return Response.json({ jsonrpc: '2.0', id, error: { code: -32000, message: 'nonce too low' } }, { status: 400 });
+      }
+      if (signedNonces.length === 1 && scenario === 'prefixed') {
+        return Response.json({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Upstream rejected transaction: Nonce Too Low' } });
+      }
       const message = signedNonces.length === 1 ? 'nonce too low' : 'already known';
       return Response.json({ jsonrpc: '2.0', id, error: { code: -32602, message } });
     }
@@ -470,7 +476,7 @@ test('Base settlement re-signs after a stale nonce or mined revert only when the
     assert.ok(method in result, method);
     return Response.json({ jsonrpc: '2.0', id, result: result[method] });
   });
-  for (scenario of ['stale', 'reverted', 'used']) {
+  for (scenario of ['stale', 'reverted', 'used', 'http-400', 'prefixed']) {
     signedNonces = [];
     originalHash = null;
     const rail = createBaseSettlement(account, pinned);

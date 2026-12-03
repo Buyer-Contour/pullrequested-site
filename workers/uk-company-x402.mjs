@@ -111,14 +111,14 @@ function baseRpcCandidates(urls) {
 }
 
 async function classifyBroadcastResponse(response) {
-  if ([401, 403, 405, 429].includes(response.status)) return 'unavailable';
-  if (!response.ok) return 'uncertain';
   const error = (await response.clone().json().catch(() => null))?.error;
-  if ([429, -32005, -32007, -32601, -32004].includes(error?.code)) return 'unavailable';
   const message = typeof error?.message === 'string' ? error.message : '';
-  if (/^(?:transaction )?already known\b/i.test(message)) return 'known';
-  if (/^(?:execution reverted:\s*)?(?:nonce too low\b|nonce (?:has )?(?:already been |already )?used\b|insufficient funds\b|invalid (?:sender|signature)\b|intrinsic gas too low\b|(?:FiatTokenV2: )?authorization (?:is used or canceled|(?:has )?already (?:been )?used)\b)/i.test(message)) {
+  if (/\balready known\b/i.test(message)) return 'known';
+  if (/\b(?:nonce too low|nonce (?:has )?(?:already been |already )?used|insufficient funds|invalid (?:sender|signature)|intrinsic gas too low|authorization (?:is used or canceled|(?:has )?already (?:been )?used))\b/i.test(message)) {
     return 'rejected';
+  }
+  if ([401, 403, 405, 429].includes(response.status) || [429, -32005, -32007, -32601, -32004].includes(error?.code)) {
+    return 'unavailable';
   }
   return 'uncertain';
 }
