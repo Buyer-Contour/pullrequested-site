@@ -9,6 +9,9 @@
   },
   "servers": [{"url":"https://phantompipe.com"}],
   "externalDocs": {"description":"API guide and MCP client setup", "url":"https://phantompipe.com/docs/"},
+  "x-discovery": {
+    "ownershipProofs": ["0x0c4d8aed24b4c70fe800925e3e51c0447856116bb28de060dfe39f367f3ec9c3579992dc673d2237d6f56eceba3480fafed047335fc818f703f9665e8132f7af1c"]
+  },
   "x-service-info": {
     "categories": ["company-data"],
     "docs": {"homepage":"https://phantompipe.com/", "apiReference":"https://phantompipe.com/docs/#uk-new-companies", "llms":"https://phantompipe.com/llms.txt"}

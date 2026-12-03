@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { recoverMessageAddress } from 'viem';
+import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
 
 const origin = 'https://phantompipe.com';
@@ -55,6 +57,9 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   for (const result of [openapi, card]) assert.match(result.headers.get('Content-Type'), /^application\/json/);
   const spec = await openapi.json();
   assert.match(spec.openapi, /^3\.1\./);
+  const proofs = spec['x-discovery'].ownershipProofs;
+  assert.equal(proofs.length, 1);
+  assert.equal(await recoverMessageAddress({ message: origin, signature: proofs[0] }), basePayTo);
   assert.equal(spec.info.title, 'Phantom Pipe UK New Companies API');
   assert.match(spec.info.description, /newly incorporated UK companies from the Companies House public register/);
   assert.ok(spec.info['x-guidance'].includes('GET /api/mpp/uk-new-companies?sic=62012&days=30'));
