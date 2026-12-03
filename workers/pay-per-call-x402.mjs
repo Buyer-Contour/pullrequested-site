@@ -46,9 +46,12 @@ export function usdUnits(amount) {
   return value.toString();
 }
 
-function bazaar({ queryParams, querySchema, outputExample, outputSchema }) {
+function bazaar({ queryParams, querySchema, outputExample, outputSchema }, method) {
+  const post = method === 'POST';
+  const inputKey = post ? 'body' : 'queryParams';
   return {
-    info: { input: { type: 'http', method: 'GET', queryParams }, output: { type: 'json', example: outputExample } },
+    info: { input: { type: 'http', method, ...(post && { bodyType: 'json' }), [inputKey]: queryParams },
+      output: { type: 'json', example: outputExample } },
     schema: {
       $schema: 'https://json-schema.org/draft/2020-12/schema',
       type: 'object',
@@ -59,8 +62,9 @@ function bazaar({ queryParams, querySchema, outputExample, outputSchema }) {
           required: ['type', 'method'],
           properties: {
             type: { type: 'string', const: 'http' },
-            method: { type: 'string', enum: ['GET'] },
-            queryParams: querySchema,
+            method: { type: 'string', enum: [method] },
+            ...(post && { bodyType: { type: 'string', const: 'json' } }),
+            [inputKey]: querySchema,
           },
         },
         output: {
@@ -73,15 +77,17 @@ function bazaar({ queryParams, querySchema, outputExample, outputSchema }) {
   };
 }
 
-export function x402Offer(url, units, description, discovery) {
+export function x402Offer(url, units, description, discovery, method = 'GET') {
   const resource = { url, description, mimeType: 'application/json' };
   const outputSchema = discovery && {
-    input: { type: 'http', method: 'GET', discoverable: true, queryParams: Object.fromEntries(Object.entries(discovery.querySchema.properties).map(([name, field]) =>
-      [name, { ...field, required: discovery.querySchema.required.includes(name) }])) },
+    input: { type: 'http', method, discoverable: true, ...(method === 'POST'
+      ? { bodyType: 'json', bodyFields: discovery.querySchema.properties }
+      : { queryParams: Object.fromEntries(Object.entries(discovery.querySchema.properties).map(([name, field]) =>
+        [name, { ...field, required: discovery.querySchema.required.includes(name) }])) }) },
     output: { ...discovery.outputSchema, example: discovery.outputExample },
   };
   const v2 = { x402Version: 2, resource, accepts: [{ ...requirements, network: baseNetwork, amount: units }],
-    ...(discovery && { extensions: { bazaar: bazaar(discovery) } }) };
+    ...(discovery && { extensions: { bazaar: bazaar(discovery, method) } }) };
   return {
     legacy: { x402Version: 1, accepts: [{ ...requirements, network: 'base', maxAmountRequired: units,
       resource: url, description: resource.description, mimeType: resource.mimeType, ...(outputSchema && { outputSchema }) }] },

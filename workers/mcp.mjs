@@ -87,7 +87,7 @@ const tools = [
   },
   {
     name: 'get_buyer_map_link',
-    description: 'Build a buyer-map URL for a company domain. The HTTP API returns dated Wikidata facts and inferred buyer roles; this tool does not fetch the map or pay.',
+    description: 'Build a buyer-map GET URL for a company domain. The HTTP API also accepts a JSON POST; this tool does not fetch the map or pay.',
     annotations: readOnly,
     inputSchema: {
       type: 'object',

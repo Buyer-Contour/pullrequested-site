@@ -116,6 +116,7 @@ curl -i 'https://phantompipe.com/api/mpp/pay?quote=SIGNED_QUOTE_TOKEN' \
       <section class="notes-section notes-prose" aria-labelledby="buyer-map">
         <p class="eyebrow">Pay per call</p>
         <h2 id="buyer-map">Get an account research buyer map.</h2>
+        <p>Use GET with a domain query parameter, or POST JSON such as <code>{"domain":"cloudflare.com"}</code>. A bare GET, empty POST, or POST with <code>{}</code> returns a discovery-only 402 with the input schema. Do not pay that challenge: send a domain without credentials to start a lookup. Requests with payment credentials but no domain return 400 without settling.</p>
         <p><code>GET /api/mpp/buyer-map?domain=cloudflare.com</code> returns company facts, dated signals where available, buyer-role hypotheses with evidence and questions to verify, and gaps. Submit a company hostname, not a URL, IP address or path. Case, a leading <code>www.</code> and a trailing dot are normalized. The response echoes the domain in <code>filter</code> and includes <code>snapshot_date</code> and <code>source_retrieved_at</code>. Facts, roles and signals carry <code>source_url</code> and <code>source_date</code> (retrieval date); signal <code>event_date</code> is the separate date reported by the source, at its original precision.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com'
 curl -i -H "Authorization: Bearer $PHANTOMPIPE_KEY" \
