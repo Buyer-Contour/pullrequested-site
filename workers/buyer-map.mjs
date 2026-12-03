@@ -39,9 +39,12 @@ async function entities(ids, props, signal) {
   return body.entities;
 }
 
-function statements(claims, property) {
+function statements(claims, property, sourceDate) {
   const rows = (claims[property] ?? []).filter((row) =>
-    row.rank !== 'deprecated' && (property !== fields.parent || !row.qualifiers?.P582?.length));
+    row.rank !== 'deprecated' && (property !== fields.parent || !row.qualifiers?.P582?.some((qualifier) => {
+      const end = wikidate(qualifier.datavalue?.value);
+      return end !== null && end <= sourceDate;
+    })));
   return rows.some((row) => row.rank === 'preferred') ? rows.filter((row) => row.rank === 'preferred') : rows;
 }
 
@@ -80,7 +83,7 @@ export async function researchBuyerMap(domain, sourceAt) {
 
   const sourceFields = { source_url: `https://www.wikidata.org/wiki/${id}`, source_date: sourceAt.slice(0, 10) };
   const selected = Object.fromEntries(Object.entries(fields).map(([key, prop]) =>
-    [key, statements(item.claims, prop).filter(({ mainsnak }) => mainsnak?.datavalue).slice(0, 5)]));
+    [key, statements(item.claims, prop, sourceFields.source_date).filter(({ mainsnak }) => mainsnak?.datavalue).slice(0, 5)]));
   const values = (key) => selected[key].map(({ mainsnak }) => mainsnak.datavalue.value);
   const related = [...new Set(Object.keys(fields).flatMap(values)
     .map((value) => value?.id).filter((qid) => entityId.test(qid ?? '')))];
