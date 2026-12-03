@@ -51,8 +51,6 @@ Review opens on delivery of the row and receipt. If no rejection arrives within 
 
 The receipt schema in [offer.json](https://phantompipe.com/offer.json) puts `gaps` before `accepted_count`. The count is null while review is open and excludes the free sample. The buyer holds funds through review; there is no deposit or escrow. Once acceptance is final, Phantom Pipe issues a separate signed quote for each accepted paid row. Pay 0.05 OUSD per quote directly to Phantom Pipe through Tempo MPP at `/api/mpp/pay`. Stripe's card minimum rules out Stripe for these quotes. Tempo MPP is pending production verification; no payment is requested until the rail is enabled.
 
-For an agreed marketplace batch of 20 accepted paid rows, pay once: [pay 1.00 OUSD via Tempo MPP](https://phantompipe.com/api/mpp/pay?product=evidence-brief-10). The link redirects to a fresh signed quote; MPP clients should follow the redirect and send the payment credential to the final URL. Reuse that signed quote if resuming payment.
-
 ## Public ledger
 
 [Receipts and samples](https://phantompipe.com/receipts/): Dated delivery ledger, anonymized case notes, and redacted examples of delivered work.

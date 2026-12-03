@@ -68,10 +68,11 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
     assert.equal(new URL(service.pay_url).searchParams.get('product'), id);
     assert.deepEqual((await call('get_offer', { id })).structuredContent, service);
   }
-  const { product_id, mpp_url } = offer.evidence_brief.marketplace_payment;
-  const item = (await call('get_offer', { id: product_id })).structuredContent;
-  assert.equal(item.card_url, undefined);
-  assert.equal(item.mpp_url, mpp_url);
+  assert.ok(!Object.hasOwn(list.structuredContent, 'marketplace_batch'));
+  assert.deepEqual((await call('get_offer', { id: 'evidence-brief' })).structuredContent, {
+    id: 'evidence-brief', ...offer.evidence_brief,
+  });
+  assert.equal((await call('get_offer', { id: 'evidence-brief-10' })).isError, true);
   assert.equal((await call('get_offer', { id: 'missing' })).isError, true);
   assert.deepEqual((await call('get_offer', { id: 'uk-new-companies' })).structuredContent, offer.pay_per_call[0]);
   const companyLink = (await call('get_uk_new_companies_link', {

@@ -162,11 +162,9 @@ async function callTool(name, args, siteRequest) {
   }
 
   const { services, evidence_brief: evidence, fixed_price_services: fixed, per_row_pricing: perRow, quote_request: intake, pay_per_call: payPerCall } = offer;
-  const marketplace = evidence.marketplace_payment;
   const evidenceOffer = { id: 'evidence-brief', ...evidence };
-  const marketplaceOffer = { id: marketplace.product_id, name: 'Evidence brief marketplace batch', ...marketplace };
   if (name === 'get_offer') {
-    const item = [...fixed.services, ...services, ...payPerCall, evidenceOffer, marketplaceOffer].find(({ id }) => id === args.id);
+    const item = [...fixed.services, ...services, ...payPerCall, evidenceOffer].find(({ id }) => id === args.id);
     return item ? toolResult(item) : toolResult({ error: 'Offer not found.' }, true);
   }
 
@@ -178,7 +176,6 @@ async function callTool(name, args, siteRequest) {
       id, name: serviceName, deliverables, ...(sample && { sample_price: sample.price }),
     })),
     evidence_brief: { id: evidenceOffer.id, name: evidence.name, price: evidence.price, sample: evidence.sample },
-    marketplace_batch: marketplaceOffer,
     per_row_pricing: perRow,
     quote_request: intake,
   });

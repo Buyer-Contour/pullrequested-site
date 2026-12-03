@@ -233,18 +233,15 @@ test('the linked public ledger separates test payments from outside-buyer work',
   assert.ok(read('public/llms.txt').includes(`(${url})`));
 });
 
-test('marketplace payment discovery publishes the durable routes and fixed batch price', () => {
-  const { evidence_brief: { marketplace_payment: batch, price }, url } = JSON.parse(read('public/offer.json'));
-  const llms = read('public/llms.txt');
-  assert.equal(batch.product_id, 'evidence-brief-10');
-  assert.equal(batch.accepted_row_count, 20);
-  assert.match(batch.instructions, /20 accepted paid rows/);
-  assert.match(llms, /20 accepted paid rows/);
-  assert.deepEqual(batch.price, { amount_minor: 100, currency: 'USD' });
-  assert.equal(batch.price.amount_minor, batch.accepted_row_count * price.amount_minor_per_row);
-  assert.equal(batch.card_url, undefined);
-  assert.equal(batch.mpp_url, new URL(`/api/mpp/pay?product=${batch.product_id}`, url).href);
-  assert.ok(llms.includes(`(${batch.mpp_url})`));
+test('public offer and payment docs do not list the legacy evidence brief batch', () => {
+  const { evidence_brief: brief } = JSON.parse(read('public/offer.json'));
+  assert.ok(!Object.hasOwn(brief, 'marketplace_payment'));
+  for (const path of [
+    'public/offer.json', 'public/llms.txt', 'public/docs/index.html', 'public/openapi.json',
+    'README.md', 'docs/quote-payments.md',
+  ]) {
+    assert.doesNotMatch(read(path), /evidence-brief-10|20 accepted (?:paid )?rows/, path);
+  }
 });
 
 test('site and agent docs expose the agency inbox and marketplace listings', () => {
