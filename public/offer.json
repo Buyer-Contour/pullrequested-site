@@ -155,7 +155,7 @@
       "quote_granularity": "one_per_accepted_paid_row",
       "funds_holder": "The buyer holds all funds through review; no deposit or escrow. At settlement funds go directly to Phantom Pipe.",
       "amount": "$0.05 USD per accepted paid row, settled as a separate 0.05 OUSD payment on Tempo. Sample, missing, and unaccepted rows are not charged.",
-      "settlement": "Only after acceptance is final, Phantom Pipe issues a separate signed quote for each accepted paid row, payable only via Tempo MPP at /api/mpp/pay. Stripe's card minimum rules out Stripe for these quotes. Tempo MPP is pending production verification; no payment is requested until the rail is enabled."
+      "settlement": "Only after acceptance is final, Phantom Pipe issues a separate signed quote for each accepted paid row, payable only via Tempo MPP at /api/mpp/pay. Tempo MPP is pending production verification; no payment is requested until the rail is enabled."
     },
     "receipt_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -372,24 +372,6 @@
       "provider": "Tempo MPP / quote request",
       "methods": ["tempo_mpp", "quote_request"],
       "url_template": "https://phantompipe.com/q/{signed_quote_token}"
-    },
-    "agent": {
-      "protocol": "quote-pay-v1",
-      "url_template": "https://phantompipe.com/api/pay?quote={signed_quote_token}",
-      "challenge": { "method": "GET", "status": 402 },
-      "payment": {
-        "method": "POST",
-        "content_type": "application/json",
-        "required_fields": ["nonce"],
-        "one_of_fields": ["payment_method", "shared_payment_token"],
-        "payment_method": {
-          "type": "fresh unattached Stripe card PaymentMethod ID",
-          "publishable_key_path": "payment.stripe.publishable_key",
-          "tokenization_url": "https://docs.stripe.com/js/payment_methods/create_payment_method"
-        },
-        "shared_payment_token": { "type": "Stripe SPT", "requires_preview_access": true }
-      },
-      "redeem": { "method": "GET", "header": "X-PAYMENT", "value": "payment_intent_id from POST response", "replay_status": 409 }
     },
     "agent_mpp": {
       "status": "pending",

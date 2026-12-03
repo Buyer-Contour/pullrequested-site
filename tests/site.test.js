@@ -207,7 +207,7 @@ test('the evidence brief publishes its sample, buyer checks and post-acceptance 
   assert.equal(payment.rail, 'tempo_mpp');
   assert.equal(payment.quote_granularity, 'one_per_accepted_paid_row');
   assert.match(payment.funds_holder, /^The buyer holds all funds/);
-  assert.match(payment.settlement, /Only after acceptance is final.*separate signed quote.*\/api\/mpp\/pay.*Stripe's card minimum.*pending production verification/);
+  assert.match(payment.settlement, /Only after acceptance is final.*separate signed quote.*\/api\/mpp\/pay.*pending production verification/);
 
   assert.deepEqual(receipt.required, ['gaps', 'rows', 'accepted_count']);
   assert.deepEqual(Object.keys(receipt.properties), receipt.required);
@@ -217,7 +217,7 @@ test('the evidence brief publishes its sample, buyer checks and post-acceptance 
   assert.deepEqual(row.properties.trigger.required, ['summary', 'source_url', 'date']);
 
   for (const copy of [home, llms]) assert.ok(copy.includes('$0.05 USD per accepted row'));
-  for (const phrase of ['90 calendar days', '48 hours', '24 hours', '/api/mpp/pay', 'a separate signed quote for each accepted paid row', "Stripe's card minimum"]) {
+  for (const phrase of ['90 calendar days', '48 hours', '24 hours', '/api/mpp/pay', 'a separate signed quote for each accepted paid row']) {
     assert.ok(llms.includes(phrase), phrase);
   }
 });
@@ -301,10 +301,11 @@ test('offer and llms document issued-quote payment rails without claiming live a
   assert.equal(offer.payment, 'coming soon');
   assert.deepEqual(offer.quote_payment, quote_payment);
   assert.equal(offer.quote_payment.agent_mpp.status, 'pending');
+  assert.ok(!('agent' in offer.quote_payment));
   assert.ok(!('agent_usdc' in offer.quote_payment));
   assert.match(llms, /Individual \$0\.05 evidence brief quotes and fixed-price service orders settle via Tempo MPP/);
   assert.match(llms, /Tempo MPP is pending production verification/);
-  for (const rail of ['human', 'agent', 'agent_mpp']) {
+  for (const rail of ['human', 'agent_mpp']) {
     assert.ok(llms.includes(quote_payment[rail].url_template));
   }
 });
@@ -341,7 +342,7 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   const canonicalOffer = JSON.parse(read('public/offer.json'));
   assert.deepEqual(offer.quote_payment, canonicalOffer.quote_payment);
   assert.equal(asset(offer.ledger_url.slice(1)), read('public/ledger.json'));
-  assert.ok(llms.includes(offer.quote_payment.agent.url_template));
+  assert.ok(llms.includes(offer.quote_payment.agent_mpp.url_template));
   assert.ok(asset('sitemap.xml').includes('<loc>' + offer.contact.url + '</loc>'));
   assert.ok(llms.includes('(' + siteUrl + 'lab-notes/)'));
   assert.ok(asset('sitemap.xml').includes('<loc>' + siteUrl + 'lab-notes/</loc>'));

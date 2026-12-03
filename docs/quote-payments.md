@@ -51,7 +51,7 @@ This is a custom HTTP 402 protocol, `quote-pay-v1`, not wire-compatible with x40
 3. To pay with a Shared Payment Token instead, send `{"nonce":"<nonce>","shared_payment_token":"<spt_…>"}`. Send exactly one credential field. Either path returns HTTP 200 with `payment_intent_id` only after Stripe confirms the charge. A card that needs additional authentication cannot be completed by this agent endpoint; contact the agency for a replacement quote payable through Checkout.
 4. `GET` the same URL with `X-PAYMENT: <payment_intent_id>`. HTTP 200 returns the paid receipt. A matching succeeded intent, exact amount and currency, and bound quote and nonce are required. A replay returns HTTP 409, an unverified payment returns HTTP 402, and an expired quote cannot start a new payment (410).
 
-The [offer.json fragment](offer-payments.fragment.json) and [llms.txt fragment](llms-payments.fragment.txt) are for the site owner to publish after verification. Use the deployed payment origin if it differs from the static site's origin.
+Public quote discovery only advertises Tempo MPP; see the [offer.json fragment](offer-payments.fragment.json) and [llms.txt fragment](llms-payments.fragment.txt). Use the deployed payment origin if it differs from the static site's origin.
 
 ## Verify in Stripe live mode
 

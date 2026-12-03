@@ -55,9 +55,15 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   for (const result of [openapi, card]) assert.match(result.headers.get('Content-Type'), /^application\/json/);
   const spec = await openapi.json();
   assert.match(spec.openapi, /^3\.1\./);
+  assert.equal(spec.info.title, 'Phantom Pipe UK New Companies API');
+  assert.match(spec.info.description, /newly incorporated UK companies from the Companies House public register/);
+  assert.ok(spec.info['x-guidance'].includes('GET /api/mpp/uk-new-companies?sic=62012&days=30'));
+  assert.doesNotMatch(JSON.stringify(spec), /stripe|checkout|quote-pay-v1/i);
+  for (const path of ['/api/checkout', '/api/pay', '/api/stripe-webhook', '/agent-pay-test']) {
+    assert.ok(!(path in spec.paths), path);
+  }
   const methods = { '/mcp': ['post'], '/quote': ['post'], '/quote/status/{request_id}': ['get'],
-    '/q/{quote_or_product}': ['get'], '/api/checkout': ['get', 'post'], '/api/pay': ['get', 'post'],
-    '/api/mpp/pay': ['get'], '/api/stripe-webhook': ['post'], '/api/stats/variants': ['get'] };
+    '/q/{quote_or_product}': ['get'], '/api/mpp/pay': ['get'], '/api/stats/variants': ['get'] };
   for (const [path, verbs] of Object.entries(methods)) {
     for (const verb of verbs) assert.ok(spec.paths[path][verb].responses);
   }
@@ -86,6 +92,9 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   const homepage = await home.text();
   const guide = await llms.text();
   assert.ok(guide.includes(companies.example_url));
+  for (const asset of [docsHtml, guide, JSON.stringify(offer)]) {
+    assert.doesNotMatch(asset, /stripe|checkout|quote-pay-v1/i);
+  }
   const sitemapXml = await sitemap.text();
   for (const url of [docs_url, openapi_url, mcp.url]) {
     assert.ok(homepage.includes(`href="${new URL(url).pathname}"`));
