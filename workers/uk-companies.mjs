@@ -16,7 +16,8 @@ const json = (body, status = 200, headers = {}) => Response.json(body, {
 });
 
 function failure(error, status, sourceAt = null, headers) {
-  return json({ error, data_source: companiesSource, source_retrieved_at: sourceAt }, status, headers);
+  return json({ ...(typeof error === 'string' ? { error } : { error: error.message, ...error.details }),
+    data_source: companiesSource, source_retrieved_at: sourceAt }, status, headers);
 }
 
 async function paymentError(response, sourceAt, advertise = false, x402) {
@@ -71,7 +72,7 @@ export async function handleUkCompanies(request, env) {
   try {
     query = parseCompanyQuery(new URL(request.url).searchParams);
   } catch (error) {
-    return failure(error.message, 400);
+    return failure(error, 400);
   }
 
   const scope = companiesPath + ':' + JSON.stringify(query);

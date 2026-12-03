@@ -79,8 +79,10 @@ test('invalid, empty and unavailable lookups do not offer a charge and report so
   const unknown = await call('?sic=62012,63111');
   assert.equal(unknown.status, 400);
   assert.equal(unknown.headers.get('WWW-Authenticate'), null);
+  assert.equal(unknown.headers.get('Payment-Required'), null);
   assert.deepEqual(await unknown.json(), {
-    error: 'Unknown UK SIC code(s): 63111', data_source: source, source_retrieved_at: null,
+    error: 'Unknown UK SIC code: 63111. At most 10 SIC codes per call.',
+    max_sic_codes: 10, invalid_sic_codes: ['63111'], data_source: source, source_retrieved_at: null,
   });
   assert.equal(upstream.mock.calls.length, 0);
   const empty = await call();
@@ -108,6 +110,43 @@ test('invalid, empty and unavailable lookups do not offer a charge and report so
   assert.equal(limited.status, 429);
   assert.equal((await limited.json()).data_source, source);
   assert.equal(upstream.mock.calls.length, 4);
+});
+
+test('four or ten SIC codes can receive a Base offer while extra codes fail before any lookup', async (t) => {
+  const four = ['62012', '62020', '63110', '63120'];
+  const ten = [...four, '56101', '70229', '68209', '47910', '96090', '82990'];
+  const call = client({ baseEnabled: () => true });
+  const upstream = t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    const locality = url.searchParams.get('location');
+    return Response.json({ hits: 1, items: [{
+      company_number: '01234567', company_name: 'EXAMPLE LTD', company_status: 'active',
+      date_of_creation: url.searchParams.get('incorporated_to'), sic_codes: ['63120'],
+      registered_office_address: { locality },
+    }] });
+  });
+  const tooMany = await call('?sic=' + [...ten, '01110'].join(','));
+  assert.equal(tooMany.status, 400);
+  assert.equal(tooMany.headers.get('WWW-Authenticate'), null);
+  assert.equal(tooMany.headers.get('Payment-Required'), null);
+  assert.deepEqual(await tooMany.json(), {
+    error: 'At most 10 SIC codes per call; got 11. Extra codes: 01110.',
+    max_sic_codes: 10, invalid_sic_codes: ['01110'], data_source: source, source_retrieved_at: null,
+  });
+  assert.equal(upstream.mock.calls.length, 0);
+
+  for (const codes of [four, ten]) {
+    const response = await call('?days=7&town=London,Manchester,Birmingham&sic=' + codes.join(','));
+    assert.equal(response.status, 402);
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.deepEqual(offer.accepts.map(({ network, amount, asset }) => ({ network, amount, asset })),
+      [{ network: baseNetwork, amount: baseAmount, asset: baseUsdc }]);
+    const calls = upstream.mock.calls.slice(-3);
+    assert.equal(calls.length, 3);
+    for (const { arguments: [input] } of calls) {
+      assert.equal(new URL(input).searchParams.get('sic_codes'), [...codes].sort().join(','));
+    }
+  }
 });
 
 test('an upstream redirect is not followed and logs only the status and error class', async (t) => {

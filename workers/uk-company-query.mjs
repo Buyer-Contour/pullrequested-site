@@ -3,6 +3,7 @@ import { companySicCodes } from './uk-company-sic.mjs';
 export const companiesPath = '/api/mpp/uk-new-companies';
 export const companiesPrice = '0.001';
 export const companiesSource = 'Companies House public register';
+export const maxSicCodes = 10;
 const licenceUrl = 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/';
 const registerUrl = 'https://find-and-update.company-information.service.gov.uk/company/';
 const searchUrl = 'https://api.company-information.service.gov.uk/advanced-search/companies';
@@ -10,8 +11,15 @@ const pageSize = 500;
 const limit = 10;
 const dayMs = 86_400_000;
 const townPattern = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&-]{0,59}$/u;
-const invalidQuery = 'Use 1–3 comma-separated five-digit SIC codes, optionally 1–3 towns and days from 1 to 90 (default 30).';
+const invalidQuery = `Use 1–${maxSicCodes} comma-separated five-digit SIC codes, optionally 1–3 towns and days from 1 to 90 (default 30).`;
 export class CompaniesHouseThrottle extends Error {}
+
+class InvalidSicQuery extends Error {
+  constructor(message, codes) {
+    super(message);
+    this.details = { max_sic_codes: maxSicCodes, invalid_sic_codes: codes };
+  }
+}
 
 function normalTown(town) {
   return town.trim().normalize('NFC').replace(/\s+/g, ' ').toLowerCase();
@@ -24,10 +32,17 @@ export function parseCompanyQuery(params) {
   const days = params.get('days') ?? '30';
   const sic = (params.get('sic') ?? '').split(',').map((code) => code.trim());
   const towns = params.has('town') ? params.get('town').split(',').map(normalTown) : [];
-  if (!/^(?:[1-9]|[1-8][0-9]|90)$/.test(days) || sic.length > 3 || !sic.every((code) => /^\d{5}$/.test(code))
+  if (sic.length > maxSicCodes) {
+    const extra = sic.slice(maxSicCodes);
+    throw new InvalidSicQuery(`At most ${maxSicCodes} SIC codes per call; got ${sic.length}. Extra codes: ${extra.join(', ')}.`, extra);
+  }
+  if (!/^(?:[1-9]|[1-8][0-9]|90)$/.test(days) || !sic.every((code) => /^\d{5}$/.test(code))
     || towns.length > 3 || !towns.every((town) => townPattern.test(town))) throw new Error(invalidQuery);
   const unknown = [...new Set(sic.filter((code) => !companySicCodes.has(code)))];
-  if (unknown.length) throw new Error('Unknown UK SIC code(s): ' + unknown.join(', '));
+  if (unknown.length) {
+    const label = unknown.length === 1 ? 'Unknown UK SIC code' : 'Unknown UK SIC codes';
+    throw new InvalidSicQuery(`${label}: ${unknown.join(', ')}. At most ${maxSicCodes} SIC codes per call.`, unknown);
+  }
   return { days: Number(days), sic: [...new Set(sic)].sort(), towns: [...new Set(towns)].sort() };
 }
 
