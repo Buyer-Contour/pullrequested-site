@@ -1,7 +1,7 @@
 {
   "name": "phantom-pipe",
   "title": "Phantom Pipe",
-  "description": "Find UK incorporations by SIC and town, buyer maps, weekly rival reports, and GTM services.",
+  "description": "Find Companies House lead lists by SIC and town, buyer maps, weekly rival reports, and GTM services.",
   "version": "1.0.3",
   "websiteUrl": "https://phantompipe.com/docs/",
   "remotes": [

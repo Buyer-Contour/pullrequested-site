@@ -18,8 +18,8 @@
   "pay_per_call": [
     {
       "id": "uk-new-companies",
-      "name": "UK new companies lookup",
-      "description": "Find recently incorporated UK companies from Companies House by SIC code, optional registered-office town, and a 1–90 day window (default 30). Returns up to 10 active companies, newest first. Every result includes a source retrieval date; empty results are free.",
+      "name": "Companies House recent UK incorporations",
+      "description": "Build lead lists of recent UK incorporations from Companies House by SIC code, a 1–90 day incorporation window (default 30), and optional registered-office town. Returns up to 10 active companies, newest first. Every result includes a source retrieval date; empty results are free.",
       "method": "GET",
       "url": "https://phantompipe.com/api/mpp/uk-new-companies",
       "docs_url": "https://phantompipe.com/docs/#uk-new-companies",

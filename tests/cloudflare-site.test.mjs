@@ -84,9 +84,10 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   }
   const companies = offer.pay_per_call.find(({ id }) => id === 'uk-new-companies');
   const lookup = spec.paths[new URL(companies.url).pathname].get;
-  assert.equal(lookup.summary, 'Find recently incorporated UK companies by SIC code and registered-office town');
-  assert.match(lookup.description, /from Companies House.*SIC codes.*registered-office towns.*1–90 day window/);
-  assert.match(companies.description, /from Companies House by SIC code, optional registered-office town/);
+  assert.equal(lookup.summary, 'Find recently incorporated UK companies from Companies House by SIC code and registered-office town');
+  assert.match(lookup.description, /lead lists of recent UK incorporations from Companies House.*SIC codes.*1–90 day incorporation window.*registered-office towns/);
+  assert.match(lookup.description, /company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record/);
+  assert.match(companies.description, /lead lists of recent UK incorporations from Companies House by SIC code.*optional registered-office town/);
   assert.ok(docsHtml.includes(lookup.summary));
   assert.equal(lookup['x-payment-info'].price.amount, companies.payment.amount);
   assert.deepEqual(lookup['x-payment-info'].protocols, [
@@ -125,7 +126,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
     }
   }
   const cardData = await card.json();
-  assert.match(cardData.description, /UK incorporations by SIC and town/);
+  assert.match(cardData.description, /Companies House lead lists by SIC and town/);
   assert.equal(cardData.description, (await (await get('/server.json')).json()).description);
   assert.deepEqual(cardData.remotes, [{ type: mcp.transport, url: mcp.url }]);
   assert.equal(cardData.version, '1.0.3');
@@ -134,8 +135,8 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   const homepage = await home.text();
   const guide = await llms.text();
   assert.match(homepage, /<title>Phantom Pipe — UK Companies House Lookup and Go-to-Market Research<\/title>/);
-  assert.match(homepage, /<meta name="description" content="Find recently incorporated UK companies from Companies House by SIC code, registered-office town, and date range\./);
-  assert.match(guide, /recently incorporated UK companies from Companies House by SIC code, optional registered-office town/);
+  assert.match(homepage, /<meta name="description" content="Build lead lists of recently incorporated UK companies from Companies House by SIC code, date range, and optional registered-office town\./);
+  assert.match(guide, /lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town/);
   assert.ok(guide.includes(companies.example_url));
   assert.ok(guide.indexOf(rival.example_url) < guide.indexOf('## Integrate'));
   assert.match(guide, /one deposit is not enough:.*balance covers the quoted/);
@@ -295,7 +296,10 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(llms.status, 200);
   assert.equal(llms.headers.get('Content-Type'), 'text/plain; charset=utf-8');
   assert.equal(await llms.text(), '');
-  assert.equal((await get('/.well-known/x402.json')).headers.get('Content-Type'), 'application/json; charset=utf-8');
+  const discoveryDocument = await get('/.well-known/x402.json');
+  assert.equal(discoveryDocument.headers.get('Content-Type'), 'application/json; charset=utf-8');
+  const ukLookup = (await discoveryDocument.json()).resources.find(({ path }) => path === '/api/mpp/uk-new-companies');
+  assert.match(ukLookup.description, /lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town/);
   const discovery = await get('/.well-known/x402');
   assert.equal(discovery.status, 200);
   assert.equal(discovery.headers.get('Content-Type'), 'application/json; charset=utf-8');

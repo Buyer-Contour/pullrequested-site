@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.phantompipe/phantom-pipe",
   "title": "Phantom Pipe",
-  "description": "Find UK incorporations by SIC and town, buyer maps, weekly rival reports, and GTM services.",
+  "description": "Find Companies House lead lists by SIC and town, buyer maps, weekly rival reports, and GTM services.",
   "repository": {
     "url": "https://github.com/Buyer-Contour/pullrequested-site",
     "source": "github"

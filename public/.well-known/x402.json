@@ -10,7 +10,7 @@
       "method": "GET",
       "path": "/api/mpp/uk-new-companies",
       "url": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
-      "description": "Up to 10 recently incorporated active UK companies from Companies House for 1-10 SIC codes. Empty results are free; the 402 carries the output schema and an example.",
+      "description": "Build lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town. Up to 10 active companies, newest first. Empty results are free; the 402 carries the output schema and an example.",
       "mimeType": "application/json",
       "payment": {
         "scheme": "exact",
