@@ -110,11 +110,17 @@ function baseRpcCandidates(urls) {
   return fallback(transports, { retryCount: 2, retryDelay: 150 });
 }
 
-async function isBroadcastRefusal(response) {
-  if ([401, 403, 405, 429].includes(response.status)) return true;
-  if (!response.ok) return false;
-  const body = await response.clone().json().catch(() => null);
-  return [429, -32005, -32007, -32601, -32004].includes(body?.error?.code);
+async function classifyBroadcastResponse(response) {
+  if ([401, 403, 405, 429].includes(response.status)) return 'unavailable';
+  if (!response.ok) return 'uncertain';
+  const error = (await response.clone().json().catch(() => null))?.error;
+  if ([429, -32005, -32007, -32601, -32004].includes(error?.code)) return 'unavailable';
+  const message = typeof error?.message === 'string' ? error.message : '';
+  if (/^(?:transaction )?already known\b/i.test(message)) return 'known';
+  if (/^(?:execution reverted:\s*)?(?:nonce too low\b|nonce (?:has )?(?:already been |already )?used\b|insufficient funds\b|invalid (?:sender|signature)\b|intrinsic gas too low\b|(?:FiatTokenV2: )?authorization (?:is used or canceled|(?:has )?already (?:been )?used)\b)/i.test(message)) {
+    return 'rejected';
+  }
+  return 'uncertain';
 }
 
 export async function broadcastBaseTransaction(url, serializedTransaction, validBefore) {
@@ -123,31 +129,28 @@ export async function broadcastBaseTransaction(url, serializedTransaction, valid
   const controller = new AbortController();
   let attempts = 0;
   let refusals = 0;
-  let ambiguous = false;
+  let rejections = 0;
+  let known = false;
   const transport = baseHttp(url, async (input, init) => {
     if (Date.now() >= deadline) {
       controller.abort();
       throw controller.signal.reason;
     }
     attempts++;
-    try {
-      const response = await baseRpcFetch(input, init);
-      if (await isBroadcastRefusal(response)) refusals++;
-      else if (response.status >= 500) ambiguous = true;
-      return response;
-    } catch (error) {
-      ambiguous = true;
-      throw error;
-    }
+    const response = await baseRpcFetch(input, init);
+    const classification = await classifyBroadcastResponse(response);
+    if (classification === 'unavailable') refusals++;
+    if (classification === 'rejected') rejections++;
+    if (classification === 'known') known = true;
+    return response;
   });
   const rpc = createPublicClient({ chain: base, transport });
   try {
     await rpc.request({ method: 'eth_sendRawTransaction', params: [serializedTransaction] }, { signal: controller.signal });
     return true;
   } catch (error) {
-    if (/\balready known\b/i.test(error.details ?? '')) return true;
-    if (ambiguous || error instanceof TimeoutError ||
-        (error instanceof HttpRequestError && error.status === undefined)) return 'uncertain';
+    if (known) return true;
+    if (attempts > refusals + rejections) return 'uncertain';
     if (controller.signal.aborted) return false;
     if (attempts > 0 && refusals === attempts) return 'unavailable';
     throw error;

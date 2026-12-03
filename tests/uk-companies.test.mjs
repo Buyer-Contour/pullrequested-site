@@ -406,7 +406,7 @@ test('Base settlement only re-pins after every broadcast attempt was explicitly 
         if (ambiguous && sends.length === 1) throw new Error('Connection lost after sending');
         return new Response('Too many requests', { status: 429 });
       }
-      return Response.json({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Rejected' } });
+      return Response.json({ jsonrpc: '2.0', id, error: { code: -32602, message: 'invalid sender' } });
     }
     if (ambiguous && sends.length > 0 && method === 'eth_getTransactionReceipt') now += 20_000;
     const result = {
@@ -484,7 +484,7 @@ test('Base settlement re-signs after a stale nonce or mined revert only when the
   }
 });
 
-test('Base settlement waits for a delayed receipt on the first request, including after an already-known broadcast', async (t) => {
+test('Base settlement waits for a delayed receipt on the first request after acceptance, already known, or an ambiguous response', async (t) => {
   const pinned = 'https://pinned.example';
   const authorizationState = toFunctionSelector('authorizationState(address,bytes32)');
   const events = parseAbi([
@@ -513,6 +513,9 @@ test('Base settlement waits for a delayed receipt on the first request, includin
       if (scenario === 'known') {
         return Response.json({ jsonrpc: '2.0', id, error: { code: -32602, message: 'already known' } });
       }
+      if (scenario === 'rpc-timeout') {
+        return Response.json({ jsonrpc: '2.0', id, error: { code: -32002, message: 'request timed out' } });
+      }
       if (scenario === 'uncertain') throw new Error('Connection lost after sending');
       return Response.json({ jsonrpc: '2.0', id, result: hash });
     }
@@ -534,7 +537,7 @@ test('Base settlement waits for a delayed receipt on the first request, includin
     assert.ok(method in result, method);
     return Response.json({ jsonrpc: '2.0', id, result: result[method] });
   });
-  for (scenario of ['accepted', 'known', 'uncertain', 'timeout']) {
+  for (scenario of ['accepted', 'known', 'uncertain', 'rpc-timeout', 'timeout']) {
     sends = polls = 0;
     const db = storage();
     const object = new UkCompanyResults({ storage: db }, {});
