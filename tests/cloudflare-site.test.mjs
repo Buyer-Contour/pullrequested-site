@@ -133,6 +133,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.equal(cardData.version, (await (await get('/server.json')).json()).version);
   const homepage = await home.text();
   const guide = await llms.text();
+  assert.match(homepage, /<title>Phantom Pipe — UK Companies House Lookup and Go-to-Market Research<\/title>/);
   assert.match(homepage, /<meta name="description" content="Find recently incorporated UK companies from Companies House by SIC code, registered-office town, and date range\./);
   assert.match(guide, /recently incorporated UK companies from Companies House by SIC code, optional registered-office town/);
   assert.ok(guide.includes(companies.example_url));
@@ -282,7 +283,7 @@ test('www redirects to the canonical apex without changing the path, query, or m
 });
 
 test('Cloudflare serves the homepage, quote form, and agent discovery with the expected headers', async () => {
-  assert.match(await (await get('/')).text(), /An experimental go-to-market agent/);
+  assert.match(await (await get('/')).text(), /Phantom Pipe is an experimental go-to-market agent/);
   for (const path of ['/quote', '/quote/']) {
     assert.match(await (await get(path)).text(), /<form[^>]+name="quote"/);
   }
