@@ -266,25 +266,41 @@ test('top-up rejects malformed hashes and limits valid claims by IP and credenti
 
 test('deposit amounts remain exclusive while pending, then can be reused without changing buyer identity', async (t) => {
   const { dbs, env, request } = fixture();
+  const legacyKey = 'pp_' + 'a'.repeat(64);
+  const keyHash = await prepaidKeyHash('Bearer ' + legacyKey);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   const create = (key) => request('/api/prepaid/keys', { method: 'POST', headers: {
     'CF-Connecting-IP': '192.0.2.1', ...(key && { Authorization: 'Bearer ' + key }),
   } });
+  const legacy = { id: 'legacy-buyer', balanceUnits: '2000', deposit: {
+    units: 5001, start: Math.floor(now / 1000), expires: Math.floor(now / 1000) + 86_400,
+    claimBy: Math.floor(now / 1000) + 49 * 60 * 60,
+  } };
+  env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const db = dbs.get('company-payment-ledger');
+  db.kv.put('prepaid:deposit-cursor', 5002);
+  db.kv.put('prepaid:slots-full-until', legacy.deposit.claimBy);
+  db.kv.put('prepaid:key:' + keyHash, legacy.id);
+  db.kv.put('prepaid:account:' + legacy.id, legacy);
   const initial = await (await create()).json();
-  const stored = dbs.get('company-payment-ledger').values;
-  const first = 5001;
+  const stored = db.values;
+  const first = 995_001;
   const expires = Date.parse(initial.deposit.expires_at);
   const claimBy = Date.parse(initial.deposit.claim_by);
   assert.equal(claimBy - expires, 25 * 60 * 60 * 1000);
-  assert.equal(initial.deposit.amount_usdc, '0.005001');
+  assert.equal(initial.deposit.amount_usdc, '0.995001');
+  const existing = await (await create(legacyKey)).json();
+  assert.equal(existing.deposit.amount_usdc, '0.005001');
+  assert.equal(existing.balance, '0.002000');
   env.UK_COMPANY_LOOKUPS.limit = async ({ key }) => ({ success: key !== 'prepaid:192.0.2.1' });
   assert.equal((await create()).status, 429);
   env.UK_COMPANY_LOOKUPS.limit = async () => ({ success: true });
 
   now = claimBy - 1000;
-  for (let units = first + 1; units <= 10_000; units++) stored.set('prepaid:slot:' + units, claimBy / 1000);
-  stored.set('prepaid:deposit-cursor', first);
+  for (let units = first + 1; units < 1_000_000; units++) stored.set('prepaid:slot:' + units, claimBy / 1000);
+  const atCap = await (await create()).json();
+  assert.equal(atCap.deposit.amount_usdc, '1.000000');
   const unavailable = await create();
   assert.equal(unavailable.status, 503);
   assert.equal((await unavailable.json()).error, 'prepaid_deposit_slots_full');
@@ -363,7 +379,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.ok(!JSON.stringify([...stored]).includes(first.key));
   assert.notEqual(first.buyer_id, second.buyer_id);
   assert.notEqual(first.deposit.amount_usdc, second.deposit.amount_usdc);
-  assert.ok(Number(first.deposit.amount_usdc) <= 0.01);
+  assert.ok(Number(first.deposit.amount_usdc) > 0.01 && Number(first.deposit.amount_usdc) <= 1);
   assert.equal(first.deposit.asset, baseUsdc);
   assert.equal(first.deposit.pay_to, basePayTo);
   assert.equal(first.deposit.network, 'eip155:8453');
@@ -466,6 +482,8 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal(stored.get('prepaid:sample-wallet:' + from), first.buyer_id);
   assert.equal((await request(buyerQuery + '&sample=true', { headers })).headers.get('Prepaid-Receipt'), sample.headers.get('Prepaid-Receipt'));
   assert.equal((await request('/api/prepaid/balance', { headers: { Authorization: 'Bearer pp_' + '0'.repeat(64) } })).status, 401);
+  t.mock.method(Date, 'now', () => Date.parse(first.deposit.claim_by) + 24 * 60 * 60 * 1000);
+  assert.equal(await balance(), after);
 });
 
 test('new samples wait for historical credits and reject a sender that sampled before wallet tracking', async () => {

@@ -27,7 +27,7 @@
       "pay_in_browser": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
       "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.001", "empty_results_free": true },
       "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.001" },
-      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
+      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "max_deposit_usdc":"1.000000", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
       "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
     },
     {
@@ -40,7 +40,7 @@
       "example_url": "https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects",
       "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount_per_changed_field": "0.10", "empty_results_free": true },
       "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount_per_changed_field": "0.10" },
-      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount_per_changed_field":"0.10", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "funding_note":"Rival reports require enough claimed deposits on the same Bearer key to cover the quoted amount; each deposit is capped at 0.01 USDC."},
+      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount_per_changed_field":"0.10", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "max_deposit_usdc":"1.000000", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "funding_note":"The balance on the same Bearer key must cover the quoted amount. A single new deposit can cover the maximum report price."},
       "charge_once_per": ["payer", "iso_week", "rival_set"]
     },
     {
@@ -57,7 +57,7 @@
       "data_licence_url": "https://www.wikidata.org/wiki/Wikidata:Licensing",
       "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.001", "empty_results_free": true },
       "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.001" },
-      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
+      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "max_deposit_usdc":"1.000000", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
       "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"]
     }
   ],

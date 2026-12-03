@@ -28,9 +28,9 @@ npx --yes mppx@0.22.0 "$URL" --protocol mpp --network mainnet --confirm -i
 
 For manual retries, use `PAYMENT-SIGNATURE` from an x402 v2 client (or `X-PAYMENT` for v1), or `Authorization: Payment …` from a Tempo MPP wallet. Save the result and receipt. If a receipt is pending, observe `Retry-After` and retry the same URL with the original credential; do not send another transfer.
 
-For prepaid, create a key, have a sponsor send the exact returned native Base USDC amount before expiry, and claim the finalized transfer before `claim_by`. Keep the key private.
+For prepaid, create a key, have a sponsor send the exact returned native Base USDC amount before expiry, and claim the finalized transfer before `claim_by`. New deposit quotes range from 0.995001 to 1.000000 USDC (up to 1,000 calls at 0.001 USDC each). Keep the key private. Unused balance never expires and is refunded on request to the wallet that paid.
 
-For a paid rival report, one deposit is not enough: each deposit is capped at 0.01 USDC and each changed field costs 0.10 USDC. Repeat the transfer and claim with a fresh transaction hash each time on the same key until its balance covers the quoted `amount_usd`.
+For a paid rival report, the balance on the same key must cover the quoted `amount_usd`. One new deposit can cover the maximum report price of 0.80 USDC.
 
 ```sh
 BASE='https://phantompipe.com'
@@ -53,7 +53,7 @@ GET [the Companies House lookup](https://phantompipe.com/api/mpp/uk-new-companie
 
 Empty results return HTTP 200 without charging or challenging. Non-empty results cost 0.001 OUSD via Tempo MPP (signed pull, plus network fees) or 0.001 USDC via Base x402 (exact EIP-3009, gas paid by the service) or a prepaid Bearer key. Follow `WWW-Authenticate` for MPP, `PAYMENT-REQUIRED` for x402 v2, or the 402 body’s `accepts` for x402 v1. The x402 offer carries the response schema and an example: `extensions.bazaar` in `PAYMENT-REQUIRED` (v2) and `accepts[0].outputSchema` (v1). [x402 discovery](https://phantompipe.com/.well-known/x402) lists the paid x402 resources. Repeat with the same wallet address or prepaid buyer account, normalized filter and UTC snapshot date to receive the saved rows and receipt without another charge. Data responses include `filter`, `snapshot_date`, `data_source` and `source_retrieved_at` (null on errors without an associated query). Rows are licensed under OGL v3.0. Discover via `get_offer` with ID `uk-new-companies` or build a URL with `get_uk_new_companies_link`; payment happens over HTTP, outside MCP. [API guide](https://phantompipe.com/docs/#uk-new-companies).
 
-No wallet key in the agent? `POST /api/prepaid/keys` and save the returned key. A sponsor sends the exact returned amount (at most 0.01 native Base USDC) to the returned address before `expires_at`. Once finalized, claim before `claim_by` via `POST /api/prepaid/top-up` with `{"tx_hash":"0x…"}` and `Authorization: Bearer <key>`. Once that window closes, send the same header to `POST /api/prepaid/keys` for fresh instructions. Use that header for lookups and `GET /api/prepaid/balance`. After a credited top-up, use `sample=true` for one free non-empty sample of up to 10 rows with no balance debit. The limit applies to the buyer account and each funding wallet across keys.
+No wallet key in the agent? `POST /api/prepaid/keys` and save the returned key. A sponsor sends the exact returned amount (at most 1 native Base USDC) to the returned address before `expires_at`. Once finalized, claim before `claim_by` via `POST /api/prepaid/top-up` with `{"tx_hash":"0x…"}` and `Authorization: Bearer <key>`. Once that window closes, send the same header to `POST /api/prepaid/keys` for fresh instructions. Use that header for lookups and `GET /api/prepaid/balance`. Unused balance never expires and is refunded on request to the wallet that paid. After a credited top-up, use `sample=true` for one free non-empty sample of up to 10 rows with no balance debit. The limit applies to the buyer account and each funding wallet across keys.
 
 ## Account research buyer map (pay per call)
 

@@ -11,8 +11,11 @@ const usdcEvents = parseAbi([
   'event Transfer(address indexed from, address indexed to, uint256 value)',
 ]);
 const hashPattern = /^0x[\da-f]{64}$/i;
-const firstDepositUnits = 5_001;
-const lastDepositUnits = 10_000;
+const lastDepositUnits = 1_000_000;
+const depositSlotCount = 5_000;
+const firstDepositUnits = lastDepositUnits - depositSlotCount + 1;
+const depositCursorKey = 'prepaid:deposit-cursor:' + lastDepositUnits;
+const depositSlotsFullKey = 'prepaid:slots-full-until:' + lastDepositUnits;
 const depositWindow = 24 * 60 * 60;
 const miningGrace = 24 * 60 * 60;
 const claimGrace = 60 * 60;
@@ -25,6 +28,8 @@ export const prepaidOffer = {
   balance: '/api/prepaid/balance',
   network: baseNetwork,
   currency: 'USDC',
+  max_deposit_usdc: usdc(lastDepositUnits),
+  balance_policy: 'Unused balance never expires and is refunded on request to the wallet that paid.',
 };
 
 export const prepaidSteps = {
@@ -231,12 +236,11 @@ function depositInstructions({ units, expires, claimBy }) {
 }
 
 function reserveDeposit(kv, now) {
-  if ((kv.get('prepaid:slots-full-until') ?? 0) > now) return null;
-  const size = lastDepositUnits - firstDepositUnits + 1;
-  const cursor = kv.get('prepaid:deposit-cursor') ?? firstDepositUnits;
+  if ((kv.get(depositSlotsFullKey) ?? 0) > now) return null;
+  const cursor = kv.get(depositCursorKey) ?? firstDepositUnits;
   let earliest = Infinity;
-  for (let offset = 0; offset < size; offset++) {
-    const units = firstDepositUnits + (cursor - firstDepositUnits + offset) % size;
+  for (let offset = 0; offset < depositSlotCount; offset++) {
+    const units = firstDepositUnits + (cursor - firstDepositUnits + offset) % depositSlotCount;
     const key = 'prepaid:slot:' + units;
     const availableAt = kv.get(key) ?? 0;
     if (availableAt > now) {
@@ -246,10 +250,10 @@ function reserveDeposit(kv, now) {
     const expires = now + depositWindow;
     const claimBy = expires + miningGrace + claimGrace;
     kv.put(key, claimBy);
-    kv.put('prepaid:deposit-cursor', units === lastDepositUnits ? firstDepositUnits : units + 1);
+    kv.put(depositCursorKey, units === lastDepositUnits ? firstDepositUnits : units + 1);
     return { units, start: now, expires, claimBy };
   }
-  kv.put('prepaid:slots-full-until', earliest);
+  kv.put(depositSlotsFullKey, earliest);
   return null;
 }
 

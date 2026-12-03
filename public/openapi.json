@@ -687,7 +687,7 @@
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
           ],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
+          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "max_deposit_usdc":"1.000000", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
           "empty_results_free": true,
           "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
         },
@@ -747,11 +747,11 @@
     "/api/prepaid/keys": {
       "post": {
         "summary":"Create a prepaid buyer account and key",
-        "description":"Save the plaintext key; it is returned only once. Send exact amount_usdc as native USDC on Base before expires_at, then claim the finalized transfer before claim_by. Transfers mined during the next 24 hours can still be claimed; do not initiate new transfers after expires_at. After the claim window, authenticate with that key on this route for fresh deposit instructions.",
+        "description":"Save the plaintext key; it is returned only once. Each new quote reserves a unique exact amount from 0.995001 to 1.000000 native USDC on Base. Send the returned amount_usdc before expires_at, then claim the finalized transfer before claim_by. Transfers mined during the next 24 hours can still be claimed; do not initiate new transfers after expires_at. After the claim window, authenticate with that key on this route for fresh deposit instructions. Unused balance never expires and is refunded on request to the wallet that paid.",
         "security":[{}, {"PrepaidKey":[]}],
         "responses":{
           "200":{"description":"Existing buyer balance and deposit instructions; no key returned."},
-          "201":{"description":"Prepaid key and deposit instructions.", "content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/PrepaidBalance"},{"type":"object","required":["key","deposit"],"properties":{"key":{"type":"string"},"deposit":{"type":"object","required":["network","asset","pay_to","amount_usdc","expires_at","claim_by"],"properties":{"network":{"const":"eip155:8453"},"asset":{"type":"string"},"pay_to":{"type":"string"},"amount_usdc":{"type":"string","example":"0.005001"},"expires_at":{"type":"string","format":"date-time"},"claim_by":{"type":"string","format":"date-time"}}}}}]}}}},
+          "201":{"description":"Prepaid key and deposit instructions.", "content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/PrepaidBalance"},{"type":"object","required":["key","deposit"],"properties":{"key":{"type":"string"},"deposit":{"type":"object","required":["network","asset","pay_to","amount_usdc","expires_at","claim_by"],"properties":{"network":{"const":"eip155:8453"},"asset":{"type":"string"},"pay_to":{"type":"string"},"amount_usdc":{"type":"string","example":"0.995001"},"expires_at":{"type":"string","format":"date-time"},"claim_by":{"type":"string","format":"date-time"}}}}}]}}}},
           "401":{"description":"Invalid prepaid key."},
           "429":{"description":"Key creation rate limited."},
           "503":{"description":"Key creation unavailable or all deposit slots currently reserved."}
@@ -761,6 +761,7 @@
     "/api/prepaid/top-up": {
       "post": {
         "summary":"Claim a finalized Base USDC deposit for the prepaid key",
+        "description":"The transfer must match the exact reserved amount. Unused balance never expires and is refunded on request to the wallet that paid.",
         "security":[{"PrepaidKey":[]}],
         "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["tx_hash"],"properties":{"tx_hash":{"type":"string","pattern":"^0x[0-9a-fA-F]{64}$"}}}}}},
         "responses":{
@@ -776,6 +777,7 @@
     "/api/prepaid/balance": {
       "get": {
         "summary":"Check the prepaid buyer account's USDC balance",
+        "description":"Unused balance never expires and is refunded on request to the wallet that paid.",
         "security":[{"PrepaidKey":[]}],
         "responses":{
           "200":{"description":"Current prepaid balance.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/PrepaidBalance"}}}},
@@ -799,7 +801,7 @@
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
           ],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
+          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "max_deposit_usdc":"1.000000", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
           "empty_results_free": true,
           "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"]
         },
@@ -875,7 +877,7 @@
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
           ],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "funding_note":"Rival reports require enough claimed deposits on the same Bearer key to cover the quoted amount; each deposit is capped at 0.01 USDC."},
+          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "max_deposit_usdc":"1.000000", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "funding_note":"The balance on the same Bearer key must cover the quoted amount. A single new deposit can cover the maximum report price."},
           "empty_results_free": true,
           "charge_once_per": ["payer", "iso_week", "rival_set"]
         },

@@ -59,7 +59,7 @@ const tools = [
   },
   {
     name: 'get_uk_new_companies_link',
-    description: 'Build a Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town. Use Tempo MPP, Base USDC x402, or a prepaid Bearer key over HTTP; this tool does not retrieve results or pay.',
+    description: `Build a Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town. Use Tempo MPP, Base USDC x402, or a prepaid Bearer key over HTTP; this tool does not retrieve results or pay. ${prepaidOffer.balance_policy}`,
     annotations: readOnly,
     inputSchema: {
       type: 'object',
@@ -74,7 +74,7 @@ const tools = [
   },
   {
     name: 'get_rival_changes_link',
-    description: 'Build the weekly rival report URL for Milo (Plazmi), Botto and Infinite Objects. Changed fields cost 0.10 each via Tempo MPP, Base USDC x402, or prepaid. A report with no changes is free. This tool does not fetch the report or pay.',
+    description: `Build the weekly rival report URL for Milo (Plazmi), Botto and Infinite Objects. Changed fields cost 0.10 each via Tempo MPP, Base USDC x402, or prepaid. A report with no changes is free. This tool does not fetch the report or pay. ${prepaidOffer.balance_policy}`,
     annotations: readOnly,
     inputSchema: {
       type: 'object',

@@ -110,9 +110,18 @@ test('API and MCP discovery assets agree with the public site routes', async () 
     amount_per_changed_field: fieldPrice,
   });
   assert.ok(rivalLookup.security.some((entry) => 'PrepaidKey' in entry));
-  assert.match(rival.prepaid.funding_note, /same Bearer key.*capped at 0\.01 USDC/);
+  assert.match(rival.prepaid.funding_note, /same Bearer key.*cover the quoted amount/);
   assert.equal(rivalLookup['x-payment-info'].prepaid.funding_note, rival.prepaid.funding_note);
-  assert.match(docsHtml, /Rival reports need multiple deposits:.*balance covers the quoted/);
+  assert.match(docsHtml, /Funding rival reports:.*must cover the quoted/);
+  const balancePolicy = 'Unused balance never expires and is refunded on request to the wallet that paid.';
+  assert.ok(docsHtml.includes(balancePolicy));
+  for (const product of offer.pay_per_call.filter(({ prepaid }) => prepaid)) {
+    const prepaid = spec.paths[new URL(product.url).pathname].get['x-payment-info'].prepaid;
+    for (const terms of [product.prepaid, prepaid]) {
+      assert.equal(terms.max_deposit_usdc, '1.000000');
+      assert.equal(terms.balance_policy, balancePolicy);
+    }
+  }
   assert.match(docsHtml, /id="uk-new-companies"/);
   assert.match(docsHtml, /get_rival_changes_link/);
   assert.match(docsHtml, /"id":"uk-new-companies"/);
@@ -134,12 +143,13 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.equal(cardData.version, (await (await get('/server.json')).json()).version);
   const homepage = await home.text();
   const guide = await llms.text();
+  assert.ok(guide.includes(balancePolicy));
   assert.match(homepage, /<title>Phantom Pipe — UK Companies House Lookup and Go-to-Market Research<\/title>/);
   assert.match(homepage, /<meta name="description" content="Build lead lists of recently incorporated UK companies from Companies House by SIC code, date range, and optional registered-office town\./);
   assert.match(guide, /lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town/);
   assert.ok(guide.includes(companies.example_url));
   assert.ok(guide.indexOf(rival.example_url) < guide.indexOf('## Integrate'));
-  assert.match(guide, /one deposit is not enough:.*balance covers the quoted/);
+  assert.match(guide, /One new deposit can cover the maximum report price of 0\.80 USDC/);
   for (const asset of [docsHtml, guide, JSON.stringify(offer)]) {
     assert.doesNotMatch(asset, /stripe|checkout|quote-pay-v1/i);
   }
