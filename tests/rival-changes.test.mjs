@@ -124,7 +124,9 @@ test('the next week compares against the stored week and unavailable sources are
   const price = result.rows.find((row) => row.field === 'xxl_wood_price');
   assert.deepEqual([price.status, price.value, price.last_checked, price.price_usd],
     ['unavailable', 'US$1,399', '2026-12-03', '0.00']);
-  assert.equal(result.amount_usd, '0.10');
+  assert.deepEqual(result.rows.filter((row) => row.status === 'changed').map((row) => row.field),
+    ['shop_offer', 'home', 'auction']);
+  assert.equal(result.amount_usd, '0.30');
 
   const past = await handler(new Request(url + '?week=2026-W49'), env);
   assert.equal(past.status, 402);
@@ -206,21 +208,54 @@ test('Infinite Objects price and availability come from the product page, with J
   assert.deepEqual(io(fromReader), io(fromPage));
 });
 
-test('an old seed is replaced so Milo rows compare with the 2026-11-26 sample', async () => {
-  const kv = memoryKv();
-  const oldSeed = { ...seedWeek, rows: seedWeek.rows.filter((row) => row.rival !== 'milo') };
-  kv.put('week:2026-W48', oldSeed);
-  kv.put('seeded', true);
-  const snapshots = new RivalSnapshots({ storage: { kv } });
-  const week = rows({ 'milo:shop_offer': 'December 2026 Patron gift: Gingersnap house' });
-  await snapshots.fetch(new Request('https://rivals.internal/week', { method: 'POST',
-    body: JSON.stringify({ week: '2026-W49', taken_at: week[0].checked_at, rows: week }) }));
-  const env = { RIVAL_SNAPSHOTS: { getByName: () => ({ fetch: (u, init) => snapshots.fetch(new Request(u, init)) }) } };
+test('2026-W49 keeps Milo as a baseline; the next report counts Milo changes since the 2026-11-26 sample', async () => {
+  const env = environment();
   charges.length = 0;
-  const handler = createRivalChanges({ charge, now: () => thursday, check: async () => assert.fail('no recheck') });
-  const response = await handler(new Request(url + '?rivals=milo'), env);
+  const w49 = rows({ 'milo:shop_offer': 'December 2026 Patron gift: Gingersnap house',
+    'milo:home': '6 rooms · 2 storeys · nine kinds growing · 1 part built by hand · 8 aims finished' });
+  const first = createRivalChanges({ charge, now: () => thursday, check: async () => w49 });
+  const served = await (await first(new Request(url + '?rivals=milo'), env)).json();
+  assert.equal(served.changed_fields, 0);
+  assert.ok(served.rows.every((row) => row.status === 'baseline'));
+
+  const nextWeek = Date.parse('2026-12-07T09:00:00Z');
+  const second = createRivalChanges({ charge, now: () => nextWeek, check: async () => w49.map((row) => ({ ...row,
+    checked_at: '2026-12-07T09:00:00.000Z' })) });
+  const response = await second(new Request(url + '?rivals=milo'), env);
   assert.equal(response.status, 402);
-  const offer = charges[0].result.rows.find((row) => row.field === 'shop_offer');
-  assert.equal(offer.status, 'changed');
-  assert.equal(offer.previous_checked, '2026-11-26');
+  const { result } = charges.at(-1);
+  assert.equal(result.compared_with, '2026-W49');
+  assert.equal(result.changed_fields, 2);
+  assert.equal(result.amount_usd, '0.20');
+  for (const field of ['shop_offer', 'home']) {
+    const row = result.rows.find((r) => r.field === field);
+    assert.equal(row.status, 'changed');
+    assert.equal(row.previous_checked, '2026-11-26');
+  }
+  assert.equal(result.rows.find((r) => r.field === 'catalog').status, 'unchanged');
+  const again = await (await first(new Request(url + '?week=2026-W49&rivals=milo'), env)).json();
+  assert.deepEqual(again, served);
+});
+
+test('Milo changes since 2026-11-26 survive a source outage in the next week', async () => {
+  const env = environment();
+  charges.length = 0;
+  const offer = 'December 2026 Patron gift: Gingersnap house';
+  const at = (time, overrides) => rows(overrides, new Date(time).toISOString());
+  let now = thursday;
+  let next = at(now, { 'milo:shop_offer': offer });
+  const handler = createRivalChanges({ charge, now: () => now, check: async () => next });
+  await handler(new Request(url + '?rivals=milo'), env);
+  now = Date.parse('2026-12-08T09:00:00Z');
+  next = at(now, { 'milo:shop_offer': null });
+  await handler(new Request(url + '?rivals=milo'), env);
+  assert.equal(charges.at(-1).result.rows.find((row) => row.field === 'shop_offer').status, 'unavailable');
+  now = Date.parse('2026-12-15T09:00:00Z');
+  next = at(now, { 'milo:shop_offer': offer });
+  await handler(new Request(url + '?rivals=milo'), env);
+  const { result } = charges.at(-1);
+  assert.equal(result.compared_with, '2026-W50');
+  const row = result.rows.find((r) => r.field === 'shop_offer');
+  assert.deepEqual([row.status, row.previous_checked], ['changed', '2026-11-26']);
+  assert.equal(result.rows.find((r) => r.field === 'home').status, 'unchanged');
 });
