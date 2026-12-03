@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { recoverMessageAddress } from 'viem';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
+import { fieldPrice, trackedFields } from '../workers/rival-sources.mjs';
 
 const origin = 'https://phantompipe.com';
 const stubStats = { getByName: () => ({ async incrementVariant() {} }) };
@@ -37,8 +38,16 @@ test('Cloudflare serves the MCP Registry ownership proof as a plain-text Ed25519
 });
 
 test('MCP Registry description fits the server schema limit', async () => {
-  const { description } = JSON.parse(await readFile(new URL('../server.json', import.meta.url), 'utf8'));
+  const manifest = JSON.parse(await readFile(new URL('../server.json', import.meta.url), 'utf8'));
+  const { description } = manifest;
   assert.ok([...description].length <= 100);
+  const response = await get('/server.json');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('Content-Type'), /^application\/json/);
+  assert.deepEqual(await response.json(), manifest);
+  const head = await get('/server.json', { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
 });
 
 test('API and MCP discovery assets agree with the public site routes', async () => {
@@ -48,6 +57,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.equal(openapi_url, origin + '/openapi.json');
   assert.equal(mcp.url, origin + '/mcp');
   assert.equal(mcp.server_card_url, origin + '/.well-known/mcp.json');
+  assert.equal(mcp.server_manifest_url, origin + '/server.json');
   const [docs, openapi, card, home, llms, sitemap] = await Promise.all(
     ['/docs/', '/openapi.json', '/.well-known/mcp.json', '/', '/llms.txt', '/sitemap.xml'].map((path) => get(path)),
   );
@@ -83,8 +93,20 @@ test('API and MCP discovery assets agree with the public site routes', async () 
     method, intent, currency, amount,
   })), [{ method: 'tempo', intent: 'charge', currency: '0x20c0000000000000000000006a37da5c996874be', amount: '1000' }]);
   assert.deepEqual(lookup.parameters.find(({ name }) => name === 'sic').schema.examples, [['62012']]);
+  assert.equal(lookup['x-example-url'], companies.example_url);
+  assert.equal(companies.pay_in_browser, companies.example_url);
   assert.equal(lookup['x-payment-info'].empty_results_free, true);
+  const rival = offer.pay_per_call.find(({ id }) => id === 'rival-changes');
+  const rivalLookup = spec.paths[new URL(rival.url).pathname].get;
+  assert.deepEqual(rivalLookup['x-payment-info'].price, {
+    mode: 'dynamic', currency: 'USD', min: fieldPrice, max: (trackedFields.length * Number(fieldPrice)).toFixed(2),
+    amount_per_changed_field: fieldPrice,
+  });
+  assert.ok(rivalLookup.security.some((entry) => 'PrepaidKey' in entry));
   assert.match(docsHtml, /id="uk-new-companies"/);
+  assert.match(docsHtml, /get_rival_changes_link/);
+  assert.match(docsHtml, /"id":"uk-new-companies"/);
+  assert.ok(docsHtml.indexOf('id="first-call"') < docsHtml.indexOf('id="quotes"'));
   for (const { page_url } of offer.fixed_price_services.services.filter((item) => item.page_url)) {
     const page = new URL(page_url).pathname;
     assert.ok(docsHtml.includes(`href="${page}"`));
@@ -93,10 +115,15 @@ test('API and MCP discovery assets agree with the public site routes', async () 
       assert.ok(spec.paths[path].head.responses[200]);
     }
   }
-  assert.deepEqual((await card.json()).remotes, [{ type: mcp.transport, url: mcp.url }]);
+  const cardData = await card.json();
+  assert.deepEqual(cardData.remotes, [{ type: mcp.transport, url: mcp.url }]);
+  assert.equal(cardData.version, '1.0.3');
+  assert.equal(cardData.version, mcp.version);
+  assert.equal(cardData.version, (await (await get('/server.json')).json()).version);
   const homepage = await home.text();
   const guide = await llms.text();
   assert.ok(guide.includes(companies.example_url));
+  assert.ok(guide.indexOf(rival.example_url) < guide.indexOf('## Integrate'));
   for (const asset of [docsHtml, guide, JSON.stringify(offer)]) {
     assert.doesNotMatch(asset, /stripe|checkout|quote-pay-v1/i);
   }

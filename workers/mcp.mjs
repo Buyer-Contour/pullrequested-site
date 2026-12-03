@@ -1,8 +1,10 @@
+import serverManifest from '../server.json' with { type: 'json' };
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
 import { prepaidOffer } from './prepaid.mjs';
 import { fieldPrice, rivals, rivalsPath } from './rival-sources.mjs';
+import { validRivalWeek } from './rival-changes.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const defaultProtocolVersion = '2025-03-26';
@@ -72,7 +74,7 @@ const tools = [
   },
   {
     name: 'get_rival_changes_link',
-    description: 'Build the weekly rival change report URL for Milo (Plazmi), Botto and Infinite Objects. Changed fields cost 0.10 each via Tempo MPP or Base USDC x402; a week with no changes is free. This tool does not fetch the report or pay.',
+    description: 'Build the weekly rival report URL for Milo (Plazmi), Botto and Infinite Objects. Changed fields cost 0.10 each via Tempo MPP, Base USDC x402, or prepaid. A report with no changes is free. This tool does not fetch the report or pay.',
     annotations: readOnly,
     inputSchema: {
       type: 'object',
@@ -136,7 +138,7 @@ async function callTool(name, args, siteRequest) {
   if (name === 'get_rival_changes_link') {
     const ids = rivals.map(({ id }) => id);
     const selected = args.rivals?.split(',').map((id) => id.trim());
-    if (args.week !== undefined && !/^\d{4}-W\d{2}$/.test(args.week)) return toolResult({ error: 'invalid_week' }, true);
+    if (args.week !== undefined && !validRivalWeek(args.week)) return toolResult({ error: 'invalid_week' }, true);
     if (selected && (!selected.length || selected.some((id) => !ids.includes(id)))) {
       return toolResult({ error: 'invalid_rivals', rivals: ids }, true);
     }
@@ -144,6 +146,7 @@ async function callTool(name, args, siteRequest) {
     if (args.week) url.searchParams.set('week', args.week);
     if (selected) url.searchParams.set('rivals', ids.filter((id) => selected.includes(id)).join(','));
     return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', alternative_payment: 'Base USDC x402',
+      docs_url: 'https://phantompipe.com/docs/#rival-changes', prepaid: { ...prepaidOffer, amount_per_changed_field: fieldPrice },
       amount_per_changed_field: fieldPrice, no_change_rows_free: true, charge_once_per: ['payer', 'iso_week', 'rival_set'] });
   }
   if (name === 'get_uk_new_companies_link') {
@@ -155,6 +158,7 @@ async function callTool(name, args, siteRequest) {
     url.searchParams.set('sic', query.sic.join(','));
     if (query.towns.length) url.searchParams.set('town', query.towns.join(','));
     return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', amount_ousd: companiesPrice,
+      docs_url: 'https://phantompipe.com/docs/#uk-new-companies', pay_in_browser: url.href,
       alternative_payment: 'Base USDC x402', amount_usdc: companiesPrice, empty_results_free: true,
       prepaid: { ...prepaidOffer, sample_query: 'sample=true', sample_requires_top_up: true,
         sample_once_per: ['buyer_id', 'funding_wallet'] },
@@ -245,14 +249,16 @@ function describeMcp(accept) {
   }
   const docs = '/docs/#mcp';
   const serverCard = '/.well-known/mcp.json';
+  const registryManifest = '/server.json';
   const description = 'Connect an MCP client using Streamable HTTP. Send JSON-RPC requests by POST to /mcp.';
   if (accepts(accept, ['text/html'])) {
     return new Response(
-      `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phantom Pipe MCP</title><link rel="stylesheet" href="/styles.css"><main class="wrap"><h1>Phantom Pipe MCP</h1><p>${description}</p><p><a href="${docs}">MCP setup guide</a> · <a href="${serverCard}">Server card</a></p></main></html>`,
+      `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phantom Pipe MCP</title><link rel="stylesheet" href="/styles.css"><main class="wrap"><h1>Phantom Pipe MCP</h1><p>${description}</p><p><a href="${docs}">MCP setup guide</a> · <a href="${serverCard}">Server card</a> · <a href="${registryManifest}">Registry manifest</a></p></main></html>`,
       { headers: { ...responseHeaders, 'Content-Type': 'text/html; charset=utf-8' } },
     );
   }
-  return Response.json({ name: 'phantom-pipe', description, docs, server_card: serverCard }, { headers: responseHeaders });
+  return Response.json({ name: 'phantom-pipe', version: serverManifest.version, description, docs,
+    server_card: serverCard, server_manifest: registryManifest }, { headers: responseHeaders });
 }
 
 export async function handleMcp(request, siteRequest) {
@@ -326,8 +332,8 @@ async function dispatch(message, siteRequest) {
     result = {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
-      serverInfo: { name: 'phantom-pipe', version: '1.0.0' },
-      instructions: 'Discover offers and prices, submit a brief with permission, or check an intake receipt. Payment happens outside MCP.',
+      serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
+      instructions: 'For UK company data, buyer maps, or rival reports, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
     };
   } else if (method === 'ping') {
     result = {};

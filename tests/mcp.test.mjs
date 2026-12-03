@@ -45,6 +45,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   await client.connect(transport);
   assert.equal(transport.sessionId, undefined);
   assert.equal(client.getServerVersion().name, 'phantom-pipe');
+  assert.equal(client.getServerVersion().version, '1.0.3');
   assert.deepEqual(await client.ping(), {});
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(({ name }) => name), [
@@ -97,6 +98,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
     .structuredContent;
   assert.equal(rivalLink.url, 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&rivals=botto%2Cinfinite-objects');
   assert.equal(rivalLink.amount_per_changed_field, '0.10');
+  assert.equal(rivalLink.prepaid.amount_per_changed_field, '0.10');
   assert.equal((await call('get_rival_changes_link', {})).structuredContent.url, 'https://phantompipe.com/api/mpp/rival-changes');
   assert.equal((await call('get_rival_changes_link', { rivals: 'acme' })).isError, true);
   assert.equal((await call('get_rival_changes_link', { week: '49' })).isError, true);
@@ -107,6 +109,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(buyerMapLink.amount_usdc, buyerMap.alternative_payment.amount);
   assert.deepEqual(buyerMapLink.prepaid.sample_once_per, ['buyer_id', 'funding_wallet']);
   assert.equal((await call('get_buyer_map_link', { domain: 'https://cloudflare.com' })).isError, true);
+  assert.equal((await call('get_rival_changes_link', { week: '2025-W53' })).isError, true);
   const links = (await call('get_quote_payment_links', { signed_quote_token: 'token+/=' })).structuredContent;
   assert.equal(links.card_url, origin + '/q/token%2B%2F%3D');
   assert.equal(new URL(links.mpp_url).searchParams.get('quote'), 'token+/=');
@@ -137,9 +140,9 @@ test('the public MCP quickstart discovers tools and reads an offer without submi
   const messages = [...docs.matchAll(/^(?: {2}-d|mcp_post) '(\{"jsonrpc":.*\})'/gm)]
     .map(([, body]) => JSON.parse(body));
   assert.deepEqual(messages.map(({ method }) => method), [
-    'initialize', 'notifications/initialized', 'tools/list', 'tools/call', 'tools/call',
+    'initialize', 'notifications/initialized', 'tools/list', 'tools/call', 'tools/call', 'tools/call',
   ]);
-  assert.deepEqual(messages.slice(3).map(({ params }) => params.name), ['list_offers', 'get_offer']);
+  assert.deepEqual(messages.slice(3).map(({ params }) => params.name), ['list_offers', 'get_offer', 'get_rival_changes_link']);
 
   const fetch = workerFetch();
   const post = (message, version) => fetch(endpoint, {
@@ -159,7 +162,9 @@ test('the public MCP quickstart discovers tools and reads an offer without submi
   assert.ok(tools.some(({ name }) => name === 'get_offer'));
   const catalogResult = (await (await post(messages[3], protocolVersion)).json()).result.structuredContent;
   const offerResult = (await (await post(messages[4], protocolVersion)).json()).result.structuredContent;
-  assert.equal(offerResult.id, catalogResult.evidence_brief.id);
+  assert.deepEqual(offerResult, catalogResult.pay_per_call.find(({ id }) => id === 'uk-new-companies'));
+  const rivalLink = (await (await post(messages[5], protocolVersion)).json()).result.structuredContent;
+  assert.equal(new URL(rivalLink.url).searchParams.get('rivals'), 'botto,infinite-objects');
 });
 
 test('MCP enforces transport and JSON-RPC rules without executing notifications', async () => {
@@ -234,12 +239,14 @@ test('MCP GET describes the endpoint to browsers and JSON clients but declines e
     const body = await response.json();
     assert.equal(body.docs, docs);
     assert.equal(body.server_card, serverCard);
+    assert.equal(body.server_manifest, '/server.json');
+    assert.equal(body.version, '1.0.3');
   }
   const browser = await fetch(endpoint, { headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } });
   assert.equal(browser.status, 200);
   assert.match(browser.headers.get('Content-Type'), /^text\/html/);
   const html = await browser.text();
-  for (const url of [docs, serverCard]) assert.ok(html.includes(`href="${url}"`));
+  for (const url of [docs, serverCard, '/server.json']) assert.ok(html.includes(`href="${url}"`));
 
   const sse = await fetch(endpoint, { headers: { Accept: 'application/json, text/event-stream' } });
   assert.equal(sse.status, 405);

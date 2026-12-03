@@ -1,3 +1,4 @@
+import serverManifest from '../server.json' with { type: 'json' };
 import { withVariant } from '../lib/variants.mjs';
 import { buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { handleMcp } from './mcp.mjs';
@@ -140,6 +141,11 @@ const site = {
       } });
     }
     if (pathname === '/.well-known/x402') return x402Discovery(request, url);
+    if (pathname === '/server.json') {
+      return new Response(request.method === 'HEAD' ? null : JSON.stringify(serverManifest), {
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      });
+    }
     const event = discoveryPaths.get(pathname);
     const personalized = url.searchParams.has('v') && (event || quotePaths.has(pathname));
     const response = await asset(request, env, pages.get(pathname) ?? pathname, personalized);

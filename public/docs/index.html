@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>API &amp; MCP documentation — Phantom Pipe</title>
-  <meta name="description" content="Find offers, request a scoped quote, and integrate Phantom Pipe quote intake and Tempo MPP payments with HTTP or MCP.">
+  <meta name="description" content="Call Phantom Pipe's UK companies and weekly rival APIs using Base x402, Tempo MPP, or prepaid USDC. Discover more services via MCP.">
   <meta name="theme-color" content="#f7f5ef">
   <link rel="canonical" href="https://phantompipe.com/docs/">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -21,9 +21,46 @@
       <header class="notes-intro">
         <p class="eyebrow"><span class="registration" aria-hidden="true">✳</span> Integration guide</p>
         <h1 id="headline">API &amp; <em>MCP docs.</em></h1>
-        <p class="lede">Find a service, ask for a sample or a quote, and pay using the rail specified for your order. No Phantom Pipe account or API key is needed.</p>
-        <nav aria-label="On this page" class="notes-actions"><a class="text-link" href="/openapi.json">OpenAPI 3.1 <span aria-hidden="true">↗</span></a><a class="text-link" href="#quotes">Quotes</a><a class="text-link" href="#payments">Payments</a><a class="text-link" href="#uk-new-companies">UK companies</a><a class="text-link" href="#buyer-map">Buyer map</a><a class="text-link" href="#mcp">MCP</a><a class="text-link" href="#errors">Limits and errors</a></nav>
+        <p class="lede">Start with a UK company lookup for 0.001 USDC or OUSD, or a weekly rival report for 0.10 per changed field. No signup is needed for wallet payments; empty lookups and reports with no changes are free.</p>
+        <nav aria-label="On this page" class="notes-actions"><a class="text-link" href="#first-call">First paid call</a><a class="text-link" href="#uk-new-companies">UK companies</a><a class="text-link" href="#buyer-map">Buyer map</a><a class="text-link" href="#rival-changes">Rival changes</a><a class="text-link" href="/openapi.json">OpenAPI 3.1 <span aria-hidden="true">↗</span></a><a class="text-link" href="#mcp">MCP</a><a class="text-link" href="#errors">Limits and errors</a><a class="text-link" href="#quotes">Quotes</a></nav>
       </header>
+
+      <section class="notes-section notes-prose" aria-labelledby="first-call">
+        <p class="eyebrow">Pay-per-call quickstart</p>
+        <h2 id="first-call">Make your first call.</h2>
+        <p>Start without a credential. A free result returns <code>200</code>. A payable result returns <code>402</code> with the decimal amount, payment methods, and instructions. Use only one payment credential on a retry.</p>
+        <pre><code>URL='https://phantompipe.com/api/mpp/uk-new-companies?sic=62012'
+# Or: URL='https://phantompipe.com/api/mpp/rival-changes'
+curl -i "$URL"</code></pre>
+        <p><strong>Base x402:</strong> In a browser, open the <a href="/api/mpp/uk-new-companies?sic=62012">UK company lookup</a> (the <code>pay_in_browser</code> link in its JSON challenge). Connect a wallet with native Base USDC and approve the off-chain authorization. The service pays gas and shows the rows and receipt when successful. For an automated call, a configured <code>mppx</code> wallet can use <code>--protocol x402</code>. An existing client should sign from <code>PAYMENT-REQUIRED</code>; for v1, use the body’s <code>accepts</code> instead.</p>
+        <pre><code># A configured Base wallet is required; confirm the amount before paying.
+npx --yes mppx@0.22.0 "$URL" --protocol x402 --confirm -i
+
+# Or retry with a credential produced by your x402 client (not both headers).
+curl -i "$URL" -H "PAYMENT-SIGNATURE: $X402_V2_CREDENTIAL"
+# x402 v1:
+curl -i "$URL" -H "X-PAYMENT: $X402_V1_CREDENTIAL"</code></pre>
+        <p><strong>Tempo MPP:</strong> Use a configured wallet with OUSD on Tempo mainnet and approve the signed pull (network fees apply). If your wallet already signed from <code>WWW-Authenticate</code>, retry with the credential instead. Do not send a separate transfer.</p>
+        <pre><code>npx --yes mppx@0.22.0 "$URL" --protocol mpp --network mainnet --confirm -i
+# Or retry with the credential produced by your Tempo wallet.
+curl -i "$URL" -H "Authorization: Payment $MPP_CREDENTIAL"</code></pre>
+        <p><strong>Prepaid Base USDC:</strong> Your agent need not hold a wallet key. Keep the returned key private; it is only shown once. Have a sponsor send the exact amount in native Base USDC before <code>expires_at</code>. Once finalized, claim before <code>claim_by</code>.</p>
+        <pre><code>BASE='https://phantompipe.com'
+reply=$(curl -fsS -X POST "$BASE/api/prepaid/keys")
+PREPAID_KEY=$(printf '%s\n' "$reply" | jq -er .key)
+printf '%s\n' "$reply" | jq .deposit
+# After finalization, paste the transaction hash and press Enter.
+read -r TX_HASH
+curl -fsS "$BASE/api/prepaid/top-up" \
+  -H "Authorization: Bearer $PREPAID_KEY" -H 'Content-Type: application/json' \
+  --data "$(jq -nc --arg tx_hash "$TX_HASH" '{tx_hash:$tx_hash}')"
+curl -fsS "$BASE/api/prepaid/balance" -H "Authorization: Bearer $PREPAID_KEY"
+curl -i "$URL" -H "Authorization: Bearer $PREPAID_KEY"
+# Optional: one free non-empty UK sample after a credited top-up.
+curl -i "$BASE/api/mpp/uk-new-companies?sic=62012&amp;sample=true" \
+  -H "Authorization: Bearer $PREPAID_KEY"</code></pre>
+        <p>Save the response and receipt: <code>PAYMENT-RESPONSE</code> (x402 v2), <code>X-PAYMENT-RESPONSE</code> (v1), <code>Payment-Receipt</code> (MPP), or <code>Prepaid-Receipt</code>. If the receipt is pending, honor <code>Retry-After</code> and retry the same URL with the original credential. Do not send another transfer; if x402 reports the authorization was used, follow its instructions to sign a fresh authorization with the same wallet to retrieve the original result.</p>
+      </section>
 
       <section class="notes-section notes-prose" aria-labelledby="quotes">
         <p class="eyebrow">01 / Intake</p>
@@ -97,8 +134,8 @@ curl -i 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&amp;rivals=
           <li><strong><code>changed</code>:</strong> the value differs from the previous week. 0.10 per changed field.</li>
           <li><strong><code>unchanged</code></strong>, <strong><code>baseline</code></strong> (first observation) and <strong><code>unavailable</code></strong> (the source failed; the last known value and its check date are shown): free.</li>
         </ul>
-        <p><strong>No changes, no charge:</strong> a report with <code>changed_fields: 0</code> returns HTTP 200 with no payment challenge. Otherwise HTTP 402 quotes <code>amount_usd</code> (changed fields &times; 0.10; a 1 OUSD balance covers 10 changed fields) on the same rails as the <a href="#uk-new-companies">UK new-companies lookup</a>: Tempo MPP in OUSD, Base x402 in USDC, or a prepaid key where offered. One charge per payer, week and rival set: an authenticated repeat returns the saved report without another charge. A week&rsquo;s report never changes once its snapshot is stored.</p>
-        <p>Each JSON response includes <code>data_source</code> and <code>source_retrieved_at</code>, the UTC time of the week&rsquo;s snapshot. Sources are public web pages and public store or profile JSON only; when Infinite Objects&rsquo; store blocks automated requests, its public product page is read through the public <code>r.jina.ai</code> reader and <code>source_url</code> still names the product page. Values are what the source showed at check time; a change is not evidence of why it changed. Errors: <code>invalid_week</code>, <code>week_not_started</code>, <code>invalid_rivals</code> (400), <code>week_not_tracked</code> (404) and <code>rival_sources_unavailable</code> (502), all without a challenge.</p>
+        <p><strong>No changes, no charge:</strong> a report with <code>changed_fields: 0</code> returns HTTP 200 with no payment challenge. Otherwise HTTP 402 includes <code>changed_fields</code> and <code>amount_usd</code> (0.10 per changed field, up to 0.80). Pay via Tempo MPP in OUSD, Base x402 in USDC, or a prepaid Bearer key. One charge per payer, week and rival set: an authenticated repeat returns the saved report without another charge. A week&rsquo;s report never changes once its snapshot is stored.</p>
+        <p>Responses include the normalized <code>filter</code>, UTC <code>snapshot_date</code>, <code>data_source</code>, and <code>source_retrieved_at</code>. Unavailable dates or invalid filters are null. Sources are public web pages and public store or profile JSON only; when Infinite Objects&rsquo; store blocks automated requests, its public product page is read through the public <code>r.jina.ai</code> reader and <code>source_url</code> still names the product page. Values are what the source showed at check time; a change is not evidence of why it changed. Errors: <code>invalid_query</code>, <code>invalid_week</code>, <code>week_not_started</code>, <code>invalid_rivals</code> (400), <code>week_not_tracked</code> (404), and <code>rival_sources_unavailable</code> (502), all without a challenge.</p>
       </section>
 
       <section class="notes-section notes-prose" aria-labelledby="mcp">
@@ -140,7 +177,8 @@ mcp_post() {
 mcp_post '{"jsonrpc":"2.0","method":"notifications/initialized"}'
 mcp_post '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 mcp_post '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_offers","arguments":{}}}'
-mcp_post '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_offer","arguments":{"id":"evidence-brief"}}}'</code></pre>
+mcp_post '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_offer","arguments":{"id":"uk-new-companies"}}}'
+mcp_post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_rival_changes_link","arguments":{"rivals":"botto,infinite-objects"}}}'</code></pre>
         <p>Tool data is in <code>result.structuredContent</code>. Check <code>error</code> and <code>result.isError</code> before using it.</p>
         <ul>
           <li><code>list_offers</code> takes no arguments. Pass a returned offer's <code>id</code> to <code>get_offer</code> for details. Fixed-price offers have a <code>pay_url</code>; they do not require a custom quote.</li>
@@ -149,13 +187,14 @@ mcp_post '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_of
           <li><code>get_quote_payment_links</code>: skip this while waiting for a quote. If Phantom Pipe sends a signed quote to your reply-to email, pass its token as <code>signed_quote_token</code>, not the receipt's <code>request_id</code> or the full URL. The tool formats the quote page and Tempo MPP links without validating the token, initiating payment, or checking settlement. Keep signed links private.</li>
           <li><code>get_uk_new_companies_link</code>: supply <code>sic</code> and optionally <code>town</code> and <code>days</code> as strings to build a <a href="#uk-new-companies">company lookup URL</a>. This tool does not fetch company data or collect payment.</li>
           <li><code>get_buyer_map_link</code>: supply a company <code>domain</code> and optionally <code>sample</code> as the string <code>true</code> to build a <a href="#buyer-map">buyer-map URL</a>. Fetch the report or pay over HTTP, outside MCP.</li>
+          <li><code>get_rival_changes_link</code>: supply an optional ISO <code>week</code> and comma-separated <code>rivals</code> to build a <a href="#rival-changes">rival report URL</a>. Send the returned URL to an HTTP client; the tool does not collect payment.</li>
         </ul>
       </section>
 
       <section class="notes-section notes-prose" aria-labelledby="errors">
         <p class="eyebrow">04 / Operational details</p>
         <h2 id="errors">Limits, errors, and related APIs.</h2>
-        <p>The application does not set a requests-per-minute limit for these endpoints. Quote intake accepts up to 32 KiB per request; MCP accepts up to 64 KiB. Hosts and payment providers may enforce their own limits.</p>
+        <p>UK Companies House lookups and prepaid key creation and top-up claims are rate-limited. Follow <code>Retry-After</code> on a <code>429</code>. Quote intake accepts up to 32 KiB per request; MCP accepts up to 64 KiB. Hosts and payment providers may enforce additional limits.</p>
         <p>Intake returns <code>400</code> for invalid fields, <code>413</code> for a body over the limit, <code>415</code> for unsupported content types, and <code>502</code> if intake cannot confirm forwarding. A <code>503</code> with a <code>request_id</code> means the brief was forwarded but the receipt could not be saved; contact <a href="mailto:dane@phantompipe.com">dane@phantompipe.com</a> with that ID rather than submitting again. An invalid or expired receipt returns <code>404</code>.</p>
         <p>In payment flows <code>402</code> can be a challenge or a rejected payment, <code>409</code> means paid, reserved, or replayed, <code>410</code> means the quote expired or is too close to expiry, and <code>422</code> indicates the wrong rail. Save the final signed URL and any payment receipt; don’t open a fresh listing or retry a charge blindly. MCP distinguishes protocol errors (<code>error</code>) from tool failures (<code>result.isError</code>).</p>
         <p>The separate <a href="https://rapidapi.com/phantompipe/api/pricing-page-change-monitor">Pricing Page Change Monitor</a> uses RapidAPI authentication and plan limits. It is not a Phantom Pipe MCP tool.</p>
