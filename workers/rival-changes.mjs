@@ -1,6 +1,6 @@
 import { checkRivals, fieldPrice, rivals, rivalsPath, rivalsSource, trackedFields } from './rival-sources.mjs';
 
-const weekPattern = /^\d{4}-W\d{2}$/;
+const weekPattern = /^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])$/;
 const day = 86_400_000;
 
 export const seedWeek = {
@@ -35,23 +35,26 @@ export const baselineCorrections = {
 };
 
 export function isoWeek(time) {
-  const date = new Date(time);
-  const thursday = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 3 - (date.getUTCDay() + 6) % 7));
-  const firstThursday = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 4));
-  const week = 1 + Math.round(((thursday - firstThursday) / day - 3 + (firstThursday.getUTCDay() + 6) % 7) / 7);
-  return `${thursday.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+  const thursday = new Date(time);
+  thursday.setUTCHours(0, 0, 0, 0);
+  thursday.setUTCDate(thursday.getUTCDate() + 3 - (thursday.getUTCDay() + 6) % 7);
+  const year = String(thursday.getUTCFullYear()).padStart(4, '0');
+  const jan4 = new Date(year + '-01-04T00:00:00Z');
+  const week = 1 + Math.round(((thursday - jan4) / day - 3 + (jan4.getUTCDay() + 6) % 7) / 7);
+  return `${year}-W${String(week).padStart(2, '0')}`;
 }
 
 const json = (body, status = 200, headers = {}) => Response.json(body, {
   status, headers: { 'Cache-Control': 'no-store', ...headers },
 });
 
-function failure(error, status, sourceAt = null, headers) {
-  return json({ error, data_source: rivalsSource, source_retrieved_at: sourceAt }, status, headers);
-}
-
 const key = (row) => row.rival + ':' + row.field;
 const date = (time) => time ? time.slice(0, 10) : null;
+const ids = rivals.map(({ id }) => id);
+
+export function validRivalWeek(week) {
+  return weekPattern.test(week) && week <= isoWeek(Date.parse(week.slice(0, 4) + '-12-28T00:00:00Z'));
+}
 
 export function carryForward(rows, previous) {
   const before = new Map((previous?.rows ?? []).map((row) => [key(row), row]));
@@ -90,6 +93,8 @@ export function weeklyReport(snapshot, previous, selected) {
     price_per_changed_field_usd: fieldPrice,
     amount_usd: (changed * Number(fieldPrice)).toFixed(2),
     rows,
+    filter: { week: snapshot.week, rivals: selected },
+    snapshot_date: date(snapshot.taken_at),
     data_source: rivalsSource,
     source_retrieved_at: snapshot.taken_at,
   };
@@ -97,34 +102,43 @@ export function weeklyReport(snapshot, previous, selected) {
 
 export function createRivalChanges({ charge, check = checkRivals, now = Date.now }) {
   return async function handleRivalChanges(request, env) {
+    let sourceAt = null;
+    let filter = null;
+    const failure = (error, status, next_step, headers) => json({
+      error, next_step, filter, snapshot_date: date(sourceAt), data_source: rivalsSource, source_retrieved_at: sourceAt,
+    }, status, headers);
     if (request.method !== 'GET') {
-      const response = failure('method_not_allowed', 405, null, { Allow: 'GET' });
+      const response = failure('method_not_allowed', 405, 'Use GET for rival changes.', { Allow: 'GET' });
       return request.method === 'HEAD' ? new Response(null, response) : response;
     }
     const params = new URL(request.url).searchParams;
+    if ([...params.keys()].some((key) => !['week', 'rivals'].includes(key) || params.getAll(key).length > 1)) {
+      return failure('invalid_query', 400, 'Provide week and rivals at most once each; omit any other query parameters.');
+    }
     const current = isoWeek(now());
     const week = params.get('week') ?? current;
-    if (!weekPattern.test(week)) return failure('invalid_week', 400);
-    if (week > current) return failure('week_not_started', 400);
-    const ids = rivals.map((rival) => rival.id);
+    if (!validRivalWeek(week)) return failure('invalid_week', 400, 'Use a real ISO week in YYYY-Www format, or omit week for the current UTC week.');
     const selected = params.has('rivals') ? [...new Set(params.get('rivals').split(',').map((id) => id.trim()))] : ids;
-    if (!selected.length || selected.some((id) => !ids.includes(id))) return failure('invalid_rivals', 400);
+    if (!selected.length || selected.some((id) => !ids.includes(id))) {
+      return failure('invalid_rivals', 400, 'Use a comma-separated subset of ' + ids.join(', ') + ', or omit rivals for all three.');
+    }
     selected.sort((a, b) => ids.indexOf(a) - ids.indexOf(b));
+    filter = { week, rivals: selected };
+    if (week > current) return failure('week_not_started', 400, 'Use ' + current + ' or a previously tracked week.');
 
-    let sourceAt = null;
     try {
       const store = env.RIVAL_SNAPSHOTS.getByName('rival-weeks');
       let { snapshot, previous } = await (await store.fetch('https://rivals.internal/week?week=' + week)).json();
       if (!snapshot) {
-        if (week !== current) return failure('week_not_tracked', 404);
+        if (week !== current) return failure('week_not_tracked', 404, 'Omit week for the current UTC week or provide a tracked week.');
         const checked = await check(fetch, now());
         sourceAt = checked[0]?.checked_at ?? null;
-        if (checked.every((row) => row.value === null)) return failure('rival_sources_unavailable', 502, sourceAt);
+        if (checked.every((row) => row.value === null)) return failure('rival_sources_unavailable', 502, 'Retry later; no payment was attempted.');
         const saved = await store.fetch('https://rivals.internal/week', {
           method: 'POST',
           body: JSON.stringify({ week, taken_at: sourceAt, rows: carryForward(checked, previous) }),
         });
-        if (!saved.ok) return failure('rival_changes_unavailable', 503, sourceAt);
+        if (!saved.ok) return failure('rival_changes_unavailable', 503, 'Retry later; no payment was attempted.');
         ({ snapshot, previous } = await saved.json());
       }
       const result = weeklyReport(snapshot, previous, selected);
@@ -135,11 +149,13 @@ export function createRivalChanges({ charge, check = checkRivals, now = Date.now
         scope: rivalsPath + ':' + week + ':' + selected.join(','),
         description: `Rival changes ${week}: ${result.changed_fields} changed fields`,
         result,
-        free: result.changed_fields === 0,
+        filter,
+        free: false,
+        docsUrl: 'https://phantompipe.com/docs/#rival-changes',
         source: rivalsSource,
       });
     } catch {
-      return failure('rival_changes_unavailable', 503, sourceAt);
+      return failure('rival_changes_unavailable', 503, 'Retry the same URL later.');
     }
   };
 }

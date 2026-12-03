@@ -176,6 +176,51 @@ test('four or ten SIC codes can receive a Base offer while extra codes fail befo
   }
 });
 
+test('UK lookup negotiates a Base paywall after validation and only for unpaid browser requests', async (t) => {
+  const call = client({ baseEnabled: () => true });
+  const upstream = t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    if (url.searchParams.get('location') === 'emptytown') return new Response(null, { status: 404 });
+    return Response.json({ hits: 1, items: [{
+      company_number: '01234567', company_name: 'EXAMPLE LTD', company_status: 'active',
+      date_of_creation: url.searchParams.get('incorporated_to'), sic_codes: ['62012'],
+    }] });
+  });
+  const html = { headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } };
+  const invalid = await call('?sic=12345', html);
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.headers.get('Payment-Required'), null);
+  assert.deepEqual((await invalid.json()).invalid_sic_codes, ['12345']);
+  assert.equal(upstream.mock.calls.length, 0);
+  const empty = await call('?sic=62012&town=emptytown', html);
+  assert.equal(empty.status, 200);
+  assert.equal(empty.headers.get('Payment-Required'), null);
+  assert.deepEqual((await empty.json()).companies, []);
+
+  const query = '?sic=62012';
+  const api = await call(query, { headers: { Accept: 'application/json,text/html;q=0' } });
+  const browser = await call(query, html);
+  assert.equal(browser.status, 402);
+  assert.equal(browser.headers.get('Vary'), 'Accept');
+  assert.equal(browser.headers.get('Content-Type'), 'text/html; charset=utf-8');
+  assert.equal(browser.headers.get('Payment-Required'), api.headers.get('Payment-Required'));
+  const page = await browser.text();
+  assert.match(page, /appName: "Phantom Pipe"/);
+  assert.match(page, /amount: 0\.001/);
+  assert.match(page, /<body>\s*<p[^>]*>Payment network: <strong>Base<\/strong><\/p>/);
+  assert.match(page, /connectors:\[.*?appName:window\.x402\.appName\|\|"x402 Paywall",preference:"eoaOnly"\}\)\]/);
+  assert.doesNotMatch(page, /appName:window\.x402\.appName\|\|"x402 Paywall"\}\)/);
+  assert.match(page, /headers\.set\('Accept', 'text\/html'\)/);
+  const body = await api.json();
+  assert.equal(body.pay_in_browser, 'https://phantompipe.com' + path + query);
+  assert.equal(body.amount_usd, '0.001');
+  assert.equal(body.docs_url, 'https://phantompipe.com/docs/#uk-new-companies');
+  assert.deepEqual(body.payment_options.prepaid.sample.once_per, ['buyer_id', 'funding_wallet']);
+  const withCredential = await call(query, { headers: { ...html.headers, 'Payment-Signature': 'invalid' } });
+  assert.equal(withCredential.status, 400);
+  assert.equal((await withCredential.json()).error, 'invalid_x402_credential');
+});
+
 test('an upstream redirect is not followed and logs only the status and error class', async (t) => {
   const upstream = t.mock.method(globalThis, 'fetch', async (_input, options) => {
     assert.equal(options.redirect, 'manual');
@@ -257,7 +302,12 @@ test('exact multi-town query issues a query-bound 0.001 OUSD challenge and paid 
 
   const unsaved = await call(query, init);
   assert.equal(unsaved.status, 503);
-  assert.deepEqual(await unsaved.json(), {
+  assert.equal(unsaved.headers.get('Retry-After'), '5');
+  const { next_step, filter, snapshot_date, ...error } = await unsaved.json();
+  assert.match(next_step, /original credential/);
+  assert.equal(snapshot_date, now);
+  assert.deepEqual(filter, offeredBody.filter);
+  assert.deepEqual(error, {
     error: 'company_receipt_pending', data_source: source, source_retrieved_at: offeredBody.source_retrieved_at,
   });
   const paid = await call(query, init);
@@ -788,9 +838,20 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.equal(JSON.parse(Buffer.from(first.headers.get('X-Payment-Response'), 'base64')).transaction, tx);
   assert.equal(JSON.parse(Buffer.from(second.headers.get('Payment-Response'), 'base64')).transaction, tx);
   assert.equal(settles, 1);
+  const browserProof = await authHeader('8', 2);
+  const browser = await call(filter, { headers: { ...browserProof.headers, Accept: 'text/html' } });
+  assert.equal(browser.status, 200);
+  assert.equal(browser.headers.get('Content-Type'), 'text/html; charset=utf-8');
+  const browserResult = await browser.text();
+  assert.match(browserResult, /EXAMPLE/);
+  assert.match(browserResult, /Base USDC payment receipt/);
+  assert.ok(browserResult.includes(tx));
+  assert.equal(settles, 1);
   const observed = await call(filter, firstProof);
   assert.equal(observed.status, 400);
-  assert.equal((await observed.json()).error, 'fresh_x402_authorization_required');
+  const recovery = await observed.json();
+  assert.equal(recovery.error, 'fresh_x402_authorization_required');
+  assert.match(recovery.next_step, /only if the original UTC snapshot date.*new charge.*original Base transaction hash/);
   const challenge = Challenge.fromResponse(await call(filter));
   const signature = await account.signTransaction({
     type: 'tempo', chainId: 4217, nonce: 0, validBefore: blockTime + 20, gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,

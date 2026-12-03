@@ -27,10 +27,39 @@ export const prepaidOffer = {
   currency: 'USDC',
 };
 
+export const prepaidSteps = {
+  ...prepaidOffer,
+  request_header: 'Authorization: Bearer <key>',
+  receipt_header: 'Prepaid-Receipt',
+  steps: [
+    'POST /api/prepaid/keys and save the key, which is shown once.',
+    'Send the exact deposit.amount_usdc in native Base USDC to deposit.pay_to before deposit.expires_at.',
+    'After finalization, POST /api/prepaid/top-up with the Bearer key and JSON {"tx_hash":"0x…"} before deposit.claim_by.',
+    'Check GET /api/prepaid/balance and retry the same data URL with the Bearer key.',
+  ],
+};
+
+export const prepaidRecovery = {
+  invalid_prepaid_key: 'Use Authorization: Bearer <key> with the key returned by POST /api/prepaid/keys.',
+  invalid_top_up: 'POST JSON {"tx_hash":"0x…"} with the Bearer key and the 32-byte Base transaction hash.',
+  deposit_not_finalized: 'Wait for Base finalization and retry the same claim with the same hash and key. Do not send another transfer.',
+  deposit_claim_window_expired: 'POST /api/prepaid/keys with the same Bearer key for fresh deposit instructions.',
+  no_matching_deposit: 'Check that the finalized Base USDC transfer used the exact reserved amount and address before expires_at.',
+  deposit_already_claimed: 'Use the key for the buyer that claimed this deposit; do not send another transfer to retry the claim.',
+  prepaid_rpc_unavailable: 'Retry the same claim with the same hash and key later. Do not send another transfer.',
+  sample_requires_prepaid_key: 'Add Authorization: Bearer <key> after crediting a Base USDC top-up, or remove sample=true for a regular lookup.',
+  sample_requires_top_up: 'Claim a finalized Base USDC top-up with this key, then retry the same URL with sample=true.',
+  sample_already_used: 'The sample limit applies to the buyer and each funding wallet across keys. Remove sample=true for a regular lookup.',
+  sample_funding_history_unavailable: 'Wait for Retry-After, then retry the same sample URL with the same key.',
+  insufficient_prepaid_balance: 'Check GET /api/prepaid/balance and credit a top-up with the same Bearer key, or remove it and use one of the other rails.',
+};
+
 const json = (body, status = 200, headers) => Response.json(body, {
   status, headers: { 'Cache-Control': 'no-store', ...headers },
 });
-const error = (name, status, headers) => json({ error: name }, status, headers);
+const error = (name, status, headers) => json({
+  error: name, ...(Object.hasOwn(prepaidRecovery, name) && { next_step: prepaidRecovery[name] }),
+}, status, headers);
 
 function usdc(units) {
   const value = BigInt(units);
@@ -302,7 +331,11 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
     const account = kv.get(accountKey);
     const purchased = kv.get(key);
     if (purchased?.scope === scope) {
-      return json(purchased.result, 200, { 'Prepaid-Receipt': purchased.receipt });
+      const saved = purchased.result;
+      const data = result.filter && !saved.filter
+        ? { ...saved, filter: result.filter, snapshot_date: saved.source_retrieved_at?.slice(0, 10) ?? null }
+        : saved;
+      return json(data, 200, { 'Prepaid-Receipt': purchased.receipt });
     }
     if (sample) {
       const wallets = account.fundingWallets;
