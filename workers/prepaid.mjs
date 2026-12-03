@@ -292,15 +292,18 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
   }
   if (path !== '/prepaid/purchase') return error('not_found', 404);
   const { scope, result, units, free, sample } = input;
-  if (sample && !free && kv.get(fundingBackfillKey) !== true) {
+  const snapshot = result.snapshot_date ?? result.source_retrieved_at?.slice(0, 10) ?? '';
+  const key = sample ? buyerSampleKey(id) : 'prepaid:purchase:' + id + ':' + snapshot + ':' + scope;
+  if (sample && !free && kv.get(fundingBackfillKey) !== true && kv.get(key)?.scope !== scope) {
     const ready = await ensureFundingWallets(storage, verifyDeposit).catch(() => false);
     if (!ready) return error('sample_funding_history_unavailable', 503, { 'Retry-After': '5' });
   }
   return storage.transactionSync(() => {
     const account = kv.get(accountKey);
-    const snapshot = result.snapshot_date ?? result.source_retrieved_at?.slice(0, 10) ?? '';
-    const key = sample ? buyerSampleKey(id) : 'prepaid:purchase:' + id + ':' + snapshot + ':' + scope;
     const purchased = kv.get(key);
+    if (purchased?.scope === scope) {
+      return json(purchased.result, 200, { 'Prepaid-Receipt': purchased.receipt });
+    }
     if (sample) {
       const wallets = account.fundingWallets;
       if (!wallets?.length) return free ? json(result) : error('sample_requires_top_up', 403);
@@ -308,9 +311,6 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
         const redeemedBy = kv.get(walletSampleKey(wallet));
         return redeemedBy && redeemedBy !== id;
       })) return free ? json(result) : error('sample_already_used', 409);
-    }
-    if (purchased?.scope === scope) {
-      return json(purchased.result, 200, { 'Prepaid-Receipt': purchased.receipt });
     }
     if (free) return json(result);
     if (purchased) return error('sample_already_used', 409);

@@ -285,7 +285,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   stored.set(accountKey, account);
   stored.delete('prepaid:top-up-funders:' + first.buyer_id + ':' + tx);
   stored.delete('prepaid:sample-wallet:' + from);
-  assert.equal((await request(buyerQuery + '&sample=true', { headers })).status, 403);
+  assert.equal((await request(buyerQuery + '&sample=true', { headers })).headers.get('Prepaid-Receipt'), sample.headers.get('Prepaid-Receipt'));
   const recovered = await claim();
   assert.equal(recovered.status, 200);
   assert.equal((await recovered.json()).balance, after);
@@ -338,7 +338,7 @@ test('sample limits follow every credited sender across accounts, including late
     const { key } = await (await ledger('create', {})).json();
     return prepaidKeyHash('Bearer ' + key);
   };
-  const wallets = ['1', '2', '3', '4'].map((digit) => '0x' + digit.repeat(40));
+  const wallets = ['1', '2', '3', '4', '5'].map((digit) => '0x' + digit.repeat(40));
   let txCount = 0;
   const fund = (keyHash, ...senders) => {
     logs = senders.map((from, index) => ({ from, index }));
@@ -352,7 +352,8 @@ test('sample limits follow every credited sender across accounts, including late
   const third = await create();
   const fourth = await create();
   assert.equal((await fund(first, wallets[0], wallets[1])).status, 200);
-  assert.equal((await sample(first)).status, 200);
+  const firstSample = await sample(first);
+  assert.equal(firstSample.status, 200);
   assert.equal((await fund(second, wallets[1])).status, 200);
   assert.equal((await sample(second)).status, 409);
   assert.equal((await sample(second, true)).status, 200);
@@ -362,6 +363,16 @@ test('sample limits follow every credited sender across accounts, including late
   assert.equal((await fund(first, wallets[3])).status, 200);
   assert.equal((await fund(fourth, wallets[3])).status, 200);
   assert.equal((await sample(fourth)).status, 409);
+  const other = await create();
+  assert.equal((await fund(other, wallets[4])).status, 200);
+  assert.equal((await sample(other)).status, 200);
+  assert.equal((await fund(first, wallets[4])).status, 200);
+  for (const free of [false, true]) {
+    const replay = await sample(first, free);
+    assert.equal(replay.status, 200);
+    assert.equal(replay.headers.get('Prepaid-Receipt'), firstSample.headers.get('Prepaid-Receipt'));
+    assert.deepEqual(await replay.json(), { companies: [{ name: 'Example' }] });
+  }
 });
 
 test('explicitly free shared results do not validate the price or attempt payment', async () => {
