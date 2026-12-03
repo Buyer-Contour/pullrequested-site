@@ -87,6 +87,8 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(companyLink.amount_usdc, '0.001');
   assert.equal(companyLink.empty_results_free, true);
   assert.equal(companyLink.prepaid.sample_requires_top_up, true);
+  assert.equal(companyLink.prepaid.max_deposit_usdc, '1.000000');
+  assert.equal(companyLink.prepaid.balance_policy, 'Unused balance never expires and is refunded on request to the wallet that paid.');
   assert.deepEqual(companyLink.prepaid.sample_once_per, ['buyer_id', 'funding_wallet']);
   const fourCodeLink = (await call('get_uk_new_companies_link', { sic: '62012,62020,63110,63120' })).structuredContent;
   assert.equal(new URL(fourCodeLink.url).searchParams.get('sic'), '62012,62020,63110,63120');
