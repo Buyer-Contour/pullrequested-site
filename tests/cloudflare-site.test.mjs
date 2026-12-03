@@ -291,7 +291,9 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(discovery.status, 200);
   assert.equal(discovery.headers.get('Content-Type'), 'application/json; charset=utf-8');
   assert.equal(discovery.headers.get('Access-Control-Allow-Origin'), '*');
-  assert.deepEqual(await discovery.json(), { version: 1, resources: [origin + '/api/mpp/uk-new-companies?sic=62012'] });
+  assert.deepEqual(await discovery.json(), { version: 1, resources: [
+    origin + '/api/mpp/uk-new-companies?sic=62012', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
+  ] });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
 });

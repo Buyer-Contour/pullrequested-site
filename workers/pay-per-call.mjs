@@ -99,7 +99,7 @@ async function fingerprint(authorization) {
 
 export async function chargeForResult(request, env, {
   amount, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
-  sample = false, supportsSample = false, legacyTempoFallback = false,
+  sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -112,6 +112,7 @@ export async function chargeForResult(request, env, {
     const x402Enabled = !!env.BASE_SETTLER_PRIVATE_KEY;
     const pullOnly = x402Enabled || !legacyTempoFallback;
     const baseProof = legacyX402 !== null || modernX402 !== null;
+    if (discoveryOnly && (authorization !== null || baseProof)) return fail('domain_required', 400);
     if ((legacyX402 !== null && modernX402 !== null) || (authorization !== null && baseProof)) {
       return fail('use_one_payment_credential', 400);
     }
@@ -190,7 +191,8 @@ export async function chargeForResult(request, env, {
       return json(result, 200, { 'Payment-Receipt': header });
     }
 
-    if (typeof suppliedResult === 'function') result = await suppliedResult();
+    if (discoveryOnly) result = {};
+    else if (typeof suppliedResult === 'function') result = await suppliedResult();
     if (result instanceof Response) return result;
     result = withFilter(result, filter);
     sourceAt = result.source_retrieved_at ?? null;
@@ -221,13 +223,16 @@ export async function chargeForResult(request, env, {
     }
     const { payment } = createPayment(env, pullOnly);
     const challenge = await payment.charge({
-      ...terms, meta: { source_retrieved_at: sourceAt }, expires: new Date(Date.now() + challengeMs),
+      ...terms, meta: sourceAt === null ? undefined : { source_retrieved_at: sourceAt },
+      expires: new Date(Date.now() + challengeMs),
     })(bearer ? new Request(request.url, { method: request.method }) : request);
-    const { id } = Challenge.fromResponse(challenge.challenge);
-    const saved = await env.PAY_PER_CALL_STATE.getByName(id).fetch('https://results.internal/', {
-      method: 'POST', body: JSON.stringify({ scope, result }),
-    });
-    if (!saved.ok) return fail('company_lookup_unavailable', 503, sourceAt);
+    if (!discoveryOnly) {
+      const { id } = Challenge.fromResponse(challenge.challenge);
+      const saved = await env.PAY_PER_CALL_STATE.getByName(id).fetch('https://results.internal/', {
+        method: 'POST', body: JSON.stringify({ scope, result }),
+      });
+      if (!saved.ok) return fail('company_lookup_unavailable', 503, sourceAt);
+    }
     const prepaid = { ...prepaidSteps, amount, ...(supportsSample && {
       sample: { query: 'sample=true', requires_credited_top_up: true, once_per: ['buyer_id', 'funding_wallet'],
         next_step: 'After a credited top-up, add sample=true to the lookup URL for one free non-empty sample of up to 10 rows.' },
@@ -235,13 +240,17 @@ export async function chargeForResult(request, env, {
     const mpp = { ...mppSteps, amount, ...(pullOnly && {
       steps: ['Sign the Tempo pull challenge; do not send a separate transfer. Retry the same URL with the Payment credential.'],
     }) };
-    const x402 = x402Enabled ? x402Offer(request.url, units, description, discovery) : undefined;
+    const x402 = x402Enabled ? x402Offer(request.url, units, description, discovery, request.method) : undefined;
     const payInBrowser = x402 && browserPaywall ? request.url : undefined;
     const response = await paymentError(challenge.challenge, sourceAt, true, x402,
       source, {
-        hint: prepaidError ? paymentRecovery[prepaidError] : 'Choose one payment rail and retry the same URL with only that credential.',
+        hint: discoveryOnly ? 'Discovery only. Supply a company domain without credentials to get a payable challenge.'
+          : prepaidError ? paymentRecovery[prepaidError] : request.method === 'POST'
+            ? 'Choose one payment rail and retry the same JSON request with only that credential.'
+            : 'Choose one payment rail and retry the same URL with only that credential.',
+        ...(discoveryOnly && { discovery_only: true, input_schema: discovery.querySchema, example_input: discovery.queryParams }),
         ...(prepaidError && { error: prepaidError, next_step: paymentRecovery[prepaidError] }),
-        docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: {
+        docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: discoveryOnly ? undefined : {
           mpp, ...(x402Enabled && { x402: { ...x402Steps, amount } }), prepaid,
         },
         filter: result.filter, snapshot_date: result.snapshot_date,

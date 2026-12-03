@@ -276,11 +276,12 @@ test('quote request link keeps a contrasting label on hover', () => {
   assert.match(read('public/styles.css'), /\.button:hover\s*\{[^}]*background:\s*var\(--accent\);[^}]*color:\s*var\(--paper\);/);
 });
 
-test('x402 manifest lists the paid UK lookup with the live Base terms and the free resources', async () => {
+test('x402 manifest lists the paid UK lookup and buyer map with live Base terms and the free resources', async () => {
   const manifest = JSON.parse(read('public/.well-known/x402.json'));
   const offer = JSON.parse(read('public/offer.json'));
   const { basePayTo, baseUsdc, baseNetwork, usdUnits } = await import('../workers/pay-per-call-x402.mjs');
   const { companiesPath, companiesPrice } = await import('../workers/uk-company-query.mjs');
+  const { buyerMapPath, buyerMapPrice } = await import('../workers/buyer-map.mjs');
 
   assert.equal(manifest.x402Version, 2);
   assert.equal(manifest.name, offer.name);
@@ -293,15 +294,18 @@ test('x402 manifest lists the paid UK lookup with the live Base terms and the fr
   assert.deepEqual(manifest.resources.map(({ method, path }) => [method, path]), [
     ['GET', companiesPath],
     ['GET', '/api/mpp/rival-changes'],
-    ['GET', '/api/mpp/buyer-map'],
+    ['GET', buyerMapPath],
     ['GET', '/offer.json'],
     ['GET', '/quote/'],
   ]);
   const [paid] = manifest.resources;
+  const map = manifest.resources.find(({ path }) => path === buyerMapPath);
   const free = manifest.resources.filter(({ path }) => path === '/offer.json' || path === '/quote/');
   assert.equal(paid.url, offer.url.replace(/\/$/, '') + companiesPath + '?sic=62012');
   assert.deepEqual(paid.payment, { scheme: 'exact', network: baseNetwork, asset: baseUsdc, payTo: basePayTo,
     amount: usdUnits(companiesPrice), amount_usdc: companiesPrice });
+  assert.equal(map.url, offer.pay_per_call.find(({ id }) => id === 'buyer-map').example_url);
+  assert.deepEqual(map.payment, { ...paid.payment, amount: usdUnits(buyerMapPrice), amount_usdc: buyerMapPrice });
   assert.ok(free.every((resource) => !('payment' in resource)));
   for (const product of offer.pay_per_call) {
     const resource = manifest.resources.find(({ path }) => path === new URL(product.url).pathname);

@@ -2,11 +2,47 @@ import { chargeForResult, failure } from './pay-per-call.mjs';
 
 export const buyerMapPath = '/api/mpp/buyer-map';
 export const buyerMapPrice = '0.001';
+export const buyerMapDomain = 'cloudflare.com';
 const source = 'Wikidata (CC0 1.0)';
+const maxBodyBytes = 2048;
 const entityId = /^Q[1-9]\d*$/;
 const fields = {
   industry: 'P452', headquarters: 'P159', founded: 'P571',
   products: 'P1056', parent: 'P749',
+};
+const input = {
+  type: 'object', required: ['domain'], additionalProperties: false,
+  properties: {
+    domain: { type: 'string', description: 'Company hostname, not a URL or IP address.' },
+    sample: { type: 'string', const: 'true', description: 'Redeem a free sample with a funded prepaid Bearer key.' },
+  },
+};
+const discovery = {
+  queryParams: { domain: buyerMapDomain },
+  querySchema: input,
+  outputSchema: {
+    type: 'object',
+    required: ['account', 'buyer_roles', 'signals', 'gaps', 'amount_usd', 'filter', 'snapshot_date', 'data_source', 'source_retrieved_at'],
+    properties: {
+      account: { type: ['object', 'null'] }, buyer_roles: { type: 'array', items: { type: 'object' } },
+      signals: { type: 'array', items: { type: 'object' } }, gaps: { type: 'array', items: { type: 'string' } },
+      amount_usd: { type: 'string' }, filter: { type: 'object', required: ['domain'], properties: { domain: { type: 'string' } } },
+      snapshot_date: { type: 'string', format: 'date' }, data_source: { const: source },
+      source_retrieved_at: { type: 'string', format: 'date-time' },
+    },
+  },
+  outputExample: {
+    account: { name: 'Cloudflare', industry: ['information and communications technology'], headquarters: ['San Francisco'],
+      founded: '2009-07-17', products: ['reverse proxy'], parent: [], source_url: 'https://www.wikidata.org/wiki/Q4778915',
+      source_date: '2026-12-03' },
+    buyer_roles: [{ role: 'Operations lead', status: 'inferred', evidence: 'Wikidata lists headquarters in San Francisco.',
+      verify: 'Does headquarters own this purchase?', source_url: 'https://www.wikidata.org/wiki/Q4778915', source_date: '2026-12-03' }],
+    signals: [{ type: 'founded', value: '2009-07-17', event_date: '2009-07-17',
+      source_url: 'https://www.wikidata.org/wiki/Q4778915', source_date: '2026-12-03' }],
+    gaps: ['No verified decision-makers, contact data, budget, buying intent or purchase timeline.'],
+    amount_usd: buyerMapPrice, filter: { domain: buyerMapDomain }, snapshot_date: '2026-12-03',
+    data_source: source, source_retrieved_at: '2026-12-03T12:00:00.000Z',
+  },
 };
 
 export function parseBuyerMapQuery(params) {
@@ -133,6 +169,37 @@ export async function researchBuyerMap(domain, sourceAt) {
 
 const fail = (error, status, sourceAt, headers) => failure(error, status, sourceAt, headers, source);
 
+async function readPostParams(request) {
+  if (!request.body) return new URLSearchParams();
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(maxBodyBytes);
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (length + value.byteLength > bytes.length) {
+        void reader.cancel().catch(() => {});
+        throw new Error('invalid_body');
+      }
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length));
+    if (!text.trim()) return new URLSearchParams();
+    const body = JSON.parse(text);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('invalid_body');
+    for (const [key, value] of Object.entries(body)) {
+      if (typeof value !== 'string') throw new Error(key === 'domain' ? 'invalid_domain' : key === 'sample' ? 'invalid_sample' : 'invalid_body');
+    }
+    return new URLSearchParams(Object.entries(body));
+  } catch (error) {
+    throw new Error(['invalid_domain', 'invalid_sample'].includes(error.message) ? error.message : 'invalid_body');
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function lookup(request, env, query, scope) {
   const sourceAt = new Date().toISOString();
   const date = sourceAt.slice(0, 10);
@@ -161,18 +228,30 @@ async function lookup(request, env, query, scope) {
   return saved.ok ? (await saved.json()).result : fail('buyer_map_unavailable', 503, sourceAt);
 }
 
-export function handleBuyerMap(request, env) {
-  if (request.method !== 'GET') {
-    const response = fail('method_not_allowed', 405, null, { Allow: 'GET' });
+export async function handleBuyerMap(request, env) {
+  if (request.method !== 'GET' && request.method !== 'POST') {
+    const response = fail('method_not_allowed', 405, null, { Allow: 'GET, POST' });
     return request.method === 'HEAD' ? new Response(null, response) : response;
   }
-  const params = new URL(request.url).searchParams;
+  let params = new URL(request.url).searchParams;
   let query;
-  try { query = parseBuyerMapQuery(params); }
-  catch (error) { return fail(error.message, 400); }
+  try {
+    if (request.method === 'POST') {
+      if (params.size) throw new Error('invalid_query');
+      params = await readPostParams(request);
+    }
+    if (params.size) query = parseBuyerMapQuery(params);
+  } catch (error) {
+    return fail(error.message, 400);
+  }
+  const terms = { amount: buyerMapPrice, description: 'Account research buyer map', source, discovery,
+    docsUrl: 'https://phantompipe.com/docs/#buyer-map' };
+  if (!query) {
+    return chargeForResult(request, env, { ...terms, scope: buyerMapPath + ':discovery', discoveryOnly: true });
+  }
   const scope = buyerMapPath + ':' + query.domain;
   return chargeForResult(request, env, {
-    amount: buyerMapPrice, scope, description: 'Account research buyer map', source,
+    ...terms, scope,
     filter: query, sample: params.has('sample'), free: (result) => result.account === null,
     result: () => lookup(request, env, query, scope),
   });

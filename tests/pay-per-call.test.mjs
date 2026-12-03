@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { Challenge } from 'mppx';
+import { Challenge, Credential } from 'mppx';
 import { encodeEventTopics, numberToHex, parseAbi } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import site from '../workers/site.mjs';
@@ -64,6 +64,47 @@ function fixture(baseRail) {
   return { env, dbs, request: (path, init) => site.fetch(new Request(origin + path, init), env) };
 }
 
+test('bare buyer-map probes advertise the rails and input schema without enabling settlement', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('probe must not reach Wikidata or a payment network'));
+  const route = '/api/mpp/buyer-map';
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(route, init);
+    assert.equal(response.status, 402);
+    const challenge = Challenge.fromResponse(response);
+    assert.equal(challenge.request.amount, '1000');
+    const body = await response.json();
+    assert.equal(body.discovery_only, true);
+    assert.equal(body.source_retrieved_at, null);
+    assert.deepEqual(body.input_schema.required, ['domain']);
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64').toString());
+    assert.equal(offer.accepts[0].amount, '1000');
+    const key = init.method === 'GET' ? 'queryParams' : 'body';
+    const { info, schema } = offer.extensions.bazaar;
+    assert.equal(info.input.method, init.method);
+    assert.deepEqual(info.input[key], { domain: 'cloudflare.com' });
+    assert.deepEqual(schema.properties.input.properties[key].required, ['domain']);
+    assert.equal(info.output.example.account.name, 'Cloudflare');
+    assert.equal(dbs.size, 0);
+    const authorization = Credential.serialize({ challenge, payload: { signature: '0x01' } });
+    for (const headers of [{ Authorization: authorization }, { Authorization: 'Bearer test' },
+      { 'Payment-Signature': 'test' }, { 'X-Payment': 'test' }]) {
+      const rejected = await request(route, { ...init, headers });
+      assert.equal(rejected.status, 400);
+      assert.equal(rejected.headers.get('WWW-Authenticate'), null);
+      assert.equal(rejected.headers.get('Payment-Required'), null);
+      assert.equal((await rejected.json()).error, 'domain_required');
+    }
+    assert.equal(dbs.size, 0);
+    const { id } = challenge;
+    const replay = await request(route + '?domain=cloudflare.com', { headers: { Authorization: authorization } });
+    assert.equal(replay.status, 410);
+    assert.equal(dbs.get(id).kv.get('result'), undefined);
+    dbs.clear();
+  }
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
+
 test('buyer map validates before payment, offers all rails, and returns a dated, idempotent report', async (t) => {
   const { dbs, request } = fixture();
   const dated = (time, precision) => ({ time, precision });
@@ -107,11 +148,18 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
   });
   const route = '/api/mpp/buyer-map';
   const url = route + '?domain=example.com';
-  for (const query of ['', '?domain=127.0.0.1', '?domain=https%3A%2F%2Fexample.com', '?domain=example.com&sample=false',
+  for (const query of ['?domain=', '?domain=127.0.0.1', '?domain=https%3A%2F%2Fexample.com', '?domain=example.com&sample=false',
     '?domain=example.com&domain=other.com', '?domain=example.com&extra=true']) {
     const response = await request(route + query);
     assert.equal(response.status, 400);
     assert.equal(response.headers.has('WWW-Authenticate'), false);
+  }
+  for (const body of ['{', '[]', 'null', '{"domain":0}', '{"domain":""}', '{"domain":"https://example.com"}',
+    '{"domain":"example.com","sample":false}', '{"extra":"x"}', JSON.stringify({ domain: 'x'.repeat(2048) })]) {
+    const response = await request(route, { method: 'POST', body });
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.has('WWW-Authenticate'), false);
+    assert.equal(response.headers.has('Payment-Required'), false);
   }
   assert.equal((await request(url + '&sample=true')).status, 401);
   assert.equal(fetchMock.mock.callCount(), 0);
@@ -137,6 +185,11 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
   const terms = await challenge.json();
   assert.equal(terms.prepaid.scheme, 'Bearer');
   assert.deepEqual(terms.filter, { domain: 'example.com' });
+  const postChallenge = await request(route, { method: 'POST', body: '{"domain":"example.com"}' });
+  assert.equal(postChallenge.status, 402);
+  assert.ok(postChallenge.headers.has('WWW-Authenticate'));
+  assert.ok(postChallenge.headers.has('Payment-Required'));
+  assert.deepEqual((await postChallenge.json()).filter, { domain: 'example.com' });
 
   const funded = async (hash) => {
     const created = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
@@ -174,6 +227,9 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
   const repeat = await request(route + '?domain=WWW.EXAMPLE.COM.', { headers });
   assert.equal(repeat.headers.get('Prepaid-Receipt'), receipt);
   assert.deepEqual(await repeat.json(), report);
+  const postRepeat = await request(route, { method: 'POST', body: '{"domain":"WWW.EXAMPLE.COM."}', headers });
+  assert.equal(postRepeat.headers.get('Prepaid-Receipt'), receipt);
+  assert.deepEqual(await postRepeat.json(), report);
   assert.equal(fetchMock.mock.callCount(), upstreamCalls);
   const other = await funded('0x' + '9'.repeat(64));
   assert.equal((await request(url + '&sample=true', { headers: other })).status, 409);

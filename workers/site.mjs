@@ -1,6 +1,6 @@
 import serverManifest from '../server.json' with { type: 'json' };
 import { withVariant } from '../lib/variants.mjs';
-import { buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
+import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { handleMcp } from './mcp.mjs';
 import { chargeForResult } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
@@ -17,7 +17,10 @@ export { PayPerCallLedger as UkCompanyResults } from './pay-per-call.mjs';
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult });
 
 function x402Discovery(request, url) {
-  const body = JSON.stringify({ version: 1, resources: [url.origin + companiesPath + '?sic=62012'] }, null, 2) + '\n';
+  const body = JSON.stringify({ version: 1, resources: [
+    url.origin + companiesPath + '?sic=62012',
+    url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
+  ] }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
   } });

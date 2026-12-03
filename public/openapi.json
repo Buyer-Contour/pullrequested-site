@@ -804,7 +804,7 @@
           "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"]
         },
         "parameters": [
-          {"name":"domain", "in":"query", "required":true, "description":"Company hostname, not a URL, IP address or path. Case, leading www. and a trailing dot are normalized.", "schema":{"type":"string"}, "example":"cloudflare.com"},
+          {"name":"domain", "in":"query", "description":"Required for a lookup. Company hostname, not a URL, IP address or path. Case, leading www. and a trailing dot are normalized. A bare request without credentials returns a discovery-only 402; send a domain without credentials to start a payable lookup.", "schema":{"type":"string"}, "example":"cloudflare.com"},
           {"name":"sample", "in":"query", "description":"Set to true with a funded prepaid Bearer key for one free non-empty sample. Shared with the UK lookup and limited per buyer account and funding wallet.", "schema":{"type":"string","const":"true"}}
         ],
         "responses": {
@@ -820,7 +820,37 @@
           },
           "400": {"description":"Invalid domain, query, sample value or payment credential. No charge."},
           "401": {"description":"Invalid prepaid key or sample requires a prepaid key."},
-          "402": {"description":"Payment required; use WWW-Authenticate for Tempo MPP, Payment-Required for Base x402 v2, accepts in the JSON body for x402 v1, or a funded prepaid key.",
+          "402": {"description":"Discovery-only challenge for a bare request, or payment required for a non-empty lookup. Use WWW-Authenticate for Tempo MPP, Payment-Required for Base x402 v2 (with Bazaar schemas), accepts in the JSON body for x402 v1, or a funded prepaid key. Do not pay a response marked discovery_only.",
+            "headers":{"WWW-Authenticate":{"schema":{"type":"string"}}, "Payment-Required":{"schema":{"type":"string"}}}},
+          "403": {"description":"Sample requires a credited Base USDC top-up."},
+          "409": {"description":"Sample already used by the buyer or a funding wallet, or payment replay conflict."},
+          "429": {"description":"Lookup rate limited; no charge."},
+          "502": {"description":"Wikidata unavailable; no charge."},
+          "503": {"description":"Service or settlement unavailable."}
+        }
+      },
+      "post": {
+        "operationId": "postBuyerMap",
+        "summary": "Get a buyer map using a JSON request body",
+        "description": "Same result and terms as GET. Send the domain in JSON, not in the query. An empty body or empty object without credentials returns a discovery-only 402; send a domain without credentials to get a payable challenge. Repeat the same normalized domain and payer for the saved result within the UTC snapshot day.",
+        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "x-payment-info": {
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1000", "description":"Account research buyer map"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.001"},
+          "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
+          "empty_results_free": true,
+          "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"]
+        },
+        "requestBody": {
+          "content": {"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["domain"],
+            "properties":{"domain":{"type":"string","description":"Company hostname, not a URL or IP address."},"sample":{"type":"string","const":"true"}}},
+            "example":{"domain":"cloudflare.com"}}}
+        },
+        "responses": {
+          "200": {"description":"Paid or free buyer map.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/BuyerMap"}}}},
+          "400": {"description":"Invalid input, or credentials without a domain. No charge."},
+          "401": {"description":"Invalid prepaid key or sample requires a prepaid key."},
+          "402": {"description":"Discovery-only challenge or payment required for a non-empty lookup.",
             "headers":{"WWW-Authenticate":{"schema":{"type":"string"}}, "Payment-Required":{"schema":{"type":"string"}}}},
           "403": {"description":"Sample requires a credited Base USDC top-up."},
           "409": {"description":"Sample already used by the buyer or a funding wallet, or payment replay conflict."},
