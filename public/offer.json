@@ -19,7 +19,7 @@
     {
       "id": "uk-new-companies",
       "name": "UK new companies lookup",
-      "description": "Up to 10 recently incorporated active UK companies from Companies House, filtered by up to 10 SIC codes and optional registered-office towns. Every result includes a source retrieval date; empty results are free.",
+      "description": "Find recently incorporated UK companies from Companies House by SIC code, optional registered-office town, and a 1–90 day window (default 30). Returns up to 10 active companies, newest first. Every result includes a source retrieval date; empty results are free.",
       "method": "GET",
       "url": "https://phantompipe.com/api/mpp/uk-new-companies",
       "docs_url": "https://phantompipe.com/docs/#uk-new-companies",

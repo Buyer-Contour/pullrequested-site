@@ -99,8 +99,8 @@ curl -i 'https://phantompipe.com/api/mpp/pay?quote=SIGNED_QUOTE_TOKEN' \
 
       <section class="notes-section notes-prose" aria-labelledby="uk-new-companies">
         <p class="eyebrow">Pay-per-call API</p>
-        <h2 id="uk-new-companies">Find newly incorporated UK companies.</h2>
-        <p><code>GET /api/mpp/uk-new-companies</code> returns up to 10 active UK companies, newest first. Provide 1 to 10 comma-separated five-digit <code>sic</code> codes and optionally 1 to 3 comma-separated registered-office towns in <code>town</code>. The record must match at least one code and, if supplied, at least one town. Set <code>days</code> to 1–90 (default 30 UTC calendar dates, including today).</p>
+        <h2 id="uk-new-companies">Find recently incorporated UK companies by SIC code and registered-office town.</h2>
+        <p><code>GET /api/mpp/uk-new-companies</code> returns up to 10 active UK companies from Companies House, newest first. Provide 1 to 10 comma-separated five-digit <code>sic</code> codes and optionally 1 to 3 comma-separated registered-office towns in <code>town</code>. The record must match at least one code and, if supplied, at least one town. Set <code>days</code> to 1–90 (default 30 UTC calendar dates, including today).</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/uk-new-companies?days=7&amp;sic=62012,62020,63110,63120&amp;town=London,Manchester,Birmingham'</code></pre>
         <p>Use codes from the <a href="https://resources.companieshouse.gov.uk/sic/">Companies House condensed SIC list</a>. Unknown codes or more than 10 entries return HTTP 400 without a payment challenge. The response reports <code>max_sic_codes</code> and lists the unknown or extra entries in <code>invalid_sic_codes</code>.</p>
         <p><strong>No matches, no charge:</strong> an empty lookup returns HTTP 200 with <code>companies: []</code> and no payment challenge. Non-empty results return HTTP 402 with payment options; send only one credential on the retry:</p>

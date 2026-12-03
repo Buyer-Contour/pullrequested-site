@@ -53,6 +53,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
     'get_rival_changes_link', 'get_buyer_map_link',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
+  assert.match(tools.find(({ name }) => name === 'get_uk_new_companies_link').description, /recently incorporated UK companies by SIC code, optional registered-office town/);
   const { inputSchema: briefSchema } = tools.find(({ name }) => name === 'submit_brief');
   assert.ok(Object.hasOwn(briefSchema.properties, 'form-name'));
   assert.ok(!briefSchema.required.includes('form-name'));
