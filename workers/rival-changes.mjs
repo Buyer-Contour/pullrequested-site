@@ -17,7 +17,8 @@ export const seedWeek = {
       'supply chain challenges, we are currently out-of-stock of all acrylic units.'],
   ].map(([rival, field, value]) => ({
     rival, field, value, checked_at: '2026-11-26T00:00:00.000Z',
-    source_url: trackedFields.find((tracked) => tracked.rival.id === rival && tracked.field === field).source,
+    source_url: field.startsWith('xxl_wood_') ? 'https://infiniteobjects.com/products/xxl-wood.js'
+      : trackedFields.find((tracked) => tracked.rival.id === rival && tracked.field === field).source,
   })),
 };
 
