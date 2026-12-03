@@ -337,10 +337,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
       return error('deposit_claim_window_expired', 409);
     }
     let deposit;
-    const findReservation = (units) => {
-      const reservation = depositForAmount(kv, account, units);
-      return reservation?.claimBy > claimAt ? reservation : undefined;
-    };
+    const findReservation = (units) => depositForAmount(kv, account, units);
     try { deposit = await verifyDeposit(input.hash, findReservation, prior?.log_indices); } catch {
       return error('prepaid_rpc_unavailable', 503);
     }
@@ -351,25 +348,24 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
       const credited = kv.get(receiptKey);
       if (credited && kv.get(fundersKey)) return json({ ...credited, ...balance(current) });
       const now = Math.floor(Date.now() / 1000);
-      if (!credited && deposit.logs.some(({ units, start }) => {
+      const logs = credited ? deposit.logs : deposit.logs.filter(({ units, start }) => {
         const reservation = depositForAmount(kv, current, units);
-        return !reservation || reservation.start !== start || now >= reservation.claimBy;
-      })) {
-        return error('deposit_claim_window_expired', 409);
-      }
-      const keys = deposit.logs.map(({ index }) => creditKey(input.hash, index));
+        return reservation && reservation.start === start && now < reservation.claimBy;
+      });
+      if (!logs.length) return error('deposit_claim_window_expired', 409);
+      const keys = logs.map(({ index }) => creditKey(input.hash, index));
       if (credited && (keys.length !== credited.log_indices.length || keys.some((key) => kv.get(key) !== id))) {
         return error('no_matching_deposit', 400);
       }
       if (!credited && keys.some((key) => kv.get(key))) return error('deposit_already_claimed', 409);
-      saveFundingWallets(kv, current, input.hash, deposit.logs);
+      saveFundingWallets(kv, current, input.hash, logs);
       if (credited) {
         kv.put(accountKey, current);
         return json({ ...credited, ...balance(current) });
       }
-      const units = deposit.logs.reduce((sum, log) => sum + BigInt(log.units), 0n);
+      const units = logs.reduce((sum, log) => sum + BigInt(log.units), 0n);
       current.balanceUnits = String(BigInt(current.balanceUnits) + units);
-      const topUp = { tx_hash: input.hash, credited_usdc: usdc(units), log_indices: deposit.logs.map(({ index }) => index) };
+      const topUp = { tx_hash: input.hash, credited_usdc: usdc(units), log_indices: logs.map(({ index }) => index) };
       for (const key of keys) kv.put(key, id);
       kv.put(accountKey, current);
       kv.put(receiptKey, topUp);

@@ -362,6 +362,48 @@ test('explicit prepaid quotes stay unique across requested amounts and the defau
   assert.equal(quote.deposit.amount_usdc, '0.200000');
 });
 
+test('claiming an expired exact prepaid quote reports expiry even with a newer quote', async (t) => {
+  const { request } = fixture();
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const create = (amount, headers) => request('/api/prepaid/keys?amount=' + amount, { method: 'POST', headers });
+  const expired = await (await create('0.10')).json();
+  const headers = { Authorization: 'Bearer ' + expired.key };
+  now += 60_000;
+  const active = await (await create('0.20', headers)).json();
+  now = Date.parse(expired.deposit.claim_by);
+  assert.ok(now < Date.parse(active.deposit.claim_by));
+
+  let amounts = [depositUnits(expired)];
+  const timestamp = Date.parse(active.deposit.expires_at) / 1000 - 1;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.equal(new URL(input).hostname, 'base.example');
+    const { id, method } = JSON.parse(init.body);
+    const result = method === 'eth_getTransactionReceipt'
+      ? { transactionHash: tx, blockNumber: '0x42', blockHash, status: '0x1', logs: amounts.map((amount, index) => ({
+        address: baseUsdc, transactionHash: tx, blockNumber: '0x42', blockHash, logIndex: numberToHex(3 + index),
+        topics: encodeEventTopics({ abi: transfer, eventName: 'Transfer', args: { from, to: basePayTo } }),
+        data: numberToHex(amount, { size: 32 }),
+      })) }
+      : { number: '0x42', hash: blockHash, timestamp: numberToHex(timestamp) };
+    return Response.json({ jsonrpc: '2.0', id, result });
+  });
+  const claim = () => request('/api/prepaid/top-up', { method: 'POST', headers, body: JSON.stringify({ tx_hash: tx }) });
+  const late = await claim();
+  assert.equal(late.status, 409);
+  assert.equal((await late.json()).error, 'deposit_claim_window_expired');
+  amounts = [depositUnits(expired) + 1];
+  const unmatched = await claim();
+  assert.equal(unmatched.status, 400);
+  assert.equal((await unmatched.json()).error, 'no_matching_deposit');
+  amounts = [depositUnits(expired), depositUnits(active)];
+  const credited = await claim();
+  assert.equal(credited.status, 200);
+  const credit = await credited.json();
+  assert.equal(credit.credited_usdc, active.deposit.amount_usdc);
+  assert.deepEqual(credit.log_indices, [4]);
+});
+
 test('Base prepaid deposits credit one buyer once; purchases, empty results, and one sample are distinct', async (t) => {
   const { request, dbs } = fixture();
   const snapshotDate = new Date().toISOString().slice(0, 10);
