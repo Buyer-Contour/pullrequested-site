@@ -174,6 +174,9 @@ export async function chargeForResult(request, env, {
       if (error === 'sample_requires_top_up') {
         return fail({ message: error, details: { prepaid: prepaidOffer } }, response.status);
       }
+      if (error === 'sample_funding_history_unavailable') {
+        return fail(error, response.status, sourceAt, { 'Retry-After': response.headers.get('Retry-After') });
+      }
       if (response.status !== 402) return fail(error, response.status);
       prepaidError = error;
     }

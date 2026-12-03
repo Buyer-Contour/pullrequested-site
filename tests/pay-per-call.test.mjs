@@ -25,6 +25,9 @@ function storage() {
       get: (key) => structuredClone(values.get(key)),
       put: (key, value) => values.set(key, structuredClone(value)),
       delete: (key) => values.delete(key),
+      list: ({ prefix, startAfter, limit }) => new Map([...values.keys()].sort()
+        .filter((key) => key.startsWith(prefix) && (!startAfter || key > startAfter)).slice(0, limit)
+        .map((key) => [key, structuredClone(values.get(key))])),
     },
     setAlarm: async () => {},
     transactionSync: (fn) => fn(),
@@ -289,6 +292,42 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal(stored.get('prepaid:sample-wallet:' + from), first.buyer_id);
   assert.equal((await request(buyerQuery + '&sample=true', { headers })).headers.get('Prepaid-Receipt'), sample.headers.get('Prepaid-Receipt'));
   assert.equal((await request('/api/prepaid/balance', { headers: { Authorization: 'Bearer pp_' + '0'.repeat(64) } })).status, 401);
+});
+
+test('new samples wait for historical credits and reject a sender that sampled before wallet tracking', async () => {
+  const db = storage();
+  const legacyId = '0-legacy';
+  const legacyKey = 'prepaid:account:' + legacyId;
+  const legacyReceipt = 'prepaid:top-up:' + legacyId + ':' + tx;
+  db.kv.put(legacyKey, { id: legacyId, balanceUnits: '0' });
+  db.kv.put('prepaid:sample:' + legacyId, { scope: '/old', result: { companies: [{}] }, receipt: 'legacy-sample' });
+  db.kv.put(legacyReceipt, { tx_hash: tx, log_indices: [3], credited_usdc: '0.005001' });
+  db.kv.put('prepaid:credit:eip155:8453:' + tx + ':3', legacyId);
+  for (let i = 0; i < 7; i++) {
+    db.kv.put('prepaid:top-up:0-known:' + i, { log_indices: [0] });
+    db.kv.put('prepaid:top-up-funders:0-known:' + i, true);
+  }
+  const freshTx = '0x' + '2'.repeat(64);
+  let available = false;
+  const ledger = (operation, input) => handlePrepaidLedger(db, '/prepaid/' + operation, input, async (hash, reservation, indices) => {
+    if (hash === freshTx) return { logs: [{ index: 3, from }] };
+    assert.equal(hash, tx);
+    assert.equal(reservation, undefined);
+    assert.deepEqual(indices, [3]);
+    return available ? { logs: [{ index: 3, from }] } : { pending: true };
+  });
+  const { key } = await (await ledger('create', {})).json();
+  const keyHash = await prepaidKeyHash('Bearer ' + key);
+  assert.equal((await ledger('top-up', { keyHash, hash: freshTx })).status, 200);
+  const sample = () => ledger('purchase', { keyHash, sample: true, scope: '/new', result: { companies: [{}] } });
+  assert.equal((await sample()).status, 503);
+  assert.equal(db.kv.get('prepaid:funding-backfill'), undefined);
+  available = true;
+  assert.equal((await sample()).status, 503);
+  assert.ok(db.kv.get('prepaid:funding-backfill').startsWith('prepaid:top-up:'));
+  assert.equal((await sample()).status, 409);
+  assert.equal(db.kv.get('prepaid:funding-backfill'), true);
+  assert.equal(db.kv.get(legacyKey).balanceUnits, '0');
 });
 
 test('sample limits follow every credited sender across accounts, including later deposits', async () => {

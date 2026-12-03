@@ -862,7 +862,7 @@
             "content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}
           },
           "401": {"description":"Invalid or missing prepaid Bearer key.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
-          "403": {"description":"sample_requires_top_up: claim a finalized Base USDC deposit using the prepaid instructions in the response. For an older credited deposit, resubmit its transaction hash to register the funding wallet without another debit or credit.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
+          "403": {"description":"sample_requires_top_up: claim a finalized Base USDC deposit using the prepaid instructions in the response.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "405": {"description":"Only GET is supported.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "409": {"description":"Payment credential conflict, the prepaid buyer already sampled a different filter, or a funding wallet was used to claim a sample under another key.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "410": {"description":"The saved lookup is no longer available, or the payment was not confirmed by the challenge deadline.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
