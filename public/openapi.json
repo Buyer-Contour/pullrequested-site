@@ -3,7 +3,7 @@
   "info": {
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
-    "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes and registered address. $0.001 per non-empty result via x402 (Base USDC) or Tempo MPP; empty results are free; repeats of the same filter on the same day are not charged again.",
+    "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.001 per non-empty result via x402 (Base USDC) or Tempo MPP; empty results are free; repeats of the same filter on the same day are not charged again.",
     "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. Pay the HTTP 402 challenge with x402 or MPP.",
     "contact": {"email":"dane@phantompipe.com"}
   },
