@@ -58,6 +58,34 @@ function fixture(baseRail) {
   return { env, dbs, request: (path, init) => site.fetch(new Request(origin + path, init), env) };
 }
 
+test('top-up rejects malformed hashes and limits valid claims by IP and credential before RPC', async (t) => {
+  const { env, request } = fixture();
+  const { key } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const keyHash = await prepaidKeyHash('Bearer ' + key);
+  const ipLimit = 'prepaid-claim-ip:192.0.2.1';
+  const keyLimit = 'prepaid-claim-key:' + keyHash;
+  const seen = [];
+  let denied = ipLimit;
+  env.UK_COMPANY_LOOKUPS.limit = async ({ key }) => {
+    seen.push(key);
+    return { success: key !== denied };
+  };
+  const rpc = t.mock.method(globalThis, 'fetch', async () => assert.fail('must not reach RPC'));
+  const claim = (txHash) => request('/api/prepaid/top-up', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + key, 'CF-Connecting-IP': '192.0.2.1' },
+    body: JSON.stringify({ tx_hash: txHash }),
+  });
+  assert.equal((await claim('0xbb')).status, 400);
+  assert.deepEqual(seen, []);
+  for (denied of [ipLimit, keyLimit]) {
+    const response = await claim(tx);
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get('Retry-After'), '60');
+    assert.deepEqual(seen.splice(0), [ipLimit, keyLimit]);
+  }
+  assert.equal(rpc.mock.callCount(), 0);
+});
+
 test('Base prepaid deposits credit one buyer once; purchases, empty results, and one sample are distinct', async (t) => {
   const { request, dbs } = fixture();
   const snapshotDate = new Date().toISOString().slice(0, 10);

@@ -77,8 +77,8 @@ export async function handlePrepaid(request, env) {
   const [method, path] = route;
   if (request.method !== method) return error('method_not_allowed', 405, { Allow: method });
   try {
+    const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
     if (path === '/prepaid/create') {
-      const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
       if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'prepaid:' + ip })).success) {
         return error('prepaid_key_creation_rate_limited', 429, { 'Retry-After': '60' });
       }
@@ -90,6 +90,9 @@ export async function handlePrepaid(request, env) {
     if (path === '/prepaid/top-up') {
       hash = await topUpHash(request);
       if (!hash) return error('invalid_top_up', 400);
+      const limits = await Promise.all(['prepaid-claim-ip:' + ip, 'prepaid-claim-key:' + keyHash]
+        .map((key) => env.UK_COMPANY_LOOKUPS.limit({ key })));
+      if (limits.some(({ success }) => !success)) return error('prepaid_claim_rate_limited', 429, { 'Retry-After': '60' });
     }
     return await prepaidRequest(env, path, { keyHash, hash });
   } catch {
