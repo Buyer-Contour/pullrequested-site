@@ -7,6 +7,8 @@ export const seedWeek = {
   week: '2026-W48',
   taken_at: '2026-11-26T00:00:00.000Z',
   rows: [
+    ['milo', 'shop_offer', 'November 2026 offer (title not recorded in the 2026-11-26 sample)'],
+    ['milo', 'home', '6 rooms · 2 storeys · nine kinds growing · 1 part built by hand · 7 aims finished'],
     ['botto', 'auction', 'No live auction'],
     ['botto', 'current_period', "Period 16 'Borrowed Light', began 2026-10-06"],
     ['infinite-objects', 'xxl_wood_price', 'US$1,399'],
@@ -15,9 +17,12 @@ export const seedWeek = {
       'supply chain challenges, we are currently out-of-stock of all acrylic units.'],
   ].map(([rival, field, value]) => ({
     rival, field, value, checked_at: '2026-11-26T00:00:00.000Z',
-    source_url: trackedFields.find((tracked) => tracked.rival.id === rival && tracked.field === field).source,
+    source_url: field.startsWith('xxl_wood_') ? 'https://infiniteobjects.com/products/xxl-wood.js'
+      : trackedFields.find((tracked) => tracked.rival.id === rival && tracked.field === field).source,
   })),
 };
+
+const seedVersion = 2;
 
 export function isoWeek(time) {
   const date = new Date(time);
@@ -131,9 +136,9 @@ export class RivalSnapshots {
   }
 
   weeks(week) {
-    if (!this.kv.get('seeded')) {
+    if (this.kv.get('seeded') !== seedVersion) {
       this.kv.put('week:' + seedWeek.week, seedWeek);
-      this.kv.put('seeded', true);
+      this.kv.put('seeded', seedVersion);
     }
     const snapshot = this.kv.get('week:' + week) ?? null;
     if (snapshot && 'compared_with' in snapshot) {

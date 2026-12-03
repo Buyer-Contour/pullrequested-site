@@ -27,6 +27,23 @@ function usd(cents) {
 
 const list = (items) => items.map((item) => String(item).trim()).filter(Boolean).join(', ');
 
+const productPage = 'https://infiniteobjects.com/products/xxl-wood';
+const productJson = productPage + '.js';
+const readerUrl = 'https://r.jina.ai/' + productPage;
+const readerHeaders = { 'X-Return-Format': 'html' };
+
+function productPrice(html) {
+  const amount = html.match(/<meta[^>]+property=["']og:price:amount["'][^>]+content=["']([\d,.]+)["']/i)?.[1];
+  return amount ? usd(Math.round(Number(amount.replace(/,/g, '')) * 100)) : null;
+}
+
+const stock = { InStock: 'available', LimitedAvailability: 'available', PreOrder: 'pre-order', BackOrder: 'backorder',
+  OutOfStock: 'sold out', SoldOut: 'sold out', Discontinued: 'discontinued' };
+function productAvailability(html) {
+  const state = html.match(/"availability"\s*:\s*"[^"]*schema\.org\\?\/(\w+)"/)?.[1];
+  return stock[state] ?? null;
+}
+
 export const rivals = [
   {
     id: 'milo', name: 'Milo (Plazmi)',
@@ -82,12 +99,20 @@ export const rivals = [
     id: 'infinite-objects', name: 'Infinite Objects',
     fields: [
       {
-        field: 'xxl_wood_price', source: 'https://infiniteobjects.com/products/xxl-wood.js', type: 'json',
-        extract: (product) => Number.isFinite(product.price) ? usd(product.price) : null,
+        field: 'xxl_wood_price', source: productPage, type: 'html', extract: (html) => productPrice(html),
+        fallbacks: [
+          { source: productJson, type: 'json', extract: (product) => Number.isFinite(product.price) ? usd(product.price) : null },
+          { source: productPage, fetch: readerUrl, headers: readerHeaders, type: 'html', extract: (html) => productPrice(html) },
+        ],
       },
       {
-        field: 'xxl_wood_availability', source: 'https://infiniteobjects.com/products/xxl-wood.js', type: 'json',
-        extract: (product) => typeof product.available === 'boolean' ? (product.available ? 'available' : 'sold out') : null,
+        field: 'xxl_wood_availability', source: productPage, type: 'html', extract: (html) => productAvailability(html),
+        fallbacks: [
+          { source: productJson, type: 'json',
+            extract: (product) => typeof product.available === 'boolean' ? (product.available ? 'available' : 'sold out') : null },
+          { source: productPage, fetch: readerUrl, headers: readerHeaders, type: 'html',
+            extract: (html) => productAvailability(html) },
+        ],
       },
       {
         field: 'store_notice', source: 'https://infiniteobjects.com/', type: 'html',
@@ -106,26 +131,27 @@ export const trackedFields = rivals.flatMap((rival) => rival.fields.map((field) 
 
 export async function checkRivals(fetcher = fetch, now = Date.now()) {
   const sources = new Map();
-  const load = (source, type) => {
-    if (!sources.has(source)) {
-      sources.set(source, (async () => {
-        const response = await fetcher(source, {
-          headers: { 'User-Agent': userAgent, Accept: type === 'json' ? 'application/json' : 'text/html' },
+  const load = (url, type, headers = {}) => {
+    if (!sources.has(url)) {
+      sources.set(url, (async () => {
+        const response = await fetcher(url, {
+          headers: { 'User-Agent': userAgent, Accept: type === 'json' ? 'application/json' : 'text/html', ...headers },
           redirect: 'follow',
         });
         if (!response.ok) throw new Error('source_status_' + response.status);
         return type === 'json' ? response.json() : response.text();
       })());
     }
-    return sources.get(source);
+    return sources.get(url);
   };
   const checkedAt = new Date(now).toISOString();
-  return Promise.all(trackedFields.map(async ({ rival, field, source, type, extract }) => {
-    let value = null;
-    try {
-      value = extract(await load(source, type));
-    } catch {}
-    return { rival: rival.id, field, source_url: source, value: typeof value === 'string' ? value : null,
-      checked_at: checkedAt };
+  return Promise.all(trackedFields.map(async ({ rival, field, source, type, extract, fallbacks = [] }) => {
+    for (const attempt of [{ source, type, extract }, ...fallbacks]) {
+      try {
+        const value = attempt.extract(await load(attempt.fetch ?? attempt.source, attempt.type, attempt.headers));
+        if (typeof value === 'string') return { rival: rival.id, field, source_url: attempt.source, value, checked_at: checkedAt };
+      } catch {}
+    }
+    return { rival: rival.id, field, source_url: source, value: null, checked_at: checkedAt };
   }));
 }
