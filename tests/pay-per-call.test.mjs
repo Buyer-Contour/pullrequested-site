@@ -91,10 +91,12 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
       { ...statement({ id: 'Q7' }, { P582: [{ datavalue: { value: dated('+2099-12-31T00:00:00Z', 11) } }] }), rank: 'normal' },
     ],
   } };
-  const fetchMock = t.mock.method(globalThis, 'fetch', async (url) => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.redirect, 'manual');
     if (url.origin === 'https://query.wikidata.org') {
       const query = url.searchParams.get('query');
       if (query.includes('fail.example')) return new Response(null, { status: 429 });
+      if (query.includes('redirect.example')) return Response.redirect('https://redirect.example/');
       return Response.json({ results: { bindings: query.includes('empty.example') ? []
         : [{ company: { value: 'http://www.wikidata.org/entity/Q1' } }] } });
     }
@@ -124,6 +126,9 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
   const failed = await request(route + '?domain=fail.example');
   assert.equal(failed.status, 502);
   assert.equal(failed.headers.has('WWW-Authenticate'), false);
+  const redirected = await request(route + '?domain=redirect.example');
+  assert.equal(redirected.status, 502);
+  assert.equal((await redirected.json()).error, 'wikidata_unavailable');
 
   const challenge = await request(url);
   assert.equal(challenge.status, 402);
