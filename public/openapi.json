@@ -180,6 +180,21 @@
         }
       }
     },
+    "/.well-known/x402": {
+      "get": {
+        "summary": "x402 resource discovery: paid x402 resource URLs",
+        "responses": {
+          "200": {
+            "description": "x402 discovery document",
+            "content": {"application/json":{"schema":{"type":"object","required":["version","resources"],"properties":{"version":{"const":1},"resources":{"type":"array","items":{"type":"string","format":"uri"}}}}}}
+          }
+        }
+      },
+      "head": {
+        "summary": "Read response headers",
+        "responses": {"200":{"description":"x402 discovery document"}}
+      }
+    },
     "/ledger.json": {
       "get": {
         "summary": "Public activity ledger",
@@ -857,7 +872,7 @@
             "description":"Payment required for non-empty results, including insufficient prepaid balance. The initial and insufficient-prepaid challenges advertise available rails; the prepaid option is in the response body.",
             "headers":{
               "WWW-Authenticate":{"description":"Tempo MPP signed-pull challenge on the initial request.", "schema":{"type":"string"}},
-              "Payment-Required":{"description":"Base64-encoded x402 v2 Base USDC requirements. For v1 read accepts in the response body.", "schema":{"type":"string"}}
+              "Payment-Required":{"description":"Base64-encoded x402 v2 Base USDC requirements. For v1 read accepts in the response body. The v2 offer carries extensions.bazaar (input, output schema and example); the v1 accepts entry carries outputSchema.", "schema":{"type":"string"}}
             },
             "content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}
           },

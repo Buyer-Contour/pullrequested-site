@@ -5,6 +5,7 @@
   "integrations": {
     "docs_url": "https://phantompipe.com/docs/",
     "openapi_url": "https://phantompipe.com/openapi.json",
+    "x402_discovery_url": "https://phantompipe.com/.well-known/x402",
     "mcp": {
       "url": "https://phantompipe.com/mcp",
       "server_card_url": "https://phantompipe.com/.well-known/mcp.json",

@@ -11,6 +11,25 @@ import { paymentState } from '../workers/payment-state.mjs';
 import site, { UkCompanyResults } from '../workers/site.mjs';
 import { tempoPaymentHash as companyPaymentHash, tempoPull as companyTempoPull } from '../workers/pay-per-call-tempo.mjs';
 import { baseNetwork, basePayTo, baseRpcTransport, baseUsdc, broadcastBaseTransaction, createBaseSettlement } from '../workers/pay-per-call-x402.mjs';
+import { companiesOutputSchema } from '../workers/uk-company-query.mjs';
+
+function assertMatchesSchema(value, schema, at = '$') {
+  const types = [schema.type ?? []].flat();
+  const kind = value === null ? 'null' : Array.isArray(value) ? 'array' : Number.isInteger(value) ? 'integer' : typeof value;
+  if (types.length) assert.ok(types.includes(kind), at + ' is ' + kind);
+  if ('const' in schema) assert.deepEqual(value, schema.const, at);
+  if (schema.pattern && typeof value === 'string') assert.match(value, new RegExp(schema.pattern), at);
+  if (kind === 'array') {
+    if (schema.maxItems !== undefined) assert.ok(value.length <= schema.maxItems, at);
+    value.forEach((item, index) => assertMatchesSchema(item, schema.items ?? {}, at + '[' + index + ']'));
+  }
+  if (kind === 'object') {
+    for (const key of schema.required ?? []) assert.ok(key in value, at + '.' + key + ' is required');
+    for (const [key, child] of Object.entries(schema.properties ?? {})) {
+      if (key in value) assertMatchesSchema(value[key], child, at + '.' + key);
+    }
+  }
+}
 
 const path = '/api/mpp/uk-new-companies';
 const baseAmount = '1000';
@@ -142,6 +161,13 @@ test('four or ten SIC codes can receive a Base offer while extra codes fail befo
     const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
     assert.deepEqual(offer.accepts.map(({ network, amount, asset }) => ({ network, amount, asset })),
       [{ network: baseNetwork, amount: baseAmount, asset: baseUsdc }]);
+    assert.deepEqual(offer.extensions.bazaar.info.input, { type: 'http', method: 'GET', queryParams: { sic: '62012', days: '30' } });
+    assert.equal(offer.extensions.bazaar.info.output.type, 'json');
+    assert.deepEqual(offer.extensions.bazaar.schema.properties.output.properties.example, companiesOutputSchema);
+    assertMatchesSchema(offer.extensions.bazaar.info.output.example, companiesOutputSchema);
+    const { outputSchema } = (await response.json()).accepts[0];
+    assert.deepEqual(outputSchema.input.queryParams.sic.required, true);
+    assert.deepEqual(outputSchema.output.example, offer.extensions.bazaar.info.output.example);
     const calls = upstream.mock.calls.slice(-3);
     assert.equal(calls.length, 3);
     for (const { arguments: [input] } of calls) {

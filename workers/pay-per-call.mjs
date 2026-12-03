@@ -68,7 +68,7 @@ async function fingerprint(authorization) {
 }
 
 export async function chargeForResult(request, env, {
-  amount, scope, description, result: suppliedResult, free, source, filter, sample = false, legacyTempoFallback = false,
+  amount, scope, description, result: suppliedResult, free, source, filter, sample = false, legacyTempoFallback = false, discovery,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -197,7 +197,7 @@ export async function chargeForResult(request, env, {
       method: 'POST', body: JSON.stringify({ scope, result }),
     });
     if (!saved.ok) return fail('company_lookup_unavailable', 503, sourceAt);
-    return paymentError(challenge.challenge, sourceAt, true, x402Enabled ? x402Offer(request.url, units, description) : undefined,
+    return paymentError(challenge.challenge, sourceAt, true, x402Enabled ? x402Offer(request.url, units, description, discovery) : undefined,
       source, { ...(prepaidError && { error: prepaidError }), filter: result.filter, snapshot_date: result.snapshot_date });
   } catch {
     return fail('company_lookup_unavailable', 503, sourceAt);

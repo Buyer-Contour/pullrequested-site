@@ -1,5 +1,5 @@
 import { chargeForResult, failure } from './pay-per-call.mjs';
-import { CompaniesHouseThrottle, companiesPath, companiesPrice, companiesSource, parseCompanyQuery, searchCompanies } from './uk-company-query.mjs';
+import { CompaniesHouseThrottle, companiesDiscovery, companiesPath, companiesPrice, companiesSource, parseCompanyQuery, searchCompanies } from './uk-company-query.mjs';
 
 const fail = (error, status, sourceAt, headers) => failure(error, status, sourceAt, headers, companiesSource);
 
@@ -21,7 +21,7 @@ export async function handleUkCompanies(request, env) {
   const scope = companiesPath + ':' + JSON.stringify(query);
   return chargeForResult(request, env, {
     amount: companiesPrice, scope, description: 'UK new companies lookup',
-    source: companiesSource, filter: query, free: (result) => result.companies.length === 0, sample, legacyTempoFallback: true,
+    source: companiesSource, filter: query, free: (result) => result.companies.length === 0, sample, legacyTempoFallback: true, discovery: companiesDiscovery,
     result: () => lookup(request, env, query, scope),
   });
 }
