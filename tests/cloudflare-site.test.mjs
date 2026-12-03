@@ -64,7 +64,10 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   const companies = offer.pay_per_call.find(({ id }) => id === 'uk-new-companies');
   const lookup = spec.paths[new URL(companies.url).pathname].get;
   assert.equal(lookup['x-payment-info'].price.amount, companies.payment.amount);
-  assert.deepEqual(lookup['x-payment-info'].protocols, [{ x402: {} }]);
+  assert.deepEqual(lookup['x-payment-info'].protocols, [
+    { mpp: { method: 'tempo', intent: 'charge', currency: '0x20c0000000000000000000006a37da5c996874be' } },
+    { x402: {} },
+  ]);
   assert.deepEqual(lookup['x-payment-info'].offers.map(({ method, intent, currency, amount }) => ({
     method, intent, currency, amount,
   })), [{ method: 'tempo', intent: 'charge', currency: '0x20c0000000000000000000006a37da5c996874be', amount: '1000' }]);

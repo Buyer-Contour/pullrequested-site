@@ -811,7 +811,10 @@
             {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1000", "description":"UK new companies lookup"}
           ],
           "price": {"mode":"fixed", "currency":"USD", "amount":"0.001"},
-          "protocols": [{"x402":{}}],
+          "protocols": [
+            {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
+            {"x402":{}}
+          ],
           "empty_results_free": true,
           "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
         },
