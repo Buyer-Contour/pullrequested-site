@@ -16,11 +16,11 @@
     {
       "id": "uk-new-companies",
       "name": "UK new companies lookup",
-      "description": "Up to 10 recently incorporated active UK companies from Companies House, filtered by SIC code and optional registered-office town. Every result includes a source retrieval date; empty results are free.",
+      "description": "Up to 10 recently incorporated active UK companies from Companies House, filtered by up to 10 SIC codes and optional registered-office towns. Every result includes a source retrieval date; empty results are free.",
       "method": "GET",
       "url": "https://phantompipe.com/api/mpp/uk-new-companies",
       "docs_url": "https://phantompipe.com/docs/#uk-new-companies",
-      "example_url": "https://phantompipe.com/api/mpp/uk-new-companies?days=30&sic=62012,62020,63110&town=London,Manchester,Birmingham",
+      "example_url": "https://phantompipe.com/api/mpp/uk-new-companies?days=7&sic=62012,62020,63110,63120&town=London,Manchester,Birmingham",
       "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.001", "empty_results_free": true },
       "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.001" },
       "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]

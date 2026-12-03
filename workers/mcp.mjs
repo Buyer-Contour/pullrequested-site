@@ -1,5 +1,5 @@
 import { quoteServices } from './quote-intake.mjs';
-import { companiesPath, companiesPrice, parseCompanyQuery } from './uk-company-query.mjs';
+import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const defaultProtocolVersion = '2025-03-26';
@@ -59,7 +59,7 @@ const tools = [
     inputSchema: {
       type: 'object',
       properties: {
-        sic: { ...string, description: 'One to three comma-separated Companies House UK SIC codes, e.g. 62012,62020,63110.' },
+        sic: { ...string, description: `1 to ${maxSicCodes} comma-separated Companies House UK SIC codes, e.g. 62012,62020,63110,63120.` },
         town: { ...string, description: 'One to three comma-separated registered-office towns (optional).' },
         days: { ...string, description: 'Days to look back, as a string from 1 to 90 (default "30").' },
       },
@@ -93,7 +93,7 @@ async function callTool(name, args, siteRequest) {
   if (name === 'get_uk_new_companies_link') {
     let query;
     try { query = parseCompanyQuery(new URLSearchParams(args)); }
-    catch (error) { return toolResult({ error: error.message }, true); }
+    catch (error) { return toolResult({ error: error.message, ...error.details }, true); }
     const url = new URL(companiesPath, 'https://phantompipe.com');
     url.searchParams.set('days', query.days);
     url.searchParams.set('sic', query.sic.join(','));

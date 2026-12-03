@@ -819,7 +819,7 @@
           "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
         },
         "parameters": [
-          {"name":"sic", "in":"query", "required":true, "style":"form", "explode":false, "description":"Match any of the supplied Companies House condensed UK SIC codes. An unknown code returns HTTP 400 without a payment challenge.", "schema":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string","pattern":"^[0-9]{5}$"},"examples":[["62012"]]}, "example":["62012","62020","63110"]},
+          {"name":"sic", "in":"query", "required":true, "style":"form", "explode":false, "description":"Match any of 1 to 10 Companies House condensed UK SIC codes. Unknown or extra codes return HTTP 400 without a payment challenge.", "schema":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string","pattern":"^[0-9]{5}$"},"examples":[["62012"]]}, "example":["62012","62020","63110","63120"]},
           {"name":"town", "in":"query", "style":"form", "explode":false, "description":"Match any of the exact registered-office localities, case-insensitively.", "schema":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string","maxLength":60}}, "example":["London","Manchester","Birmingham"]},
           {"name":"days", "in":"query", "description":"Number of UTC calendar dates to search, including today.", "schema":{"type":"integer","minimum":1,"maximum":90,"default":30}}
         ],
@@ -843,7 +843,13 @@
               }
             }]}}}
           },
-          "400": {"description":"Invalid query or credential.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
+          "400": {"description":"Invalid query or credential; unknown or extra SIC codes do not trigger payment.", "content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/CompaniesHouseSource"},{
+            "type":"object", "required":["error"], "properties":{
+              "error":{"type":"string"},
+              "max_sic_codes":{"const":10,"description":"Present when the SIC list has unknown or extra codes."},
+              "invalid_sic_codes":{"type":"array","items":{"type":"string"},"description":"Unknown SIC codes, or the entries after the first 10 when the limit is exceeded."}
+            }
+          }]}}}},
           "402": {
             "description":"Payment required for non-empty results, or credential rejected.",
             "headers":{

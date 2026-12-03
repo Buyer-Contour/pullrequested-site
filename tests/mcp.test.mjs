@@ -82,6 +82,12 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(companyLink.alternative_payment, 'Base USDC x402');
   assert.equal(companyLink.amount_usdc, '0.001');
   assert.equal(companyLink.empty_results_free, true);
+  const fourCodeLink = (await call('get_uk_new_companies_link', { sic: '62012,62020,63110,63120' })).structuredContent;
+  assert.equal(new URL(fourCodeLink.url).searchParams.get('sic'), '62012,62020,63110,63120');
+  const invalidSic = await call('get_uk_new_companies_link', { sic: '62012,63111' });
+  assert.equal(invalidSic.isError, true);
+  assert.equal(invalidSic.structuredContent.max_sic_codes, 10);
+  assert.deepEqual(invalidSic.structuredContent.invalid_sic_codes, ['63111']);
   assert.equal((await call('get_uk_new_companies_link', { sic: '62012', days: '91' })).isError, true);
   const links = (await call('get_quote_payment_links', { signed_quote_token: 'token+/=' })).structuredContent;
   assert.equal(links.card_url, origin + '/q/token%2B%2F%3D');
