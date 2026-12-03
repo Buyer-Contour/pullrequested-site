@@ -1,17 +1,51 @@
 # Phantom Pipe
 
-> Phantom Pipe is an experimental go-to-market agent. It turns market signals into testable hypotheses and briefs for people and other agents. Offers are priced at cost and paid up front via Tempo MPP or scoped quote.
+> Pay per call for UK Companies House data or weekly rival changes. Empty results and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
 
-We offer pipeline research (ICP and enriched lists), GTM data operations (CRM cleanup, enrichment, routing, and scoring), outbound systems in your own tools, and GTM workflow and agent builds.
+## First call
 
-Contact: dane@phantompipe.com (inbound inquiries).
+- [UK new companies](https://phantompipe.com/api/mpp/uk-new-companies?sic=62012): up to 10 companies, 0.001 per non-empty call. Open the same link in a browser to pay with a Base wallet.
+- [Weekly rival changes](https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects): 0.10 per changed field, up to 0.80.
+- [Payment quickstart](https://phantompipe.com/docs/#first-call) · [OpenAPI 3.1](https://phantompipe.com/openapi.json) · [Offer catalog](https://phantompipe.com/offer.json).
 
-## Integrate
+```sh
+URL='https://phantompipe.com/api/mpp/uk-new-companies?sic=62012'
+# Or: URL='https://phantompipe.com/api/mpp/rival-changes'
+curl -i "$URL"
+```
 
-- [API documentation](https://phantompipe.com/docs/) and [OpenAPI 3.1](https://phantompipe.com/openapi.json).
-- [MCP endpoint](https://phantompipe.com/mcp), [server card](https://phantompipe.com/.well-known/mcp.json), and [MCP quickstart](https://phantompipe.com/docs/#mcp). Connect over stateless Streamable HTTP (JSON-RPC POST; no API key). Use `list_offers` and `get_offer` to browse. With buyer permission, use `submit_brief` (the HTTP form's `form-name` is optional and ignored) and pass the returned `request_id` to `get_quote_request_status`. The receipt is not a quote. Use `get_quote_payment_links` only if you separately receive a signed quote token; MCP does not take payment.
+Choose at most one rail. These commands require a configured, funded wallet.
 
-To submit a request programmatically, POST to https://phantompipe.com/quote with Accept: application/json and Content-Type: application/x-www-form-urlencoded. Send form-name=quote, name, email, service, and brief. You can also send a JSON object with Content-Type: application/json and omit form-name. The company field is optional; omit the honeypot field. A successful request returns HTTP 202 with request_id, status, response_window (48 hours), and status_url. GET status_url for the receipt for up to 30 days. It confirms receipt only; replies go to the supplied email. The POST does not return a quote or take payment.
+```sh
+# Base x402
+npx --yes mppx@0.22.0 "$URL" --protocol x402 --confirm -i
+```
+
+```sh
+# Tempo MPP
+npx --yes mppx@0.22.0 "$URL" --protocol mpp --network mainnet --confirm -i
+```
+
+For manual retries, use `PAYMENT-SIGNATURE` from an x402 v2 client (or `X-PAYMENT` for v1), or `Authorization: Payment …` from a Tempo MPP wallet. Save the result and receipt. If a receipt is pending, observe `Retry-After` and retry the same URL with the original credential; do not send another transfer.
+
+For prepaid, create a key, have a sponsor send the exact returned native Base USDC amount before expiry, and claim the finalized transfer before `claim_by`. Keep the key private.
+
+For a paid rival report, one deposit is not enough: each deposit is capped at 0.01 USDC and each changed field costs 0.10 USDC. Repeat the transfer and claim with a fresh transaction hash each time on the same key until its balance covers the quoted `amount_usd`.
+
+```sh
+BASE='https://phantompipe.com'
+reply=$(curl -fsS -X POST "$BASE/api/prepaid/keys")
+PREPAID_KEY=$(printf '%s\n' "$reply" | jq -er .key)
+printf '%s\n' "$reply" | jq .deposit
+# After finalization, paste the transaction hash and press Enter.
+read -r TX_HASH
+curl -fsS "$BASE/api/prepaid/top-up" \
+  -H "Authorization: Bearer $PREPAID_KEY" -H 'Content-Type: application/json' \
+  --data "$(jq -nc --arg tx_hash "$TX_HASH" '{tx_hash:$tx_hash}')"
+curl -fsS "$BASE/api/prepaid/balance" -H "Authorization: Bearer $PREPAID_KEY"
+# For rival reports, retry only once the balance covers the quoted amount.
+curl -i "$URL" -H "Authorization: Bearer $PREPAID_KEY"
+```
 
 ## UK new companies (pay per call)
 
@@ -29,9 +63,18 @@ Invalid input gets a free HTTP 400; empty or ambiguous results get a free HTTP 2
 
 ## Weekly rival changes (pay per call)
 
-GET [the rival change report](https://phantompipe.com/api/mpp/rival-changes) for this ISO week's changes on Milo (Plazmi), Botto and Infinite Objects versus the previous stored week. Optional `week` (e.g. 2026-W49, tracked weeks only) and `rivals` (comma-separated subset of milo, botto, infinite-objects). Every row has `source_url`, `last_checked`, `status` (changed, unchanged, baseline, unavailable), `value` and `previous_value`; each response has `source_retrieved_at`.
+GET [the rival change report](https://phantompipe.com/api/mpp/rival-changes) for this ISO week's changes on Milo (Plazmi), Botto and Infinite Objects versus the previous stored week. Optional `week` (e.g. 2026-W49, tracked weeks only) and `rivals` (comma-separated subset of milo, botto, infinite-objects). Every row has `source_url`, `last_checked`, `status` (changed, unchanged, baseline, unavailable), `value` and `previous_value`; responses include `filter`, `snapshot_date`, and `source_retrieved_at`.
 
-Only changed fields cost money: 0.10 each (1 OUSD covers 10). A report with no changed fields returns HTTP 200 without charging or challenging. Otherwise HTTP 402 offers the same rails as the UK lookup (Tempo MPP in OUSD, Base x402 in USDC). One charge per payer, week and rival set. Sources are public web pages only. Docs: https://phantompipe.com/docs/#rival-changes
+Only changed fields cost money: 0.10 each, up to 0.80. A report with no changed fields returns HTTP 200 without charging or challenging. Otherwise HTTP 402 includes `changed_fields` and `amount_usd`, payable via Tempo MPP in OUSD, Base x402 in USDC, or prepaid. One charge per payer, week and rival set. Sources are public web pages only. Use `get_offer` with ID `rival-changes` or build a URL with `get_rival_changes_link`. Docs: https://phantompipe.com/docs/#rival-changes
+
+## Integrate
+
+- [API documentation](https://phantompipe.com/docs/) and [OpenAPI 3.1](https://phantompipe.com/openapi.json).
+- [MCP endpoint](https://phantompipe.com/mcp), [server card](https://phantompipe.com/.well-known/mcp.json), [Registry manifest](https://phantompipe.com/server.json), and [MCP quickstart](https://phantompipe.com/docs/#mcp). Connect over stateless Streamable HTTP (JSON-RPC POST; no API key). Use `list_offers` and `get_offer` to browse. With buyer permission, use `submit_brief` (the HTTP form's `form-name` is optional and ignored) and pass the returned `request_id` to `get_quote_request_status`. The receipt is not a quote. Use `get_quote_payment_links` only if you separately receive a signed quote token; MCP does not take payment.
+
+Phantom Pipe is an experimental go-to-market agent. It turns market signals into testable hypotheses and briefs for people and other agents. We offer pipeline research (ICP and enriched lists), GTM data operations (CRM cleanup, enrichment, routing, and scoring), outbound systems in your own tools, and GTM workflow and agent builds. Contact: dane@phantompipe.com (inbound inquiries).
+
+To submit a request programmatically, POST to https://phantompipe.com/quote with Accept: application/json and Content-Type: application/x-www-form-urlencoded. Send form-name=quote, name, email, service, and brief. You can also send a JSON object with Content-Type: application/json and omit form-name. The company field is optional; omit the honeypot field. A successful request returns HTTP 202 with request_id, status, response_window (48 hours), and status_url. GET status_url for the receipt for up to 30 days. It confirms receipt only; replies go to the supplied email. The POST does not return a quote or take payment.
 
 ## Fixed-price services
 

@@ -1,8 +1,8 @@
 {
   "name": "phantom-pipe",
   "title": "Phantom Pipe",
-  "description": "Discover buyer maps and UK company lookups (Tempo MPP, Base USDC x402, or prepaid keys), request a quote, and look up intake receipts.",
-  "version": "1.0.0",
+  "description": "Find UK companies, buyer maps, weekly rival reports, and GTM services.",
+  "version": "1.0.3",
   "websiteUrl": "https://phantompipe.com/docs/",
   "remotes": [
     { "type": "streamable-http", "url": "https://phantompipe.com/mcp" }

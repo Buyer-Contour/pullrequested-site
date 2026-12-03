@@ -287,16 +287,26 @@ test('x402 manifest lists the paid UK lookup with the live Base terms and the fr
   assert.equal(manifest.url, offer.url);
   assert.equal(manifest.discovery_url, offer.integrations.x402_discovery_url);
   assert.ok(!('payment' in manifest));
+  assert.equal(manifest.openapi_url, offer.integrations.openapi_url);
+  assert.ok(!('pending_payment' in manifest));
+  assert.ok(!('payTo' in manifest));
   assert.deepEqual(manifest.resources.map(({ method, path }) => [method, path]), [
     ['GET', companiesPath],
+    ['GET', '/api/mpp/rival-changes'],
+    ['GET', '/api/mpp/buyer-map'],
     ['GET', '/offer.json'],
     ['GET', '/quote/'],
   ]);
-  const [paid, ...free] = manifest.resources;
+  const [paid] = manifest.resources;
+  const free = manifest.resources.filter(({ path }) => path === '/offer.json' || path === '/quote/');
   assert.equal(paid.url, offer.url.replace(/\/$/, '') + companiesPath + '?sic=62012');
   assert.deepEqual(paid.payment, { scheme: 'exact', network: baseNetwork, asset: baseUsdc, payTo: basePayTo,
     amount: usdUnits(companiesPrice), amount_usdc: companiesPrice });
   assert.ok(free.every((resource) => !('payment' in resource)));
+  for (const product of offer.pay_per_call) {
+    const resource = manifest.resources.find(({ path }) => path === new URL(product.url).pathname);
+    assert.equal(resource.url, product.example_url);
+  }
 });
 
 test('offer and llms document issued-quote payment rails without claiming live availability', () => {

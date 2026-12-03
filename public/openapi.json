@@ -3,8 +3,8 @@
   "info": {
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
-    "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.001 per non-empty result via x402 (Base USDC) or Tempo MPP; empty results are free; repeats of the same filter on the same day are not charged again.",
-    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. Pay the HTTP 402 challenge with x402 or MPP.",
+    "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.001 per non-empty result via x402 (Base USDC), Tempo MPP, or prepaid; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
+    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For a payable result, follow the HTTP 402 challenge and retry with one credential. Quickstart: https://phantompipe.com/docs/#first-call",
     "contact": {"email":"dane@phantompipe.com"}
   },
   "servers": [{"url":"https://phantompipe.com"}],
@@ -166,10 +166,10 @@
     },
     "/.well-known/x402.json": {
       "get": {
-        "summary": "Legacy x402 manifest: the paid UK lookup with its Base terms, plus free resources",
+        "summary": "Discover Base x402 data endpoints and their example URLs",
         "responses": {
           "200": {
-            "description": "Legacy x402 manifest: the paid UK lookup with its Base terms, plus free resources",
+            "description": "Base x402 resources and canonical OpenAPI link",
             "content": {"application/json":{"schema":{"type":"object"}}}
           },
           "304": {"description":"Not modified"}
@@ -178,7 +178,7 @@
       "head": {
         "summary": "Read response headers",
         "responses": {
-          "200": {"description":"Legacy x402 manifest: the paid UK lookup with its Base terms, plus free resources"},
+          "200": {"description":"Base x402 resources and canonical OpenAPI link"},
           "304": {"description":"Not modified"}
         }
       }
@@ -197,6 +197,14 @@
         "summary": "Read response headers",
         "responses": {"200":{"description":"x402 discovery document"}}
       }
+    },
+    "/server.json": {
+      "get": {
+        "summary": "MCP Registry server manifest",
+        "security": [],
+        "responses": {"200":{"description":"Published MCP version and remote transport", "content":{"application/json":{"schema":{"type":"object"}}}}}
+      },
+      "head": {"summary":"Read manifest response headers", "security":[], "responses":{"200":{"description":"MCP Registry server manifest"}}}
     },
     "/ledger.json": {
       "get": {
@@ -667,7 +675,8 @@
       "get": {
         "operationId": "getUkNewCompanies",
         "summary": "Find recently incorporated UK companies",
-        "description": "Returns up to 10 active Companies House records, newest first. Empty results are free. Non-empty results cost 0.001 OUSD via Tempo MPP (network fees extra) or 0.001 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. An authenticated repeat for the same payer, normalized filter and UTC snapshot date gets the original saved result without another charge.",
+        "description": "Returns up to 10 active Companies House records, newest first. Empty results are free. Non-empty results cost 0.001 OUSD via Tempo MPP (network fees extra) or 0.001 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. An authenticated repeat for the same payer, normalized filter and UTC snapshot date gets the original saved result without another charge. Open a valid lookup URL in a browser to pay via Base x402.",
+        "x-example-url": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
         "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
         "x-payment-info": {
           "offers": [
@@ -683,7 +692,7 @@
           "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
         },
         "parameters": [
-          {"name":"sic", "in":"query", "required":true, "style":"form", "explode":false, "description":"Match any of 1 to 10 Companies House condensed UK SIC codes. Unknown or extra codes return HTTP 400 without a payment challenge.", "schema":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string","pattern":"^[0-9]{5}$"},"examples":[["62012"]]}, "example":["62012","62020","63110","63120"]},
+          {"name":"sic", "in":"query", "required":true, "style":"form", "explode":false, "description":"Match any of 1 to 10 Companies House condensed UK SIC codes. Unknown or extra codes return HTTP 400 without a payment challenge.", "schema":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string","pattern":"^[0-9]{5}$"},"examples":[["62012"]]}, "example":["62012"]},
           {"name":"town", "in":"query", "style":"form", "explode":false, "description":"Match any of the exact registered-office localities, case-insensitively.", "schema":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string","maxLength":60}}, "example":["London","Manchester","Birmingham"]},
           {"name":"days", "in":"query", "description":"Number of UTC calendar dates to search, including today.", "schema":{"type":"integer","minimum":1,"maximum":90,"default":30}},
           {"name":"sample", "in":"query", "description":"Set to true for one free non-empty sample. Requires a prepaid Bearer key with a credited Base USDC top-up. The sample is limited by buyer account and all funding wallet addresses, including across keys.", "schema":{"type":"string","const":"true"}}
@@ -697,7 +706,7 @@
               "X-Payment-Response":{"description":"Base64-encoded x402 v1 Base settlement receipt.", "schema":{"type":"string"}},
               "Prepaid-Receipt":{"description":"Prepaid purchase or sample receipt ID, stable on replay.", "schema":{"type":"string"}}
             },
-            "content": {"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/CompaniesHouseSource"},{
+            "content": {"text/html":{"schema":{"type":"string"}}, "application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/CompaniesHouseSource"},{
               "type":"object", "required":["companies","attribution","licence_url","filter","snapshot_date"],
               "properties":{
                 "companies":{"type":"array","maxItems":10,"items":{"type":"object","required":["company_number","name","incorporated_on","sic_codes","locality","register_url"],"properties":{
@@ -717,12 +726,12 @@
             }
           }]}}}},
           "402": {
-            "description":"Payment required for non-empty results, including insufficient prepaid balance. The initial and insufficient-prepaid challenges advertise available rails; the prepaid option is in the response body.",
+            "description":"Payment required for non-empty results. The initial and insufficient-prepaid JSON challenges include amount_usd, payment_options, and docs_url. If x402 is enabled they include pay_in_browser. Unauthenticated browser requests accepting text/html get the Base USDC paywall.",
             "headers":{
               "WWW-Authenticate":{"description":"Tempo MPP signed-pull challenge on the initial request.", "schema":{"type":"string"}},
               "Payment-Required":{"description":"Base64-encoded x402 v2 Base USDC requirements. For v1 read accepts in the response body. The v2 offer carries extensions.bazaar (input, output schema and example); the v1 accepts entry carries outputSchema.", "schema":{"type":"string"}}
             },
-            "content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}
+            "content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}, "text/html":{"schema":{"type":"string"}}}
           },
           "401": {"description":"Invalid or missing prepaid Bearer key.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "403": {"description":"sample_requires_top_up: claim a finalized Base USDC deposit using the prepaid instructions in the response.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
@@ -731,7 +740,7 @@
           "410": {"description":"The saved lookup is no longer available, or the payment was not confirmed by the challenge deadline.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "429": {"description":"Unpaid lookup rate limit reached; retry after the indicated interval.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
           "502": {"description":"Companies House lookup failed before payment.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}},
-          "503": {"description":"Lookup or payment service unavailable.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}}
+          "503": {"description":"Lookup or payment service unavailable, or payment receipt pending. If pending, honor Retry-After and retry with the original credential; do not send another transfer.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompaniesHouseSource"}}}}
         }
       }
     },
@@ -825,30 +834,32 @@
       "get": {
         "operationId": "getRivalChanges",
         "summary": "Weekly change report for three tracked rivals",
-        "description": "Compares this ISO week's snapshot of public sources for Milo (Plazmi), Botto and Infinite Objects with the previous stored week. Every row has source_url and last_checked. Changed fields cost 0.10 each via Tempo MPP (OUSD) or Base x402 (USDC); unchanged, baseline and unavailable rows are free, and a report with no changed fields returns 200 without a challenge. An authenticated repeat for the same payer, week and rival set gets the saved report without another charge.",
-        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}],
+        "description": "Compares this ISO week's snapshot of public sources for Milo (Plazmi), Botto and Infinite Objects with the previous stored week. Every row has source_url and last_checked. Changed fields cost 0.10 each via Tempo MPP (OUSD), Base x402 (USDC), or prepaid Bearer key. Unchanged, baseline and unavailable rows are free, and a report with no changed fields returns 200 without a challenge. An authenticated repeat for the same payer, week and rival set gets the saved report without another charge.",
+        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
         "x-payment-info": {
           "offers": [
             {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "description":"Rival changes, 0.10 per changed field"}
           ],
-          "price": {"mode":"dynamic", "currency":"USD", "amount_per_changed_field":"0.10"},
+          "price": {"mode":"dynamic", "currency":"USD", "min":"0.10", "max":"0.80", "amount_per_changed_field":"0.10"},
           "protocols": [
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
           ],
+          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "funding_note":"Rival reports require enough claimed deposits on the same Bearer key to cover the quoted amount; each deposit is capped at 0.01 USDC."},
           "empty_results_free": true,
           "charge_once_per": ["payer", "iso_week", "rival_set"]
         },
         "parameters": [
-          {"name":"week", "in":"query", "description":"ISO week (UTC); default the current week. Past weeks must already be tracked.", "schema":{"type":"string","pattern":"^[0-9]{4}-W[0-9]{2}$"}, "example":"2026-W49"},
+          {"name":"week", "in":"query", "description":"A real ISO week (UTC); default the current week. Past weeks must already be tracked.", "schema":{"type":"string","pattern":"^[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])$"}, "example":"2026-W49"},
           {"name":"rivals", "in":"query", "style":"form", "explode":false, "description":"Subset of rivals; default all three.", "schema":{"type":"array","minItems":1,"items":{"type":"string","enum":["milo","botto","infinite-objects"]}}}
         ],
         "responses": {
           "200": {"description":"A report with no changed fields (free), or the saved report after payment.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/RivalChanges"}}}},
-          "400": {"description":"invalid_week, week_not_started or invalid_rivals; no challenge.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
-          "402": {"description":"Payment required for amount_usd (changed fields x 0.10), with the same challenges as the UK lookup."},
+          "400": {"description":"Unknown or duplicate parameter, invalid or future ISO week, invalid rival set, or invalid payment credential; invalid queries are rejected before payment.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "402": {"description":"Changed fields only. The challenge lists changed_fields, amount_usd (0.10 per field), payment_options, and docs_url.", "headers":{"WWW-Authenticate":{"description":"Tempo MPP challenge.", "schema":{"type":"string"}}, "Payment-Required":{"description":"Base USDC x402 v2 requirements. For v1 use accepts in the response body.", "schema":{"type":"string"}}}},
           "404": {"description":"week_not_tracked; no challenge.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
-          "502": {"description":"rival_sources_unavailable: every source failed; no charge.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+          "502": {"description":"rival_sources_unavailable: every source failed; no charge.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Rival reports or settlements are temporarily unavailable, or a receipt is pending.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
         }
       }
     },
@@ -901,12 +912,14 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["name", "description", "docs", "server_card"],
+                  "required": ["name", "version", "description", "docs", "server_card", "server_manifest"],
                   "properties": {
                     "name": {"const":"phantom-pipe"},
+                    "version": {"type":"string"},
                     "description": {"type":"string"},
                     "docs": {"type":"string", "format":"uri-reference"},
-                    "server_card": {"type":"string", "format":"uri-reference"}
+                    "server_card": {"type":"string", "format":"uri-reference"},
+                    "server_manifest": {"type":"string", "format":"uri-reference"}
                   }
                 }
               }
@@ -1040,10 +1053,12 @@
       },
       "RivalChanges": {
         "type": "object",
-        "required": ["week", "rows", "changed_fields", "amount_usd", "data_source", "source_retrieved_at"],
+        "required": ["week", "rows", "changed_fields", "amount_usd", "filter", "snapshot_date", "data_source", "source_retrieved_at"],
         "properties": {
           "week": {"type":"string"}, "compared_with": {"type":["string","null"]}, "rivals": {"type":"array","items":{"type":"string"}},
           "changed_fields": {"type":"integer"}, "price_per_changed_field_usd": {"type":"string"}, "amount_usd": {"type":"string"},
+          "filter": {"type":"object","required":["week","rivals"],"properties":{"week":{"type":"string"},"rivals":{"type":"array","items":{"type":"string"}}}},
+          "snapshot_date": {"type":"string","format":"date"},
           "rows": {"type":"array", "items": {
             "type": "object",
             "required": ["rival", "field", "status", "value", "source_url", "last_checked", "price_usd"],
@@ -1064,7 +1079,7 @@
         "properties": {
           "data_source": {"const":"Companies House public register"},
           "source_retrieved_at": {"type":["string","null"],"format":"date-time","description":"UTC time the source query was started, or null if no query was attempted or associated."},
-          "snapshot_date": {"type":"string","format":"date","description":"UTC date of the source snapshot."},
+          "snapshot_date": {"type":["string","null"],"format":"date","description":"UTC date of the source snapshot, or null before lookup."},
           "filter": {"type":"object","required":["days","sic","towns"],"properties":{"days":{"type":"integer"},"sic":{"type":"array","items":{"type":"string"}},"towns":{"type":"array","items":{"type":"string"}}}}
         }
       },

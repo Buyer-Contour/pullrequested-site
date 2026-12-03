@@ -1,9 +1,10 @@
 {
   "x402Version": 2,
   "name": "Phantom Pipe",
-  "description": "Go-to-market consulting and pay-per-call GTM data for B2B startups and AI agents. Consulting is quoted case by case; the UK new-companies lookup is paid per call via Base USDC x402, Tempo MPP or a prepaid key.",
+  "description": "Pay for UK Companies House lookups, buyer maps and weekly rival reports with Base USDC. Empty lookups and reports with no changes are free.",
   "url": "https://phantompipe.com/",
   "discovery_url": "https://phantompipe.com/.well-known/x402",
+  "openapi_url": "https://phantompipe.com/openapi.json",
   "resources": [
     {
       "method": "GET",
@@ -19,6 +20,20 @@
         "amount": "1000",
         "amount_usdc": "0.001"
       }
+    },
+    {
+      "method": "GET",
+      "path": "/api/mpp/rival-changes",
+      "url": "https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects",
+      "description": "Weekly rival report; 0.10 USDC per changed field.",
+      "mimeType": "application/json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/mpp/buyer-map",
+      "url": "https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com",
+      "description": "Public buyer map; 0.001 USDC per non-empty report.",
+      "mimeType": "application/json"
     },
     {
       "method": "GET",
