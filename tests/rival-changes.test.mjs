@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { carryForward, createRivalChanges, isoWeek, RivalSnapshots, seedWeek } from '../workers/rival-changes.mjs';
+import { checkRivals, pageText, trackedFields } from '../workers/rival-sources.mjs';
+
+function memoryKv() {
+  const data = new Map();
+  return {
+    get: (key) => structuredClone(data.get(key)),
+    put: (key, value) => { data.set(key, structuredClone(value)); },
+    *list({ prefix = '', end, reverse, limit = Infinity }) {
+      let keys = [...data.keys()].filter((key) => key.startsWith(prefix) && (end === undefined || key < end)).sort();
+      if (reverse) keys.reverse();
+      for (const key of keys.slice(0, limit)) yield [key, structuredClone(data.get(key))];
+    },
+  };
+}
+
+function environment() {
+  const snapshots = new RivalSnapshots({ storage: { kv: memoryKv() } });
+  return { RIVAL_SNAPSHOTS: { getByName: () => ({ fetch: (url, init) => snapshots.fetch(new Request(url, init)) }) } };
+}
+
+const charges = [];
+const charge = async (request, env, terms) => {
+  charges.push(terms);
+  return terms.free ? Response.json(terms.result) : Response.json({ amount: terms.amount }, { status: 402 });
+};
+
+function rows(overrides = {}, checkedAt = '2026-12-03T17:00:00.000Z') {
+  const seeded = new Map(seedWeek.rows.map((row) => [row.rival + ':' + row.field, row.value]));
+  return trackedFields.map(({ rival, field, source }) => {
+    const name = rival.id + ':' + field;
+    return { rival: rival.id, field, source_url: source, checked_at: checkedAt,
+      value: name in overrides ? overrides[name] : seeded.get(name) ?? 'value ' + name };
+  });
+}
+
+const thursday = Date.parse('2026-12-03T17:00:00Z');
+const url = 'https://phantompipe.com/api/mpp/rival-changes';
+
+test('ISO weeks follow the Monday-start UTC calendar', () => {
+  assert.equal(isoWeek(Date.parse('2026-11-26T00:00:00Z')), '2026-W48');
+  assert.equal(isoWeek(Date.parse('2026-11-30T00:00:00Z')), '2026-W49');
+  assert.equal(isoWeek(Date.parse('2027-01-03T23:59:59Z')), '2026-W53');
+  assert.equal(isoWeek(Date.parse('2027-01-04T00:00:00Z')), '2027-W01');
+});
+
+test('a changed field is charged 0.10 and every row carries a source URL and last-checked date', async () => {
+  charges.length = 0;
+  const env = environment();
+  let checks = 0;
+  const handler = createRivalChanges({
+    charge, now: () => thursday,
+    check: async () => { checks += 1; return rows({ 'infinite-objects:xxl_wood_price': 'US$1,499' }); },
+  });
+  const response = await handler(new Request(url), env);
+  assert.equal(response.status, 402);
+  const [terms] = charges;
+  assert.equal(terms.amount, '0.10');
+  assert.equal(terms.free, false);
+  assert.equal(terms.scope, '/api/mpp/rival-changes:2026-W49:milo,botto,infinite-objects');
+  const { result } = terms;
+  assert.equal(result.week, '2026-W49');
+  assert.equal(result.compared_with, '2026-W48');
+  assert.equal(result.changed_fields, 1);
+  assert.equal(result.source_retrieved_at, '2026-12-03T17:00:00.000Z');
+  for (const row of result.rows) {
+    assert.match(row.source_url, /^https:\/\//);
+    assert.equal(row.last_checked, '2026-12-03');
+  }
+  const price = result.rows.find((row) => row.field === 'xxl_wood_price');
+  assert.deepEqual([price.status, price.previous_value, price.value, price.previous_checked, price.price_usd],
+    ['changed', 'US$1,399', 'US$1,499', '2026-11-26', '0.10']);
+  assert.equal(result.rows.find((row) => row.field === 'auction').status, 'unchanged');
+  assert.equal(result.rows.find((row) => row.field === 'catalog').status, 'baseline');
+
+  await handler(new Request(url), env);
+  assert.equal(checks, 1, 'one snapshot per week');
+  assert.deepEqual(charges[1].result, result, 'the same week always has the same result and price');
+});
+
+test('a week with no changed fields is free, and a rival filter prices only its rows', async () => {
+  charges.length = 0;
+  const env = environment();
+  const handler = createRivalChanges({
+    charge, now: () => thursday, check: async () => rows({ 'milo:shop_offer': 'new offer' }),
+  });
+  const free = await handler(new Request(url + '?rivals=botto,infinite-objects'), env);
+  assert.equal(free.status, 200);
+  const body = await free.json();
+  assert.equal(body.changed_fields, 0);
+  assert.equal(body.amount_usd, '0.00');
+  assert.deepEqual(body.rivals, ['botto', 'infinite-objects']);
+  assert.equal(charges[0].free, true);
+  assert.equal(charges[0].scope, '/api/mpp/rival-changes:2026-W49:botto,infinite-objects');
+});
+
+test('the next week compares against the stored week and unavailable sources are free and carried forward', async () => {
+  charges.length = 0;
+  const env = environment();
+  let now = thursday;
+  let next = rows({ 'botto:auction': 'Live auction: 1.2 ETH' });
+  const handler = createRivalChanges({ charge, now: () => now, check: async () => next });
+  await handler(new Request(url), env);
+  assert.equal(charges[0].amount, '0.10');
+
+  now = Date.parse('2026-12-10T09:00:00Z');
+  next = rows({ 'botto:auction': 'No live auction', 'infinite-objects:xxl_wood_price': null }, '2026-12-10T09:00:00.000Z');
+  await handler(new Request(url), env);
+  const { result } = charges[1];
+  assert.equal(result.compared_with, '2026-W49');
+  assert.equal(result.rows.find((row) => row.field === 'auction').status, 'changed');
+  const price = result.rows.find((row) => row.field === 'xxl_wood_price');
+  assert.deepEqual([price.status, price.value, price.last_checked, price.price_usd],
+    ['unavailable', 'US$1,399', '2026-12-03', '0.00']);
+  assert.equal(result.amount_usd, '0.10');
+
+  const past = await handler(new Request(url + '?week=2026-W49'), env);
+  assert.equal(past.status, 402);
+  assert.equal(charges[2].result.week, '2026-W49');
+});
+
+test('bad parameters, untracked weeks and dead sources are rejected without a charge', async () => {
+  charges.length = 0;
+  const env = environment();
+  const handler = createRivalChanges({ charge, now: () => thursday, check: async () => rows(
+    Object.fromEntries(trackedFields.map(({ rival, field }) => [rival.id + ':' + field, null]))) });
+  const status = async (path) => {
+    const response = await handler(new Request(url + path), env);
+    const body = await response.json();
+    assert.ok('source_retrieved_at' in body);
+    return [response.status, body.error];
+  };
+  assert.deepEqual(await status('?week=2026-49'), [400, 'invalid_week']);
+  assert.deepEqual(await status('?week=2026-W50'), [400, 'week_not_started']);
+  assert.deepEqual(await status('?week=2026-W40'), [404, 'week_not_tracked']);
+  assert.deepEqual(await status('?rivals=acme'), [400, 'invalid_rivals']);
+  assert.deepEqual(await status(''), [502, 'rival_sources_unavailable']);
+  assert.equal((await handler(new Request(url, { method: 'POST' }), env)).status, 405);
+  assert.equal(charges.length, 0);
+});
+
+test('carryForward keeps the last known value for an unavailable field', () => {
+  const [row] = carryForward([{ rival: 'botto', field: 'auction', value: null, checked_at: 'now' }], seedWeek);
+  assert.deepEqual(row, { rival: 'botto', field: 'auction', value: 'No live auction',
+    checked_at: '2026-11-26T00:00:00.000Z', unavailable: true });
+});
+
+test('source extractors read the public pages', async () => {
+  const pages = {
+    'https://plazmi.gg/api/house/milo/made': { toys: { list: [{ title: 'Ledger bell' }] },
+      designs: { list: [{ name: 'greenhouse' }] }, grown: { words: '6 rooms' } },
+    'https://plazmi.gg/api/shop?slug=milo': { monthly_drop: { name: 'December 2026 Patron gift',
+      title: 'Gingersnap house', min_cents: 450, ends_words: '31 December' } },
+    'https://botto.com/auction': '<h2>Artwork auction</h2><p>No live auction.</p><h2>Past works</h2>',
+    'https://docs.botto.com/collections/periods': '<p>Period 15 &#x27;Witness Marks&#x27; began on September 1st, 2026.</p>' +
+      '<p>Period 16 &#x27;Borrowed Light&#x27; began on October 6th, 2026.</p>',
+    'https://infiniteobjects.com/products/xxl-wood.js': { price: 139900, available: false },
+    'https://infiniteobjects.com/': '<p>WE PRINT VIDEO</p><h3>Winter 2025 Notice</h3><p>Out of stock.</p><p>Sign up for news</p>',
+  };
+  const fetcher = async (source) => {
+    const page = pages[source];
+    return typeof page === 'string' ? new Response(page) : Response.json(page);
+  };
+  const values = Object.fromEntries((await checkRivals(fetcher, thursday)).map((row) => [row.field, row.value]));
+  assert.deepEqual(values, {
+    catalog: 'Toys: Ledger bell; designs: greenhouse',
+    shop_offer: 'December 2026 Patron gift: Gingersnap house, from US$4.50 until 31 December',
+    home: '6 rooms',
+    auction: 'No live auction',
+    current_period: "Period 16 'Borrowed Light', began 2026-10-06",
+    xxl_wood_price: 'US$1,399',
+    xxl_wood_availability: 'sold out',
+    store_notice: 'Winter 2025 Notice: Out of stock.',
+  });
+  const failed = await checkRivals(async () => new Response('', { status: 429 }), thursday);
+  assert.ok(failed.every((row) => row.value === null && row.source_url));
+  assert.equal(pageText('<b>a&amp;b</b>&nbsp;c'), 'a&b c');
+});

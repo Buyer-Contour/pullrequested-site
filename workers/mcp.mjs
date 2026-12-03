@@ -1,6 +1,7 @@
 import { quoteServices } from './quote-intake.mjs';
 import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
 import { prepaidOffer } from './prepaid.mjs';
+import { fieldPrice, rivals, rivalsPath } from './rival-sources.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const defaultProtocolVersion = '2025-03-26';
@@ -68,6 +69,19 @@ const tools = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'get_rival_changes_link',
+    description: 'Build the weekly rival change report URL for Milo (Plazmi), Botto and Infinite Objects. Changed fields cost 0.10 each via Tempo MPP or Base USDC x402; a week with no changes is free. This tool does not fetch the report or pay.',
+    annotations: readOnly,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        week: { ...string, description: 'ISO week such as 2026-W49 (optional; default the current UTC week).' },
+        rivals: { ...string, description: 'Comma-separated subset of milo, botto, infinite-objects (optional; default all).' },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 function rpcFailure(id, code, message) {
@@ -91,6 +105,19 @@ function toolResult(data, isError = false) {
 }
 
 async function callTool(name, args, siteRequest) {
+  if (name === 'get_rival_changes_link') {
+    const ids = rivals.map(({ id }) => id);
+    const selected = args.rivals?.split(',').map((id) => id.trim());
+    if (args.week !== undefined && !/^\d{4}-W\d{2}$/.test(args.week)) return toolResult({ error: 'invalid_week' }, true);
+    if (selected && (!selected.length || selected.some((id) => !ids.includes(id)))) {
+      return toolResult({ error: 'invalid_rivals', rivals: ids }, true);
+    }
+    const url = new URL(rivalsPath, 'https://phantompipe.com');
+    if (args.week) url.searchParams.set('week', args.week);
+    if (selected) url.searchParams.set('rivals', ids.filter((id) => selected.includes(id)).join(','));
+    return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', alternative_payment: 'Base USDC x402',
+      amount_per_changed_field: fieldPrice, no_change_rows_free: true, charge_once_per: ['payer', 'iso_week', 'rival_set'] });
+  }
   if (name === 'get_uk_new_companies_link') {
     let query;
     try { query = parseCompanyQuery(new URLSearchParams(args)); }

@@ -21,6 +21,12 @@ Empty results return HTTP 200 without charging or challenging. Non-empty results
 
 No wallet key in the agent? `POST /api/prepaid/keys` and save the returned key. A sponsor sends the exact returned amount (at most 0.01 native Base USDC) to the returned address before `expires_at`. Once finalized, claim before `claim_by` via `POST /api/prepaid/top-up` with `{"tx_hash":"0x…"}` and `Authorization: Bearer <key>`. Once that window closes, send the same header to `POST /api/prepaid/keys` for fresh instructions. Use that header for lookups and `GET /api/prepaid/balance`. Use `sample=true` for one free non-empty sample of up to 10 rows per prepaid buyer account.
 
+## Weekly rival changes (pay per call)
+
+GET [the rival change report](https://phantompipe.com/api/mpp/rival-changes) for this ISO week's changes on Milo (Plazmi), Botto and Infinite Objects versus the previous stored week. Optional `week` (e.g. 2026-W49, tracked weeks only) and `rivals` (comma-separated subset of milo, botto, infinite-objects). Every row has `source_url`, `last_checked`, `status` (changed, unchanged, baseline, unavailable), `value` and `previous_value`; each response has `source_retrieved_at`.
+
+Only changed fields cost money: 0.10 each (1 OUSD covers 10). A report with no changed fields returns HTTP 200 without charging or challenging. Otherwise HTTP 402 offers the same rails as the UK lookup (Tempo MPP in OUSD, Base x402 in USDC). One charge per payer, week and rival set. Sources are public web pages only. Docs: https://phantompipe.com/docs/#rival-changes
+
 ## Fixed-price services
 
 [Browse fixed-price services](https://phantompipe.com/services/). Pay up front at cost via the selected service's Tempo MPP link (OUSD on Tempo); no custom quote is required. After payment, send the service name, transaction hash, and brief to dane@phantompipe.com or through [the project inquiry form](https://phantompipe.com/quote). In the form, use the closest category or `not-sure`. Delivery is within 48 hours after Phantom Pipe receives the brief. One revision is included; if Phantom Pipe does not deliver, the payment is refunded.

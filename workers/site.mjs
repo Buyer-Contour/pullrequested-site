@@ -1,12 +1,18 @@
 import { withVariant } from '../lib/variants.mjs';
 import { handleMcp } from './mcp.mjs';
+import { chargeForResult } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
+import { createRivalChanges } from './rival-changes.mjs';
+import { rivalsPath } from './rival-sources.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
 import { companiesPath } from './uk-company-query.mjs';
 import { readVariants, recordVariant } from './variant-stats.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
+export { RivalSnapshots } from './rival-changes.mjs';
 export { PayPerCallLedger as UkCompanyResults } from './pay-per-call.mjs';
+
+const handleRivalChanges = createRivalChanges({ charge: chargeForResult });
 
 const pages = new Map([
   ['/', '/index.html'],
@@ -95,6 +101,7 @@ const site = {
     }
     const { pathname } = url;
     if (pathname === companiesPath) return handleUkCompanies(request, env);
+    if (pathname === rivalsPath) return handleRivalChanges(request, env);
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);
       if (prepaid) return prepaid;

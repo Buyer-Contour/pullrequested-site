@@ -33,6 +33,10 @@ script_name = "phantompipe-payments"
 name = "PAY_PER_CALL_STATE"
 class_name = "UkCompanyResults"
 
+[[durable_objects.bindings]]
+name = "RIVAL_SNAPSHOTS"
+class_name = "RivalSnapshots"
+
 [[ratelimits]]
 name = "UK_COMPANY_LOOKUPS"
 namespace_id = "1001"
@@ -45,3 +49,7 @@ new_sqlite_classes = ["QuoteReceipts"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["UkCompanyResults"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["RivalSnapshots"]
