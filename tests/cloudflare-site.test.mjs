@@ -34,6 +34,11 @@ test('Cloudflare serves the MCP Registry ownership proof as a plain-text Ed25519
   assert.equal(Buffer.from(proof.split('p=')[1], 'base64').length, 32);
 });
 
+test('MCP Registry description fits the server schema limit', async () => {
+  const { description } = JSON.parse(await readFile(new URL('../server.json', import.meta.url), 'utf8'));
+  assert.ok([...description].length <= 100);
+});
+
 test('API and MCP discovery assets agree with the public site routes', async () => {
   const offer = await (await get('/offer.json')).json();
   const { docs_url, openapi_url, mcp } = offer.integrations;
