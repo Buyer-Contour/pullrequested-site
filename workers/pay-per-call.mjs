@@ -31,7 +31,7 @@ const paymentRecovery = {
   invalid_payment_credential: 'GET the same URL without a credential for a fresh WWW-Authenticate challenge, then use your Tempo MPP wallet to sign it.',
   invalid_x402_credential: 'GET the same URL without a credential and sign the exact offer. Use PAYMENT-SIGNATURE for v2 or X-PAYMENT for v1.',
   invalid_x402_validity_window: 'Get a fresh x402 offer and sign an authorization valid now for at most five minutes into the future.',
-  fresh_x402_authorization_required: 'Sign a fresh x402 authorization with the same wallet and retry the same URL. A saved purchase will not be charged again.',
+  fresh_x402_authorization_required: 'Sign a fresh x402 authorization with the same wallet and retry the same URL only if the original UTC snapshot date is still current. A new snapshot can incur a new charge. Otherwise, do not sign again to recover the prior payment: check the original Base transaction hash from your receipt or wallet activity.',
   insufficient_base_usdc: 'Check your native Base USDC balance, then GET the same URL without a credential for a fresh offer.',
   payment_query_mismatch: 'Retry the URL and filter associated with this credential; get a fresh challenge to change the query.',
   company_lookup_expired: 'The saved result expired. Check the original payment status before fetching a new challenge on the same URL.',
