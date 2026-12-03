@@ -251,14 +251,21 @@ export class UkCompanyResults {
 
   async confirmBaseAttempt(rail, key, saved, recovering = false) {
     let settlement = await rail.confirm({ ...saved.proof, ...saved }, recovering);
-    while (settlement.status === 'retry_provider') {
-      const used = await rail.repin(saved.proof);
-      if (used === null) return { status: 'pending' };
-      if (used) {
-        settlement = { status: 'pending', authorizationUsed: true };
-        break;
+    let retriedNonce = false;
+    while (settlement.status === 'retry_provider' || settlement.status === 'retry_nonce') {
+      if (settlement.status === 'retry_provider') {
+        const used = await rail.repin(saved.proof);
+        if (used === null) return { status: 'pending' };
+        if (used) {
+          settlement = { status: 'pending', authorizationUsed: true };
+          break;
+        }
+      } else {
+        if (retriedNonce) return { status: 'pending' };
+        retriedNonce = true;
       }
-      const transaction = await rail.prepare(saved.proof);
+      const transaction = await rail.prepare(saved.proof, settlement.minimumNonce);
+      if (BigInt(saved.fromBlock) < BigInt(transaction.fromBlock)) transaction.fromBlock = saved.fromBlock;
       saved = { ...saved, ...transaction };
       this.storage.kv.put(key, saved);
       settlement = await rail.confirm({ ...saved.proof, ...saved });

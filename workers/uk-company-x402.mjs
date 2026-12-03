@@ -1,6 +1,6 @@
 import {
   createPublicClient, createWalletClient, encodeFunctionData, fallback, http, isAddress, isAddressEqual, keccak256,
-  parseAbi, parseEventLogs, parseSignature, recoverTypedDataAddress, TransactionReceiptNotFoundError,
+  parseAbi, parseEventLogs, parseSignature, parseTransaction, recoverTypedDataAddress, TransactionReceiptNotFoundError,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { base } from 'viem/chains';
@@ -191,10 +191,22 @@ async function inspectBasePayment(rpc, payment, recovering) {
         }
       }
     }
-    return { status: 'pending', authorizationUsed: used, finalizedUsed };
+    return { status: 'pending', authorizationUsed: used, finalizedUsed, reverted: receipt?.status === 'reverted' };
   } catch {
     return { status: 'pending', authorizationUsed: used, finalizedUsed, unavailable: true };
   }
+}
+
+async function recoverConsumedNonce(rpc, address, payment) {
+  if (Date.now() >= Number(payment.validBefore) * 1000 - broadcastMarginMs) return { status: 'pending' };
+  const nonce = parseTransaction(payment.serializedTransaction).nonce;
+  const confirmedNonce = await rpc.getTransactionCount({ address, blockTag: 'latest' });
+  if (confirmedNonce <= nonce) return { status: 'pending' };
+  const view = await inspectBasePayment(rpc, payment, false);
+  if (view.status === 'paid') return view;
+  if (view.authorizationUsed) return { status: 'pending', authorizationUsed: true };
+  if (view.unavailable) return { status: 'pending' };
+  return { status: 'retry_nonce', minimumNonce: confirmedNonce };
 }
 
 export function baseSettlement(env) {
@@ -230,12 +242,16 @@ export function createBaseSettlement(account, preferredUrl) {
     async canPay(payer) {
       return await rpc.readContract({ address: baseUsdc, abi, functionName: 'balanceOf', args: [payer] }) >= BigInt(baseAmount);
     },
-    async prepare({ data }) {
+    async prepare({ data }, minimumNonce) {
       const transaction = { to: baseUsdc, data, account };
       const fromBlock = await rpc.getBlockNumber();
       await rpc.call(transaction);
       const wallet = createWalletClient({ chain: base, transport: baseHttp(rpc.transport.url), account });
-      const serializedTransaction = await wallet.signTransaction(await wallet.prepareTransactionRequest(transaction));
+      const pendingNonce = minimumNonce === undefined ? undefined
+        : await rpc.getTransactionCount({ address: account.address, blockTag: 'pending' });
+      const nonce = pendingNonce === undefined ? undefined : Math.max(pendingNonce, minimumNonce);
+      const prepared = await wallet.prepareTransactionRequest({ ...transaction, nonce });
+      const serializedTransaction = await wallet.signTransaction({ ...prepared, nonce: nonce ?? prepared.nonce });
       return { serializedTransaction, hash: keccak256(serializedTransaction), fromBlock: String(fromBlock) };
     },
     async confirm(payment, recovering = false) {
@@ -255,16 +271,21 @@ export function createBaseSettlement(account, preferredUrl) {
         if (views.some((view) => view.authorizationUsed)) return { status: 'pending', authorizationUsed: true };
       }
       if (current.unavailable) return { status: 'pending' };
+      let nonceConsumed = current.reverted;
       try {
-        const broadcast = await broadcastBaseTransaction(url, payment.serializedTransaction, payment.validBefore);
-        if (broadcast === 'unavailable' && !recovering) return { status: 'retry_provider' };
-        if (broadcast === true) {
-          const receipt = await rpc.waitForTransactionReceipt({ hash: payment.hash, timeout: 8000, checkReplacement: false });
-          if (isPaymentReceipt(receipt, payment)) return { status: 'paid', hash: payment.hash };
+        if (!nonceConsumed) {
+          const broadcast = await broadcastBaseTransaction(url, payment.serializedTransaction, payment.validBefore);
+          if (broadcast === 'unavailable' && !recovering) return { status: 'retry_provider' };
+          if (broadcast === true) {
+            const receipt = await rpc.waitForTransactionReceipt({ hash: payment.hash, timeout: 8000, checkReplacement: false });
+            if (isPaymentReceipt(receipt, payment)) return { status: 'paid', hash: payment.hash };
+            nonceConsumed = receipt.status === 'reverted';
+          }
         }
-      } catch {
-        // Neither a broadcast error nor a missing receipt proves the authorization is unused.
+      } catch (error) {
+        nonceConsumed = /\bnonce too low\b/i.test(error.message);
       }
+      if (nonceConsumed) return recoverConsumedNonce(rpc, account.address, payment);
       return { status: 'pending' };
     },
   };

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Challenge, Credential, Receipt } from 'mppx';
 import { Attribution } from 'mppx/tempo';
-import { createPublicClient, encodeAbiParameters, encodeEventTopics, encodeFunctionData, keccak256, parseAbi } from 'viem';
+import { createPublicClient, encodeAbiParameters, encodeEventTopics, encodeFunctionData, keccak256, parseAbi, parseTransaction } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { base } from 'viem/chains';
 import { Account, Addresses, Transaction } from 'viem/tempo';
@@ -357,7 +357,10 @@ test('Base settlement picks one RPC for its nonce, signing, broadcast and receip
     calls.push([url, method]);
     if (url === preferred) return new Response('Too many requests', { status: 429 });
     assert.equal(url, pinned);
-    if (method === 'eth_getTransactionCount') assert.deepEqual(params, [account.address, 'pending']);
+    if (method === 'eth_getTransactionCount') {
+      assert.equal(params[0], account.address);
+      assert.ok(['latest', 'pending'].includes(params[1]));
+    }
     const result = {
       eth_blockNumber: '0x42', eth_call: '0x' + '0'.repeat(64), eth_chainId: '0x2105', eth_getTransactionCount: '0x5',
       eth_getTransactionReceipt: null,
@@ -425,6 +428,56 @@ test('Base settlement only re-pins after every broadcast attempt was explicitly 
   sends.length = 0;
   await attempt();
   assert.deepEqual(sends.map(({ url }) => url), [preferred, preferred, preferred]);
+});
+
+test('Base settlement re-signs after a stale nonce or mined revert only when the authorization is unused', async (t) => {
+  const pinned = 'https://pinned.example';
+  const account = privateKeyToAccount(`0x${'2'.repeat(64)}`);
+  const proof = { payer, nonce: tx, data: '0xdeadbeef', validBefore: Math.floor(Date.now() / 1000) + 60 };
+  const db = storage();
+  const object = new UkCompanyResults({ storage: db }, {});
+  let scenario;
+  let signedNonces;
+  let originalHash;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const request = new Request(input, init);
+    const { id, method, params } = await request.json();
+    assert.equal(new URL(request.url).origin, pinned);
+    if (method === 'eth_sendRawTransaction') {
+      assert.equal(db.kv.get('purchase').serializedTransaction, params[0]);
+      signedNonces.push(parseTransaction(params[0]).nonce);
+      if (signedNonces.length === 1 && scenario === 'reverted') {
+        originalHash = keccak256(params[0]);
+        return Response.json({ jsonrpc: '2.0', id, result: originalHash });
+      }
+      const message = signedNonces.length === 1 ? 'nonce too low' : 'already known';
+      return Response.json({ jsonrpc: '2.0', id, error: { code: -32602, message } });
+    }
+    const used = scenario === 'used' && signedNonces.length > 0;
+    const result = {
+      eth_blockNumber: '0x42', eth_call: '0x' + String(Number(used)).padStart(64, '0'), eth_chainId: '0x2105',
+      eth_getTransactionCount: signedNonces.length === 0 ? '0x5' : params?.[1] === 'latest' ? '0x6' : '0x7',
+      eth_getTransactionReceipt: originalHash && params?.[0] === originalHash
+        ? { status: '0x0', blockNumber: '0x42', transactionHash: originalHash, logs: [] } : null,
+      eth_getLogs: [],
+      eth_fillTransaction: { tx: { chainId: '0x2105', nonce: '0x5', gas: '0x10000',
+        maxFeePerGas: '0x4', maxPriorityFeePerGas: '0x1', type: '0x2' } },
+    };
+    assert.ok(method in result, method);
+    return Response.json({ jsonrpc: '2.0', id, result: result[method] });
+  });
+  for (scenario of ['stale', 'reverted', 'used']) {
+    signedNonces = [];
+    originalHash = null;
+    const rail = createBaseSettlement(account, pinned);
+    assert.equal(await rail.authorizationUsed(proof), false);
+    const saved = { ...await rail.prepare(proof), proof };
+    db.kv.put('purchase', saved);
+    const outcome = await object.confirmBaseAttempt(rail, 'purchase', saved);
+    assert.equal(outcome.status, 'pending');
+    assert.deepEqual(signedNonces, scenario === 'used' ? [5] : [5, 7], scenario);
+    if (scenario === 'used') assert.equal(db.kv.get('purchase').authorizationUsed, true);
+  }
 });
 
 test('Base receipt recovery keeps a used authorization despite disagreeing RPCs and finds its transfer', async (t) => {
