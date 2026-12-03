@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Challenge, Credential, Receipt } from 'mppx';
 import { Attribution } from 'mppx/tempo';
-import { encodeAbiParameters, encodeEventTopics, encodeFunctionData, keccak256, parseAbi } from 'viem';
+import { createPublicClient, encodeAbiParameters, encodeEventTopics, encodeFunctionData, keccak256, parseAbi } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import { base } from 'viem/chains';
 import { Account, Addresses, Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import site, { UkCompanyResults } from '../workers/site.mjs';
 import { companyPaymentHash, companyTempoPull } from '../workers/uk-company-payment.mjs';
-import { baseAmount, baseNetwork, basePayTo, baseUsdc } from '../workers/uk-company-x402.mjs';
+import { baseAmount, baseNetwork, basePayTo, baseRpcTransport, baseUsdc } from '../workers/uk-company-x402.mjs';
 
 const path = '/api/mpp/uk-new-companies';
 const query = '?days=30&sic=62012,62020,63110&town=London,Manchester,Birmingham';
@@ -291,6 +292,43 @@ test('a Tempo access key must be verified on chain before it can prove payer ide
   assert.equal((await companyTempoPull(credential, { recipient }))?.payer, wallet.address.toLowerCase());
 });
 
+test('Base RPC tries the configured URL first and falls back on rate limits', async (t) => {
+  const preferred = 'https://preferred.example';
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url).origin;
+    urls.push(url);
+    if (url === preferred) return new Response('Too many requests', { status: 429 });
+    const { id } = await request.json();
+    return Response.json({ jsonrpc: '2.0', id, result: '0x2105' });
+  });
+  const rpc = createPublicClient({ chain: base, transport: baseRpcTransport(preferred) });
+  assert.equal(await rpc.getChainId(), base.id);
+  assert.deepEqual(urls, [preferred, 'https://base.drpc.org']);
+});
+
+test('Base RPC backs off before retrying rate-limited broadcasts with the same transaction', async (t) => {
+  const attempts = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const request = new Request(input, init);
+    const { id, method, params } = await request.json();
+    assert.equal(method, 'eth_sendRawTransaction');
+    assert.deepEqual(params, ['0xdeadbeef']);
+    const url = request.url;
+    attempts.push({ url, time: performance.now() });
+    if (attempts.filter((attempt) => attempt.url === url).length === 1) {
+      return new Response('Too many requests', { status: 429 });
+    }
+    return Response.json({ jsonrpc: '2.0', id, result: tx });
+  });
+  const rpc = createPublicClient({ chain: base, transport: baseRpcTransport() });
+  assert.equal(await rpc.request({ method: 'eth_sendRawTransaction', params: ['0xdeadbeef'] }), tx);
+  assert.ok(attempts.length > 2);
+  assert.equal(attempts[0].url, attempts.at(-1).url);
+  assert.ok(attempts.at(-1).time - attempts.at(-2).time >= 100);
+});
+
 test('Base x402 verifies signatures and settles the same normalized filter and snapshot date only once', async (t) => {
   const account = privateKeyToAccount(`0x${'2'.repeat(64)}`);
   const blockTime = Math.floor(Date.now() / 1000);
@@ -317,9 +355,13 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   let settles = 0;
   let funded = false;
   let delayedNonce;
+  let baseRpcUnavailable = false;
   const usedNonces = new Set();
   const call = client({ baseRail: {
-    authorizationUsed: async ({ nonce }) => usedNonces.has(nonce),
+    authorizationUsed: async ({ nonce }) => {
+      if (baseRpcUnavailable) throw new Error('RPC rate limited');
+      return usedNonces.has(nonce);
+    },
     canPay: async () => funded,
     prepare: async () => ({ hash: tx, serializedTransaction: '0xdeadbeef' }),
     confirm: async ({ nonce }) => {
@@ -355,6 +397,13 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.equal((await unfunded.json()).error, 'insufficient_base_usdc');
   assert.equal(settles, 0);
   funded = true;
+  baseRpcUnavailable = true;
+  const unavailable = await call(filter, firstProof);
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get('X-Payment-Response'), null);
+  assert.equal(usedNonces.size, 0);
+  assert.equal(settles, 0);
+  baseRpcUnavailable = false;
   const [first, second] = await Promise.all([call(filter, firstProof), call('?town=london&sic=62012&days=30', secondProof)]);
   const bodies = await Promise.all([first.json(), second.json()]);
   assert.deepEqual([first.status, second.status], [200, 200], JSON.stringify(bodies));

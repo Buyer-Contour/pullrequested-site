@@ -1,5 +1,5 @@
 import {
-  createPublicClient, createWalletClient, encodeFunctionData, http, isAddress, isAddressEqual, keccak256,
+  createPublicClient, createWalletClient, encodeFunctionData, fallback, http, isAddress, isAddressEqual, keccak256,
   parseAbi, parseEventLogs, parseSignature, recoverTypedDataAddress, TransactionReceiptNotFoundError,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -9,6 +9,12 @@ export const baseUsdc = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 export const basePayTo = '0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765';
 export const baseNetwork = 'eip155:8453';
 export const baseAmount = '1000';
+const baseRpcUrls = [
+  'https://base.drpc.org',
+  'https://base-rpc.publicnode.com',
+  'https://base.gateway.tenderly.co',
+  'https://base-mainnet.public.blastapi.io',
+];
 const timeoutSeconds = 300;
 const extra = { name: 'USD Coin', version: '2' };
 const abi = parseAbi([
@@ -70,11 +76,16 @@ export async function parseX402(header, version) {
   }
 }
 
+export function baseRpcTransport(preferredUrl) {
+  const urls = new Set([preferredUrl?.trim(), ...baseRpcUrls].filter(Boolean));
+  return fallback([...urls].map((url) => http(url, { timeout: 2000 })), { retryCount: 2, retryDelay: 150 });
+}
+
 export function baseSettlement(env) {
   if (!env.BASE_SETTLER_PRIVATE_KEY) return null;
   const account = privateKeyToAccount(env.BASE_SETTLER_PRIVATE_KEY);
   if (!isAddressEqual(account.address, basePayTo)) throw new Error('Base settler does not match advertised recipient');
-  const transport = http();
+  const transport = baseRpcTransport(env.BASE_RPC_URL);
   const rpc = createPublicClient({ chain: base, transport });
   const wallet = createWalletClient({ chain: base, transport, account });
   const authorizationUsed = ({ payer, nonce }) => rpc.readContract({
@@ -117,7 +128,7 @@ export function baseSettlement(env) {
       }
       if (receipt || (await rpc.getBlock()).timestamp >= BigInt(validBefore)) return { status: 'failed' };
       try {
-        await rpc.sendRawTransaction({ serializedTransaction });
+        await rpc.request({ method: 'eth_sendRawTransaction', params: [serializedTransaction] });
       } catch {
         // The RPC may already have accepted this exact transaction.
       }

@@ -30,6 +30,8 @@ npx wrangler@4 deploy --config wrangler.site.toml
 
 Keep the more specific apex payment routes on the separate `phantompipe-payments` Worker (see [quote payments](docs/quote-payments.md)). Do not change its secret bindings or Durable Object. Compare browser and agent submission responses and payment responses before and after any routing change. Both the apex and `www` need proxied DNS records. The site Worker redirects `www` to the apex with HTTP 308, preserving the path, query, and request method.
 
+The Companies House x402 settlement on the site Worker can take an optional `BASE_RPC_URL` environment variable. It tries that Base mainnet RPC first, then uses the built-in public RPC fallbacks. Store it as a Worker secret if the URL contains an API key.
+
 ### Pitch variant counts
 
 Give each pitch a short, non-personal variant ID using lowercase letters, digits, and hyphens (1–40 characters). Example links for `media-1`:
