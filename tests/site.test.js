@@ -283,6 +283,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { companiesPath, companiesPrice } = await import('../workers/uk-company-query.mjs');
   const { buyerMapPath, buyerMapPrice } = await import('../workers/buyer-map.mjs');
   const { usBusinessesPath, usBusinessesPrice } = await import('../workers/us-business-query.mjs');
+  const { walletCheckPath, walletCheckPrice } = await import('../workers/wallet-check.mjs');
 
   assert.equal(manifest.x402Version, 2);
   assert.equal(manifest.name, offer.name);
@@ -297,6 +298,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', usBusinessesPath],
     ['GET', '/api/mpp/rival-changes'],
     ['GET', buyerMapPath],
+    ['GET', walletCheckPath],
     ['GET', '/offer.json'],
     ['GET', '/quote/'],
   ]);
@@ -310,6 +312,8 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     { ...paid.payment, amount: usdUnits(usBusinessesPrice), amount_usdc: usBusinessesPrice });
   assert.equal(map.url, offer.pay_per_call.find(({ id }) => id === 'buyer-map').example_url);
   assert.deepEqual(map.payment, { ...paid.payment, amount: usdUnits(buyerMapPrice), amount_usdc: buyerMapPrice });
+  assert.deepEqual(manifest.resources.find(({ path }) => path === walletCheckPath).payment,
+    { ...paid.payment, amount: usdUnits(walletCheckPrice), amount_usdc: walletCheckPrice });
   assert.ok(free.every((resource) => !('payment' in resource)));
   for (const product of offer.pay_per_call) {
     const resource = manifest.resources.find(({ path }) => path === new URL(product.url).pathname);

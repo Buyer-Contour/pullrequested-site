@@ -1,0 +1,182 @@
+import { encodeFunctionData, formatEther, formatUnits, getAddress, isAddress, parseAbi } from 'viem';
+import { chargeForResult, failure } from './pay-per-call.mjs';
+import { baseNetwork, baseUsdc } from './pay-per-call-x402.mjs';
+
+export const walletCheckPath = '/api/mpp/wallet-check';
+export const walletCheckDocs = 'https://phantompipe.com/docs/#wallet-check';
+export const walletCheckPrice = '0.001';
+export const walletCheckExample = baseUsdc;
+const identityRegistry = '0x8004A169FB4a3325136EB29fA0ceB6D2e539a432';
+const source = 'Base mainnet public chain state';
+const gaps = [
+  'First funder, transaction history and wallet ownership verification are not included.',
+  'ERC-8004 reports current agent NFT ownership, not agent reputation, safety or operating status.',
+];
+const defaultRpc = 'https://mainnet.base.org';
+const fallbackRpc = 'https://base-rpc.publicnode.com';
+const retryAfter = '30';
+const balanceAbi = parseAbi(['function balanceOf(address owner) view returns (uint256)']);
+const addressPattern = '^0x[0-9a-fA-F]{40}$';
+const inputSchema = {
+  type: 'object', required: ['address'], additionalProperties: false,
+  properties: { address: { type: 'string', pattern: addressPattern, description: 'A Base wallet or contract address.' } },
+};
+const decimal = { type: 'string', pattern: '^[0-9]+(\\.[0-9]+)?$' };
+const properties = {
+  gaps: { type: 'array', items: { type: 'string' } },
+  address: inputSchema.properties.address,
+  chain: { const: baseNetwork },
+  is_contract: { type: 'boolean' },
+  nonce: { type: 'integer', minimum: 0 },
+  eth_balance: decimal,
+  usdc_balance: decimal,
+  erc8004_registered: { type: 'boolean' },
+  block_number: { type: 'integer', minimum: 0 },
+  source_date: { type: 'string', format: 'date-time' },
+  source_retrieved_at: { type: 'string', format: 'date-time' },
+  snapshot_date: { type: 'string', format: 'date' },
+  basescan_url: { type: 'string', format: 'uri' },
+  data_source: { const: source },
+  amount_usd: { const: walletCheckPrice },
+};
+export const walletCheckDiscovery = {
+  queryParams: { address: walletCheckExample },
+  querySchema: inputSchema,
+  outputSchema: { type: 'object', required: Object.keys(properties), properties },
+  outputExample: {
+    gaps, address: walletCheckExample, chain: baseNetwork, is_contract: true, nonce: 1,
+    eth_balance: '0', usdc_balance: '0', erc8004_registered: false, block_number: 39_000_000,
+    source_date: '2026-01-01T12:00:00.000Z', source_retrieved_at: '2026-01-01T12:03:00.000Z',
+    snapshot_date: '2026-01-01', basescan_url: 'https://basescan.org/address/' + walletCheckExample,
+    data_source: source, amount_usd: walletCheckPrice,
+  },
+};
+
+export function normalizeWalletAddress(address) {
+  if (typeof address !== 'string' || !isAddress(address, { strict: false })) throw new Error('invalid_address');
+  return getAddress(address);
+}
+
+async function readAddress(request) {
+  const params = new URL(request.url).searchParams;
+  if (request.method === 'GET') {
+    if (!params.size) return null;
+    if (params.size !== 1 || !params.has('address')) throw new Error('invalid_query');
+    return normalizeWalletAddress(params.get('address'));
+  }
+  if (params.size) throw new Error('invalid_query');
+  if (!request.body) return null;
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(2048);
+  let length = 0;
+  let body;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (length + value.byteLength > bytes.length) {
+        void reader.cancel().catch(() => {});
+        throw new Error();
+      }
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length));
+    body = text.trim() ? JSON.parse(text) : {};
+  } catch {
+    throw new Error('invalid_body');
+  } finally {
+    reader.releaseLock();
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some((key) => key !== 'address')) throw new Error('invalid_body');
+  return Object.hasOwn(body, 'address') ? normalizeWalletAddress(body.address) : null;
+}
+
+function quantity(value) {
+  if (typeof value !== 'string' || !/^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/i.test(value)) throw new Error('invalid_rpc_quantity');
+  return BigInt(value);
+}
+
+function safeInteger(value) {
+  const number = Number(quantity(value));
+  if (!Number.isSafeInteger(number)) throw new Error('invalid_rpc_integer');
+  return number;
+}
+
+async function readSnapshot(url, address) {
+  const signal = AbortSignal.timeout(2500);
+  let id = 0;
+  async function rpc(method, params) {
+    const requestId = ++id;
+    const response = await fetch(url, {
+      method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }),
+    });
+    if (!response.ok) throw new Error('base_rpc_unavailable');
+    const data = await response.json();
+    if (data?.jsonrpc !== '2.0' || data.id !== requestId || data.error || !Object.hasOwn(data, 'result')) {
+      throw new Error('invalid_rpc_response');
+    }
+    return data.result;
+  }
+  const [chain, block] = await Promise.all([
+    rpc('eth_chainId', []), rpc('eth_getBlockByNumber', ['finalized', false]),
+  ]);
+  if (quantity(chain) !== 8453n) throw new Error('wrong_rpc_chain');
+  const blockNumber = safeInteger(block?.number);
+  const sourceDate = new Date(safeInteger(block.timestamp) * 1000).toISOString();
+  const data = encodeFunctionData({ abi: balanceAbi, functionName: 'balanceOf', args: [address] });
+  async function balanceOf(to) {
+    const result = await rpc('eth_call', [{ to, data }, block.number]);
+    if (typeof result !== 'string' || !/^0x[0-9a-f]{64}$/i.test(result)) throw new Error('invalid_rpc_balance');
+    return BigInt(result);
+  }
+  const [code, nonce, eth, usdc, registrations] = await Promise.all([
+    rpc('eth_getCode', [address, block.number]), rpc('eth_getTransactionCount', [address, block.number]),
+    rpc('eth_getBalance', [address, block.number]), balanceOf(baseUsdc), balanceOf(identityRegistry),
+  ]);
+  if (typeof code !== 'string' || !/^0x(?:[0-9a-f]{2})*$/i.test(code)) throw new Error('invalid_rpc_code');
+  const retrievedAt = new Date().toISOString();
+  return {
+    gaps, address, chain: baseNetwork, is_contract: code !== '0x', nonce: safeInteger(nonce),
+    eth_balance: formatEther(quantity(eth)), usdc_balance: formatUnits(usdc, 6),
+    erc8004_registered: registrations > 0n, block_number: blockNumber, source_date: sourceDate,
+    source_retrieved_at: retrievedAt, snapshot_date: retrievedAt.slice(0, 10),
+    basescan_url: 'https://basescan.org/address/' + address, data_source: source, amount_usd: walletCheckPrice,
+  };
+}
+
+const fail = (error, status, headers) => failure(error, status, null, headers, source);
+const terms = { amount: walletCheckPrice, description: 'Base wallet and ERC-8004 agent registration check',
+  docsUrl: walletCheckDocs, source, discovery: walletCheckDiscovery };
+
+export async function handleWalletCheck(request, env) {
+  if (request.method !== 'GET' && request.method !== 'POST') {
+    const response = fail('method_not_allowed', 405, { Allow: 'GET, POST' });
+    return request.method === 'HEAD' ? new Response(null, response) : response;
+  }
+  let address;
+  try { address = await readAddress(request); }
+  catch (error) { return fail(error.message, 400); }
+  if (address === null) {
+    return chargeForResult(request, env, {
+      ...terms, scope: walletCheckPath + ':discovery',
+      discoveryOnly: { error: 'address_required', hint: 'Discovery only. Supply a Base address without credentials to get a payable challenge.' },
+    });
+  }
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  try {
+    if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'wallet-check:' + ip })).success) {
+      return fail('wallet_check_rate_limited', 429, { 'Retry-After': '60' });
+    }
+    for (const url of new Set([env.BASE_RPC_URL?.trim(), defaultRpc, fallbackRpc].filter(Boolean))) {
+      let result;
+      try { result = await readSnapshot(url, address); }
+      catch { continue; }
+      return chargeForResult(request, env, { ...terms, scope: walletCheckPath + ':' + address, result, free: false });
+    }
+  } catch {}
+  return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
+    503, { 'Retry-After': retryAfter });
+}
