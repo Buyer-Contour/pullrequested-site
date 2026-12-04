@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from '@x402/extensions/bazaar';
 import { Challenge, Credential, Receipt } from 'mppx';
 import { encodeEventTopics, numberToHex, parseAbi, zeroAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -25,6 +26,20 @@ const alertUrl = 'https://api.agentmail.to/v0/inboxes/dane%40phantompipe.com/mes
 const transfer = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)']);
 const authorizationUsed = parseAbi(['event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)']);
 const depositUnits = ({ deposit }) => Number(deposit.amount_usdc.replace('.', ''));
+
+function assertValidBazaar(extension) {
+  assert.ok(extension);
+  assert.deepEqual(validateDiscoveryExtensionSpec(extension), { valid: true });
+  assert.deepEqual(validateDiscoveryExtension(extension), { valid: true });
+}
+
+test('the UK companies discovery-only 402 passes the x402 SDK validators', async () => {
+  const { request } = fixture();
+  const response = await request(path);
+  assert.equal(response.status, 402);
+  const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+  assertValidBazaar(offer.extensions.bazaar);
+});
 
 function storage() {
   const values = new Map();
@@ -184,6 +199,7 @@ test('bare buyer-map probes advertise the rails and input schema without enablin
     assert.equal(offer.accepts[0].amount, '1000');
     const key = init.method === 'GET' ? 'queryParams' : 'body';
     const { info, schema } = offer.extensions.bazaar;
+    assertValidBazaar(offer.extensions.bazaar);
     assert.equal(info.input.method, init.method);
     assert.deepEqual(info.input[key], { domain: 'cloudflare.com' });
     assert.deepEqual(schema.properties.input.properties[key].required, ['domain']);
@@ -382,6 +398,7 @@ test('bare US filing lookup advertises all payment rails and source terms withou
     { network: 'eip155:8453', amount: '1000', asset: baseUsdc },
   ]);
   assert.deepEqual(offer.extensions.bazaar.info.input.queryParams, usBusinessesDiscovery.queryParams);
+  assertValidBazaar(offer.extensions.bazaar);
   assert.deepEqual(body.accepts[0].outputSchema.output,
     { ...usBusinessesDiscovery.outputSchema, example: usBusinessesDiscovery.outputExample });
   assert.deepEqual(dbs.get(challenge.id).kv.get('result').result.businesses.map(({ state }) => state), ['NY', 'CO']);
@@ -1212,11 +1229,24 @@ test('bare wallet checks advertise both rails and Bazaar schemas without queryin
     assert.equal(offer.accepts[0].amount, '1000');
     assert.equal(offer.accepts[0].payTo, basePayTo);
     const { info, schema } = offer.extensions.bazaar;
+    assertValidBazaar(offer.extensions.bazaar);
     const key = init.method === 'GET' ? 'queryParams' : 'body';
     assert.equal(info.input.method, init.method);
     assert.deepEqual(info.input[key], { address: walletCheckExample });
     assert.deepEqual(schema.properties.input.properties[key], input_schema);
     assert.deepEqual(schema.properties.output.properties.example, walletCheckDiscovery.outputSchema);
+    for (const property of [schema.properties.input.properties[key].properties.address,
+      schema.properties.output.properties.example.properties.address]) {
+      assert.equal(property.pattern, '^0x[0-9a-fA-F]{40}$');
+      assert.deepEqual(property.not, { const: zeroAddress });
+    }
+    const invalid = structuredClone(offer.extensions.bazaar);
+    invalid.info.input[key].address = zeroAddress;
+    invalid.info.output.example.address = zeroAddress;
+    assert.deepEqual(validateDiscoveryExtension(invalid), {
+      valid: false,
+      errors: [`/input/${key}/address: must NOT be valid`, '/output/example/address: must NOT be valid'],
+    });
     for (const headers of [{ Authorization: 'Bearer test' }, { 'Payment-Signature': 'test' }]) {
       const rejected = await request(walletCheckPath, { ...init, headers });
       assert.equal(rejected.status, 400);
@@ -1348,6 +1378,7 @@ test('wallet POST settles x402 through CDP only after a complete fallback snapsh
   assert.equal(cdpCalls.length, 2);
   assert.equal(cdpCalls[1].paymentRequirements.payTo, basePayTo);
   assert.deepEqual(cdpCalls[1].paymentPayload.extensions.bazaar, offer.extensions.bazaar);
+  assertValidBazaar(cdpCalls[1].paymentPayload.extensions.bazaar);
   block = '0x43';
   const repeat = await call(walletCheckExample.toLowerCase(), await signX402V2(payer, offer, 'b', '1000'));
   assert.equal(repeat.status, 200);
