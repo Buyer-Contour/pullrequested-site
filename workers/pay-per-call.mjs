@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { Challenge, Credential, Receipt } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
+import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
 import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
 import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails } from './pay-per-call-tempo.mjs';
@@ -202,7 +203,7 @@ export async function chargeForResult(request, env, {
             Date.parse(challenge.expires) <= Date.now()) {
           const confirmed = await confirmedTempoPaymentDetails(credential, transaction, config);
           if (confirmed) return await settle(env, { ...terms, result, filter, proof: { payer: confirmed.payer, hash: transaction },
-            recordedReceipt: confirmed.receipt });
+            recordedReceipt: confirmed.receipt, previouslyRecorded: !!receipt });
           if (receipt || credential.payload.type === 'hash' || Date.parse(challenge.expires) <= Date.now()) {
             return fail('company_payment_expired', 410, sourceAt);
           }
@@ -232,7 +233,9 @@ export async function chargeForResult(request, env, {
       }
       if (!header) return fail('company_payment_expired', 410, sourceAt);
       const written = await snapshot.fetch('https://results.internal/', {
-        method: 'PUT', body: JSON.stringify({ receipt: header, credentialHash: hash }),
+        method: 'PUT', body: JSON.stringify({
+          receipt: header, credentialHash: hash, alert: { challenge, source: credential.source, filter },
+        }),
       });
       if (!written.ok) return fail('company_receipt_pending', 503, sourceAt);
       return json(result, 200, { 'Payment-Receipt': header });
@@ -314,6 +317,7 @@ export async function chargeForResult(request, env, {
 
 export class PayPerCallLedger {
   constructor(ctx, env) {
+    this.ctx = ctx;
     this.storage = ctx.storage;
     this.env = env;
     this.paymentQueue = Promise.resolve();
@@ -327,7 +331,8 @@ export class PayPerCallLedger {
     const path = new URL(request.url).pathname;
     if (path === ledgerExportPath) return exportLedgerPage(request, this.storage);
     if (request.method === 'POST' && path.startsWith('/prepaid/')) {
-      return handlePrepaidLedger(this.storage, path, await request.json(), (...args) => verifyBaseDeposit(this.env, ...args));
+      return handlePrepaidLedger(this.storage, path, await request.json(), (...args) => verifyBaseDeposit(this.env, ...args),
+        (event) => notifyPayment(this.ctx, this.env, () => event));
     }
     if (request.method === 'POST' && path === '/settle') {
       const input = await request.json();
@@ -370,7 +375,19 @@ export class PayPerCallLedger {
       return new Response(null, { status: 204 });
     }
     if (payment) {
-      this.storage.kv.put('result', { ...snapshot, ...payment });
+      const { alert, ...recorded } = payment;
+      this.storage.kv.put('result', { ...snapshot, ...recorded });
+      if (alert && !snapshot.receipt && recorded.receipt) {
+        notifyPayment(this.ctx, this.env, async () => {
+          const transaction = Receipt.deserialize(recorded.receipt).reference;
+          const confirmed = await confirmedTempoPaymentDetails(alert, transaction, mppConfig(this.env));
+          return {
+            rail: 'mpp', scope: snapshot.scope, funders: confirmed ? [confirmed.payer] : [],
+            units: alert.challenge.request.amount, transaction, query: alert.filter ?? snapshot.result.filter,
+            companies: snapshot.result.companies,
+          };
+        });
+      }
       return new Response(null, { status: 204 });
     }
     return json(snapshot);
@@ -404,7 +421,8 @@ export class PayPerCallLedger {
   }
 
   async settlePayment(input) {
-    const { scope, amount, description, result, proof, version, authorization, url, recordedReceipt, legacy, free: isFree, filter } = input;
+    const { scope, amount, description, result, proof, version, authorization, url, recordedReceipt, previouslyRecorded,
+      legacy, free: isFree, filter } = input;
     const sourceAt = result.source_retrieved_at ?? null;
     const fail = (error, status, date = sourceAt) => failure(error, status, date, undefined, result.data_source, filter);
     const key = 'purchase:' + proof.payer + ':' + (result.snapshot_date ?? sourceAt?.slice(0, 10) ?? '') + ':' + scope;
@@ -416,6 +434,13 @@ export class PayPerCallLedger {
     let saved = this.storage.kv.get(purchaseKey);
     const response = (paid) => json(withFilter(paid.result, filter), 200, paid.version
       ? x402Response(paid.hash, proof.payer, version ?? paid.version) : { 'Payment-Receipt': paid.receipt });
+    const alertPurchase = (paid, { scope: paidScope = scope, payer = proof.payer, units, query = filter } = {}) => {
+      notifyPayment(this.ctx, this.env, () => ({
+        rail: paid.version ? 'x402' : 'mpp', scope: paidScope, funders: [payer],
+        transaction: paid.hash ?? Receipt.deserialize(paid.receipt).reference,
+        units: units ?? usdUnits(amount), query: paid.result.filter ?? query, companies: paid.result.companies,
+      }));
+    };
     const rail = version ? this.baseRail() : null;
     if (version && (saved || !isFree)) {
       if (!rail) return fail('base_settlement_unavailable', 503, sourceAt);
@@ -452,6 +477,12 @@ export class PayPerCallLedger {
           else this.storage.kv.delete(basePending);
           this.storage.kv.delete('base-pending');
         });
+        if (paid) {
+          alertPurchase(paid, {
+            scope: basePending.split(':').slice(3).join(':'), payer: pending.proof.payer,
+            units: pending.proof.units, query: null,
+          });
+        }
         if (basePending === purchaseKey) {
           if (paid) return response(paid);
           if (saved.identity === identity) return fail('base_settlement_unavailable', 503, sourceAt);
@@ -465,6 +496,7 @@ export class PayPerCallLedger {
         if (receipt) {
           const paid = { paid: true, receipt, result: saved.result };
           this.storage.kv.put(purchaseKey, paid);
+          alertPurchase(paid, { units: saved.challenge.request.amount });
           return response(paid);
         }
         saved = null;
@@ -476,6 +508,7 @@ export class PayPerCallLedger {
           this.storage.kv.put(purchaseKey, paid);
           this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
         });
+        if (!previouslyRecorded) alertPurchase(paid);
         return response(paid);
       }
       if (version) {
@@ -531,6 +564,7 @@ export class PayPerCallLedger {
         this.storage.kv.put(purchaseKey, paid);
         if (version) this.storage.kv.delete('base-pending');
       });
+      alertPurchase(paid);
       return response(paid);
     } catch (error) {
       if (version) console.warn('Base payment settlement failed', { errorClass: error.name });

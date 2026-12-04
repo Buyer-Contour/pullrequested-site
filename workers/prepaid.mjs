@@ -295,7 +295,7 @@ function reserveDeposit(kv, now, requestedUnits) {
   return null;
 }
 
-export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
+export async function handlePrepaidLedger(storage, path, input, verifyDeposit, notify) {
   const { kv } = storage;
   if (path === '/prepaid/create') {
     const key = input.keyHash ? null : 'pp_' + Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex');
@@ -343,7 +343,8 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
     }
     if (deposit.pending) return error('deposit_not_finalized', 409);
     if (!deposit.logs.length) return error('no_matching_deposit', 400);
-    return storage.transactionSync(() => {
+    let event;
+    const response = storage.transactionSync(() => {
       const current = kv.get(accountKey);
       const credited = kv.get(receiptKey);
       if (credited && kv.get(fundersKey)) return json({ ...credited, ...balance(current) });
@@ -369,8 +370,11 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
       for (const key of keys) kv.put(key, id);
       kv.put(accountKey, current);
       kv.put(receiptKey, topUp);
+      event = { rail: 'prepaid_top_up', scope: '/api/prepaid/top-up', transaction: input.hash, deposits: logs };
       return json({ ...topUp, ...balance(current) });
     });
+    if (event) notify?.(event);
+    return response;
   }
   if (path !== '/prepaid/purchase') return error('not_found', 404);
   const { scope, result, units, free, sample } = input;
@@ -380,7 +384,8 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
     const ready = await ensureFundingWallets(storage, verifyDeposit).catch(() => false);
     if (!ready) return error('sample_funding_history_unavailable', 503, { 'Retry-After': '5' });
   }
-  return storage.transactionSync(() => {
+  let event;
+  const response = storage.transactionSync(() => {
     const account = kv.get(accountKey);
     const purchased = kv.get(key);
     if (purchased?.scope === scope) {
@@ -408,6 +413,11 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit) {
     const receipt = crypto.randomUUID();
     if (sample) recordSampleWallets(kv, id, account.fundingWallets);
     kv.put(key, { scope, result, receipt });
+    if (!sample) event = {
+      rail: 'prepaid_debit', scope, receipt, units, funders: account.fundingWallets, query: result.filter, companies: result.companies,
+    };
     return json(result, 200, { 'Prepaid-Receipt': receipt });
   });
+  if (event) notify?.(event);
+  return response;
 }

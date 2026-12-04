@@ -21,7 +21,7 @@ class InvalidSicQuery extends Error {
   }
 }
 
-function normalTown(town) {
+export function normalTown(town) {
   return town.trim().normalize('NFC').replace(/\s+/g, ' ').toLowerCase();
 }
 
