@@ -303,7 +303,7 @@ test('US filings validate filters before lookup and do not charge on empty resul
     const today = new Date().toISOString().slice(0, 10);
     assert.ok(where.includes(`entityformdate >= '${today}T00:00:00.000'`));
     assert.ok(where.includes("lower(entitytype) = 'dllc'"));
-    assert.ok(where.includes("contains(lower(entityname), 'o''brien')"));
+    assert.match(where, /contains\(lower\(entityname\), '(?:o''brien|exalt\+bake)'\)$/);
     return Response.json([]);
   });
   for (const query of ['?state=AK', '?days=0', '?days=91', '?days=7&days=8', '?keyword=%5C', '?keyword=', '?other=1', '?sample=false']) {
@@ -321,6 +321,9 @@ test('US filings validate filters before lookup and do not charge on empty resul
   assert.deepEqual(result.filter, { state: 'CO', days: 1, entity_type: 'dllc', keyword: "o'brien" });
   assert.deepEqual(result.sources.map(({ state }) => state), ['CO']);
   assert.equal(result.snapshot_date, result.source_retrieved_at.slice(0, 10));
+  const plus = await request(usBusinessesPath + '?state=CO&days=1&entity_type=DLLC&keyword=Exalt%2BBake');
+  assert.equal(plus.status, 200);
+  assert.equal((await plus.json()).filter.keyword, 'exalt+bake');
   for (const [keyword, status, retryAfter] of [['throttle', 503, '60'], ['unavailable', 502, null]]) {
     const response = await request(usBusinessesPath + '?state=CO&keyword=' + keyword);
     assert.equal(response.status, status);

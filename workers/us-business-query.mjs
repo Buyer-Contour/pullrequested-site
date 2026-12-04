@@ -19,7 +19,7 @@ const states = Object.keys(datasets);
 const maxRows = 10;
 const dayMs = 86_400_000;
 const date = (ms) => new Date(ms).toISOString().slice(0, 10);
-const textFilter = /^[\p{L}\p{M}\p{N} .,'’&()/-]{1,80}$/u;
+const textFilter = /^[\p{L}\p{M}\p{N} .,'’"&()+:/!-]{1,80}$/u;
 const input = {
   state: { type: 'string', description: 'CO or NY (case-insensitive); omit for both states.' },
   days: { type: 'string', pattern: '^(?:[1-9]|[1-8][0-9]|90)$', default: '7', description: 'UTC calendar dates including today.' },
