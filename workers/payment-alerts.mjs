@@ -8,7 +8,7 @@ const testPayer = '0x96103e7569707f4792f0b76a37f27835b0855842';
 const devinMessages = /^https:\/\/api\.devin\.ai\/v3\/organizations\/org-[\w-]+\/sessions\/devin-[\w-]+\/messages$/;
 const weekPattern = /^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])(?![\s\S])/;
 const sicPattern = /^\d{5}(?![\s\S])/;
-const townPattern = /^\p{L}[\p{L} '’-]{0,39}(?![\s\S])/u;
+const townPattern = /^\p{L}[\p{L} .'’-]{0,39}(?![\s\S])/u;
 
 function allowedItems(items, limit, allowed) {
   return Array.isArray(items) ? items.filter((item) => typeof item === 'string' && allowed(item)).slice(0, limit) : [];
@@ -20,7 +20,8 @@ function alertFilter(endpoint, scope, query) {
     const safe = {
       ...(Number.isInteger(days) && days >= 1 && days <= 90 && { days }),
       sic: allowedItems(query.sic, maxSicCodes, (item) => sicPattern.test(item)),
-      towns: allowedItems(query.towns, 3, (item) => townPattern.test(item)),
+      towns: Array.isArray(query.towns) ? query.towns.slice(0, 3).map((town) =>
+        typeof town === 'string' && townPattern.test(town) ? town : '[unprintable town]') : [],
     };
     return { scope: endpoint + ':' + JSON.stringify(safe), query: safe };
   }
