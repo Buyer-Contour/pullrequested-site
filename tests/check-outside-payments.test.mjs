@@ -51,3 +51,14 @@ test('propagates an incomplete scan instead of returning an empty payment result
   client.getLogs = async () => { throw new Error('rate limited'); };
   await assert.rejects(scanTransfers(client, network, 100003), /rate limited/);
 });
+
+test('finds a recent window without reading pruned historical blocks', async () => {
+  const { client, queries } = fixture();
+  client.getBlock = async ({ blockNumber: number = 1000n }) => {
+    if (number < 950n) throw new Error('historical block unavailable');
+    return { number, timestamp: number };
+  };
+  const result = await scanTransfers(client, network, 995000);
+  assert.equal(result.throughBlock, '1000');
+  assert.deepEqual(queries, [[995n, 996n], [997n, 998n], [999n, 1000n]]);
+});

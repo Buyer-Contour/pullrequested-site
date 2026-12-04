@@ -23,8 +23,15 @@ const networks = [
 ];
 
 async function firstBlockAtOrAfter(getBlock, timestamp, head) {
-  let low = 0n;
-  let high = head.number + 1n;
+  if (blockTime(head) < timestamp) return head.number + 1n;
+  let high = head.number;
+  let step = 1n;
+  let low = high > step ? high - step : 0n;
+  while (low > 0n && blockTime(await getBlock(low)) >= timestamp) {
+    high = low;
+    step *= 2n;
+    low = high > step ? high - step : 0n;
+  }
   while (low < high) {
     const middle = (low + high) / 2n;
     if (blockTime(await getBlock(middle)) < timestamp) low = middle + 1n;
