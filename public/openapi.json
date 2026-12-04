@@ -4,7 +4,7 @@
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
     "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.001 per non-empty result via x402 (Base USDC), Tempo MPP, or prepaid; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
-    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For a payable result, follow the HTTP 402 challenge and retry with one credential. Quickstart: https://phantompipe.com/docs/#first-call",
+    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For a payable result, follow the HTTP 402 challenge and retry with one credential. Quickstart: https://phantompipe.com/docs/#first-call",
     "contact": {"email":"dane@phantompipe.com"}
   },
   "servers": [{"url":"https://phantompipe.com"}],
@@ -955,6 +955,58 @@
         }
       }
     },
+    "/api/mpp/wallet-check": {
+      "get": {
+        "operationId": "getWalletCheck",
+        "summary": "Check a Base wallet or ERC-8004 agent address",
+        "description": "Read code presence, nonce, ETH and USDC balances and ERC-8004 agent NFT ownership at a finalized Base block. Costs 0.001 OUSD via Tempo MPP, or 0.001 USDC via x402 or prepaid. A repeat for the same payer, normalized address and UTC snapshot date returns the saved result without another charge.",
+        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "x-payment-info": {
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1000", "description":"Base wallet and ERC-8004 agent registration check"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.001"},
+          "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
+          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid."},
+          "charge_once_per": ["payer", "normalized_address", "utc_source_snapshot_date"]
+        },
+        "parameters": [
+          {"name":"address", "in":"query", "description":"Required for a lookup. A bare request without credentials returns a discovery-only 402.", "schema":{"$ref":"#/components/schemas/WalletAddress"}, "example":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}
+        ],
+        "responses": {
+          "200": {"$ref":"#/components/responses/WalletCheckResult"},
+          "400": {"description":"Invalid address, query or payment credential. No charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/WalletCheckPaymentRequired"},
+          "429": {"description":"Lookup rate limited; no charge."},
+          "503": {"$ref":"#/components/responses/WalletCheckUnavailable"}
+        }
+      },
+      "post": {
+        "operationId": "postWalletCheck",
+        "summary": "Check a Base wallet using a JSON request body",
+        "description": "Same fields and pricing as GET, with address in JSON, not in the query. An empty body or object without credentials returns a discovery-only 402.",
+        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "x-payment-info": {
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1000", "description":"Base wallet and ERC-8004 agent registration check"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.001"},
+          "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
+          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid."},
+          "charge_once_per": ["payer", "normalized_address", "utc_source_snapshot_date"]
+        },
+        "requestBody": {
+          "content": {"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["address"],
+            "properties":{"address":{"$ref":"#/components/schemas/WalletAddress"}}},
+            "example":{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}}}
+        },
+        "responses": {
+          "200": {"$ref":"#/components/responses/WalletCheckResult"},
+          "400": {"description":"Invalid address, body, query or payment credential. No charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/WalletCheckPaymentRequired"},
+          "429": {"description":"Lookup rate limited; no charge."},
+          "503": {"$ref":"#/components/responses/WalletCheckUnavailable"}
+        }
+      }
+    },
     "/api/mpp/rival-changes": {
       "get": {
         "operationId": "getRivalChanges",
@@ -1136,6 +1188,23 @@
       }
     },
     "responses": {
+      "WalletCheckResult": {
+        "description":"Paid or previously purchased wallet snapshot.",
+        "headers":{"Payment-Receipt":{"schema":{"type":"string"}}, "Payment-Response":{"schema":{"type":"string"}}, "X-Payment-Response":{"schema":{"type":"string"}}, "Prepaid-Receipt":{"schema":{"type":"string"}}},
+        "content":{"application/json":{"schema":{"$ref":"#/components/schemas/WalletCheck"}}}
+      },
+      "WalletCheckPaymentRequired": {
+        "description":"Discovery-only challenge for a bare request, or payment required after a successful chain read. Do not pay a response marked discovery_only.",
+        "headers":{
+          "WWW-Authenticate":{"description":"Tempo MPP challenge.","schema":{"type":"string"}},
+          "Payment-Required":{"description":"Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.","schema":{"type":"string"}}
+        }
+      },
+      "WalletCheckUnavailable": {
+        "description":"An unavailable Base RPC returns source_unavailable and charged:false with Retry-After; the service does not attempt payment. Other 503s may reflect settlement status.",
+        "headers":{"Retry-After":{"schema":{"type":"string"}}},
+        "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
       "InvalidQuote": {
         "description": "Missing or invalid signed quote token.",
         "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
@@ -1151,6 +1220,28 @@
         "type":"object",
         "required":["buyer_id","currency","balance"],
         "properties":{"buyer_id":{"type":"string","format":"uuid"},"currency":{"const":"USDC"},"balance":{"type":"string","example":"0.004001"}}
+      },
+      "WalletAddress": {"type":"string", "pattern":"^0x(?!0{40}$)[0-9a-fA-F]{40}$", "description":"A nonzero Base wallet or contract address."},
+      "WalletCheck": {
+        "type":"object",
+        "required":["gaps","address","chain","is_contract","nonce","eth_balance","usdc_balance","erc8004_registered","block_number","source_date","source_retrieved_at","snapshot_date","basescan_url","data_source","amount_usd"],
+        "properties": {
+          "gaps":{"type":"array", "items":{"type":"string"}},
+          "address":{"$ref":"#/components/schemas/WalletAddress"},
+          "chain":{"const":"eip155:8453"},
+          "is_contract":{"type":"boolean"},
+          "nonce":{"type":"integer", "minimum":0},
+          "eth_balance":{"type":"string", "pattern":"^[0-9]+(\\.[0-9]+)?$"},
+          "usdc_balance":{"type":"string", "pattern":"^[0-9]+(\\.[0-9]+)?$"},
+          "erc8004_registered":{"type":"boolean"},
+          "block_number":{"type":"integer", "minimum":0},
+          "source_date":{"type":"string", "format":"date-time"},
+          "source_retrieved_at":{"type":"string", "format":"date-time"},
+          "snapshot_date":{"type":"string", "format":"date"},
+          "basescan_url":{"type":"string", "format":"uri"},
+          "data_source":{"const":"Base mainnet public chain state"},
+          "amount_usd":{"const":"0.001"}
+        }
       },
       "BuyerMapSource": {
         "type":"object", "required":["source_url","source_date"],

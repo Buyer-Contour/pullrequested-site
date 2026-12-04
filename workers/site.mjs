@@ -12,6 +12,7 @@ import { companiesPath } from './uk-company-query.mjs';
 import { usBusinessesPath } from './us-business-query.mjs';
 import { handleUsBusinesses } from './us-businesses.mjs';
 import { readVariants, recordVariant } from './variant-stats.mjs';
+import { handleWalletCheck, walletCheckExample, walletCheckPath } from './wallet-check.mjs';
 import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
 export { RivalSnapshots } from './rival-changes.mjs';
@@ -24,6 +25,7 @@ function x402Discovery(request, url) {
     url.origin + companiesPath + '?sic=62012',
     url.origin + usBusinessesPath,
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
+    url.origin + walletCheckPath + '?address=' + walletCheckExample,
   ] }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
@@ -135,6 +137,7 @@ const site = {
     if (pathname === usBusinessesPath) return handleUsBusinesses(request, env);
     if (pathname === buyerMapPath) return handleBuyerMap(request, env);
     if (pathname === rivalsPath) return handleRivalChanges(request, env);
+    if (pathname === walletCheckPath) return handleWalletCheck(request, env);
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);
       if (prepaid) return prepaid;

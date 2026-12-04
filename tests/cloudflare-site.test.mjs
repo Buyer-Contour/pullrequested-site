@@ -5,6 +5,7 @@ import { recoverMessageAddress } from 'viem';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
 import { fieldPrice, trackedFields } from '../workers/rival-sources.mjs';
+import { walletCheckDiscovery, walletCheckPath } from '../workers/wallet-check.mjs';
 
 const origin = 'https://phantompipe.com';
 const stubStats = { getByName: () => ({ async incrementVariant() {} }) };
@@ -178,6 +179,21 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(usOperation.parameters.every(({ required }) => !required));
   assert.ok(usOperation.responses[402].headers['Payment-Required']);
   assert.match(docsHtml, /id="us-new-businesses"/);
+  const walletCheck = offer.pay_per_call.find(({ id }) => id === 'wallet-check');
+  for (const method of walletCheck.methods) {
+    const operation = spec.paths[walletCheckPath][method.toLowerCase()];
+    assert.equal(operation['x-payment-info'].price.amount, walletCheck.payment.amount);
+    assert.deepEqual(operation['x-payment-info'].charge_once_per, walletCheck.charge_once_per);
+    assert.ok(operation.security.some((entry) => 'PrepaidKey' in entry));
+  }
+  const { address, ...walletProperties } = spec.components.schemas.WalletCheck.properties;
+  assert.deepEqual({ ...walletProperties, address: spec.components.schemas.WalletAddress },
+    walletCheckDiscovery.outputSchema.properties);
+  assert.deepEqual(spec.components.schemas.WalletCheck.required, walletCheckDiscovery.outputSchema.required);
+  assert.match(spec.components.responses.WalletCheckPaymentRequired.headers['Payment-Required'].description, /extensions\.bazaar/);
+  assert.ok(docsHtml.includes(walletCheck.example_url));
+  assert.match(docsHtml, /id="wallet-check"/);
+  assert.match(docsHtml, /get_wallet_check_link/);
   const lookup = spec.paths[new URL(companies.url).pathname].get;
   assert.equal(lookup.summary, 'Find recently incorporated UK companies from Companies House by SIC code and registered-office town');
   assert.match(lookup.description, /lead lists of recent UK incorporations from Companies House.*SIC codes.*1–90 day incorporation window.*registered-office towns/);
@@ -250,6 +266,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(homepage, /<meta name="description" content="Build lead lists of recently incorporated UK companies from Companies House by SIC code, date range, and optional registered-office town\./);
   assert.match(guide, /lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town/);
   assert.ok(guide.includes(companies.example_url));
+  assert.ok(guide.includes(walletCheck.example_url));
   assert.ok(guide.indexOf(rival.example_url) < guide.indexOf('## Integrate'));
   assert.match(guide, /Use `amount` to request a deposit large enough to cover the report/);
   for (const asset of [docsHtml, guide, JSON.stringify(offer)]) {
@@ -422,6 +439,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(discovery.headers.get('Access-Control-Allow-Origin'), '*');
   assert.deepEqual(await discovery.json(), { version: 1, resources: [
     origin + '/api/mpp/uk-new-companies?sic=62012', origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
+    origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
   ] });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
