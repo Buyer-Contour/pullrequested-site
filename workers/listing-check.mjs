@@ -84,7 +84,7 @@ export function createListingCheck({ probe = runX402Checks, charge = chargeForRe
     if (!url) return fail('invalid_url', 400);
     const scope = listingCheckPath + ':' + createHash('sha256').update(url).digest('hex');
     return charge(request, env, {
-      ...terms, scope,
+      ...terms, scope, perPayment: true,
       result: async () => {
         const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
         if (env.UK_COMPANY_LOOKUPS && !(await env.UK_COMPANY_LOOKUPS.limit({ key: 'listing-check:' + ip })).success) {

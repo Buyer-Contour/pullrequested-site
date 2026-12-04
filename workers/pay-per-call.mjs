@@ -149,6 +149,12 @@ function paidOrderResponse(paid) {
   return json(paid.result, 200, headers);
 }
 
+function findPaidPayment(env, input) {
+  return env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName).fetch('https://results.internal/paid-payment', {
+    method: 'POST', body: JSON.stringify(input),
+  });
+}
+
 async function fingerprint(authorization) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(authorization));
   return Buffer.from(hash).toString('hex');
@@ -156,7 +162,7 @@ async function fingerprint(authorization) {
 
 export async function chargeForResult(request, env, {
   amount, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
-  sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, oncePerOrder = false,
+  sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, oncePerOrder = false, perPayment = false,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -179,7 +185,7 @@ export async function chargeForResult(request, env, {
     if ((legacyX402 !== null && modernX402 !== null) || (authorization !== null && baseProof)) {
       return fail('use_one_payment_credential', 400);
     }
-    const terms = { amount, scope, description, oncePerOrder };
+    const terms = { amount, scope, description, oncePerOrder, perPayment };
     const bearer = /^Bearer(?:\s|$)/i.test(authorization ?? '');
     const keyHash = bearer ? await prepaidKeyHash(authorization) : null;
     if (bearer && !keyHash) return fail('invalid_prepaid_key', 401);
@@ -196,6 +202,14 @@ export async function chargeForResult(request, env, {
         return fail('invalid_payment_credential', 400);
       }
       const { challenge } = credential;
+      const pull = challenge.request.methodDetails?.supportedModes?.join(',') === 'pull';
+      let proof;
+      if (perPayment && pull && BigInt(challenge.request.amount) === BigInt(units)) {
+        proof = await tempoPull(credential, config);
+        if (!proof) return fail('invalid_payment_credential', 400);
+        const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash });
+        if (existing.status !== 404) return existing;
+      }
       const snapshot = env.PAY_PER_CALL_STATE.getByName(challenge.id);
       sourceAt = challenge.meta?.source_retrieved_at ?? sourceAt;
       const saved = await snapshot.fetch('https://results.internal/');
@@ -204,8 +218,8 @@ export async function chargeForResult(request, env, {
       result = withFilter(savedResult, filter);
       sourceAt = result.source_retrieved_at;
       if (savedScope !== scope || BigInt(challenge.request.amount) !== BigInt(units)) return fail('payment_query_mismatch', 400, sourceAt);
-      if (challenge.request.methodDetails?.supportedModes?.join(',') === 'pull') {
-        const proof = await tempoPull(credential, config);
+      if (pull) {
+        proof ??= await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
         return await settle(env, { ...terms, result, proof, filter, authorization, url: request.url });
       }
@@ -367,6 +381,14 @@ export class PayPerCallLedger {
       const paid = this.storage.kv.get(orderKey(url.searchParams.get('scope')));
       return paid?.paid ? paidOrderResponse(paid) : new Response(null, { status: 404 });
     }
+    if (request.method === 'POST' && path === '/paid-payment') {
+      const { scope, payer, identity } = await request.json();
+      const mapped = this.storage.kv.get('nonce:' + payer + ':' + identity);
+      if (mapped && mapped.scope !== scope) return failure('payment_query_mismatch', 400);
+      const paid = mapped && this.storage.kv.get(mapped.key);
+      if (paid?.paid) return paidOrderResponse({ ...paid, payer });
+      return new Response(null, { status: 404 });
+    }
     if (request.method === 'POST' && path.startsWith('/prepaid/')) {
       const input = await request.json();
       const purchase = (key) => handlePrepaidLedger(this.storage, path, input, (...args) => verifyBaseDeposit(this.env, ...args),
@@ -467,12 +489,13 @@ export class PayPerCallLedger {
 
   async settlePayment(input) {
     const { scope, amount, description, result, proof, cdpRequest, version, authorization, url, recordedReceipt, previouslyRecorded,
-      legacy, free: isFree, filter, oncePerOrder } = input;
+      legacy, free: isFree, filter, oncePerOrder, perPayment } = input;
     const sourceAt = result.source_retrieved_at ?? null;
     const fail = (error, status, date = sourceAt) => failure(error, status, date, undefined, result.data_source, filter);
-    const key = oncePerOrder ? orderKey(scope)
-      : 'purchase:' + proof.payer + ':' + (result.snapshot_date ?? sourceAt?.slice(0, 10) ?? '') + ':' + scope;
     const identity = version ? 'base:' + proof.nonce : 'tempo:' + proof.hash;
+    const snapshot = result.snapshot_date ?? sourceAt?.slice(0, 10) ?? '';
+    const key = oncePerOrder ? orderKey(scope)
+      : 'purchase:' + proof.payer + ':' + (perPayment ? identity.replace(':', '-') : snapshot) + ':' + scope;
     const nonceKey = 'nonce:' + proof.payer + ':' + identity;
     const paymentIdentity = oncePerOrder ? proof.payer + ':' + identity : identity;
     const mapped = this.storage.kv.get(nonceKey);

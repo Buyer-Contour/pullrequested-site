@@ -210,6 +210,34 @@ test('a listing order returns the original receipt across wallets and UTC dates'
   assert.equal(transfers, 1);
 });
 
+test('a new Base payment for the same listing check returns a fresh report the same day', async (t) => {
+  let status = 200;
+  let transfers = 0;
+  const target = 'https://seller.example.com/paid';
+  const path = '/api/mpp/listing-check?' + new URLSearchParams({ url: target });
+  const { request } = fixture({
+    authorizationUsed: async () => false,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+  });
+  t.mock.method(globalThis, 'fetch', async (url) => new Response(null, { status: url === target ? status : 404 }));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const offer = JSON.parse(Buffer.from((await request(path)).headers.get('Payment-Required'), 'base64'));
+  const original = await signX402V2(payer, offer, 'a', '2000');
+  const first = await request(path, { headers: original });
+  assert.equal(first.status, 200);
+  assert.equal((await first.json()).checks.find(({ id }) => id === 'bare_path_402').pass, false);
+  status = 402;
+  const second = await request(path, { headers: await signX402V2(payer, offer, 'b', '2000') });
+  assert.equal(second.status, 200);
+  assert.equal((await second.json()).checks.find(({ id }) => id === 'bare_path_402').pass, true);
+  const retry = await request(path, { headers: original });
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).checks.find(({ id }) => id === 'bare_path_402').pass, false);
+  assert.equal(transfers, 2);
+});
+
 test('ledger export is GET-only and rejects unauthorized requests before calling the ledger', async () => {
   const { env, dbs, request } = fixture();
   const route = '/api/internal/ledger-export';
