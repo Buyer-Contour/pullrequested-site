@@ -75,7 +75,7 @@ const tools = [
   },
   {
     name: 'get_us_new_businesses_link',
-    description: 'Build a URL for recent US business filings from Colorado and New York. Pay 0.001 per non-empty call via Tempo MPP, Base USDC x402, or a prepaid Bearer key over HTTP. This tool does not fetch results or pay.',
+    description: 'Build a URL for recent US business filings from Colorado and New York. Pay 0.001 per non-empty call via Tempo MPP, Base USDC x402, or a prepaid Bearer key over HTTP. This tool does not fetch results or pay. If the HTTP endpoint returns 503 source_unavailable, you were not charged; honor Retry-After.',
     annotations: readOnly,
     inputSchema: usBusinessesDiscovery.querySchema,
   },

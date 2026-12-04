@@ -9,7 +9,7 @@ import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
 import { handlePrepaidLedger, prepaidKeyHash } from '../workers/prepaid.mjs';
-import { usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
+import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 
 const origin = 'https://phantompipe.com';
 const tempoRecipient = /^MPP_PAY_TO = "([^"]+)"$/m.exec(readFileSync(new URL('../wrangler.site.toml', import.meta.url), 'utf8'))[1];
@@ -324,12 +324,21 @@ test('US filings validate filters before lookup and do not charge on empty resul
   const plus = await request(usBusinessesPath + '?state=CO&days=1&entity_type=DLLC&keyword=Exalt%2BBake');
   assert.equal(plus.status, 200);
   assert.equal((await plus.json()).filter.keyword, 'exalt+bake');
-  for (const [keyword, status, retryAfter] of [['throttle', 503, '60'], ['unavailable', 502, null]]) {
+  for (const keyword of ['throttle', 'unavailable']) {
+    const before = upstream.mock.callCount();
     const response = await request(usBusinessesPath + '?state=CO&keyword=' + keyword);
-    assert.equal(response.status, status);
-    assert.equal(response.headers.get('Retry-After'), retryAfter);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Retry-After'), '60');
     assert.equal(response.headers.get('WWW-Authenticate'), null);
     assert.equal(response.headers.get('Payment-Required'), null);
+    const outage = await response.json();
+    assert.equal(outage.error, 'source_unavailable');
+    assert.equal(outage.source, 'socrata');
+    assert.equal(outage.charged, false);
+    assert.equal(outage.retry_after_seconds, 60);
+    assert.match(outage.message, /not charged/i);
+    assert.ok(outage.source_retrieved_at);
+    assert.equal(upstream.mock.callCount() - before, 4);
   }
   env.UK_COMPANY_LOOKUPS.limit = async ({ key }) => {
     assert.equal(key, 'us:192.0.2.1');
@@ -338,11 +347,55 @@ test('US filings validate filters before lookup and do not charge on empty resul
   assert.equal((await request(usBusinessesPath, { headers: { 'CF-Connecting-IP': '192.0.2.1' } })).status, 429);
 });
 
+test('US filings retry transient fetch errors and return dated empty results for free after recovery', async (t) => {
+  const { request } = fixture();
+  const signals = new Set();
+  const upstream = t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    if (url.pathname.startsWith('/api/views/')) return Response.json({ rowsUpdatedAt: 1796300164 });
+    signals.add(signal);
+    if (signals.size === 1) throw new TypeError('fetch failed');
+    if (signals.size === 2) return new Response(null, { status: 502 });
+    return Response.json([]);
+  });
+  const response = await request(usBusinessesPath + '?state=CO&keyword=zzqxqzzqx');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Payment-Required'), null);
+  const body = await response.json();
+  assert.deepEqual(body.businesses, []);
+  assert.equal(body.sources[0].data_updated_at, '2026-12-03T12:16:04.000Z');
+  assert.equal(body.snapshot_date, body.source_retrieved_at.slice(0, 10));
+  assert.equal(signals.size, 3);
+  assert.equal(upstream.mock.callCount(), 4);
+});
+
+test('US filings accept a healthy Socrata response after 1.5 seconds without retrying', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  });
+  const now = Date.parse('2026-12-04T13:00:00Z');
+  const upstream = t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    signal.throwIfAborted();
+    if (url.pathname.startsWith('/api/views/')) return Response.json({ rowsUpdatedAt: 1796300164 });
+    return Response.json([{ entityid: '100', entityname: 'Acme LLC', entitytype: 'DLLC', entityformdate: '2026-12-04' }]);
+  });
+  const result = searchUsBusinesses(parseUsBusinessQuery(new URLSearchParams('state=CO')), now);
+  t.mock.timers.tick(1500);
+  assert.deepEqual((await result).businesses, [{ state: 'CO', filing_id: '100', name: 'Acme LLC', entity_type: 'DLLC', filed_on: '2026-12-04' }]);
+  assert.equal(upstream.mock.callCount(), 2);
+});
+
 test('US filings use the shared prepaid ledger and deduplicate normalized filters', async (t) => {
   const { request, dbs } = fixture();
+  let unavailable = true;
   const upstream = t.mock.method(globalThis, 'fetch', async (url) => {
     assert.equal(url.host, 'data.colorado.gov');
-    if (url.pathname.startsWith('/api/views/')) return Response.json({ rowsUpdatedAt: 1796300164 });
+    if (url.pathname.startsWith('/api/views/')) {
+      return unavailable ? new Response(null, { status: 503 }) : Response.json({ rowsUpdatedAt: 1796300164 });
+    }
     return Response.json([{ entityid: '100', entityname: 'Acme LLC', entitytype: 'DLLC',
       entityformdate: new Date().toISOString().slice(0, 10), agentfirstname: 'Not exposed' }]);
   });
@@ -354,6 +407,15 @@ test('US filings use the shared prepaid ledger and deduplicate normalized filter
   assert.equal((await handlePrepaidLedger(db, '/prepaid/top-up', { keyHash, hash: tx }, async (_, find) =>
     ({ logs: [{ index: 0, from, units, start: find(units).start }] }))).status, 200);
   const query = usBusinessesPath + '?state=co&entity_type=DLLC&keyword=Acme';
+  const ledgerBefore = structuredClone(db.values);
+  const outage = await request(query, { headers });
+  assert.equal(outage.status, 503);
+  assert.equal((await outage.json()).charged, false);
+  assert.equal(outage.headers.get('Prepaid-Receipt'), null);
+  assert.deepEqual(db.values, ledgerBefore);
+  assert.equal(upstream.mock.callCount(), 4);
+  unavailable = false;
+  upstream.mock.resetCalls();
   const paid = await request(query, { headers });
   assert.equal(paid.status, 200);
   const receipt = paid.headers.get('Prepaid-Receipt');

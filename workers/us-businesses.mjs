@@ -1,9 +1,10 @@
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { acceptsBrowserHtml, renderCompanyPaywall, renderCompanyResults } from './uk-company-paywall.mjs';
-import { SocrataThrottle, parseUsBusinessQuery, searchUsBusinesses, usBusinessSources,
+import { parseUsBusinessQuery, searchUsBusinesses, usBusinessSources,
   usBusinessesDiscovery, usBusinessesDocs, usBusinessesPath, usBusinessesPrice, usBusinessesSource } from './us-business-query.mjs';
 
 const fail = (error, status, sourceAt, headers) => failure(error, status, sourceAt, headers, usBusinessesSource);
+const sourceRetryAfter = 60;
 
 export async function handleUsBusinesses(request, env) {
   let query, sample, response;
@@ -54,9 +55,11 @@ async function lookup(request, env, query, scope) {
   let result;
   try {
     result = await searchUsBusinesses(query, now);
-  } catch (error) {
-    if (error instanceof SocrataThrottle) return fail('socrata_throttled', 503, sourceAt, { 'Retry-After': '60' });
-    return fail('socrata_unavailable', 502, sourceAt);
+  } catch {
+    return fail({ message: 'source_unavailable', details: {
+      source: 'socrata', message: 'The upstream data source is temporarily unavailable. You were not charged. Retry shortly.',
+      charged: false, retry_after_seconds: sourceRetryAfter,
+    } }, 503, sourceAt, { 'Retry-After': String(sourceRetryAfter) });
   }
   await cache.fetch('https://results.internal/cache', { method: 'POST', body: JSON.stringify({ result }) });
   return result;

@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 export const usBusinessesPath = '/api/mpp/us-new-businesses';
 export const usBusinessesPrice = '0.001';
 export const usBusinessesDocs = 'https://phantompipe.com/docs/#us-new-businesses';
@@ -49,19 +51,34 @@ export function usBusinessSources(query) {
   });
 }
 
-export class SocrataThrottle extends Error {}
+const socrataRetryDelays = [100, 200];
+const socrataAttemptTimeout = 8000;
+const socrataLookupTimeout = 12000;
 
-async function socrataJson(url, signal) {
-  const response = await fetch(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal });
-  if (response.status === 429) throw new SocrataThrottle();
-  if (!response.ok) throw new Error('Socrata request failed');
-  return response.json();
+async function socrataJson(url, deadline) {
+  for (let attempt = 0; ; attempt++) {
+    deadline.throwIfAborted();
+    const signal = AbortSignal.any([deadline, AbortSignal.timeout(socrataAttemptTimeout)]);
+    let response;
+    try {
+      response = await fetch(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal });
+      if (response.ok) return await response.json();
+    } catch (error) {
+      if (error instanceof SyntaxError || attempt === socrataRetryDelays.length) throw error;
+    }
+    if (response && !response.ok) {
+      void response.body?.cancel().catch(() => {});
+      if ((response.status !== 429 && (response.status < 500 || response.status >= 600))
+        || attempt === socrataRetryDelays.length) throw new Error('Socrata request failed');
+    }
+    await delay(socrataRetryDelays[attempt], undefined, { signal: deadline });
+  }
 }
 
 const literal = (text) => "'" + text.replace(/'/g, "''") + "'";
 const filingId = { type: 'string', pattern: '^[0-9]+$' };
 
-async function stateFilings(source, query, from, until, signal) {
+async function stateFilings(source, query, from, until, deadline) {
   const origin = new URL(source.source_url).origin;
   const id = source.source_url.split('/').at(-1);
   const [filingIdField, name, type, filed] = datasets[source.state].fields;
@@ -77,7 +94,7 @@ async function stateFilings(source, query, from, until, signal) {
     $order: `${filed} DESC,${filingIdField} ASC`, $limit: String(maxRows),
   });
   const [rows, metadata] = await Promise.all([
-    socrataJson(url, signal), socrataJson(new URL(`/api/views/${id}.json`, origin), signal),
+    socrataJson(url, deadline), socrataJson(new URL(`/api/views/${id}.json`, origin), deadline),
   ]);
   if (!Array.isArray(rows) || rows.length > maxRows || !Number.isSafeInteger(metadata?.rowsUpdatedAt) || metadata.rowsUpdatedAt <= 0) {
     throw new Error('Invalid Socrata data or metadata');
@@ -99,8 +116,8 @@ export async function searchUsBusinesses(query, now) {
   const today = Date.parse(date(now));
   const from = date(today - (query.days - 1) * dayMs);
   const until = date(today + dayMs);
-  const signal = AbortSignal.timeout(5000);
-  const snapshots = await Promise.all(usBusinessSources(query).map((source) => stateFilings(source, query, from, until, signal)));
+  const deadline = AbortSignal.timeout(socrataLookupTimeout);
+  const snapshots = await Promise.all(usBusinessSources(query).map((source) => stateFilings(source, query, from, until, deadline)));
   return {
     businesses: snapshots.flatMap(({ filings }) => filings).sort((a, b) =>
       b.filed_on.localeCompare(a.filed_on) || a.state.localeCompare(b.state) || a.filing_id.localeCompare(b.filing_id)).slice(0, maxRows),
