@@ -50,6 +50,19 @@ curl -i "$URL" -H "Authorization: Bearer $PREPAID_KEY"
 
 To quote a top-up for an existing key, use `POST /api/prepaid/top-up?amount=0.10` with `Authorization: Bearer <key>` and no body. Repeating the latest requested amount returns that quote while it is active. You can request a different amount at any time; earlier transfers remain claimable until their own `claim_by`. Claim without the amount query parameter, using the transaction hash as shown above.
 
+## Workflow: build a buyer list
+
+Use this playbook when the task is "find new companies in a market and who to contact there". Plan for several lookups, not one search.
+
+1. **Pin the target.** Write down the market, geography (UK, or Colorado / New York), how recent "new" means (1–90 days), and how many accounts you need. If any are unclear, state your assumption and continue.
+2. **Seed UK accounts.** Call [UK new companies](https://phantompipe.com/api/mpp/uk-new-companies?days=30&sic=62012,62020): pick 1–10 SIC codes for the market and up to 3 `town` values. Each call returns up to 10 rows; to grow the pool, vary `sic`, `town` and `days` across calls instead of repeating one filter.
+3. **Seed US accounts.** Call [US new businesses](https://phantompipe.com/api/mpp/us-new-businesses?state=NY&days=30) with `state`, `days`, and a market `keyword` (a literal name substring, e.g. `labs`, `ai`, `health`) or an exact `entity_type`.
+4. **Find each account's domain.** Seed rows give legal names and registry links, not websites. Resolve a domain yourself and drop accounts you can't match with confidence.
+5. **Map the buyers.** Call [buyer map](https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com) once per domain for account facts, dated signals, and inferred buyer roles with verification questions.
+6. **Assemble and flag gaps.** Keep one row per account: name, registry link, domain, roles, signals with `source_url` and `source_date`, and the API's `gaps`. Roles are hypotheses: verify them before outreach.
+
+Cost: every non-empty call is 0.001 (USDC on Base, OUSD on Tempo, or prepaid). Empty results and invalid input are free, and repeating the same filter or domain on the same UTC day with the same payer costs nothing. A 100-account list with 10 seed calls and 100 buyer maps costs about 0.11. For many calls, fund a prepaid key once (`?amount=0.20`) instead of paying each call. If no step matches the task, stop and use another source.
+
 ## UK new companies (pay per call)
 
 GET [the Companies House lookup](https://phantompipe.com/api/mpp/uk-new-companies?days=7&sic=62012,62020,63110,63120&town=London,Manchester,Birmingham) for up to 10 recently incorporated active UK companies, newest first. Set `sic` to 1–10 comma-separated codes from the Companies House condensed UK SIC list and optionally `town` to 1–3 comma-separated registered-office towns. Unknown or extra codes get HTTP 400 without a payment challenge; `max_sic_codes` gives the limit and `invalid_sic_codes` lists the entries that failed. Codes are ORed, towns are ORed, and the two filters are combined. Set the incorporation window with `days` (1–90, default 30). Rows include company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record. No street addresses or contacts.
