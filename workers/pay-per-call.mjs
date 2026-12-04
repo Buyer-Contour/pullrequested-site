@@ -253,7 +253,7 @@ export async function chargeForResult(request, env, {
         docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: discoveryOnly ? undefined : {
           mpp, ...(x402Enabled && { x402: { ...x402Steps, amount } }), prepaid,
         },
-        filter: result.filter, snapshot_date: result.snapshot_date,
+        filter: result.filter, snapshot_date: result.snapshot_date, sources: result.sources,
       });
     if (payInBrowser) {
       response.headers.set('Vary', 'Accept');

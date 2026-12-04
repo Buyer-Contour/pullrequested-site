@@ -50,7 +50,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
-    'get_rival_changes_link', 'get_buyer_map_link',
+    'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
   assert.match(tools.find(({ name }) => name === 'get_uk_new_companies_link').description, /Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town/);
@@ -97,6 +97,23 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(invalidSic.structuredContent.max_sic_codes, 10);
   assert.deepEqual(invalidSic.structuredContent.invalid_sic_codes, ['63111']);
   assert.equal((await call('get_uk_new_companies_link', { sic: '62012', days: '91' })).isError, true);
+  await assert.rejects(call('get_uk_new_companies_link', { sic: '62012', sample: 'true' }), /Invalid tool arguments/);
+  assert.deepEqual((await call('get_offer', { id: 'us-new-businesses' })).structuredContent,
+    offer.pay_per_call.find(({ id }) => id === 'us-new-businesses'));
+  const usLink = (await call('get_us_new_businesses_link', { state: 'co', keyword: "O'Brien" })).structuredContent;
+  assert.equal(new URL(usLink.url).pathname, '/api/mpp/us-new-businesses');
+  assert.deepEqual(Object.fromEntries(new URL(usLink.url).searchParams), { state: 'CO', days: '7', keyword: "o'brien" });
+  assert.equal(usLink.amount_usdc, '0.001');
+  assert.equal(usLink.empty_results_free, true);
+  assert.equal(usLink.pay_in_browser, usLink.url);
+  const sampleLink = (await call('get_us_new_businesses_link', { state: 'CO', sample: 'true' })).structuredContent;
+  assert.equal(new URL(sampleLink.url).searchParams.get('sample'), 'true');
+  assert.ok(!Object.hasOwn(sampleLink, 'pay_in_browser'));
+  assert.ok(!Object.hasOwn(sampleLink, 'alternative_payment'));
+  assert.equal(sampleLink.payment, 'Prepaid Bearer key');
+  assert.match(sampleLink.sample_requirement, /prepaid Bearer key with a credited Base USDC top-up/);
+  assert.equal((await call('get_us_new_businesses_link', { state: 'AK' })).isError, true);
+  await assert.rejects(call('get_us_new_businesses_link', { sample: 'false' }), /Invalid tool arguments/);
   const rivalLink = (await call('get_rival_changes_link', { week: '2026-W49', rivals: 'infinite-objects,botto' }))
     .structuredContent;
   assert.equal(rivalLink.url, 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&rivals=botto%2Cinfinite-objects');

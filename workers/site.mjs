@@ -9,6 +9,8 @@ import { createRivalChanges } from './rival-changes.mjs';
 import { rivalsPath } from './rival-sources.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
 import { companiesPath } from './uk-company-query.mjs';
+import { usBusinessesPath } from './us-business-query.mjs';
+import { handleUsBusinesses } from './us-businesses.mjs';
 import { readVariants, recordVariant } from './variant-stats.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
 export { RivalSnapshots } from './rival-changes.mjs';
@@ -19,6 +21,7 @@ const handleRivalChanges = createRivalChanges({ charge: chargeForResult });
 function x402Discovery(request, url) {
   const body = JSON.stringify({ version: 1, resources: [
     url.origin + companiesPath + '?sic=62012',
+    url.origin + usBusinessesPath,
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
   ] }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
@@ -112,6 +115,7 @@ const site = {
     }
     const { pathname } = url;
     if (pathname === companiesPath) return handleUkCompanies(request, env);
+    if (pathname === usBusinessesPath) return handleUsBusinesses(request, env);
     if (pathname === buyerMapPath) return handleBuyerMap(request, env);
     if (pathname === rivalsPath) return handleRivalChanges(request, env);
     if (pathname.startsWith('/api/prepaid/')) {

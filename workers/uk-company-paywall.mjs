@@ -42,7 +42,7 @@ export function renderCompanyPaywall(response, offer) {
     .replace('<body>', '<body><p style="margin:0;padding:.75rem;text-align:center;background:#fff;color:#111">Payment network: <strong>Base</strong></p>'), response);
 }
 
-export async function renderCompanyResults(response) {
+export async function renderCompanyResults(response, label = 'UK new companies') {
   const result = await response.json();
   const receipt = response.headers.get('Payment-Response');
   const receiptDetails = receipt ? Buffer.from(receipt, 'base64').toString('utf8') : null;
@@ -50,7 +50,7 @@ export async function renderCompanyResults(response) {
   return htmlResponse(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${heading} · Phantom Pipe</title>
 <link rel="stylesheet" href="/styles.css"></head><body><main class="wrap notes-prose">
-<h1>${heading}</h1><h2>UK new companies</h2>
+<h1>${heading}</h1><h2>${escapeHtml(label)}</h2>
 <pre>${escapeHtml(JSON.stringify(result, null, 2))}</pre>
 ${receiptDetails ? `<h2>Base USDC payment receipt</h2><pre>${escapeHtml(receiptDetails)}</pre>` : ''}
 </main></body></html>`, response);

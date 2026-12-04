@@ -1,10 +1,11 @@
 # Phantom Pipe
 
-> Pay per call for UK Companies House data or weekly rival changes. Empty results and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
+> Pay per call for UK Companies House data, US business filings, buyer maps or weekly rival changes. Empty results and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
 
 ## First call
 
 - [Companies House recent UK incorporations](https://phantompipe.com/api/mpp/uk-new-companies?sic=62012): build lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town. Up to 10 companies, 0.001 per non-empty call. Open the same link in a browser to pay with a Base wallet.
+- [Recent US business filings](https://phantompipe.com/api/mpp/us-new-businesses): up to 10 filings across Colorado and New York, newest first. Optional `state` (CO or NY; default both), `days` (1–90 UTC calendar dates including today; default 7), `entity_type` (exact source type, case-insensitive), and `keyword` (case-insensitive literal name substring). Each dataset includes reuse terms and its upstream row-update time; New York includes active entities only. 0.001 per non-empty call via Base USDC x402, Tempo OUSD MPP, or prepaid key; empty results are free. Open the URL in a browser for the Base paywall. Use `get_offer` with ID `us-new-businesses` or `get_us_new_businesses_link` in MCP. [API guide](https://phantompipe.com/docs/#us-new-businesses).
 - [Weekly rival changes](https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects): 0.10 per changed field, up to 0.80.
 - [Payment quickstart](https://phantompipe.com/docs/#first-call) · [OpenAPI 3.1](https://phantompipe.com/openapi.json) · [Offer catalog](https://phantompipe.com/offer.json).
 
@@ -61,7 +62,7 @@ No wallet key in the agent? `POST /api/prepaid/keys` and save the returned key. 
 
 GET [a buyer map](https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com) for one company hostname (no URL or path), or POST JSON `{"domain":"cloudflare.com"}` to `/api/mpp/buyer-map`. A bare GET or empty POST returns a discovery-only 402; do not pay it. Send a domain without credentials to get a payable challenge. The API returns account facts, dated signals, inferred buyer roles with evidence and verification questions, and gaps, from [CC0 Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing). Each result echoes the normalized domain in `filter` and gives `snapshot_date` and `source_retrieved_at`; facts, signals and roles also carry `source_url` and `source_date`. Roles are hypotheses, not verified contacts or intent.
 
-Invalid input gets a free HTTP 400; empty or ambiguous results get a free HTTP 200. A non-empty result costs 0.001 OUSD via Tempo MPP (network fees extra) or 0.001 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. Authenticated repeats for the same payer, normalized domain and UTC snapshot date do not charge again. Add `sample=true` with a funded prepaid Bearer key for one free non-empty sample, shared with the UK lookup and limited to one per buyer and funding wallet. Use `get_buyer_map_link` in MCP to build the URL; pay and receive the map over HTTP. [Guide](https://phantompipe.com/docs/#buyer-map).
+Invalid input gets a free HTTP 400; empty or ambiguous results get a free HTTP 200. A non-empty result costs 0.001 OUSD via Tempo MPP (network fees extra) or 0.001 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. Authenticated repeats for the same payer, normalized domain and UTC snapshot date do not charge again. Add `sample=true` with a funded prepaid Bearer key for one free non-empty sample, shared across the UK, US and buyer-map lookups and limited to one per buyer and funding wallet. Use `get_buyer_map_link` in MCP to build the URL; pay and receive the map over HTTP. [Guide](https://phantompipe.com/docs/#buyer-map).
 
 ## Weekly rival changes (pay per call)
 
