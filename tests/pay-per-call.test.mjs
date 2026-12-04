@@ -238,6 +238,39 @@ test('a new Base payment for the same listing check returns a fresh report the s
   assert.equal(transfers, 2);
 });
 
+test('a listing check Base receipt and report are recoverable without contacting an offline seller', async (t) => {
+  let reachable = true;
+  let probes = 0;
+  let transfers = 0;
+  const target = 'https://seller.example.com/paid';
+  const path = '/api/mpp/listing-check?' + new URLSearchParams({ url: target });
+  const { request } = fixture({
+    authorizationUsed: async () => transfers > 0,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+  });
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url !== target) return new Response(null, { status: 404 });
+    probes++;
+    if (!reachable) throw new TypeError('offline');
+    return new Response(null, { status: 200 });
+  });
+  const offer = JSON.parse(Buffer.from((await request(path)).headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const headers = await signX402V2(payer, offer, 'a', '2000');
+  const first = await request(path, { headers });
+  assert.equal(first.status, 200);
+  const originalProbes = probes;
+  reachable = false;
+  const repeat = await request(path, { headers });
+  assert.equal(repeat.status, 200);
+  assert.equal(repeat.headers.get('Payment-Response'), first.headers.get('Payment-Response'));
+  assert.deepEqual(await repeat.json(), await first.json());
+  assert.equal(probes, originalProbes);
+  assert.equal(transfers, 1);
+});
+
 test('ledger export is GET-only and rejects unauthorized requests before calling the ledger', async () => {
   const { env, dbs, request } = fixture();
   const route = '/api/internal/ledger-export';

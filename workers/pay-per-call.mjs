@@ -181,6 +181,7 @@ export async function chargeForResult(request, env, {
     const x402Enabled = !!env.BASE_SETTLER_PRIVATE_KEY || cdpEnabled;
     const pullOnly = x402Enabled || !legacyTempoFallback;
     const baseProof = legacyX402 !== null || modernX402 !== null;
+    const version = legacyX402 !== null ? 1 : 2;
     if (discoveryOnly && (authorization !== null || baseProof)) return fail(discoveryOnly.error ?? 'domain_required', 400);
     if ((legacyX402 !== null && modernX402 !== null) || (authorization !== null && baseProof)) {
       return fail('use_one_payment_credential', 400);
@@ -271,6 +272,13 @@ export async function chargeForResult(request, env, {
       return json(result, 200, { 'Payment-Receipt': header });
     }
 
+    let proof;
+    if (perPayment && baseProof && x402Enabled) {
+      proof = await parseX402(legacyX402 ?? modernX402, version, usdUnits(amount));
+      if (!proof) return fail('invalid_x402_credential', 400);
+      const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'base:' + proof.nonce });
+      if (existing.status !== 404) return existing;
+    }
     if (discoveryOnly) result = {};
     else if (typeof suppliedResult === 'function') result = await suppliedResult();
     if (result instanceof Response) return result;
@@ -296,8 +304,7 @@ export async function chargeForResult(request, env, {
     if (isFree && !baseProof) return json(result);
     if (baseProof) {
       if (!x402Enabled) return isFree ? json(result) : fail('base_settlement_unavailable', 503, sourceAt);
-      const version = legacyX402 !== null ? 1 : 2;
-      const proof = await parseX402(legacyX402 ?? modernX402, version, units);
+      proof ??= await parseX402(legacyX402 ?? modernX402, version, units);
       if (!proof) return isFree ? json(result) : fail('invalid_x402_credential', 400, sourceAt);
       const offer = x402Offer(request.url, units, description, discovery, request.method);
       const cdpRequest = cdpSettlementInput(proof, offer, version);
