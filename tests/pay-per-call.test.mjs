@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Challenge, Credential, Receipt } from 'mppx';
-import { encodeEventTopics, numberToHex, parseAbi } from 'viem';
+import { encodeEventTopics, numberToHex, parseAbi, zeroAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
@@ -11,6 +11,7 @@ import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
 import { cdpFacilitatorUrl, signCdpJwt } from '../workers/pay-per-call-cdp.mjs';
 import { handlePrepaidLedger, prepaidKeyHash } from '../workers/prepaid.mjs';
 import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
+import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../workers/wallet-check.mjs';
 
 const origin = 'https://phantompipe.com';
 const tempoRecipient = /^MPP_PAY_TO = "([^"]+)"$/m.exec(readFileSync(new URL('../wrangler.site.toml', import.meta.url), 'utf8'))[1];
@@ -1164,6 +1165,202 @@ async function signX402V2(payer, offer, nonce, value, { includeExtensions = fals
   };
   return { 'Payment-Signature': Buffer.from(JSON.stringify(proof)).toString('base64') };
 }
+
+function walletRpc(init, block = '0x42', failCall = false) {
+  const { jsonrpc, id, method, params } = JSON.parse(init.body);
+  assert.equal(jsonrpc, '2.0');
+  assert.equal(init.method, 'POST');
+  assert.ok(init.signal instanceof AbortSignal);
+  const results = {
+    eth_chainId: '0x2105',
+    eth_getBlockByNumber: { number: block, timestamp: '0x6955b900' },
+    eth_getCode: '0x6080',
+    eth_getTransactionCount: '0x2',
+    eth_getBalance: numberToHex(1234567890123456789n),
+  };
+  if (method === 'eth_getBlockByNumber') assert.deepEqual(params, ['finalized', false]);
+  else if (method !== 'eth_chainId') assert.equal(params[1], block);
+  if (method === 'eth_call') {
+    const [{ to, data }] = params;
+    assert.ok([baseUsdc, '0x8004A169FB4a3325136EB29fA0ceB6D2e539a432'].includes(to));
+    assert.equal(data, '0x70a08231' + walletCheckExample.slice(2).toLowerCase().padStart(64, '0'));
+    if (failCall) return Response.json({ jsonrpc, id, error: { code: -32005, message: 'rate limited' } });
+    return Response.json({ jsonrpc, id, result: numberToHex(to === baseUsdc ? 1_234_567 : 1, { size: 32 }) });
+  }
+  if (['eth_getCode', 'eth_getTransactionCount', 'eth_getBalance'].includes(method)) {
+    assert.equal(params[0], walletCheckExample);
+  }
+  assert.ok(Object.hasOwn(results, method));
+  return Response.json({ jsonrpc, id, result: results[method] });
+}
+
+test('bare wallet checks advertise both rails and Bazaar schemas without querying or settling', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('must not read or settle'));
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(walletCheckPath, init);
+    assert.equal(response.status, 402);
+    const challenge = Challenge.fromResponse(response);
+    assert.equal(challenge.request.amount, '1000');
+    assert.equal(challenge.request.recipient, basePayTo);
+    const { accepts, discovery_only, input_schema } = await response.json();
+    assert.equal(discovery_only, true);
+    assert.equal(accepts[0].payTo, basePayTo);
+    assert.deepEqual(input_schema, walletCheckDiscovery.querySchema);
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(offer.accepts[0].amount, '1000');
+    assert.equal(offer.accepts[0].payTo, basePayTo);
+    const { info, schema } = offer.extensions.bazaar;
+    const key = init.method === 'GET' ? 'queryParams' : 'body';
+    assert.equal(info.input.method, init.method);
+    assert.deepEqual(info.input[key], { address: walletCheckExample });
+    assert.deepEqual(schema.properties.input.properties[key], input_schema);
+    assert.deepEqual(schema.properties.output.properties.example, walletCheckDiscovery.outputSchema);
+    for (const headers of [{ Authorization: 'Bearer test' }, { 'Payment-Signature': 'test' }]) {
+      const rejected = await request(walletCheckPath, { ...init, headers });
+      assert.equal(rejected.status, 400);
+      assert.equal((await rejected.json()).error, 'address_required');
+    }
+  }
+  for (const [query, init] of [
+    ['?address=bad'], ['?address='], ['?address=a&address=b'], ['?other=value'],
+    ['', { method: 'POST', body: '{"address":null}' }],
+    ['', { method: 'POST', body: 'not JSON' }],
+    ['', { method: 'POST', body: ' '.repeat(2049) }],
+  ]) {
+    const response = await request(walletCheckPath + query, init);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+    assert.equal(response.headers.get('Payment-Required'), null);
+  }
+  for (const [query, init] of [
+    ['?address=' + zeroAddress, { headers: { 'Payment-Signature': 'test' } }],
+    ['', { method: 'POST', body: JSON.stringify({ address: zeroAddress }), headers: { Authorization: 'Bearer test' } }],
+  ]) {
+    const response = await request(walletCheckPath + query, init);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal((await response.json()).error, 'invalid_address');
+  }
+  assert.equal(dbs.size, 0);
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
+
+test('incomplete wallet RPC reads return a free 503 before x402, MPP or prepaid settlement', async (t) => {
+  const { env, request, dbs } = fixture();
+  const path = walletCheckPath + '?address=' + walletCheckExample;
+  let unavailable = false;
+  const readUrls = new Set();
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    if (!unavailable) return walletRpc(init);
+    const url = new URL(input);
+    readUrls.add(url.origin);
+    if (url.origin === env.BASE_RPC_URL) return new Response(null, { status: 403 });
+    if (url.origin === 'https://mainnet.base.org') return new Response(null, { status: 429 });
+    assert.equal(url.origin, 'https://base-rpc.publicnode.com');
+    return walletRpc(init, '0x42', true);
+  });
+  const quote = await request(path);
+  assert.equal(quote.status, 402);
+  const challenge = Challenge.fromResponse(quote);
+  const mpp = Credential.serialize({ challenge, payload: { signature: '0x01' } });
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  unavailable = true;
+  const stateMock = t.mock.method(env.PAY_PER_CALL_STATE, 'getByName', () => assert.fail('payment state must not be opened'));
+  for (const headers of [{}, await signX402V2(payer, offer, 'a', '1000'), { Authorization: mpp }, { Authorization: 'Bearer test' }]) {
+    const response = await request(path, { headers });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Retry-After'), '30');
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+    const body = await response.json();
+    assert.equal(body.error, 'source_unavailable');
+    assert.equal(body.charged, false);
+  }
+  assert.equal(stateMock.mock.callCount(), 0);
+  assert.equal(dbs.size, 1);
+  assert.deepEqual([...readUrls], [env.BASE_RPC_URL, 'https://mainnet.base.org', 'https://base-rpc.publicnode.com']);
+});
+
+test('wallet POST settles x402 through CDP only after a complete fallback snapshot and dedupes by address and UTC date', async (t) => {
+  const { env, request } = fixture();
+  env.CDP_API_KEY_ID = 'test-only';
+  env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const cdpCalls = [];
+  let block = '0x42';
+  let snapshotReads = 0;
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256' }));
+  t.mock.method(console, 'info', () => {});
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    if (url.origin === env.BASE_RPC_URL) throw new DOMException('Timed out', 'TimeoutError');
+    if (url.origin === 'https://mainnet.base.org') return new Response(null, { status: 429 });
+    if (url.origin === 'https://base-rpc.publicnode.com') {
+      if (JSON.parse(init.body).method === 'eth_call') snapshotReads++;
+      return walletRpc(init, block);
+    }
+    assert.ok([cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle'].includes(url.href));
+    assert.equal(snapshotReads, 4, 'both balance reads must finish before CDP');
+    cdpCalls.push(JSON.parse(init.body));
+    return Response.json(url.pathname.endsWith('/verify') ? { isValid: true, payer: payer.address } :
+      { success: true, transaction: tx, network: 'eip155:8453', payer: payer.address });
+  });
+  const call = (address, headers) => request(walletCheckPath, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ address }),
+  });
+  const quote = await call(walletCheckExample.toLowerCase());
+  assert.equal(quote.status, 402);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const paid = await call(walletCheckExample, await signX402V2(payer, offer, 'a', '1000'));
+  assert.equal(paid.status, 200);
+  const result = await paid.json();
+  assert.equal(Object.keys(result)[0], 'gaps');
+  assert.equal(result.address, walletCheckExample);
+  assert.equal(result.chain, 'eip155:8453');
+  assert.equal(result.block_number, 66);
+  assert.equal(result.source_date, new Date(0x6955b900 * 1000).toISOString());
+  assert.equal(result.is_contract, true);
+  assert.equal(result.nonce, 2);
+  assert.equal(result.eth_balance, '1.234567890123456789');
+  assert.equal(result.usdc_balance, '1.234567');
+  assert.equal(result.erc8004_registered, true);
+  assert.equal(result.basescan_url, 'https://basescan.org/address/' + result.address);
+  assert.equal(cdpCalls.length, 2);
+  assert.equal(cdpCalls[1].paymentRequirements.payTo, basePayTo);
+  assert.deepEqual(cdpCalls[1].paymentPayload.extensions.bazaar, offer.extensions.bazaar);
+  block = '0x43';
+  const repeat = await call(walletCheckExample.toLowerCase(), await signX402V2(payer, offer, 'b', '1000'));
+  assert.equal(repeat.status, 200);
+  assert.equal(repeat.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
+  assert.deepEqual(await repeat.json(), result);
+  assert.equal(snapshotReads, 6);
+  assert.equal(cdpCalls.length, 2);
+});
+
+test('wallet checks debit a funded prepaid key only once for the normalized address and UTC date', async (t) => {
+  const { env, request, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.equal(new URL(input).origin, env.BASE_RPC_URL);
+    return walletRpc(init);
+  });
+  const headers = { Authorization: 'Bearer ' + key };
+  const first = await request(walletCheckPath + '?address=' + walletCheckExample, { headers });
+  assert.equal(first.status, 200);
+  const second = await request(walletCheckPath + '?address=' + walletCheckExample.toLowerCase(), { headers });
+  assert.equal(second.status, 200);
+  assert.ok(first.headers.get('Prepaid-Receipt'));
+  assert.equal(second.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(await second.json(), await first.json());
+  assert.equal(ledger.get(accountKey).balanceUnits, '4000');
+});
 
 test('signCdpJwt signs valid EdDSA and ES256 JWTs with CDP claims', async () => {
   const ed = await makeEd25519KeySecret();

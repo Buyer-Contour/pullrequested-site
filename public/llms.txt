@@ -1,6 +1,6 @@
 # Phantom Pipe
 
-> Pay per call for UK Companies House data, US business filings, buyer maps or weekly rival changes. Empty results and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
+> Pay per call for UK Companies House data, US business filings, buyer maps, weekly rival changes or Base wallet checks. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
 
 ## First call
 
@@ -82,6 +82,14 @@ Invalid input gets a free HTTP 400; empty or ambiguous results get a free HTTP 2
 GET [the rival change report](https://phantompipe.com/api/mpp/rival-changes) for this ISO week's changes on Milo (Plazmi), Botto and Infinite Objects versus the previous stored week. Optional `week` (e.g. 2026-W49, tracked weeks only) and `rivals` (comma-separated subset of milo, botto, infinite-objects). Every row has `source_url`, `last_checked`, `status` (changed, unchanged, baseline, unavailable), `value` and `previous_value`; responses include `filter`, `snapshot_date`, and `source_retrieved_at`.
 
 Only changed fields cost money: 0.10 each, up to 0.80. A report with no changed fields returns HTTP 200 without charging or challenging. Otherwise HTTP 402 includes `changed_fields` and `amount_usd`, payable via Tempo MPP in OUSD, Base x402 in USDC, or prepaid. One charge per payer, week and rival set. Sources are public web pages only. Use `get_offer` with ID `rival-changes` or build a URL with `get_rival_changes_link`. Docs: https://phantompipe.com/docs/#rival-changes
+
+## Base wallet and agent check (pay per call)
+
+GET [a wallet check](https://phantompipe.com/api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913), or POST JSON `{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}` to `/api/mpp/wallet-check`. Send one nonzero EVM address (not an ENS name). A bare GET or empty POST returns a discovery-only 402 with input and output schemas; do not pay it. Send an address without credentials to get a payable challenge.
+
+The gap-first result gives a checksummed address, network `eip155:8453`, code presence, account nonce, ETH and native USDC balances as decimal strings, and whether the address owns an ERC-8004 IdentityRegistry NFT. It includes the finalized block number and timestamp, retrieval time and BaseScan link. It does not establish first funder, wallet control, safety, reputation or agent activity.
+
+Pay 0.001 OUSD via Tempo MPP (network fees extra), 0.001 USDC via Base x402 (service pays gas), or 0.001 USDC by prepaid Bearer key. A repeat with the same payer and address on the same UTC snapshot date returns the saved result without another charge. Invalid input is a free 400; a source outage is a free 503 (`source_unavailable`); honor `Retry-After`. MCP's `get_wallet_check_link` builds the URL; payment and results are over HTTP. [Guide](https://phantompipe.com/docs/#wallet-check).
 
 ## Integrate
 
