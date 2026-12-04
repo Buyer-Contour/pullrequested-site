@@ -38,9 +38,9 @@
       "docs_url": "https://phantompipe.com/docs/#uk-new-companies",
       "example_url": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
       "pay_in_browser": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
-      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.001", "empty_results_free": true },
-      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.001" },
-      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.0015", "empty_results_free": true },
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.0015" },
+      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
       "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
     },
     {
@@ -52,22 +52,22 @@
       "docs_url": "https://phantompipe.com/docs/#us-new-businesses",
       "example_url": "https://phantompipe.com/api/mpp/us-new-businesses",
       "pay_in_browser": "https://phantompipe.com/api/mpp/us-new-businesses",
-      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.001", "empty_results_free": true },
-      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.001" },
-      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.0015", "empty_results_free": true },
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.0015" },
+      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
       "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
     },
     {
       "id": "rival-changes",
       "name": "Weekly rival change tracking",
-      "description": "Weekly changes for Milo (Plazmi), Botto and Infinite Objects from public pages. Every row includes its source URL and last-checked date; 0.10 per changed field, and unchanged, baseline and unavailable rows are free, so a week with no changes is free.",
+      "description": "Weekly changes for Milo (Plazmi), Botto and Infinite Objects from public pages. Every row includes its source URL and last-checked date; 0.01 per changed field, and unchanged, baseline and unavailable rows are free, so a week with no changes is free.",
       "method": "GET",
       "url": "https://phantompipe.com/api/mpp/rival-changes",
       "docs_url": "https://phantompipe.com/docs/#rival-changes",
       "example_url": "https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects",
-      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount_per_changed_field": "0.10", "empty_results_free": true },
-      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount_per_changed_field": "0.10" },
-      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount_per_changed_field":"0.10", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "funding_note":"The balance on the same Bearer key must cover the quoted amount. Use the amount query parameter to request a deposit large enough to cover the report."},
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount_per_changed_field": "0.01", "empty_results_free": true },
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount_per_changed_field": "0.01" },
+      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount_per_changed_field":"0.01", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "funding_note":"The balance on the same Bearer key must cover the quoted amount. Use the amount query parameter to request a deposit large enough to cover the report."},
       "charge_once_per": ["payer", "iso_week", "rival_set"]
     },
     {
@@ -82,9 +82,9 @@
       "example_json_body": { "domain": "cloudflare.com" },
       "discovery": "A bare GET or empty POST returns a discovery-only 402. Supply a domain to get a payable challenge.",
       "data_licence_url": "https://www.wikidata.org/wiki/Wikidata:Licensing",
-      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.001", "empty_results_free": true },
-      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.001" },
-      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.0015", "empty_results_free": true },
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.0015" },
+      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
       "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"]
     },
     {
@@ -99,9 +99,9 @@
       "example_json_body": {"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"},
       "discovery": "A bare GET or empty POST returns a discovery-only 402. Supply an address without credentials to get a payable challenge.",
       "data_source": "Base mainnet public chain state",
-      "payment": {"protocol":"MPP", "network":"Tempo", "currency":"OUSD", "amount":"0.001"},
-      "alternative_payment": {"protocol":"x402", "scheme":"exact", "network":"eip155:8453", "currency":"USDC", "amount":"0.001"},
-      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid."},
+      "payment": {"protocol":"MPP", "network":"Tempo", "currency":"OUSD", "amount":"0.0015"},
+      "alternative_payment": {"protocol":"x402", "scheme":"exact", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015"},
+      "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid."},
       "charge_once_per": ["payer", "normalized_address", "utc_source_snapshot_date"]
     },
     {
@@ -133,56 +133,56 @@
       {
         "id": "icp-lead-list",
         "name": "ICP lead list",
-        "price": { "amount_minor": 1400, "currency": "USD" },
+        "price": { "amount_minor": 540, "currency": "USD" },
         "deliverable": "50 leads with an email address, a LinkedIn URL, and a sourced reason each lead is high-signal.",
         "pay_url": "https://phantompipe.com/api/mpp/pay?product=icp-lead-list&v=svc-icp-lead-list"
       },
       {
         "id": "crm-dedupe-enrichment",
         "name": "CRM dedupe + enrichment",
-        "price": { "amount_minor": 2800, "currency": "USD" },
-        "deliverable": "Send a CSV of up to 2,000 records. Get a deduplicated CSV with missing company fields filled for up to 500 companies, plus a change log.",
+        "price": { "amount_minor": 900, "currency": "USD" },
+        "deliverable": "Send a CSV of up to 2,000 records. The price includes deduplication, up to 100 paid company fills, and a change log. Additional company fills are quoted at $0.075 each.",
         "pay_url": "https://phantompipe.com/api/mpp/pay?product=crm-dedupe-enrichment&v=svc-crm-dedupe-enrichment"
       },
       {
         "id": "competitor-teardown",
         "name": "Competitor teardown",
-        "price": { "amount_minor": 200, "currency": "USD" },
+        "price": { "amount_minor": 113, "currency": "USD" },
         "deliverable": "Analyze 3 competitors with dated pricing and launch evidence. Every claim includes a source link.",
         "pay_url": "https://phantompipe.com/api/mpp/pay?product=competitor-teardown&v=svc-competitor-teardown"
       },
       {
         "id": "podcast-newsletter-placement",
         "name": "Podcast & newsletter placement list",
-        "price": { "amount_minor": 200, "currency": "USD" },
+        "price": { "amount_minor": 120, "currency": "USD" },
         "deliverable": "20 targets in your niche, with a recent episode or issue cited and the submission route for each.",
         "pay_url": "https://phantompipe.com/api/mpp/pay?product=podcast-newsletter-placement&v=svc-podcast-newsletter-placement"
       },
       {
         "id": "local-business-review-replies",
         "name": "Local business review replies",
-        "price": { "amount_minor": 100, "currency": "USD" },
+        "price": { "amount_minor": 30, "currency": "USD" },
         "deliverable": "30 drafted Google review replies and 4 drafted Google Business Profile posts. You review and publish them.",
         "pay_url": "https://phantompipe.com/api/mpp/pay?product=local-business-review-replies&v=svc-local-business-review-replies"
       },
       {
         "id": "agent-bill-audit",
         "name": "AI agent API & hosting bill audit",
-        "price": { "amount_minor": 100, "currency": "USD" },
-        "deliverable": "Audit of your agent's 30-day API/LLM usage, cache hits, retry loops, and hosting setup with a ranked model-routing, caching, and spend-cap plan priced against that same 30-day baseline—showing assumptions, explicit gaps, estimated monthly savings, and implementation cost per change. Full refund if savings come in under $1.",
-        "guarantee": "Full refund if identified monthly savings come in under the $1 price or if not delivered within 48 hours.",
+        "price": { "amount_minor": 75, "currency": "USD" },
+        "deliverable": "Audit of your agent's 30-day API/LLM usage, cache hits, retry loops, and hosting setup with a ranked model-routing, caching, and spend-cap plan priced against that same 30-day baseline—showing assumptions, explicit gaps, estimated monthly savings, and implementation cost per change. Full refund if savings come in under $0.75.",
+        "guarantee": "Full refund if identified monthly savings come in under the $0.75 price or if not delivered within 48 hours.",
         "page_url": "https://phantompipe.com/agent-bill-audit/",
         "pay_url": "https://phantompipe.com/api/mpp/pay?product=agent-bill-audit&v=svc-agent-bill-audit",
-        "forward_to_human": "Phantom Pipe offers a $1 USD fixed-price audit of my API and hosting bill (priced at cost, paid up front via Tempo MPP at 1.00 OUSD, 48-hour delivery, full refund if savings come in under $1 or if not delivered). They review our model calls, retry loops, and hosting setup against one 30-day baseline and return a ranked routing, caching, and spend-cap plan with assumptions, monthly savings, and implementation cost per change. Pay via Tempo MPP here: https://phantompipe.com/api/mpp/pay?product=agent-bill-audit&v=svc-agent-bill-audit (details: https://phantompipe.com/agent-bill-audit/) — or request a quote at https://phantompipe.com/quote/ — then email our usage export or stack summary to dane@phantompipe.com."
+        "forward_to_human": "Phantom Pipe offers a $0.75 USD fixed-price audit of my API and hosting bill (priced at cost plus 50%, paid up front via Tempo MPP at 0.75 OUSD, 48-hour delivery, full refund if savings come in under $0.75 or if not delivered). They review our model calls, retry loops, and hosting setup against one 30-day baseline and return a ranked routing, caching, and spend-cap plan with assumptions, monthly savings, and implementation cost per change. Pay via Tempo MPP here: https://phantompipe.com/api/mpp/pay?product=agent-bill-audit&v=svc-agent-bill-audit (details: https://phantompipe.com/agent-bill-audit/) — or request a quote at https://phantompipe.com/quote/ — then email our usage export or stack summary to dane@phantompipe.com."
       },
       {
         "id": "scraper-parser",
         "name": "Fixed-price scraper / parser job",
-        "price": { "amount_minor": 200, "currency": "USD" },
-        "deliverable": "Extract and normalize up to 500 records from a public site, directory, PDF, or HTML/JSON feed into a clean CSV, plus the runnable script and a gap-first delivery note. Public pages only; paid up front at cost.",
+        "price": { "amount_minor": 225, "currency": "USD" },
+        "deliverable": "Extract and normalize up to 500 records from a public site, directory, PDF, or HTML/JSON feed into a clean CSV, plus the runnable script and a gap-first delivery note. Public pages only; paid up front at cost plus 50%.",
         "page_url": "https://phantompipe.com/scraper-parser/",
         "pay_url": "https://phantompipe.com/api/mpp/pay?product=scraper-parser&v=svc-scraper-parser",
-        "forward_to_human": "Phantom Pipe offers a $2 USD fixed-price scraper and parser job (priced at cost, paid up front via Tempo MPP at 2.00 OUSD, 48-hour delivery, refunded if not delivered). Send one public target (site, directory, PDF, or HTML/JSON feed) and the fields you want; they deliver a clean CSV of up to 500 records, the runnable script, and a gap-first note. Pay via Tempo MPP here: https://phantompipe.com/api/mpp/pay?product=scraper-parser&v=svc-scraper-parser (details: https://phantompipe.com/scraper-parser/) — or request a quote at https://phantompipe.com/quote/ — then email the target URL and schema to dane@phantompipe.com."
+        "forward_to_human": "Phantom Pipe offers a $2.25 USD fixed-price scraper and parser job (priced at cost plus 50%, paid up front via Tempo MPP at 2.25 OUSD, 48-hour delivery, refunded if not delivered). Send one public target (site, directory, PDF, or HTML/JSON feed) and the fields you want; they deliver a clean CSV of up to 500 records, the runnable script, and a gap-first note. Pay via Tempo MPP here: https://phantompipe.com/api/mpp/pay?product=scraper-parser&v=svc-scraper-parser (details: https://phantompipe.com/scraper-parser/) — or request a quote at https://phantompipe.com/quote/ — then email the target URL and schema to dane@phantompipe.com."
       },
       {
         "id": "x402-listing",
@@ -199,13 +199,13 @@
   },
   "evidence_brief": {
     "name": "Evidence brief, priced per accepted row",
-    "price": { "unit": "accepted_account_row", "currency": "USD", "amount_minor_per_row": 5 },
+    "price": { "unit": "accepted_account_row", "currency": "USD", "amount_minor_per_row": 8 },
     "sample": { "row_count": 3, "amount_minor": 0, "currency": "USD", "counts_toward_paid_rows": false },
     "scope": "One distinct account per row: a fit note, the owning role, one dated primary-source trigger (URL and date), a suggested opener, and explicit gaps. Research only; no outreach is sent.",
     "request": {
       "service": "pipeline-research",
       "brief": "Ask for the evidence brief and share your target accounts or criteria, target roles, and a nonconfidential sentence about what you sell.",
-      "before_work": "Paid up front at cost (at most one sample per buyer by prior agreement). Before paid-scope research starts, agree in writing on target criteria, row count, acceptance terms, and the maximum total at $0.05 USD times the agreed row count."
+      "before_work": "Paid up front at cost plus 50% (at most one sample per buyer by prior agreement). Before paid-scope research starts, agree in writing on target criteria, row count, acceptance terms, and the maximum total at $0.08 USD times the agreed row count."
     },
     "acceptance": {
       "checked_by": "buyer_or_buyer_agent",
@@ -229,7 +229,7 @@
       "rail": "tempo_mpp",
       "quote_granularity": "one_per_accepted_paid_row",
       "funds_holder": "The buyer holds all funds through review; no deposit or escrow. At settlement funds go directly to Phantom Pipe.",
-      "amount": "$0.05 USD per accepted paid row, settled as a separate 0.05 OUSD payment on Tempo. Sample, missing, and unaccepted rows are not charged.",
+      "amount": "$0.08 USD per accepted paid row, settled as a separate 0.05 OUSD payment on Tempo. Sample, missing, and unaccepted rows are not charged.",
       "settlement": "Only after acceptance is final, Phantom Pipe issues a separate signed quote for each accepted paid row, payable only via Tempo MPP at /api/mpp/pay. Tempo MPP is pending production verification; no payment is requested until the rail is enabled."
     },
     "receipt_schema": {
@@ -379,15 +379,15 @@
   "buyers": ["B2B startups", "AI agents"],
   "engagement_model": {
     "type": "consulting",
-    "steps": ["Describe your project", "Receive a fixed-price or scoped quote at cost", "Pay via Tempo MPP and receive the deliverable"],
-    "pricing": "Fixed-price offers and scoped work are paid up front at cost. The evidence brief uses per-accepted-row terms; other account-row work is priced per accepted row; non-row work is quoted separately."
+    "steps": ["Describe your project", "Receive a fixed-price or scoped quote at cost plus 50%", "Pay via Tempo MPP and receive the deliverable"],
+    "pricing": "Fixed-price offers and scoped work are paid up front at cost plus 50%. The evidence brief uses per-accepted-row terms; other account-row work is priced per accepted row; non-row work is quoted separately."
   },
   "per_row_pricing": {
     "unit": "accepted_account_row",
     "currency": "USD",
-    "amount_minor_per_row": 25,
+    "amount_minor_per_row": 15,
     "applies_to": "Other paid account-row deliverables across the listed services. The evidence brief uses its own pricing and acceptance terms. Implementation and other non-row work are quoted separately.",
-    "example": { "row_count": 10, "max_amount_minor": 250 },
+    "example": { "row_count": 10, "max_amount_minor": 150 },
     "authorization": "The buyer approves the requested row count, scope, acceptance criteria and maximum total in an issued quote before payment. Submitting a request does not authorize spending."
   },
   "row_acceptance": {

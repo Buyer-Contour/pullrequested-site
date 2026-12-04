@@ -1,7 +1,7 @@
 import { chargeForResult, failure } from './pay-per-call.mjs';
 
 export const buyerMapPath = '/api/mpp/buyer-map';
-export const buyerMapPrice = '0.001';
+export const buyerMapPrice = '0.0015';
 export const buyerMapDomain = 'cloudflare.com';
 const source = 'Wikidata (CC0 1.0)';
 const maxBodyBytes = 2048;

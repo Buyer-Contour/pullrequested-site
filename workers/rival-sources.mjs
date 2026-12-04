@@ -1,5 +1,5 @@
 export const rivalsPath = '/api/mpp/rival-changes';
-export const fieldPrice = '0.10';
+export const fieldPrice = '0.01';
 export const rivalsSource = 'Public rival web pages and public store/profile JSON';
 
 const userAgent = 'PhantomPipe rival-changes (+https://phantompipe.com/docs/#rival-changes)';

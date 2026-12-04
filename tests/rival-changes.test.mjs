@@ -46,7 +46,7 @@ test('ISO weeks follow the Monday-start UTC calendar', () => {
   assert.equal(isoWeek(Date.parse('2027-01-04T00:00:00Z')), '2027-W01');
 });
 
-test('a changed field is charged 0.10 and every row carries a source URL and last-checked date', async () => {
+test('a changed field is charged 0.01 and every row carries a source URL and last-checked date', async () => {
   charges.length = 0;
   const env = environment();
   let checks = 0;
@@ -57,7 +57,7 @@ test('a changed field is charged 0.10 and every row carries a source URL and las
   const response = await handler(new Request(url), env);
   assert.equal(response.status, 402);
   const [terms] = charges;
-  assert.equal(terms.amount, '0.10');
+  assert.equal(terms.amount, '0.01');
   assert.equal(terms.free, false);
   assert.equal(terms.scope, '/api/mpp/rival-changes:2026-W49:milo,botto,infinite-objects');
   const { result } = terms;
@@ -73,7 +73,7 @@ test('a changed field is charged 0.10 and every row carries a source URL and las
   }
   const price = result.rows.find((row) => row.field === 'xxl_wood_price');
   assert.deepEqual([price.status, price.previous_value, price.value, price.previous_checked, price.price_usd],
-    ['changed', 'US$1,399', 'US$1,499', '2026-11-26', '0.10']);
+    ['changed', 'US$1,399', 'US$1,499', '2026-11-26', '0.01']);
   assert.equal(result.rows.find((row) => row.field === 'auction').status, 'unchanged');
   assert.equal(result.rows.find((row) => row.field === 'catalog').status, 'baseline');
 
@@ -117,7 +117,7 @@ test('the next week compares against the stored week and unavailable sources are
   let next = rows({ 'botto:auction': 'Live auction: 1.2 ETH' });
   const handler = createRivalChanges({ charge, now: () => now, check: async () => next });
   await handler(new Request(url), env);
-  assert.equal(charges[0].amount, '0.10');
+  assert.equal(charges[0].amount, '0.01');
 
   now = Date.parse('2026-12-10T09:00:00Z');
   next = rows({ 'botto:auction': 'No live auction', 'infinite-objects:xxl_wood_price': null }, '2026-12-10T09:00:00.000Z');
@@ -130,7 +130,7 @@ test('the next week compares against the stored week and unavailable sources are
     ['unavailable', 'US$1,399', '2026-12-03', '0.00']);
   assert.deepEqual(result.rows.filter((row) => row.status === 'changed').map((row) => row.field),
     ['shop_offer', 'home', 'auction']);
-  assert.equal(result.amount_usd, '0.30');
+  assert.equal(result.amount_usd, '0.03');
 
   const past = await handler(new Request(url + '?week=2026-W49'), env);
   assert.equal(past.status, 402);
@@ -234,7 +234,7 @@ test('2026-W49 keeps Milo as a baseline; the next report counts Milo changes sin
   const { result } = charges.at(-1);
   assert.equal(result.compared_with, '2026-W49');
   assert.equal(result.changed_fields, 2);
-  assert.equal(result.amount_usd, '0.20');
+  assert.equal(result.amount_usd, '0.02');
   for (const field of ['shop_offer', 'home']) {
     const row = result.rows.find((r) => r.field === field);
     assert.equal(row.status, 'changed');

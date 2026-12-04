@@ -1,7 +1,7 @@
 import { companySicCodes } from './uk-company-sic.mjs';
 
 export const companiesPath = '/api/mpp/uk-new-companies';
-export const companiesPrice = '0.001';
+export const companiesPrice = '0.0015';
 export const companiesSource = 'Companies House public register';
 export const maxSicCodes = 10;
 const licenceUrl = 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/';

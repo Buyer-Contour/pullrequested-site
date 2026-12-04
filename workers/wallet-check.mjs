@@ -4,7 +4,7 @@ import { baseNetwork, baseUsdc } from './pay-per-call-x402.mjs';
 
 export const walletCheckPath = '/api/mpp/wallet-check';
 export const walletCheckDocs = 'https://phantompipe.com/docs/#wallet-check';
-export const walletCheckPrice = '0.001';
+export const walletCheckPrice = '0.0015';
 export const walletCheckExample = baseUsdc;
 const identityRegistry = '0x8004A169FB4a3325136EB29fA0ceB6D2e539a432';
 const source = 'Base mainnet public chain state';
@@ -38,7 +38,8 @@ const properties = {
   snapshot_date: { type: 'string', format: 'date' },
   basescan_url: { type: 'string', format: 'uri' },
   data_source: { const: source },
-  amount_usd: { const: walletCheckPrice },
+  amount_usd: { type: 'string', enum: ['0.001', walletCheckPrice],
+    description: 'Price at purchase; a saved result may reflect the previous price.' },
 };
 export const walletCheckDiscovery = {
   queryParams: { address: walletCheckExample },

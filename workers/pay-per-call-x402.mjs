@@ -101,18 +101,18 @@ export function x402Response(transaction, payer, version) {
   return { [header]: encode({ success: true, transaction, payer, network: version === 1 ? 'base' : baseNetwork }) };
 }
 
-export async function parseX402(header, version, units) {
+export async function parseX402(header, version) {
   if (!header || header.length > 8192 || !/^[A-Za-z0-9+/]+={0,2}$/.test(header)) return null;
   try {
     const paymentPayload = JSON.parse(Buffer.from(header, 'base64').toString());
     const { x402Version, payload, network, scheme, accepted } = paymentPayload;
+    const { from, to, value, validAfter, validBefore, nonce } = payload.authorization;
     if (x402Version !== version || (version === 1
       ? scheme !== 'exact' || !['base', baseNetwork].includes(network)
-      : accepted?.scheme !== 'exact' || accepted.network !== baseNetwork || accepted.amount !== units ||
+      : accepted?.scheme !== 'exact' || accepted.network !== baseNetwork || accepted.amount !== value ||
         !isAddressEqual(accepted.asset, baseUsdc) || !isAddressEqual(accepted.payTo, basePayTo))) return null;
-    const { from, to, value, validAfter, validBefore, nonce } = payload.authorization;
     if (!isAddress(from) || !isAddress(to) || !isAddressEqual(to, basePayTo) ||
-      value !== units || typeof validAfter !== 'string' || typeof validBefore !== 'string' ||
+      typeof value !== 'string' || !uint.test(value) || value === '0' || typeof validAfter !== 'string' || typeof validBefore !== 'string' ||
       !uint.test(validAfter) || !uint.test(validBefore) || Number(validBefore) <= Number(validAfter) ||
       !hex(32).test(nonce) || !hex(65).test(payload.signature)) return null;
     const message = { from, to, value: BigInt(value), validAfter: BigInt(validAfter),
@@ -121,7 +121,7 @@ export async function parseX402(header, version, units) {
       message, signature: payload.signature });
     if (!isAddressEqual(from, signer)) return null;
     const { v, yParity, r, s } = parseSignature(payload.signature);
-    return { payer: signer.toLowerCase(), nonce: nonce.toLowerCase(), units, validAfter: Number(validAfter),
+    return { payer: signer.toLowerCase(), nonce: nonce.toLowerCase(), units: value, validAfter: Number(validAfter),
       validBefore: Number(validBefore), paymentPayload, data: encodeFunctionData({ abi, functionName: 'transferWithAuthorization',
         args: [from, to, message.value, message.validAfter, message.validBefore, nonce,
           Number(v ?? (27 + yParity)), r, s] }) };

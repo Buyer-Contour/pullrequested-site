@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { Challenge, Credential, Receipt } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
+import { formatUnits } from 'viem';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
@@ -218,7 +219,20 @@ export async function chargeForResult(request, env, {
       const { scope: savedScope, result: savedResult, receipt, credentialHash } = await saved.json();
       result = withFilter(savedResult, filter);
       sourceAt = result.source_retrieved_at;
-      if (savedScope !== scope || BigInt(challenge.request.amount) !== BigInt(units)) return fail('payment_query_mismatch', 400, sourceAt);
+      if (savedScope !== scope) return fail('payment_query_mismatch', 400, sourceAt);
+      if (BigInt(challenge.request.amount) !== BigInt(units)) {
+        if (oncePerOrder || perPayment) return fail('payment_query_mismatch', 400, sourceAt);
+        if (receipt) {
+          if (credentialHash !== await fingerprint(authorization)) return fail('payment_replayed', 409, sourceAt);
+          return json(result, 200, { 'Payment-Receipt': receipt });
+        }
+        const transaction = await tempoPaymentHash(credential, config);
+        if (!transaction) return fail('invalid_payment_credential', 400, sourceAt);
+        const confirmed = await confirmedTempoPaymentDetails(credential, transaction, config);
+        if (!confirmed) return fail('payment_query_mismatch', 400, sourceAt);
+        return await settle(env, { ...terms, amount: formatUnits(BigInt(challenge.request.amount), 6),
+          result, filter, proof: { payer: confirmed.payer, hash: transaction }, recordedReceipt: confirmed.receipt });
+      }
       if (pull) {
         proof ??= await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
@@ -274,8 +288,8 @@ export async function chargeForResult(request, env, {
 
     let proof;
     if (perPayment && baseProof && x402Enabled) {
-      proof = await parseX402(legacyX402 ?? modernX402, version, usdUnits(amount));
-      if (!proof) return fail('invalid_x402_credential', 400);
+      proof = await parseX402(legacyX402 ?? modernX402, version);
+      if (!proof || proof.units !== usdUnits(amount)) return fail('invalid_x402_credential', 400);
       const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'base:' + proof.nonce,
         baseAttempt: { amount, proof, version, perPayment } });
       if (existing.status !== 404) return existing;
@@ -305,10 +319,12 @@ export async function chargeForResult(request, env, {
     if (isFree && !baseProof) return json(result);
     if (baseProof) {
       if (!x402Enabled) return isFree ? json(result) : fail('base_settlement_unavailable', 503, sourceAt);
-      proof ??= await parseX402(legacyX402 ?? modernX402, version, units);
+      proof ??= await parseX402(legacyX402 ?? modernX402, version);
       if (!proof) return isFree ? json(result) : fail('invalid_x402_credential', 400, sourceAt);
-      const offer = x402Offer(request.url, units, description, discovery, request.method);
-      const cdpRequest = cdpSettlementInput(proof, offer, version);
+      if (oncePerOrder && proof.units !== units) return fail('invalid_x402_credential', 400, sourceAt);
+      const cdpRequest = proof.units === units
+        ? cdpSettlementInput(proof, x402Offer(request.url, units, description, discovery, request.method), version)
+        : undefined;
       return await settle(env, { ...terms, result, proof, cdpRequest, filter, version, free: isFree });
     }
     const { payment } = createPayment(env, pullOnly);
@@ -533,6 +549,11 @@ export class PayPerCallLedger {
     if (mapped && mapped.scope !== scope) return fail('payment_query_mismatch', 400, sourceAt);
     const purchaseKey = mapped?.key ?? key;
     let saved = this.storage.kv.get(purchaseKey);
+    const historicalBase = version && proof.units !== undefined && proof.units !== usdUnits(amount);
+    if (historicalBase && (!mapped || !saved ||
+        (!saved.paid && (saved.identity !== paymentIdentity || saved.proof?.units !== proof.units)))) {
+      return isFree ? json(result) : fail('invalid_x402_credential', 400, sourceAt);
+    }
     if (oncePerOrder && saved?.paid) return paidOrderResponse(saved);
     const response = (paid) => json(withFilter(paid.result, filter), 200, paid.version
       ? x402Response(paid.hash, proof.payer, version ?? paid.version) : { 'Payment-Receipt': paid.receipt });
@@ -547,7 +568,7 @@ export class PayPerCallLedger {
     const cdp = version ? this.cdpRail() : null;
     const rail = version ? this.baseRail() : null;
     const knownAttempt = (oncePerOrder || perPayment) && mapped && saved;
-    if (version && !knownAttempt && (saved || !isFree)) {
+    if (version && !historicalBase && !knownAttempt && (saved || !isFree)) {
       if (!rail && !cdp) return fail('base_settlement_unavailable', 503, sourceAt);
       if (!saved?.cdpPending && !cdp && await rail.authorizationUsed(proof)) {
         return perPayment ? fail('payment_replayed', 409, sourceAt) : fail('fresh_x402_authorization_required', 400, sourceAt);
@@ -639,6 +660,7 @@ export class PayPerCallLedger {
         }
         saved = null;
       }
+      if (historicalBase && !saved) return fail('invalid_x402_credential', 400, sourceAt);
       if (!saved && isFree) return json(result);
       if (recordedReceipt) {
         const paid = { paid: true, hash: proof.hash, receipt: recordedReceipt, result };
@@ -759,7 +781,7 @@ export class PayPerCallLedger {
         this.storage.kv.put(purchaseKey, paid);
         if (version) this.storage.kv.delete('base-pending');
       });
-      alertPurchase(paid);
+      alertPurchase(paid, historicalBase ? { units: proof.units } : undefined);
       return response(paid);
     } catch (error) {
       if (version) console.warn('Base payment settlement failed', { errorClass: error.name });
