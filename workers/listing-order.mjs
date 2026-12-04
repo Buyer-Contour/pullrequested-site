@@ -22,6 +22,7 @@ export async function handleListingOrder(request, env) {
   const wantsHtml = acceptsBrowserHtml(request);
   const response = await chargeForResult(request, env, {
     amount: listingOrderPrice, description: 'x402 and MPP directory listing service', scope: listingOrderPath + ':' + order,
+    oncePerOrder: true,
     docsUrl: offerUrl,
     browserPaywall: wantsHtml ? renderCompanyPaywall : undefined,
     result: {
@@ -33,6 +34,6 @@ export async function handleListingOrder(request, env) {
       source_retrieved_at: new Date().toISOString(),
     },
   });
-  return wantsHtml && request.headers.has('Payment-Signature') && response.ok
+  return wantsHtml && response.headers.has('Payment-Response') && response.ok
     ? renderCompanyResults(response, 'Directory listing order') : response;
 }

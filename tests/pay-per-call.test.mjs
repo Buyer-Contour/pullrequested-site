@@ -176,6 +176,40 @@ test('site-only listing orders get separate URLs and share the Base and Tempo ra
   assert.equal(base.accepts[0].payTo, basePayTo);
 });
 
+test('a listing order returns the original receipt across wallets and UTC dates', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-04T23:59:00Z') });
+  let transfers = 0;
+  const { request } = fixture({
+    authorizationUsed: async () => false,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+  });
+  const start = await request('/api/mpp/listing-order');
+  const order = new URL(start.headers.get('Location'));
+  const path = order.pathname + order.search;
+  const offer = JSON.parse(Buffer.from((await request(path)).headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const other = privateKeyToAccount('0x' + '3'.repeat(64));
+  const headers = await signX402V2(payer, offer, 'a', '1500000');
+  const first = await request(path, { headers });
+  assert.equal(first.status, 200);
+  const receipt = first.headers.get('Payment-Response');
+  assert.ok(receipt);
+  const result = await first.json();
+  assert.equal(result.amount_usd, '1.50');
+  t.mock.timers.tick(120_000);
+  const otherHeaders = await signX402V2(other, offer, 'b', '1500000');
+  for (const options of [undefined, { headers: otherHeaders }]) {
+    const repeat = await request(path, options);
+    assert.equal(repeat.status, 200);
+    assert.equal(repeat.headers.get('Payment-Response'), receipt);
+    assert.equal(repeat.headers.get('Payment-Required'), null);
+    assert.deepEqual(await repeat.json(), result);
+  }
+  assert.equal(transfers, 1);
+});
+
 test('ledger export is GET-only and rejects unauthorized requests before calling the ledger', async () => {
   const { env, dbs, request } = fixture();
   const route = '/api/internal/ledger-export';
