@@ -271,6 +271,51 @@ test('a listing check Base receipt and report are recoverable without contacting
   assert.equal(transfers, 1);
 });
 
+test('a settled direct Base authorization recovers the original listing report before signing again', async (t) => {
+  let prepared = 0;
+  let proofs = 0;
+  let probes = 0;
+  let recovering = false;
+  const target = 'https://seller.example.com/paid';
+  const path = '/api/mpp/listing-check?' + new URLSearchParams({ url: target });
+  const { request } = fixture({
+    authorizationUsed: async () => proofs > 0,
+    canPay: async () => true,
+    prepare: async () => { prepared++; return { serializedTransaction: '0x02', hash: tx, fromBlock: '1' }; },
+    confirm: async ({ nonce, hash }, recover) => {
+      assert.equal(nonce, '0x' + 'a'.repeat(64));
+      assert.equal(hash, tx);
+      if (recover) {
+        recovering = true;
+        return { status: 'paid', hash: tx };
+      }
+      proofs++;
+      return { status: 'pending' };
+    },
+  });
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url === target) probes++;
+    return new Response(null, { status: 200 });
+  });
+  const quote = await request(path);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const headers = await signX402V2(payer, offer, 'a', '1500');
+  const pending = await request(path, { headers });
+  assert.equal(pending.status, 503);
+  assert.equal((await pending.json()).error, 'company_receipt_pending');
+  const probeCount = probes;
+  const paid = await request(path, { headers });
+  assert.equal(paid.status, 200);
+  assert.equal(paid.headers.get('Payment-Required'), null);
+  assert.equal(JSON.parse(Buffer.from(paid.headers.get('Payment-Response'), 'base64')).transaction, tx);
+  assert.equal((await paid.json()).url, target);
+  assert.equal(recovering, true);
+  assert.equal(probes, probeCount);
+  assert.equal(prepared, 1);
+  assert.equal(proofs, 1);
+});
+
 test('ledger export is GET-only and rejects unauthorized requests before calling the ledger', async () => {
   const { env, dbs, request } = fixture();
   const route = '/api/internal/ledger-export';

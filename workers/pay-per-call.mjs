@@ -276,7 +276,8 @@ export async function chargeForResult(request, env, {
     if (perPayment && baseProof && x402Enabled) {
       proof = await parseX402(legacyX402 ?? modernX402, version, usdUnits(amount));
       if (!proof) return fail('invalid_x402_credential', 400);
-      const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'base:' + proof.nonce });
+      const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'base:' + proof.nonce,
+        baseAttempt: { amount, proof, version, perPayment } });
       if (existing.status !== 404) return existing;
     }
     if (discoveryOnly) result = {};
@@ -389,12 +390,15 @@ export class PayPerCallLedger {
       return paid?.paid ? paidOrderResponse(paid) : new Response(null, { status: 404 });
     }
     if (request.method === 'POST' && path === '/paid-payment') {
-      const { scope, payer, identity } = await request.json();
-      const mapped = this.storage.kv.get('nonce:' + payer + ':' + identity);
-      if (mapped && mapped.scope !== scope) return failure('payment_query_mismatch', 400);
-      const paid = mapped && this.storage.kv.get(mapped.key);
-      if (paid?.paid) return paidOrderResponse({ ...paid, payer });
-      return new Response(null, { status: 404 });
+      const { scope, payer, identity, baseAttempt } = await request.json();
+      return this.queuePayment(() => {
+        const mapped = this.storage.kv.get('nonce:' + payer + ':' + identity);
+        if (mapped && mapped.scope !== scope) return failure('payment_query_mismatch', 400);
+        const saved = mapped && this.storage.kv.get(mapped.key);
+        if (saved?.paid) return paidOrderResponse({ ...saved, payer });
+        if (saved?.version && baseAttempt) return this.settlePayment({ ...baseAttempt, scope, result: saved.result });
+        return new Response(null, { status: 404 });
+      });
     }
     if (request.method === 'POST' && path.startsWith('/prepaid/')) {
       const input = await request.json();
@@ -522,10 +526,11 @@ export class PayPerCallLedger {
     };
     const cdp = version ? this.cdpRail() : null;
     const rail = version ? this.baseRail() : null;
-    if (version && (saved || !isFree)) {
+    const knownAttempt = (oncePerOrder || perPayment) && mapped && saved;
+    if (version && !knownAttempt && (saved || !isFree)) {
       if (!rail && !cdp) return fail('base_settlement_unavailable', 503, sourceAt);
       if (!saved?.cdpPending && !cdp && await rail.authorizationUsed(proof)) {
-        return fail('fresh_x402_authorization_required', 400, sourceAt);
+        return perPayment ? fail('payment_replayed', 409, sourceAt) : fail('fresh_x402_authorization_required', 400, sourceAt);
       }
       if (!saved?.cdpPending && (proof.validAfter >= Math.floor(Date.now() / 1000) || proof.validBefore <= Math.floor(Date.now() / 1000)
         || proof.validBefore > Math.floor(Date.now() / 1000) + 300)) {
