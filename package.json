@@ -21,6 +21,7 @@
     "viem": "^2.58.6"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@x402/extensions": "2.33.0"
   }
 }
