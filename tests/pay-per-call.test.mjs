@@ -1090,6 +1090,7 @@ test('settled MPP notifies for an outside payer only, excluding test and configu
   const deliver = enableAlerts(env, alerts);
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     assert.equal(String(input), alertUrl);
+    assert.equal(init.redirect, 'manual');
     return deliver(init);
   });
   for (const payer of [internalPayer, other, from, from]) {
@@ -1282,6 +1283,21 @@ test('incomplete wallet RPC reads return a free 503 before x402, MPP or prepaid 
   assert.equal(stateMock.mock.callCount(), 0);
   assert.equal(dbs.size, 1);
   assert.deepEqual([...readUrls], [env.BASE_RPC_URL, 'https://mainnet.base.org', 'https://base-rpc.publicnode.com']);
+});
+
+test('wallet RPC redirects are not followed and leave the request uncharged', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
+    new Response(null, { status: 307, headers: { Location: 'https://redirect.example' } }));
+  const response = await request(walletCheckPath + '?address=' + walletCheckExample);
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Payment-Required'), null);
+  const { error, charged } = await response.json();
+  assert.equal(error, 'source_unavailable');
+  assert.equal(charged, false);
+  assert.equal(dbs.size, 0);
+  assert.equal(fetchMock.mock.callCount(), 6);
+  assert.ok(fetchMock.mock.calls.every(({ arguments: [, init] }) => init.redirect === 'manual'));
 });
 
 test('wallet POST settles x402 through CDP only after a complete fallback snapshot and dedupes by address and UTC date', async (t) => {
