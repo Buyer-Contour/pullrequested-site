@@ -1,7 +1,7 @@
 {
   "name": "phantom-pipe",
   "title": "Phantom Pipe",
-  "description": "Find Companies House lead lists by SIC and town, US filings, buyer maps, rival reports and services.",
+  "description": "Companies House lead lists by SIC and town; US filings outage: 503, no charge; buyer and rival data.",
   "version": "1.0.3",
   "websiteUrl": "https://phantompipe.com/docs/",
   "remotes": [

@@ -33,7 +33,7 @@
     {
       "id": "us-new-businesses",
       "name": "Recent US business filings",
-      "description": "Up to 10 recent Colorado and New York business filings, newest first. Optionally filter by state, day window (1–90 days, default 7), exact source entity type, and name keyword. Source, reuse terms and freshness accompany each dataset; empty results are free.",
+      "description": "Up to 10 recent Colorado and New York business filings, newest first. Optionally filter by state, day window (1–90 days, default 7), exact source entity type, and name keyword. Source, reuse terms and freshness accompany each dataset; empty results are free. HTTP 503 source_unavailable means no charge; honor Retry-After.",
       "method": "GET",
       "url": "https://phantompipe.com/api/mpp/us-new-businesses",
       "docs_url": "https://phantompipe.com/docs/#us-new-businesses",

@@ -790,8 +790,16 @@
           "409": {"description":"Payment credential conflict or prepaid sample already redeemed."},
           "410": {"description":"Saved result or payment expired."},
           "429": {"description":"Rate limit reached; honor Retry-After."},
-          "502": {"description":"A requested state source failed; no charge."},
-          "503": {"description":"Source throttled, service unavailable or receipt pending; honor Retry-After when present."}
+          "503": {
+            "description": "If a requested Socrata source remains unavailable, returns source_unavailable with charged=false and Retry-After. Other 503 errors can indicate service unavailability or a pending payment receipt; honor Retry-After when present.",
+            "headers": {"Retry-After":{"description":"Seconds to wait before retrying; present for source outages.","schema":{"type":"integer","minimum":1}}},
+            "content": {
+              "application/json": {
+                "schema": {"type":"object","required":["error","data_source","source_retrieved_at"],"properties":{"error":{"type":"string"},"source":{"type":"string","const":"socrata"},"message":{"type":"string"},"charged":{"type":"boolean","const":false},"retry_after_seconds":{"type":"integer","minimum":1},"data_source":{"type":"string"},"source_retrieved_at":{"type":["string","null"],"format":"date-time"}}},
+                "example": {"error":"source_unavailable","source":"socrata","message":"The upstream data source is temporarily unavailable. You were not charged. Retry shortly.","charged":false,"retry_after_seconds":60,"data_source":"Official state business filing datasets (Socrata)","source_retrieved_at":"2026-12-04T14:21:00.000Z"}
+              }
+            }
+          }
         }
       }
     },
