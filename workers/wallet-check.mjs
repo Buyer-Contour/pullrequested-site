@@ -1,4 +1,4 @@
-import { encodeFunctionData, formatEther, formatUnits, getAddress, parseAbi } from 'viem';
+import { encodeFunctionData, formatEther, formatUnits, getAddress, parseAbi, zeroAddress } from 'viem';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { baseNetwork, baseUsdc } from './pay-per-call-x402.mjs';
 
@@ -16,10 +16,11 @@ const defaultRpc = 'https://mainnet.base.org';
 const fallbackRpc = 'https://base-rpc.publicnode.com';
 const retryAfter = '30';
 const balanceAbi = parseAbi(['function balanceOf(address owner) view returns (uint256)']);
-const addressPattern = /^0x(?!0{40}$)[0-9a-fA-F]{40}$/;
+const addressPattern = /^0x[0-9a-fA-F]{40}$/;
 const inputSchema = {
   type: 'object', required: ['address'], additionalProperties: false,
-  properties: { address: { type: 'string', pattern: addressPattern.source, description: 'A nonzero Base wallet or contract address.' } },
+  properties: { address: { type: 'string', pattern: addressPattern.source, not: { const: zeroAddress },
+    description: 'A nonzero Base wallet or contract address.' } },
 };
 const decimal = { type: 'string', pattern: '^[0-9]+(\\.[0-9]+)?$' };
 const properties = {
@@ -54,7 +55,7 @@ export const walletCheckDiscovery = {
 };
 
 export function normalizeWalletAddress(address) {
-  if (typeof address !== 'string' || !addressPattern.test(address)) throw new Error('invalid_address');
+  if (typeof address !== 'string' || !addressPattern.test(address) || address === zeroAddress) throw new Error('invalid_address');
   return getAddress(address);
 }
 
@@ -111,7 +112,7 @@ async function readSnapshot(url, address) {
   async function rpc(method, params) {
     const requestId = ++id;
     const response = await fetch(url, {
-      method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
+      method: 'POST', redirect: 'manual', signal, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }),
     });
     if (!response.ok) throw new Error('base_rpc_unavailable');

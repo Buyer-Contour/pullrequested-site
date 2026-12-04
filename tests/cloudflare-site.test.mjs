@@ -29,6 +29,93 @@ function get(path, init) {
   return site.fetch(new Request(origin + path, init), env);
 }
 
+test('free x402 checker page, agent catalog, and API documentation resolve together', async () => {
+  const page = await get('/x402-check/');
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /id="checker"/);
+  assert.match(html, /href="\/listing\/">Get the \$5 x402 listing fix/);
+  assert.equal((await get('/x402-check')).status, 200);
+  const script = await get('/x402-check/check.js');
+  assert.equal(script.status, 200);
+  assert.match(await script.text(), /fetch\('\/tools\/x402-check'/);
+  const { free_tools: [checker] } = await (await get('/offer.json')).json();
+  assert.equal(checker.page_url, origin + '/x402-check/');
+  assert.equal(checker.url, origin + '/tools/x402-check');
+  const spec = await (await get('/openapi.json')).json();
+  assert.ok(spec.paths[new URL(checker.url).pathname].post.responses['200']);
+  assert.match(await (await get('/llms.txt')).text(), /https:\/\/phantompipe\.com\/x402-check\//);
+  assert.match(await (await get('/sitemap.xml')).text(), /<loc>https:\/\/phantompipe\.com\/x402-check\/<\/loc>/);
+});
+
+test('free x402 checker uses the site router for its own bare GET and never forwards incoming authorization', async (t) => {
+  const target = origin + '/api/mpp/uk-new-companies';
+  const paths = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const request = new URL(url);
+    paths.push(request.pathname);
+    assert.equal(request.hostname, 'api.cdp.coinbase.com');
+    assert.equal(request.searchParams.get('payTo'), basePayTo.toLowerCase());
+    assert.deepEqual(init.headers, { Accept: 'application/json' });
+    return Response.json({ resources: [{ resource: target }] });
+  });
+  const response = await site.fetch(new Request(origin + '/tools/x402-check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer do-not-forward' },
+    body: JSON.stringify({ url: target + '?sic=62012#strip' }),
+  }), {
+    ...env,
+    MPP_NETWORK: 'tempo',
+    MPP_PAY_TO: basePayTo,
+    MPP_SECRET_KEY: 'local-fixture-signing-secret-not-for-production',
+    BASE_SETTLER_PRIVATE_KEY: 'local-presence-fixture',
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  const result = await response.json();
+  assert.equal(result.url, target);
+  assert.equal(result.bare_path.http_status, 402);
+  assert.deepEqual(result.requirements.offers.map(({ version }) => version), [2, 1]);
+  assert.equal(result.coinbase.status, 'indexed');
+  assert.equal(result.listing_service_url, origin + '/listing/');
+  assert.deepEqual(paths, ['/platform/v2/x402/discovery/merchant']);
+});
+
+test('free x402 checker buckets same-site US filings probes by visitor IP', async () => {
+  const keys = [];
+  const visitorIps = ['192.0.2.1', '192.0.2.2'];
+  for (const ip of visitorIps) {
+    const response = await site.fetch(new Request(origin + '/tools/x402-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip },
+      body: JSON.stringify({ url: origin + '/api/mpp/us-new-businesses' }),
+    }), {
+      ...env,
+      UK_COMPANY_LOOKUPS: { limit: ({ key }) => {
+        keys.push(key);
+        return { success: false };
+      } },
+    });
+    assert.equal((await response.json()).bare_path.http_status, 429);
+  }
+  assert.deepEqual(keys, visitorIps.map((ip) => 'us:' + ip));
+});
+
+test('free x402 checker rejects untrusted request formats and unsafe URLs before fetching', async (t) => {
+  const path = '/tools/x402-check';
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Invalid requests must not fetch'));
+  const getResponse = await get(path);
+  assert.equal(getResponse.status, 405);
+  assert.equal(getResponse.headers.get('Allow'), 'POST');
+  assert.equal((await get(path, { method: 'POST', body: 'form-input' })).status, 415);
+  for (const body of ['invalid JSON', JSON.stringify({ url: 'https://127.0.0.1/' }),
+    JSON.stringify({ url: 'https://example.com/' + 'a'.repeat(4096) })]) {
+    const response = await get(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    assert.equal(response.status, 400);
+    assert.equal(typeof (await response.json()).error, 'string');
+  }
+});
+
 test('Cloudflare serves the MCP Registry ownership proof as a plain-text Ed25519 record', async () => {
   const response = await get('/.well-known/mcp-registry-auth', { headers: { Accept: 'text/plain', 'User-Agent': 'mcp-registry/1.0' } });
   assert.equal(response.status, 200);
@@ -355,6 +442,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.deepEqual(await discovery.json(), { version: 1, resources: [
     origin + '/api/mpp/uk-new-companies?sic=62012', origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
+    resources.find(({ path }) => path === '/api/mpp/listing-check').url,
   ] });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
@@ -368,6 +456,8 @@ test('Cloudflare serves the fixed-price catalog and dedicated offer pages at bot
     ['/agent-bill-audit/', /AI agent API &amp; hosting bill audit — Phantom Pipe/],
     ['/scraper-parser', /Fixed-price scraper \/ parser job — Phantom Pipe/],
     ['/scraper-parser/', /Fixed-price scraper \/ parser job — Phantom Pipe/],
+    ['/listing', /Get your paid API found by agents — Phantom Pipe/],
+    ['/listing/', /Get your paid API found by agents — Phantom Pipe/],
   ]) {
     const response = await get(path);
     assert.equal(response.status, 200);

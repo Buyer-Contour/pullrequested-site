@@ -10,7 +10,7 @@ const read = (path) => readFileSync(resolve(__dirname, '..', path), 'utf8');
 test('all public assets exist and are nonempty', () => {
   for (const path of [
     'index.html', 'quote/index.html', 'services/index.html', 'agent-bill-audit/index.html', 'scraper-parser/index.html',
-    'thanks/index.html', 'styles.css', 'favicon.svg',
+    'listing/index.html', 'thanks/index.html', 'styles.css', 'favicon.svg',
     'fonts/newsreader-roman.woff2', 'fonts/newsreader-italic.woff2', 'fonts/OFL-Newsreader.txt',
     'offer.json', 'ledger.json', 'llms.txt', 'robots.txt', 'sitemap.xml',
     '.well-known/x402.json',
@@ -22,14 +22,14 @@ test('all public assets exist and are nonempty', () => {
 test('public assets and payment fragments use the Phantom Pipe brand', () => {
   for (const path of [
     'public/index.html', 'public/quote/index.html', 'public/services/index.html', 'public/agent-bill-audit/index.html',
-    'public/scraper-parser/index.html', 'public/thanks/index.html',
+    'public/scraper-parser/index.html', 'public/listing/index.html', 'public/thanks/index.html',
     'public/offer.json', 'public/llms.txt', 'public/.well-known/x402.json',
     'public/robots.txt', 'public/sitemap.xml',
     'docs/offer-payments.fragment.json', 'docs/llms-payments.fragment.txt',
   ]) {
     assert.doesNotMatch(read(path), /pullrequested/i, path);
   }
-  for (const path of ['index.html', 'quote/index.html', 'services/index.html', 'agent-bill-audit/index.html', 'scraper-parser/index.html', 'thanks/index.html']) {
+  for (const path of ['index.html', 'quote/index.html', 'services/index.html', 'agent-bill-audit/index.html', 'scraper-parser/index.html', 'listing/index.html', 'thanks/index.html']) {
     assert.match(read(`public/${path}`), /aria-label="Phantom Pipe home"/, path);
     assert.doesNotMatch(read(`public/${path}`), /\b(?:Clay|Matthew)\b/i, path);
   }
@@ -77,17 +77,24 @@ test('the fixed-price catalog and agent discovery agree with the Tempo MPP produ
   assert.equal(catalog.payment_provider, 'Tempo MPP');
   assert.match(read('public/index.html'), /<nav[^>]*>.*href="\/services\/">Fixed-price services/);
   assert.ok(read('public/sitemap.xml').includes(`<loc>${catalog.url}</loc>`));
-  assert.equal(catalog.services.length, 7);
+  assert.equal(catalog.services.length, 8);
   assert.equal(catalog.delivery_hours_from_brief, 48);
   assert.equal(catalog.revisions_included, 1);
   assert.equal(catalog.refund_if_not_delivered, true);
-  for (const { id, name, price, deliverable, pay_url, page_url, forward_to_human } of catalog.services) {
+  for (const { id, name, price, deliverable, pay_url, page_url, forward_to_human, delivery_hours_from_brief } of catalog.services) {
     const displayName = name.replaceAll('&', '&amp;');
     const displayPrice = '$' + (price.amount_minor / 100).toFixed(2);
-    assert.deepEqual(microserviceFor(id), { amount_cents: price.amount_minor, description: name });
+    const siteOrder = id === 'x402-listing';
+    if (siteOrder) {
+      assert.equal(delivery_hours_from_brief, 24);
+      assert.equal(price.amount_minor, 150);
+      assert.equal(pay_url, 'https://phantompipe.com/api/mpp/listing-order');
+    } else {
+      assert.deepEqual(microserviceFor(id), { amount_cents: price.amount_minor, description: name });
+      assert.equal(pay_url, `https://phantompipe.com/api/mpp/pay?product=${id}&v=svc-${id}`);
+    }
     assert.equal(price.currency, 'USD');
-    assert.equal(pay_url, `https://phantompipe.com/api/mpp/pay?product=${id}&v=svc-${id}`);
-    const quotePageUrl = `https://phantompipe.com/q/${id}?v=svc-${id}`;
+    const quotePageUrl = siteOrder ? pay_url : `https://phantompipe.com/q/${id}?v=svc-${id}`;
     assert.ok(services.includes(`<h3>${displayName}</h3>`));
     assert.ok(services.includes(deliverable));
     assert.ok(services.includes(`href="${quotePageUrl}"`));
@@ -299,6 +306,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', '/api/mpp/rival-changes'],
     ['GET', buyerMapPath],
     ['GET', walletCheckPath],
+    ['GET', '/api/mpp/listing-check'],
     ['GET', '/offer.json'],
     ['GET', '/quote/'],
   ]);
@@ -314,6 +322,8 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.deepEqual(map.payment, { ...paid.payment, amount: usdUnits(buyerMapPrice), amount_usdc: buyerMapPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === walletCheckPath).payment,
     { ...paid.payment, amount: usdUnits(walletCheckPrice), amount_usdc: walletCheckPrice });
+  assert.deepEqual(manifest.resources.find(({ path }) => path === '/api/mpp/listing-check').payment,
+    { ...paid.payment, amount: '1500', amount_usdc: '0.0015' });
   assert.ok(free.every((resource) => !('payment' in resource)));
   for (const product of offer.pay_per_call) {
     const resource = manifest.resources.find(({ path }) => path === new URL(product.url).pathname);

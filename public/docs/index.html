@@ -70,6 +70,7 @@ curl -i "$BASE/api/mpp/uk-new-companies?sic=62012&amp;sample=true" \
         <h2 id="quotes">Find an offer. Send a brief.</h2>
         <p>Read <a href="/offer.json">offer.json</a> for prices, deliverables, acceptance criteria, and links. Fixed-price services are paid up front at cost plus 50% via Tempo MPP. For scoped work, send a brief and wait for a reply with the terms and, when applicable, a signed quote.</p>
         <p>The <a href="/agent-bill-audit/">AI agent API &amp; hosting bill audit</a> ($0.75 / 0.75 OUSD) and <a href="/scraper-parser/">fixed-price scraper / parser job</a> ($2.25 / 2.25 OUSD) settle via Tempo MPP at <code>/api/mpp/pay?product=…</code>, or you can request a quote via <code>POST /quote</code>.</p>
+        <p>The <a href="/listing/">directory listing service</a> checks up to five public x402 or MPP routes for $1.50. <a href="/api/mpp/listing-order">Start an order</a>, follow the 303 to its unique payment URL, and pay 1.50 USDC via Base x402 or 1.50 OUSD via Tempo MPP. Email the public URLs, example requests, order ID and payment reference to <a href="mailto:dane@phantompipe.com">dane@phantompipe.com</a>. We send the first report within 24 hours of receiving payment and the brief.</p>
         <pre><code>curl -fsS https://phantompipe.com/offer.json
 
 # This POST sends a real inquiry. Replace the example fields first.
@@ -160,6 +161,25 @@ curl -i 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&amp;rivals=
         </ul>
         <p><strong>No changes, no charge:</strong> a report with <code>changed_fields: 0</code> returns HTTP 200 with no payment challenge. Otherwise HTTP 402 includes <code>changed_fields</code> and <code>amount_usd</code> (0.01 per changed field, up to 0.08). Pay via Tempo MPP in OUSD, Base x402 in USDC, or a prepaid Bearer key. One charge per payer, week and rival set: an authenticated repeat returns the saved report without another charge. A week&rsquo;s report never changes once its snapshot is stored.</p>
         <p>Responses include the normalized <code>filter</code>, UTC <code>snapshot_date</code>, <code>data_source</code>, and <code>source_retrieved_at</code>. Unavailable dates or invalid filters are null. Sources are public web pages and public store or profile JSON only; when Infinite Objects&rsquo; store blocks automated requests, its public product page is read through the public <code>r.jina.ai</code> reader and <code>source_url</code> still names the product page. Values are what the source showed at check time; a change is not evidence of why it changed. Errors: <code>invalid_query</code>, <code>invalid_week</code>, <code>week_not_started</code>, <code>invalid_rivals</code> (400), <code>week_not_tracked</code> (404), and <code>rival_sources_unavailable</code> (502), all without a challenge.</p>
+      </section>
+
+      <section class="notes-section notes-prose" aria-labelledby="x402-check">
+        <p class="eyebrow">Free diagnostic</p>
+        <h2 id="x402-check">Check an x402 listing.</h2>
+        <p>Use the <a href="/x402-check/">free listing checker</a> or send JSON containing a public HTTPS API URL. The checker strips query parameters and fragments, sends an unauthenticated GET without following redirects, validates x402 v1 and v2 offers, and matches the bare path in Coinbase Bazaar for the offer’s payment recipients.</p>
+        <pre><code>curl -sS https://phantompipe.com/tools/x402-check \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://phantompipe.com/api/mpp/uk-new-companies"}'</code></pre>
+        <p>Read <code>bare_path</code>, <code>requirements</code>, and <code>coinbase</code> separately. An unavailable or skipped Coinbase lookup is not evidence that a route is unlisted. The checker does not pay, submit a listing, or check other directories.</p>
+      </section>
+
+      <section class="notes-section notes-prose" aria-labelledby="listing-check">
+        <p class="eyebrow">Pay-per-call API</p>
+        <h2 id="listing-check">Check whether agents can find your paid API.</h2>
+        <p><code>GET /api/mpp/listing-check</code> returns a discovery-only 402 with its input and output schema. Pass one public HTTPS endpoint as the URL-encoded <code>url</code> query parameter for a payable challenge. Do not include API keys or other credentials in the URL.</p>
+        <pre><code>curl -i 'https://phantompipe.com/api/mpp/listing-check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fuk-new-companies%3Fsic%3D62012'</code></pre>
+        <p>Pay 0.0015 USDC via Base x402 or 0.0015 OUSD via Tempo MPP. Retry the same URL with one payment credential. Invalid or unreachable URLs return HTTP 400 without payment. The report gives each check an ID, pass status, evidence and a fix when needed. It checks the bare path and payment challenge, discovery metadata, descriptors and directory presence. An unverified result is not a confirmed absence. For help applying fixes, see the <a href="/listing/">$1.50 listing service</a>.</p>
+        <p>MCP clients can call <code>get_offer</code> with ID <code>listing-check</code> to read the price and example URL without paying.</p>
       </section>
 
       <section class="notes-section notes-prose" aria-labelledby="mcp">

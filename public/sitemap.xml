@@ -3,11 +3,13 @@
   <url><loc>https://phantompipe.com/</loc></url>
   <url><loc>https://phantompipe.com/services/</loc></url>
   <url><loc>https://phantompipe.com/agent-bill-audit/</loc></url>
+  <url><loc>https://phantompipe.com/listing/</loc></url>
   <url><loc>https://phantompipe.com/scraper-parser/</loc></url>
   <url><loc>https://phantompipe.com/receipts/</loc></url>
   <url><loc>https://phantompipe.com/quote</loc></url>
   <url><loc>https://phantompipe.com/lab-notes/</loc></url>
   <url><loc>https://phantompipe.com/docs/</loc></url>
+  <url><loc>https://phantompipe.com/x402-check/</loc></url>
   <url><loc>https://phantompipe.com/openapi.json</loc></url>
   <url><loc>https://phantompipe.com/.well-known/mcp.json</loc></url>
 </urlset>

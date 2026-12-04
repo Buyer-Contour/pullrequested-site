@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Challenge } from 'mppx';
-import { bareUrl, checkCdpDiscovery, checkDescriptors, checkMppChallenge, checkMppScan, checkX402scan,
+import { bareUrl, checkCdpDiscovery, checkDescriptors, checkMppChallenge, checkMppScan, checkX402Requirements, checkX402scan,
   probeBarePath, runX402Checks } from '../lib/x402-probe.mjs';
 
 const target = 'https://api.example.com/paid';
 const wallet = '0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765';
-const terms = { scheme: 'exact', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', payTo: wallet, maxTimeoutSeconds: 300 };
+const terms = { scheme: 'exact', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', payTo: wallet, maxTimeoutSeconds: 300,
+  extra: { name: 'USD Coin', version: '2' } };
 const v1 = { x402Version: 1, accepts: [{ ...terms, network: 'base', maxAmountRequired: '1000', resource: target, description: 'API lookup' }] };
 const v2 = { x402Version: 2, resource: { url: target }, accepts: [{ ...terms, network: 'eip155:8453', amount: '1000' }] };
 const encoded = (offer) => Buffer.from(JSON.stringify(offer)).toString('base64');
@@ -86,6 +87,28 @@ test('malformed v2 header reports a problem without hiding a valid v1 fallback; 
   } }) });
   assert.equal(broken.requirements.status, 'invalid');
   assert.match(broken.requirements.issues[0], /amount \(expected an integer string\), maxTimeoutSeconds, payTo/);
+});
+
+test('exact EVM EIP-3009 requires both signing domain fields, while Permit2 does not', async () => {
+  const legacy = await probeBarePath(target, { fetcher: () => Response.json({
+    ...v1, accepts: [{ ...v1.accepts[0], extra: undefined }],
+  }, { status: 402 }) });
+  const check = checkX402Requirements(legacy);
+  assert.equal(check.pass, false);
+  assert.match(check.detail, /extra\.name.*extra\.version/);
+  assert.match(check.fix, /Set extra\.name and extra\.version/);
+  const probeWith = (extra) => probeBarePath(target, { fetcher: () => new Response(null, { status: 402, headers: {
+    'Payment-Required': encoded({ ...v2, accepts: [{ ...v2.accepts[0], extra }] }),
+  } }) });
+  for (const [extra, field] of [
+    [{ assetTransferMethod: 'eip3009', name: 'USD Coin' }, 'extra.version'],
+    [{ version: '2' }, 'extra.name'],
+  ]) {
+    const result = checkX402Requirements(await probeWith(extra));
+    assert.equal(result.pass, false);
+    assert.ok(result.detail.includes(field));
+  }
+  assert.equal(checkX402Requirements(await probeWith({ assetTransferMethod: 'permit2' })).pass, true);
 });
 
 test('Coinbase pages by offset, matches exact paths and distinguishes absence from an incomplete lookup', async () => {

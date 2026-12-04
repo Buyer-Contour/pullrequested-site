@@ -70,7 +70,7 @@ export function notifyPayment(ctx, env, getEvent) {
       };
       const url = 'https://api.agentmail.to/v0/inboxes/' + encodeURIComponent(fromInbox) + '/messages/send';
       const response = await fetch(url, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5_000),
+        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5_000),
         headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           to,

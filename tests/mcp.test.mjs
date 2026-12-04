@@ -62,6 +62,8 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const list = await call('list_offers');
   assert.deepEqual(list.structuredContent.fixed_price_services, offer.fixed_price_services.services);
   assert.deepEqual(list.structuredContent.pay_per_call, offer.pay_per_call);
+  assert.deepEqual(list.structuredContent.free_tools, offer.free_tools);
+  assert.deepEqual((await call('get_offer', { id: 'x402-check' })).structuredContent, offer.free_tools[0]);
   assert.deepEqual(list.structuredContent.evidence_brief.price, offer.evidence_brief.price);
   for (const id of ['agent-bill-audit', 'scraper-parser']) {
     const service = list.structuredContent.fixed_price_services.find((item) => item.id === id);
@@ -71,6 +73,13 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
     assert.equal(new URL(service.pay_url).searchParams.get('product'), id);
     assert.deepEqual((await call('get_offer', { id })).structuredContent, service);
   }
+  const listing = (await call('get_offer', { id: 'x402-listing' })).structuredContent;
+  assert.equal(new URL(listing.page_url).pathname, '/listing/');
+  assert.equal(new URL(listing.pay_url).pathname, '/api/mpp/listing-order');
+  assert.deepEqual(listing.price, { amount_minor: 150, currency: 'USD' });
+  assert.equal(listing.delivery_hours_from_brief, 24);
+  assert.deepEqual((await call('get_offer', { id: 'listing-check' })).structuredContent,
+    offer.pay_per_call.find(({ id }) => id === 'listing-check'));
   assert.ok(!Object.hasOwn(list.structuredContent, 'marketplace_batch'));
   assert.deepEqual((await call('get_offer', { id: 'evidence-brief' })).structuredContent, {
     id: 'evidence-brief', ...offer.evidence_brief,

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from '@x402/extensions/bazaar';
 import { Challenge, Credential, Receipt } from 'mppx';
 import { Attribution } from 'mppx/tempo';
 import { encodeAbiParameters, encodeEventTopics, numberToHex, parseAbi, zeroAddress } from 'viem';
@@ -27,6 +28,20 @@ const alertUrl = 'https://api.agentmail.to/v0/inboxes/dane%40phantompipe.com/mes
 const transfer = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)']);
 const authorizationUsed = parseAbi(['event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)']);
 const depositUnits = ({ deposit }) => Number(deposit.amount_usdc.replace('.', ''));
+
+function assertValidBazaar(extension) {
+  assert.ok(extension);
+  assert.deepEqual(validateDiscoveryExtensionSpec(extension), { valid: true });
+  assert.deepEqual(validateDiscoveryExtension(extension), { valid: true });
+}
+
+test('the UK companies discovery-only 402 passes the x402 SDK validators', async () => {
+  const { request } = fixture();
+  const response = await request(path);
+  assert.equal(response.status, 402);
+  const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+  assertValidBazaar(offer.extensions.bazaar);
+});
 
 function storage() {
   const values = new Map();
@@ -95,6 +110,270 @@ function enableAlerts(env, alerts, recipient = 'dane@phantompipe.com') {
     return new Response(null, { status });
   };
 }
+
+test('listing check exposes a bare discovery 402 with both rails and never probes on invalid input', async () => {
+  const { dbs, request } = fixture();
+  const route = '/api/mpp/listing-check';
+  const response = await request(route);
+  assert.equal(response.status, 402);
+  assert.equal(Challenge.fromResponse(response).request.amount, '1500');
+  const x402 = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+  assert.equal(x402.resource.url, origin + route);
+  assert.equal(x402.accepts[0].amount, '1500');
+  const bazaar = x402.extensions.bazaar;
+  assert.match(bazaar.info.input.queryParams.url, /^https:\/\/phantompipe.com/);
+  assert.deepEqual(bazaar.schema.properties.input.properties.queryParams.required, ['url']);
+  assert.ok(bazaar.schema.properties.output.properties.example.required.includes('checks'));
+  assert.equal(bazaar.schema.properties.output.properties.example.properties.amount_usd.const, '0.0015');
+  for (const suffix of ['?url=', '?url=http://example.com', '?url=https://127.0.0.1', '?url=https://user:secret@example.com', '?url=https://example.com&url=https://example.net', '?typo=x']) {
+    const invalid = await request(route + suffix);
+    assert.equal(invalid.status, 400, suffix);
+    assert.equal(invalid.headers.get('Payment-Required'), null);
+  }
+  assert.equal(dbs.size, 0);
+});
+
+test('listing check snapshots the shared probe report and does not charge for an unreachable target', async (t) => {
+  const { dbs, env, request } = fixture();
+  const route = '/api/mpp/listing-check';
+  const target = 'https://seller.example.com/v1/tool';
+  const targetQuery = '?url=' + encodeURIComponent(target + '?public=example');
+  let reachable = false;
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    requests.push(String(input));
+    assert.equal(init.redirect, 'manual');
+    if (input === target) {
+      if (!reachable) throw new TypeError('unreachable');
+      const x402 = { x402Version:2, resource:{url:target}, accepts:[{
+        amount:'100', asset:baseUsdc, maxTimeoutSeconds:300, network:'eip155:8453', payTo:basePayTo, scheme:'exact',
+        extra:{name:'USD Coin',version:'2'},
+      }], extensions:{bazaar:{info:{input:{type:'http',method:'GET'},output:{type:'json',example:{ok:true}}},
+        schema:{properties:{input:{type:'object'},output:{type:'object'}}}}} };
+      return Response.json({}, { status: 402, headers: { 'Payment-Required': Buffer.from(JSON.stringify(x402)).toString('base64') } });
+    }
+    if (String(input).includes('api.cdp.coinbase.com')) {
+      return Response.json({ resources: [], pagination: { offset: 0, total: 0 } });
+    }
+    return new Response(null, { status: 404 });
+  });
+  const unavailable = await request(route + targetQuery);
+  assert.equal(unavailable.status, 400);
+  assert.equal(unavailable.headers.get('Payment-Required'), null);
+  assert.equal(dbs.size, 0);
+  reachable = true;
+  const payable = await request(route + targetQuery);
+  assert.equal(payable.status, 402);
+  const challenge = Challenge.fromResponse(payable);
+  const saved = await env.PAY_PER_CALL_STATE.getByName(challenge.id).fetch('https://results.internal/');
+  const { result: snapshot } = await saved.json();
+  assert.equal(snapshot.url, target);
+  assert.equal(snapshot.amount_usd, '0.0015');
+  assert.equal(snapshot.fix_offer_url, origin + '/listing/');
+  const checks = Object.fromEntries(snapshot.checks.map(({ id, pass }) => [id, pass]));
+  assert.deepEqual(checks, { bare_path_402: true, x402_requirements: true, mpp_challenge: false, discovery_descriptor: false,
+    cdp_discovery: false, x402scan: null, mppscan: null, bazaar_metadata: true });
+  assert.ok(snapshot.checks.filter(({ pass }) => pass !== true).every(({ fix }) => fix?.length));
+  assert.ok(requests.includes(target));
+  assert.ok(!requests.some((url) => url.includes('public=example')));
+
+});
+
+test('site-only listing orders get separate URLs and share the Base and Tempo rails', async () => {
+  const { request } = fixture();
+  const route = '/api/mpp/listing-order';
+  const starts = await Promise.all([request(route), request(route)]);
+  assert.ok(starts.every(({ status }) => status === 303));
+  const [first, second] = starts.map((response) => new URL(response.headers.get('Location')));
+  assert.notEqual(first.search, second.search);
+  const challenge = await request(first.pathname + first.search);
+  assert.equal(challenge.status, 402);
+  assert.equal(Challenge.fromResponse(challenge).request.amount, '1500000');
+  const base = JSON.parse(Buffer.from(challenge.headers.get('Payment-Required'), 'base64'));
+  assert.equal(base.accepts[0].amount, '1500000');
+  assert.equal(base.accepts[0].payTo, basePayTo);
+});
+
+test('a listing order returns the original receipt across wallets and UTC dates', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-04T23:59:00Z') });
+  let transfers = 0;
+  const { request } = fixture({
+    authorizationUsed: async () => false,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+  });
+  const start = await request('/api/mpp/listing-order');
+  const order = new URL(start.headers.get('Location'));
+  const path = order.pathname + order.search;
+  const offer = JSON.parse(Buffer.from((await request(path)).headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const other = privateKeyToAccount('0x' + '3'.repeat(64));
+  const headers = await signX402V2(payer, offer, 'a', '1500000');
+  const first = await request(path, { headers });
+  assert.equal(first.status, 200);
+  const receipt = first.headers.get('Payment-Response');
+  assert.ok(receipt);
+  const result = await first.json();
+  assert.equal(result.amount_usd, '1.50');
+  t.mock.timers.tick(120_000);
+  const otherHeaders = await signX402V2(other, offer, 'b', '1500000');
+  for (const options of [undefined, { headers: otherHeaders }]) {
+    const repeat = await request(path, options);
+    assert.equal(repeat.status, 200);
+    assert.equal(repeat.headers.get('Payment-Response'), receipt);
+    assert.equal(repeat.headers.get('Payment-Required'), null);
+    assert.deepEqual(await repeat.json(), result);
+  }
+  assert.equal(transfers, 1);
+});
+
+test('a funded prepaid key can pay for a listing order after an unpaid Tempo attempt expires', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-04T23:50:00Z') });
+  const { dbs, request } = fixture();
+  const start = await request('/api/mpp/listing-order');
+  const order = new URL(start.headers.get('Location'));
+  const path = order.pathname + order.search;
+  const quote = await request(path);
+  const challenge = Challenge.fromResponse(quote);
+  const buyer = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const accountKey = 'prepaid:account:' + buyer.buyer_id;
+  const db = [...dbs.values()].find(({ kv }) => kv.get(accountKey));
+  db.kv.put(accountKey, { ...db.kv.get(accountKey), balanceUnits: '2000000' });
+  const scope = order.pathname + ':' + order.searchParams.get('order');
+  db.kv.put('purchase:order::' + scope, {
+    identity: from + ':tempo:' + tx, payer: from, hash: tx, challenge,
+    expires: Math.floor(Date.now() / 1000) + 60, result: { order_id: order.searchParams.get('order') },
+  });
+
+  const rpc = t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method, params } = await new Request(input, init).json();
+    assert.equal(method, 'eth_getTransactionReceipt');
+    assert.deepEqual(params, [tx]);
+    return Response.json({ jsonrpc: '2.0', id, result: null });
+  });
+  const headers = { Authorization: 'Bearer ' + buyer.key };
+  const pending = await request(path, { headers });
+  assert.equal(pending.status, 503);
+  assert.equal(rpc.mock.callCount(), 0);
+  assert.equal(db.kv.get(accountKey).balanceUnits, '2000000');
+
+  t.mock.timers.tick(91_000);
+  const paid = await request(path, { headers });
+  assert.equal(paid.status, 200);
+  const receipt = paid.headers.get('Prepaid-Receipt');
+  assert.ok(receipt);
+  assert.equal(rpc.mock.callCount(), 1);
+  assert.equal(db.kv.get(accountKey).balanceUnits, '500000');
+  assert.equal((await request(path)).headers.get('Prepaid-Receipt'), receipt);
+  assert.equal(db.kv.get(accountKey).balanceUnits, '500000');
+});
+
+test('a new Base payment for the same listing check returns a fresh report the same day', async (t) => {
+  let status = 200;
+  let transfers = 0;
+  const target = 'https://seller.example.com/paid';
+  const path = '/api/mpp/listing-check?' + new URLSearchParams({ url: target });
+  const { request } = fixture({
+    authorizationUsed: async () => false,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+  });
+  t.mock.method(globalThis, 'fetch', async (url) => new Response(null, { status: url === target ? status : 404 }));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const offer = JSON.parse(Buffer.from((await request(path)).headers.get('Payment-Required'), 'base64'));
+  const original = await signX402V2(payer, offer, 'a', '1500');
+  const first = await request(path, { headers: original });
+  assert.equal(first.status, 200);
+  assert.equal((await first.json()).checks.find(({ id }) => id === 'bare_path_402').pass, false);
+  status = 402;
+  const second = await request(path, { headers: await signX402V2(payer, offer, 'b', '1500') });
+  assert.equal(second.status, 200);
+  assert.equal((await second.json()).checks.find(({ id }) => id === 'bare_path_402').pass, true);
+  const retry = await request(path, { headers: original });
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).checks.find(({ id }) => id === 'bare_path_402').pass, false);
+  assert.equal(transfers, 2);
+});
+
+test('a listing check Base receipt and report are recoverable without contacting an offline seller', async (t) => {
+  let reachable = true;
+  let probes = 0;
+  let transfers = 0;
+  const target = 'https://seller.example.com/paid';
+  const path = '/api/mpp/listing-check?' + new URLSearchParams({ url: target });
+  const { request } = fixture({
+    authorizationUsed: async () => transfers > 0,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+  });
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url !== target) return new Response(null, { status: 404 });
+    probes++;
+    if (!reachable) throw new TypeError('offline');
+    return new Response(null, { status: 200 });
+  });
+  const offer = JSON.parse(Buffer.from((await request(path)).headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const headers = await signX402V2(payer, offer, 'a', '1500');
+  const first = await request(path, { headers });
+  assert.equal(first.status, 200);
+  const originalProbes = probes;
+  reachable = false;
+  const repeat = await request(path, { headers });
+  assert.equal(repeat.status, 200);
+  assert.equal(repeat.headers.get('Payment-Response'), first.headers.get('Payment-Response'));
+  assert.deepEqual(await repeat.json(), await first.json());
+  assert.equal(probes, originalProbes);
+  assert.equal(transfers, 1);
+});
+
+test('a settled direct Base authorization recovers the original listing report before signing again', async (t) => {
+  let prepared = 0;
+  let proofs = 0;
+  let probes = 0;
+  let recovering = false;
+  const target = 'https://seller.example.com/paid';
+  const path = '/api/mpp/listing-check?' + new URLSearchParams({ url: target });
+  const { request } = fixture({
+    authorizationUsed: async () => proofs > 0,
+    canPay: async () => true,
+    prepare: async () => { prepared++; return { serializedTransaction: '0x02', hash: tx, fromBlock: '1' }; },
+    confirm: async ({ nonce, hash }, recover) => {
+      assert.equal(nonce, '0x' + 'a'.repeat(64));
+      assert.equal(hash, tx);
+      if (recover) {
+        recovering = true;
+        return { status: 'paid', hash: tx };
+      }
+      proofs++;
+      return { status: 'pending' };
+    },
+  });
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url === target) probes++;
+    return new Response(null, { status: 200 });
+  });
+  const quote = await request(path);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const headers = await signX402V2(payer, offer, 'a', '1500');
+  const pending = await request(path, { headers });
+  assert.equal(pending.status, 503);
+  assert.equal((await pending.json()).error, 'company_receipt_pending');
+  const probeCount = probes;
+  const paid = await request(path, { headers });
+  assert.equal(paid.status, 200);
+  assert.equal(paid.headers.get('Payment-Required'), null);
+  assert.equal(JSON.parse(Buffer.from(paid.headers.get('Payment-Response'), 'base64')).transaction, tx);
+  assert.equal((await paid.json()).url, target);
+  assert.equal(recovering, true);
+  assert.equal(probes, probeCount);
+  assert.equal(prepared, 1);
+  assert.equal(proofs, 1);
+});
 
 test('ledger export is GET-only and rejects unauthorized requests before calling the ledger', async () => {
   const { env, dbs, request } = fixture();
@@ -186,6 +465,7 @@ test('bare buyer-map probes advertise the rails and input schema without enablin
     assert.equal(offer.accepts[0].amount, '1500');
     const key = init.method === 'GET' ? 'queryParams' : 'body';
     const { info, schema } = offer.extensions.bazaar;
+    assertValidBazaar(offer.extensions.bazaar);
     assert.equal(info.input.method, init.method);
     assert.deepEqual(info.input[key], { domain: 'cloudflare.com' });
     assert.deepEqual(schema.properties.input.properties[key].required, ['domain']);
@@ -384,6 +664,7 @@ test('bare US filing lookup advertises all payment rails and source terms withou
     { network: 'eip155:8453', amount: '1500', asset: baseUsdc },
   ]);
   assert.deepEqual(offer.extensions.bazaar.info.input.queryParams, usBusinessesDiscovery.queryParams);
+  assertValidBazaar(offer.extensions.bazaar);
   assert.deepEqual(body.accepts[0].outputSchema.output,
     { ...usBusinessesDiscovery.outputSchema, example: usBusinessesDiscovery.outputExample });
   assert.deepEqual(dbs.get(challenge.id).kv.get('result').result.businesses.map(({ state }) => state), ['NY', 'CO']);
@@ -1130,6 +1411,7 @@ test('settled MPP notifies for an outside payer only, excluding test and configu
   const deliver = enableAlerts(env, alerts);
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     assert.equal(String(input), alertUrl);
+    assert.equal(init.redirect, 'manual');
     return deliver(init);
   });
   for (const payer of [internalPayer, other, from, from]) {
@@ -1251,11 +1533,24 @@ test('bare wallet checks advertise both rails and Bazaar schemas without queryin
     assert.equal(offer.accepts[0].amount, '1500');
     assert.equal(offer.accepts[0].payTo, basePayTo);
     const { info, schema } = offer.extensions.bazaar;
+    assertValidBazaar(offer.extensions.bazaar);
     const key = init.method === 'GET' ? 'queryParams' : 'body';
     assert.equal(info.input.method, init.method);
     assert.deepEqual(info.input[key], { address: walletCheckExample });
     assert.deepEqual(schema.properties.input.properties[key], input_schema);
     assert.deepEqual(schema.properties.output.properties.example, walletCheckDiscovery.outputSchema);
+    for (const property of [schema.properties.input.properties[key].properties.address,
+      schema.properties.output.properties.example.properties.address]) {
+      assert.equal(property.pattern, '^0x[0-9a-fA-F]{40}$');
+      assert.deepEqual(property.not, { const: zeroAddress });
+    }
+    const invalid = structuredClone(offer.extensions.bazaar);
+    invalid.info.input[key].address = zeroAddress;
+    invalid.info.output.example.address = zeroAddress;
+    assert.deepEqual(validateDiscoveryExtension(invalid), {
+      valid: false,
+      errors: [`/input/${key}/address: must NOT be valid`, '/output/example/address: must NOT be valid'],
+    });
     for (const headers of [{ Authorization: 'Bearer test' }, { 'Payment-Signature': 'test' }]) {
       const rejected = await request(walletCheckPath, { ...init, headers });
       assert.equal(rejected.status, 400);
@@ -1324,6 +1619,21 @@ test('incomplete wallet RPC reads return a free 503 before x402, MPP or prepaid 
   assert.deepEqual([...readUrls], [env.BASE_RPC_URL, 'https://mainnet.base.org', 'https://base-rpc.publicnode.com']);
 });
 
+test('wallet RPC redirects are not followed and leave the request uncharged', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
+    new Response(null, { status: 307, headers: { Location: 'https://redirect.example' } }));
+  const response = await request(walletCheckPath + '?address=' + walletCheckExample);
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Payment-Required'), null);
+  const { error, charged } = await response.json();
+  assert.equal(error, 'source_unavailable');
+  assert.equal(charged, false);
+  assert.equal(dbs.size, 0);
+  assert.equal(fetchMock.mock.callCount(), 6);
+  assert.ok(fetchMock.mock.calls.every(({ arguments: [, init] }) => init.redirect === 'manual'));
+});
+
 test('wallet POST settles x402 through CDP only after a complete fallback snapshot and dedupes by address and UTC date', async (t) => {
   const { env, request } = fixture();
   env.CDP_API_KEY_ID = 'test-only';
@@ -1372,6 +1682,7 @@ test('wallet POST settles x402 through CDP only after a complete fallback snapsh
   assert.equal(cdpCalls.length, 2);
   assert.equal(cdpCalls[1].paymentRequirements.payTo, basePayTo);
   assert.deepEqual(cdpCalls[1].paymentPayload.extensions.bazaar, offer.extensions.bazaar);
+  assertValidBazaar(cdpCalls[1].paymentPayload.extensions.bazaar);
   block = '0x43';
   const repeat = await call(walletCheckExample.toLowerCase(), await signX402V2(payer, offer, 'b', '1500'));
   assert.equal(repeat.status, 200);
