@@ -9,10 +9,21 @@ export async function handleUkCompanies(request, env) {
     const response = fail('method_not_allowed', 405, null, { Allow: 'GET' });
     return request.method === 'HEAD' ? new Response(null, response) : response;
   }
+  const params = new URL(request.url).searchParams;
+  if (!params.size) {
+    return chargeForResult(request, env, {
+      amount: companiesPrice, scope: companiesPath + ':discovery', description: 'UK new companies lookup',
+      source: companiesSource, docsUrl: 'https://phantompipe.com/docs/#uk-new-companies', supportsSample: true,
+      discovery: companiesDiscovery,
+      discoveryOnly: {
+        error: 'sic_required',
+        hint: 'Discovery only. Supply 1–10 five-digit UK SIC codes (?sic=62012) without credentials to get a payable challenge.',
+      },
+    });
+  }
   let query;
   let sample;
   try {
-    const params = new URL(request.url).searchParams;
     sample = params.getAll('sample').length === 1 && params.get('sample') === 'true';
     if (sample) params.delete('sample');
     query = parseCompanyQuery(params);
