@@ -139,9 +139,11 @@ async function callTool(name, args, siteRequest) {
       if (value !== null) url.searchParams.set(key, value);
     }
     if (sample) url.searchParams.set('sample', sample);
-    return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', amount_ousd: usBusinessesPrice,
-      docs_url: usBusinessesDocs, pay_in_browser: url.href, alternative_payment: 'Base USDC x402',
-      amount_usdc: usBusinessesPrice, empty_results_free: true,
+    const payment = sample
+      ? { payment: 'Prepaid Bearer key', sample_requirement: 'Send a prepaid Bearer key with a credited Base USDC top-up in the Authorization header.' }
+      : { payment: 'Tempo MPP', amount_ousd: usBusinessesPrice, pay_in_browser: url.href,
+        alternative_payment: 'Base USDC x402', amount_usdc: usBusinessesPrice };
+    return toolResult({ url: url.href, method: 'GET', ...payment, docs_url: usBusinessesDocs, empty_results_free: true,
       prepaid: { ...prepaidOffer, sample_query: 'sample=true', sample_requires_top_up: true, sample_once_per: ['buyer_id', 'funding_wallet'] },
       charge_once_per: ['payer', 'normalized_filter', 'utc_source_snapshot_date'] });
   }
