@@ -1217,6 +1217,7 @@ test('CDP Facilitator settles x402 v2 with Bazaar metadata, dedupes repeats, and
   const alerts = [];
   const deliver = enableAlerts(env, alerts);
   const cdpCalls = [];
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256', inspect: async () => ({ status: 'pending' }) }));
   t.mock.method(console, 'info', () => {});
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = String(input);
@@ -1231,9 +1232,6 @@ test('CDP Facilitator settles x402 v2 with Bazaar metadata, dedupes repeats, and
         { success: true, transaction: tx, network: 'eip155:8453', payer: payer.address },
         { headers: { 'EXTENSION-RESPONSES': Buffer.from(JSON.stringify({ bazaar: { status: 'processing' } })).toString('base64') } },
       );
-    }
-    if (url === env.BASE_RPC_URL) {
-      return Response.json({ jsonrpc: '2.0', id: 1, result: '0x100' });
     }
     throw new Error('Unexpected fetch: ' + url);
   });
@@ -1279,10 +1277,10 @@ test('CDP Facilitator rejects KYT/insufficient funds without falling back, and f
   env.CDP_API_KEY_ID = 'cdp-key-id';
   env.CDP_API_KEY_SECRET = ed.secret;
   let mode = 'kyt';
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256', inspect: async () => ({ status: 'pending' }) }));
   t.mock.method(console, 'warn', () => {});
   t.mock.method(globalThis, 'fetch', async (input) => {
     const url = String(input);
-    if (url === env.BASE_RPC_URL) return Response.json({ jsonrpc: '2.0', id: 1, result: '0x100' });
     if (url === `${cdpFacilitatorUrl}/verify`) {
       if (mode === 'kyt') return Response.json({ isValid: false, invalidReason: 'kyt_risk_detected' }, { status: 400 });
       if (mode === 'funds') return Response.json({ isValid: false, invalidReason: 'insufficient_funds' }, { status: 400 });
@@ -1362,4 +1360,59 @@ test('CDP uncertain settle recovers onchain without double-submitting to direct 
   assert.equal(retry.status, 200);
   assert.equal(JSON.parse(Buffer.from(retry.headers.get('Payment-Response'), 'base64')).transaction, tx);
   assert.equal(directCalls, 0);
+});
+
+test('CDP persists pending state before settle, aborts when currentBlock fails, and ignores unrelated direct base-pending', async (t) => {
+  const { env, dbs } = fixture();
+  const ed = await makeEd25519KeySecret();
+  env.CDP_API_KEY_ID = 'cdp-key-id';
+  env.CDP_API_KEY_SECRET = ed.secret;
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+
+  // Seed an unrelated pending direct transfer while direct key is absent.
+  env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const db = dbs.get('company-payment-ledger');
+  db.kv.put('base-pending', 'purchase:0xother:2026-12-04:/api/mpp/other');
+  db.kv.put('purchase:0xother:2026-12-04:/api/mpp/other', { version: 2, result: {}, proof: { payer: '0xother', units: '1000' } });
+
+  let blockOk = false;
+  let pendingRecordedBeforeSettle = false;
+  let settleCalls = 0;
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({
+    currentBlock: async () => {
+      if (!blockOk) throw new Error('rpc down');
+      return '250';
+    },
+    inspect: async () => ({ status: 'pending' }),
+  }));
+  t.mock.method(console, 'info', () => {});
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = String(input);
+    if (url === `${cdpFacilitatorUrl}/verify`) return Response.json({ isValid: true });
+    if (url === `${cdpFacilitatorUrl}/settle`) {
+      settleCalls++;
+      const entry = [...db.values.entries()].find(([k]) => k.includes(':guard'));
+      pendingRecordedBeforeSettle = !!entry?.[1]?.cdpPending && entry[1].fromBlock === '250';
+      return Response.json({ success: true, transaction: tx, network: 'eip155:8453' });
+    }
+    throw new Error('Unexpected fetch: ' + url);
+  });
+
+  const payer = privateKeyToAccount('0x' + '5'.repeat(64));
+  const url = origin + usBusinessesPath;
+  const result = { rows: [{ name: 'Delta LLC' }], source_retrieved_at: '2026-12-04T00:00:00Z' };
+  const terms = { amount: '0.001', scope: usBusinessesPath + ':guard', description: 'US new businesses', result };
+  const call = (headers) => chargeForResult(new Request(url, { headers }), env, terms);
+  const offer = JSON.parse(Buffer.from((await call()).headers.get('Payment-Required'), 'base64'));
+  const headers = await signX402V2(payer, offer, '7', '1000');
+
+  const noBlock = await call(headers);
+  assert.equal(noBlock.status, 503);
+  assert.equal(settleCalls, 0);
+
+  blockOk = true;
+  const ok = await call(headers);
+  assert.equal(ok.status, 200);
+  assert.equal(settleCalls, 1);
+  assert.equal(pendingRecordedBeforeSettle, true);
 });

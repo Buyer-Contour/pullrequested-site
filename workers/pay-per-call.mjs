@@ -550,39 +550,47 @@ export class PayPerCallLedger {
           if (verified.status === 'insufficient_funds') return fail('insufficient_base_usdc', 402, sourceAt);
           if (verified.status === 'rejected') return fail('invalid_x402_credential', 400, sourceAt);
           if (verified.status === 'valid') {
-            const fromBlock = await this.baseInspector().currentBlock().catch(() => '0');
+            let fromBlock;
+            try {
+              fromBlock = await this.baseInspector().currentBlock();
+            } catch {
+              return fail('company_receipt_pending', 503, sourceAt);
+            }
+            const pendingProof = { ...proof, units: usdUnits(amount) };
+            this.storage.transactionSync(() => {
+              this.storage.kv.put(purchaseKey, {
+                cdpPending: true, fromBlock, version, identity, result, proof: pendingProof, expires: proof.validBefore,
+              });
+              this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
+            });
             const settled = await cdp.settle(cdpRequest);
             if (settled.status === 'paid') {
               const paid = { paid: true, hash: settled.hash, result, version };
-              this.storage.transactionSync(() => {
-                this.storage.kv.put(purchaseKey, paid);
-                this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
-              });
+              this.storage.kv.put(purchaseKey, paid);
               alertPurchase(paid);
               return response(paid);
             }
-            if (settled.status === 'insufficient_funds') return fail('insufficient_base_usdc', 402, sourceAt);
-            if (settled.status === 'rejected') return fail('company_payment_failed', 402, sourceAt);
+            if (settled.status === 'insufficient_funds' || settled.status === 'rejected') {
+              this.storage.transactionSync(() => {
+                this.storage.kv.delete(purchaseKey);
+                this.storage.kv.delete(nonceKey);
+              });
+              return fail(settled.status === 'insufficient_funds' ? 'insufficient_base_usdc' : 'company_payment_failed', 402, sourceAt);
+            }
             if (settled.status === 'uncertain') {
-              const pendingProof = { ...proof, units: usdUnits(amount) };
               const view = await this.baseInspector().inspect({ ...pendingProof, fromBlock }, false);
               if (view.status === 'paid') {
                 const paid = { paid: true, hash: view.hash, result, version };
-                this.storage.transactionSync(() => {
-                  this.storage.kv.put(purchaseKey, paid);
-                  this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
-                });
+                this.storage.kv.put(purchaseKey, paid);
                 alertPurchase(paid);
                 return response(paid);
               }
-              this.storage.transactionSync(() => {
-                this.storage.kv.put(purchaseKey, {
-                  cdpPending: true, fromBlock, version, identity, result, proof: pendingProof, expires: proof.validBefore,
-                });
-                this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
-              });
               return fail('company_receipt_pending', 503, sourceAt);
             }
+            this.storage.transactionSync(() => {
+              this.storage.kv.delete(purchaseKey);
+              this.storage.kv.delete(nonceKey);
+            });
             console.warn('CDP facilitator settle unavailable, falling back to direct Base settlement', { status: settled.httpStatus });
           } else {
             console.warn('CDP facilitator verify unavailable, falling back to direct Base settlement', { status: verified.httpStatus });
