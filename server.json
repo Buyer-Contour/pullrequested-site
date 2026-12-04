@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.phantompipe/phantom-pipe",
   "title": "Phantom Pipe",
-  "description": "Companies House lead lists by SIC and town; US filings, buyer maps, rival and Base wallet checks.",
+  "description": "Companies House lead lists by SIC and town; US filings, buyer maps, rival reports, Base wallet checks and API listing checks.",
   "version": "1.0.3",
   "websiteUrl": "https://phantompipe.com/docs/",
   "remotes": [

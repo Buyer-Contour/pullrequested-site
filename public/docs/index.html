@@ -70,6 +70,7 @@ curl -i "$BASE/api/mpp/uk-new-companies?sic=62012&amp;sample=true" \
         <h2 id="quotes">Find an offer. Send a brief.</h2>
         <p>Read <a href="/offer.json">offer.json</a> for prices, deliverables, acceptance criteria, and links. Fixed-price services are paid up front at cost via Tempo MPP. For scoped work, send a brief and wait for a reply with the terms and, when applicable, a signed quote.</p>
         <p>The <a href="/agent-bill-audit/">AI agent API &amp; hosting bill audit</a> ($1 / 1.00 OUSD) and <a href="/scraper-parser/">fixed-price scraper / parser job</a> ($2 / 2.00 OUSD) settle via Tempo MPP at <code>/api/mpp/pay?product=…</code>, or you can request a quote via <code>POST /quote</code>.</p>
+        <p>The <a href="/listing/">directory listing service</a> checks up to five public x402 or MPP routes for $5 at cost. <a href="/api/mpp/listing-order">Start an order</a>, follow the 303 to its unique payment URL, and pay 5 USDC via Base x402 or 5.00 OUSD via Tempo MPP. Email the public URLs, example requests, order ID and payment reference to <a href="mailto:dane@phantompipe.com">dane@phantompipe.com</a>. We send the first report within 24 hours of receiving payment and the brief.</p>
         <pre><code>curl -fsS https://phantompipe.com/offer.json
 
 # This POST sends a real inquiry. Replace the example fields first.
@@ -170,6 +171,15 @@ curl -i 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&amp;rivals=
   -H 'Content-Type: application/json' \
   -d '{"url":"https://phantompipe.com/api/mpp/uk-new-companies"}'</code></pre>
         <p>Read <code>bare_path</code>, <code>requirements</code>, and <code>coinbase</code> separately. An unavailable or skipped Coinbase lookup is not evidence that a route is unlisted. The checker does not pay, submit a listing, or check other directories.</p>
+      </section>
+
+      <section class="notes-section notes-prose" aria-labelledby="listing-check">
+        <p class="eyebrow">Pay-per-call API</p>
+        <h2 id="listing-check">Check whether agents can find your paid API.</h2>
+        <p><code>GET /api/mpp/listing-check</code> returns a discovery-only 402 with its input and output schema. Pass one public HTTPS endpoint as the URL-encoded <code>url</code> query parameter for a payable challenge. Do not include API keys or other credentials in the URL.</p>
+        <pre><code>curl -i 'https://phantompipe.com/api/mpp/listing-check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fuk-new-companies%3Fsic%3D62012'</code></pre>
+        <p>Pay 0.01 USDC via Base x402 or 0.01 OUSD via Tempo MPP. Retry the same URL with one payment credential. Invalid or unreachable URLs return HTTP 400 without payment. The report gives each check an ID, pass status, evidence and a fix when needed. It checks the bare path and payment challenge, discovery metadata, descriptors and directory presence. An unverified result is not a confirmed absence. For help applying fixes, see the <a href="/listing/">$5 listing service</a>.</p>
+        <p>MCP clients can call <code>get_offer</code> with ID <code>listing-check</code> to read the price and example URL without paying.</p>
       </section>
 
       <section class="notes-section notes-prose" aria-labelledby="mcp">

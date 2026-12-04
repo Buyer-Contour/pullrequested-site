@@ -94,6 +94,86 @@ function enableAlerts(env, alerts, recipient = 'dane@phantompipe.com') {
   };
 }
 
+test('listing check exposes a bare discovery 402 with both rails and never probes on invalid input', async () => {
+  const { dbs, request } = fixture();
+  const route = '/api/mpp/listing-check';
+  const response = await request(route);
+  assert.equal(response.status, 402);
+  assert.equal(Challenge.fromResponse(response).request.amount, '10000');
+  const x402 = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+  assert.equal(x402.resource.url, origin + route);
+  assert.equal(x402.accepts[0].amount, '10000');
+  const bazaar = x402.extensions.bazaar;
+  assert.match(bazaar.info.input.queryParams.url, /^https:\/\/phantompipe.com/);
+  assert.deepEqual(bazaar.schema.properties.input.properties.queryParams.required, ['url']);
+  assert.ok(bazaar.schema.properties.output.properties.example.required.includes('checks'));
+  for (const suffix of ['?url=', '?url=http://example.com', '?url=https://127.0.0.1', '?url=https://user:secret@example.com', '?url=https://example.com&url=https://example.net', '?typo=x']) {
+    const invalid = await request(route + suffix);
+    assert.equal(invalid.status, 400, suffix);
+    assert.equal(invalid.headers.get('Payment-Required'), null);
+  }
+  assert.equal(dbs.size, 0);
+});
+
+test('listing check snapshots the shared probe report and does not charge for an unreachable target', async (t) => {
+  const { dbs, env, request } = fixture();
+  const route = '/api/mpp/listing-check';
+  const target = 'https://seller.example.com/v1/tool';
+  const targetQuery = '?url=' + encodeURIComponent(target + '?public=example');
+  let reachable = false;
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    requests.push(String(input));
+    assert.equal(init.redirect, 'manual');
+    if (input === target) {
+      if (!reachable) throw new TypeError('unreachable');
+      const x402 = { x402Version:2, resource:{url:target}, accepts:[{
+        amount:'100', asset:baseUsdc, maxTimeoutSeconds:300, network:'eip155:8453', payTo:basePayTo, scheme:'exact',
+      }], extensions:{bazaar:{info:{input:{type:'http',method:'GET'},output:{type:'json',example:{ok:true}}},
+        schema:{properties:{input:{type:'object'},output:{type:'object'}}}}} };
+      return Response.json({}, { status: 402, headers: { 'Payment-Required': Buffer.from(JSON.stringify(x402)).toString('base64') } });
+    }
+    if (String(input).includes('api.cdp.coinbase.com')) {
+      return Response.json({ resources: [], pagination: { offset: 0, total: 0 } });
+    }
+    return new Response(null, { status: 404 });
+  });
+  const unavailable = await request(route + targetQuery);
+  assert.equal(unavailable.status, 400);
+  assert.equal(unavailable.headers.get('Payment-Required'), null);
+  assert.equal(dbs.size, 0);
+  reachable = true;
+  const payable = await request(route + targetQuery);
+  assert.equal(payable.status, 402);
+  const challenge = Challenge.fromResponse(payable);
+  const saved = await env.PAY_PER_CALL_STATE.getByName(challenge.id).fetch('https://results.internal/');
+  const { result: snapshot } = await saved.json();
+  assert.equal(snapshot.url, target);
+  assert.equal(snapshot.fix_offer_url, origin + '/listing/');
+  const checks = Object.fromEntries(snapshot.checks.map(({ id, pass }) => [id, pass]));
+  assert.deepEqual(checks, { bare_path_402: true, x402_requirements: true, mpp_challenge: false, discovery_descriptor: false,
+    cdp_discovery: false, x402scan: null, mppscan: null, bazaar_metadata: true });
+  assert.ok(snapshot.checks.filter(({ pass }) => pass !== true).every(({ fix }) => fix?.length));
+  assert.ok(requests.includes(target));
+  assert.ok(!requests.some((url) => url.includes('public=example')));
+
+});
+
+test('site-only listing orders get separate URLs and share the Base and Tempo rails', async () => {
+  const { request } = fixture();
+  const route = '/api/mpp/listing-order';
+  const starts = await Promise.all([request(route), request(route)]);
+  assert.ok(starts.every(({ status }) => status === 303));
+  const [first, second] = starts.map((response) => new URL(response.headers.get('Location')));
+  assert.notEqual(first.search, second.search);
+  const challenge = await request(first.pathname + first.search);
+  assert.equal(challenge.status, 402);
+  assert.equal(Challenge.fromResponse(challenge).request.amount, '5000000');
+  const base = JSON.parse(Buffer.from(challenge.headers.get('Payment-Required'), 'base64'));
+  assert.equal(base.accepts[0].amount, '5000000');
+  assert.equal(base.accepts[0].payTo, basePayTo);
+});
+
 test('ledger export is GET-only and rejects unauthorized requests before calling the ledger', async () => {
   const { env, dbs, request } = fixture();
   const route = '/api/internal/ledger-export';

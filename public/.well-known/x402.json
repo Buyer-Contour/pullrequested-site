@@ -75,6 +75,21 @@
     },
     {
       "method": "GET",
+      "path": "/api/mpp/listing-check",
+      "url": "https://phantompipe.com/api/mpp/listing-check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fuk-new-companies%3Fsic%3D62012",
+      "description": "Check listing readiness for one public paid x402 or MPP endpoint. Returns per-check status and exact fixes. Invalid or unreachable URLs are free.",
+      "mimeType": "application/json",
+      "payment": {
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "payTo": "0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765",
+        "amount": "10000",
+        "amount_usdc": "0.01"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/offer.json",
       "description": "Consulting services, pay-per-call endpoints, deliverables, and instructions for submitting a quote request.",
       "mimeType": "application/json"

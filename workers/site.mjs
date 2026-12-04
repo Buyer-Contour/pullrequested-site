@@ -1,6 +1,8 @@
 import serverManifest from '../server.json' with { type: 'json' };
 import { withVariant } from '../lib/variants.mjs';
 import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
+import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
+import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { handleMcp } from './mcp.mjs';
 import { chargeForResult, ledgerExportPath, readLedgerExport } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
@@ -26,6 +28,7 @@ function x402Discovery(request, url) {
     url.origin + usBusinessesPath,
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
+    url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
   ] }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
@@ -48,6 +51,8 @@ const pages = new Map([
   ['/scraper-parser/', '/scraper-parser/index.html'],
   ['/x402-check', '/x402-check/index.html'],
   ['/x402-check/', '/x402-check/index.html'],
+  ['/listing', '/listing/index.html'],
+  ['/listing/', '/listing/index.html'],
   ['/receipts', '/receipts/index.html'],
   ['/receipts/', '/receipts/index.html'],
   ['/samples', '/receipts/index.html'],
@@ -105,7 +110,7 @@ async function taggedDiscovery(response, headers, url) {
     return Response.json(offer, { status: response.status, headers });
   }
   const text = await response.text();
-  const links = /https:\/\/phantompipe\.com\/(?:quote\/?|offer\.json|services\/|agent-bill-audit\/|scraper-parser\/)?(?=[\s)]|$)/g;
+  const links = /https:\/\/phantompipe\.com\/(?:quote\/?|offer\.json|services\/|agent-bill-audit\/|scraper-parser\/|listing\/)?(?=[\s)]|$)/g;
   return new Response(text.replace(links, (link) => withVariant(link, url)), { status: response.status, headers });
 }
 
@@ -136,6 +141,8 @@ const site = {
     if (pathname === companiesPath) return handleUkCompanies(request, env);
     if (pathname === usBusinessesPath) return handleUsBusinesses(request, env);
     if (pathname === buyerMapPath) return handleBuyerMap(request, env);
+    if (pathname === listingCheckPath) return handleListingCheck(request, env);
+    if (pathname === listingOrderPath) return handleListingOrder(request, env);
     if (pathname === rivalsPath) return handleRivalChanges(request, env);
     if (pathname === walletCheckPath) return handleWalletCheck(request, env);
     if (pathname.startsWith('/api/prepaid/')) {
