@@ -141,6 +141,20 @@ function settle(env, input) {
   });
 }
 
+const orderKey = (scope) => 'purchase:order::' + scope;
+
+function paidOrderResponse(paid) {
+  const headers = paid.prepaidReceipt ? { 'Prepaid-Receipt': paid.prepaidReceipt }
+    : paid.version ? x402Response(paid.hash, paid.payer, paid.version) : { 'Payment-Receipt': paid.receipt };
+  return json(paid.result, 200, headers);
+}
+
+function findPaidPayment(env, input) {
+  return env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName).fetch('https://results.internal/paid-payment', {
+    method: 'POST', body: JSON.stringify(input),
+  });
+}
+
 async function fingerprint(authorization) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(authorization));
   return Buffer.from(hash).toString('hex');
@@ -148,7 +162,7 @@ async function fingerprint(authorization) {
 
 export async function chargeForResult(request, env, {
   amount, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
-  sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false,
+  sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, oncePerOrder = false, perPayment = false,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -158,15 +172,21 @@ export async function chargeForResult(request, env, {
   const legacyX402 = request.headers.get('X-Payment');
   const modernX402 = request.headers.get('Payment-Signature');
   try {
+    if (oncePerOrder) {
+      const url = 'https://results.internal/paid-order?' + new URLSearchParams({ scope });
+      const existing = await env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName).fetch(url);
+      if (existing.status !== 404) return existing;
+    }
     const cdpEnabled = !!(env.CDP_API_KEY_ID?.trim() && env.CDP_API_KEY_SECRET?.trim()) && env.X402_FACILITATOR !== 'direct';
     const x402Enabled = !!env.BASE_SETTLER_PRIVATE_KEY || cdpEnabled;
     const pullOnly = x402Enabled || !legacyTempoFallback;
     const baseProof = legacyX402 !== null || modernX402 !== null;
+    const version = legacyX402 !== null ? 1 : 2;
     if (discoveryOnly && (authorization !== null || baseProof)) return fail(discoveryOnly.error ?? 'domain_required', 400);
     if ((legacyX402 !== null && modernX402 !== null) || (authorization !== null && baseProof)) {
       return fail('use_one_payment_credential', 400);
     }
-    const terms = { amount, scope, description };
+    const terms = { amount, scope, description, oncePerOrder, perPayment };
     const bearer = /^Bearer(?:\s|$)/i.test(authorization ?? '');
     const keyHash = bearer ? await prepaidKeyHash(authorization) : null;
     if (bearer && !keyHash) return fail('invalid_prepaid_key', 401);
@@ -183,6 +203,14 @@ export async function chargeForResult(request, env, {
         return fail('invalid_payment_credential', 400);
       }
       const { challenge } = credential;
+      const pull = challenge.request.methodDetails?.supportedModes?.join(',') === 'pull';
+      let proof;
+      if (perPayment && pull && BigInt(challenge.request.amount) === BigInt(units)) {
+        proof = await tempoPull(credential, config);
+        if (!proof) return fail('invalid_payment_credential', 400);
+        const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash });
+        if (existing.status !== 404) return existing;
+      }
       const snapshot = env.PAY_PER_CALL_STATE.getByName(challenge.id);
       sourceAt = challenge.meta?.source_retrieved_at ?? sourceAt;
       const saved = await snapshot.fetch('https://results.internal/');
@@ -191,11 +219,12 @@ export async function chargeForResult(request, env, {
       result = withFilter(savedResult, filter);
       sourceAt = result.source_retrieved_at;
       if (savedScope !== scope || BigInt(challenge.request.amount) !== BigInt(units)) return fail('payment_query_mismatch', 400, sourceAt);
-      if (challenge.request.methodDetails?.supportedModes?.join(',') === 'pull') {
-        const proof = await tempoPull(credential, config);
+      if (pull) {
+        proof ??= await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
         return await settle(env, { ...terms, result, proof, filter, authorization, url: request.url });
       }
+      if (oncePerOrder) return fail('invalid_payment_credential', 400, sourceAt);
       const hash = await fingerprint(authorization);
       if (x402Enabled) {
         if (receipt && credentialHash !== hash) return fail('payment_replayed', 409, sourceAt);
@@ -243,6 +272,14 @@ export async function chargeForResult(request, env, {
       return json(result, 200, { 'Payment-Receipt': header });
     }
 
+    let proof;
+    if (perPayment && baseProof && x402Enabled) {
+      proof = await parseX402(legacyX402 ?? modernX402, version, usdUnits(amount));
+      if (!proof) return fail('invalid_x402_credential', 400);
+      const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'base:' + proof.nonce,
+        baseAttempt: { amount, proof, version, perPayment } });
+      if (existing.status !== 404) return existing;
+    }
     if (discoveryOnly) result = {};
     else if (typeof suppliedResult === 'function') result = await suppliedResult();
     if (result instanceof Response) return result;
@@ -253,7 +290,7 @@ export async function chargeForResult(request, env, {
     const units = !isFree || baseProof ? usdUnits(amount) : undefined;
     let prepaidError;
     if (bearer) {
-      const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample });
+      const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample, oncePerOrder });
       if (response.ok) return response;
       const { error } = await response.json();
       if (error === 'sample_requires_top_up') {
@@ -268,8 +305,7 @@ export async function chargeForResult(request, env, {
     if (isFree && !baseProof) return json(result);
     if (baseProof) {
       if (!x402Enabled) return isFree ? json(result) : fail('base_settlement_unavailable', 503, sourceAt);
-      const version = legacyX402 !== null ? 1 : 2;
-      const proof = await parseX402(legacyX402 ?? modernX402, version, units);
+      proof ??= await parseX402(legacyX402 ?? modernX402, version, units);
       if (!proof) return isFree ? json(result) : fail('invalid_x402_credential', 400, sourceAt);
       const offer = x402Offer(request.url, units, description, discovery, request.method);
       const cdpRequest = cdpSettlementInput(proof, offer, version);
@@ -339,18 +375,68 @@ export class PayPerCallLedger {
     return baseReader(this.env);
   }
 
+  queuePayment(run) {
+    const next = this.paymentQueue.then(run);
+    this.paymentQueue = next.catch(() => {});
+    return next;
+  }
+
+  async recoverExpiredTempoOrder(key, scope, saved) {
+    if (saved.version || saved.expires + 30 > Math.floor(Date.now() / 1000)) return saved;
+    const config = mppConfig(this.env);
+    if (!config) return saved;
+    const receipt = await confirmedTempoPayment({ challenge: saved.challenge }, saved.hash, config);
+    if (!receipt) {
+      this.storage.kv.delete(key);
+      return null;
+    }
+    const paid = { paid: true, hash: saved.hash, receipt, result: saved.result };
+    this.storage.kv.put(key, paid);
+    notifyPayment(this.ctx, this.env, () => ({
+      rail: 'mpp', scope, funders: [saved.payer], units: saved.challenge.request.amount, transaction: saved.hash,
+    }));
+    return paid;
+  }
+
   async fetch(request) {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url);
+    const path = url.pathname;
     if (path === ledgerExportPath) return exportLedgerPage(request, this.storage);
+    if (request.method === 'GET' && path === '/paid-order') {
+      const paid = this.storage.kv.get(orderKey(url.searchParams.get('scope')));
+      return paid?.paid ? paidOrderResponse(paid) : new Response(null, { status: 404 });
+    }
+    if (request.method === 'POST' && path === '/paid-payment') {
+      const { scope, payer, identity, baseAttempt } = await request.json();
+      return this.queuePayment(() => {
+        const mapped = this.storage.kv.get('nonce:' + payer + ':' + identity);
+        if (mapped && mapped.scope !== scope) return failure('payment_query_mismatch', 400);
+        const saved = mapped && this.storage.kv.get(mapped.key);
+        if (saved?.paid) return paidOrderResponse({ ...saved, payer });
+        if (saved?.version && baseAttempt) return this.settlePayment({ ...baseAttempt, scope, result: saved.result });
+        return new Response(null, { status: 404 });
+      });
+    }
     if (request.method === 'POST' && path.startsWith('/prepaid/')) {
-      return handlePrepaidLedger(this.storage, path, await request.json(), (...args) => verifyBaseDeposit(this.env, ...args),
-        (event) => notifyPayment(this.ctx, this.env, () => event));
+      const input = await request.json();
+      const purchase = (key) => handlePrepaidLedger(this.storage, path, input, (...args) => verifyBaseDeposit(this.env, ...args),
+        (event) => notifyPayment(this.ctx, this.env, () => event), key);
+      if (path === '/prepaid/purchase' && input.oncePerOrder) {
+        return this.queuePayment(async () => {
+          const key = orderKey(input.scope);
+          let saved = this.storage.kv.get(key);
+          if (saved && !saved.paid) {
+            saved = await this.recoverExpiredTempoOrder(key, input.scope, saved).catch(() => saved);
+          }
+          if (saved) return saved.paid ? paidOrderResponse(saved) : failure('company_receipt_pending', 503);
+          return purchase(key);
+        });
+      }
+      return purchase();
     }
     if (request.method === 'POST' && path === '/settle') {
       const input = await request.json();
-      const next = this.paymentQueue.then(() => this.settlePayment(input));
-      this.paymentQueue = next.catch(() => {});
-      return next;
+      return this.queuePayment(() => this.settlePayment(input));
     }
     if (request.method === 'POST' && path === '/quota') {
       const minute = Math.floor(Date.now() / 60_000);
@@ -434,18 +520,23 @@ export class PayPerCallLedger {
 
   async settlePayment(input) {
     const { scope, amount, description, result, proof, cdpRequest, version, authorization, url, recordedReceipt, previouslyRecorded,
-      legacy, free: isFree, filter } = input;
+      legacy, free: isFree, filter, oncePerOrder, perPayment } = input;
     const sourceAt = result.source_retrieved_at ?? null;
     const fail = (error, status, date = sourceAt) => failure(error, status, date, undefined, result.data_source, filter);
-    const key = 'purchase:' + proof.payer + ':' + (result.snapshot_date ?? sourceAt?.slice(0, 10) ?? '') + ':' + scope;
     const identity = version ? 'base:' + proof.nonce : 'tempo:' + proof.hash;
+    const snapshot = result.snapshot_date ?? sourceAt?.slice(0, 10) ?? '';
+    const key = oncePerOrder ? orderKey(scope)
+      : 'purchase:' + proof.payer + ':' + (perPayment ? identity.replace(':', '-') : snapshot) + ':' + scope;
     const nonceKey = 'nonce:' + proof.payer + ':' + identity;
+    const paymentIdentity = oncePerOrder ? proof.payer + ':' + identity : identity;
     const mapped = this.storage.kv.get(nonceKey);
     if (mapped && mapped.scope !== scope) return fail('payment_query_mismatch', 400, sourceAt);
     const purchaseKey = mapped?.key ?? key;
     let saved = this.storage.kv.get(purchaseKey);
+    if (oncePerOrder && saved?.paid) return paidOrderResponse(saved);
     const response = (paid) => json(withFilter(paid.result, filter), 200, paid.version
       ? x402Response(paid.hash, proof.payer, version ?? paid.version) : { 'Payment-Receipt': paid.receipt });
+    const paymentPayer = oncePerOrder ? { payer: proof.payer } : {};
     const alertPurchase = (paid, { scope: paidScope = scope, payer = proof.payer, units, query = filter } = {}) => {
       notifyPayment(this.ctx, this.env, () => ({
         rail: paid.version ? 'x402' : 'mpp', scope: paidScope, funders: [payer],
@@ -455,10 +546,11 @@ export class PayPerCallLedger {
     };
     const cdp = version ? this.cdpRail() : null;
     const rail = version ? this.baseRail() : null;
-    if (version && (saved || !isFree)) {
+    const knownAttempt = (oncePerOrder || perPayment) && mapped && saved;
+    if (version && !knownAttempt && (saved || !isFree)) {
       if (!rail && !cdp) return fail('base_settlement_unavailable', 503, sourceAt);
       if (!saved?.cdpPending && !cdp && await rail.authorizationUsed(proof)) {
-        return fail('fresh_x402_authorization_required', 400, sourceAt);
+        return perPayment ? fail('payment_replayed', 409, sourceAt) : fail('fresh_x402_authorization_required', 400, sourceAt);
       }
       if (!saved?.cdpPending && (proof.validAfter >= Math.floor(Date.now() / 1000) || proof.validBefore <= Math.floor(Date.now() / 1000)
         || proof.validBefore > Math.floor(Date.now() / 1000) + 300)) {
@@ -475,14 +567,15 @@ export class PayPerCallLedger {
       if (saved?.cdpPending) {
         const view = await this.baseInspector().inspect({ ...saved.proof, ...saved }, true);
         if (view.status === 'paid') {
-          const paid = { paid: true, hash: view.hash, result: saved.result, version: saved.version };
+          const paid = { paid: true, hash: view.hash, result: saved.result, version: saved.version,
+            ...(oncePerOrder && { payer: saved.proof.payer }) };
           this.storage.kv.put(purchaseKey, paid);
-          alertPurchase(paid, { units: saved.proof.units });
-          return response(paid);
+          alertPurchase(paid, { payer: saved.proof.payer, units: saved.proof.units });
+          return oncePerOrder ? paidOrderResponse(paid) : response(paid);
         }
         if (view.status === 'expired') {
           this.storage.kv.delete(purchaseKey);
-          if (saved.identity === identity) return fail('base_settlement_unavailable', 503, sourceAt);
+          if (saved.identity === paymentIdentity) return fail('base_settlement_unavailable', 503, sourceAt);
           saved = null;
         } else {
           return fail('company_receipt_pending', 503, sourceAt);
@@ -505,7 +598,8 @@ export class PayPerCallLedger {
           return fail('company_receipt_pending', 503, sourceAt);
         }
         const paid = settlement.status === 'paid'
-          ? { paid: true, hash: settlement.hash, result: pending.result, version: pending.version } : null;
+          ? { paid: true, hash: settlement.hash, result: pending.result, version: pending.version,
+            ...(basePending.startsWith('purchase:order::') && { payer: pending.proof.payer }) } : null;
         this.storage.transactionSync(() => {
           if (paid) this.storage.kv.put(basePending, paid);
           else this.storage.kv.delete(basePending);
@@ -518,8 +612,8 @@ export class PayPerCallLedger {
           });
         }
         if (basePending === purchaseKey) {
-          if (paid) return response(paid);
-          if (saved.identity === identity) return fail('base_settlement_unavailable', 503, sourceAt);
+          if (paid) return oncePerOrder ? paidOrderResponse(paid) : response(paid);
+          if (saved.identity === paymentIdentity) return fail('base_settlement_unavailable', 503, sourceAt);
           saved = null;
         }
         return null;
@@ -529,7 +623,11 @@ export class PayPerCallLedger {
         const blocked = await recoverBasePending();
         if (blocked) return blocked;
       }
-      if (saved && saved.identity !== identity) {
+      if (oncePerOrder && saved && saved.identity !== paymentIdentity) {
+        saved = await this.recoverExpiredTempoOrder(purchaseKey, scope, saved);
+        if (saved?.paid) return paidOrderResponse(saved);
+        if (saved) return fail('company_receipt_pending', 503, sourceAt);
+      } else if (saved && saved.identity !== paymentIdentity) {
         if (saved.version || saved.expires + 30 > now) return fail('company_receipt_pending', 503, sourceAt);
         const { config } = createPayment(this.env, true);
         const receipt = await confirmedTempoPayment({ challenge: saved.challenge }, saved.hash, config);
@@ -566,13 +664,13 @@ export class PayPerCallLedger {
             const pendingProof = { ...proof, units: usdUnits(amount) };
             this.storage.transactionSync(() => {
               this.storage.kv.put(purchaseKey, {
-                cdpPending: true, fromBlock, version, identity, result, proof: pendingProof, expires: proof.validBefore,
+                cdpPending: true, fromBlock, version, identity: paymentIdentity, result, proof: pendingProof, expires: proof.validBefore,
               });
               this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
             });
             const settled = await cdp.settle(cdpRequest);
             if (settled.status === 'paid') {
-              const paid = { paid: true, hash: settled.hash, result, version };
+              const paid = { paid: true, hash: settled.hash, result, version, ...paymentPayer };
               this.storage.kv.put(purchaseKey, paid);
               alertPurchase(paid);
               return response(paid);
@@ -587,7 +685,7 @@ export class PayPerCallLedger {
             if (settled.status === 'uncertain') {
               const view = await this.baseInspector().inspect({ ...pendingProof, fromBlock }, false);
               if (view.status === 'paid') {
-                const paid = { paid: true, hash: view.hash, result, version };
+                const paid = { paid: true, hash: view.hash, result, version, ...paymentPayer };
                 this.storage.kv.put(purchaseKey, paid);
                 alertPurchase(paid);
                 return response(paid);
@@ -612,7 +710,7 @@ export class PayPerCallLedger {
           if (blocked) return blocked;
           if (this.storage.kv.get('base-pending')) return fail('company_receipt_pending', 503, sourceAt);
           const transaction = await rail.prepare(proof);
-          saved = { ...transaction, version, identity, result, proof: { ...proof, units: usdUnits(amount) }, expires: proof.validBefore };
+          saved = { ...transaction, version, identity: paymentIdentity, result, proof: { ...proof, units: usdUnits(amount) }, expires: proof.validBefore };
           this.storage.transactionSync(() => {
             this.storage.kv.put(purchaseKey, saved);
             this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
@@ -630,7 +728,8 @@ export class PayPerCallLedger {
           return fail('company_payment_expired', 410, sourceAt);
         }
         if (!saved) {
-          saved = { hash: proof.hash, identity, result, expires: proof.validBefore, challenge: credential.challenge };
+          saved = { hash: proof.hash, identity: paymentIdentity, result, expires: proof.validBefore, challenge: credential.challenge,
+            ...paymentPayer };
           this.storage.transactionSync(() => {
             this.storage.kv.put(purchaseKey, saved);
             this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
@@ -655,7 +754,7 @@ export class PayPerCallLedger {
         });
         return fail('company_payment_failed', 402, sourceAt);
       }
-      const paid = { paid: true, hash: saved.hash, receipt: saved.receipt, result: saved.result, version: saved.version };
+      const paid = { paid: true, hash: saved.hash, receipt: saved.receipt, result: saved.result, version: saved.version, ...paymentPayer };
       this.storage.transactionSync(() => {
         this.storage.kv.put(purchaseKey, paid);
         if (version) this.storage.kv.delete('base-pending');

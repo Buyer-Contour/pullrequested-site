@@ -440,6 +440,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.deepEqual(await discovery.json(), { version: 1, resources: [
     origin + '/api/mpp/uk-new-companies?sic=62012', origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
+    resources.find(({ path }) => path === '/api/mpp/listing-check').url,
   ] });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
@@ -453,6 +454,8 @@ test('Cloudflare serves the fixed-price catalog and dedicated offer pages at bot
     ['/agent-bill-audit/', /AI agent API &amp; hosting bill audit — Phantom Pipe/],
     ['/scraper-parser', /Fixed-price scraper \/ parser job — Phantom Pipe/],
     ['/scraper-parser/', /Fixed-price scraper \/ parser job — Phantom Pipe/],
+    ['/listing', /Get your paid API found by agents — Phantom Pipe/],
+    ['/listing/', /Get your paid API found by agents — Phantom Pipe/],
   ]) {
     const response = await get(path);
     assert.equal(response.status, 200);

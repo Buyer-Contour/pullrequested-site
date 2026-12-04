@@ -295,7 +295,7 @@ function reserveDeposit(kv, now, requestedUnits) {
   return null;
 }
 
-export async function handlePrepaidLedger(storage, path, input, verifyDeposit, notify) {
+export async function handlePrepaidLedger(storage, path, input, verifyDeposit, notify, orderKey) {
   const { kv } = storage;
   if (path === '/prepaid/create') {
     const key = input.keyHash ? null : 'pp_' + Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex');
@@ -413,6 +413,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     const receipt = crypto.randomUUID();
     if (sample) recordSampleWallets(kv, id, account.fundingWallets);
     kv.put(key, { scope, result, receipt });
+    if (orderKey) kv.put(orderKey, { paid: true, result, prepaidReceipt: receipt });
     if (!sample) event = {
       rail: 'prepaid_debit', scope, receipt, units, funders: account.fundingWallets, query: result.filter, companies: result.companies,
     };

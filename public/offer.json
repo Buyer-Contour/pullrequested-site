@@ -103,6 +103,19 @@
       "alternative_payment": {"protocol":"x402", "scheme":"exact", "network":"eip155:8453", "currency":"USDC", "amount":"0.001"},
       "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid."},
       "charge_once_per": ["payer", "normalized_address", "utc_source_snapshot_date"]
+    },
+    {
+      "id": "listing-check",
+      "name": "Paid API listing check",
+      "description": "Check bare-path HTTP 402, x402/MPP challenges, discovery metadata, descriptors and index presence. Get per-check fixes and a link to order hands-on listing help. Invalid or unreachable target URLs are free.",
+      "method": "GET",
+      "url": "https://phantompipe.com/api/mpp/listing-check",
+      "example_url": "https://phantompipe.com/api/mpp/listing-check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fuk-new-companies%3Fsic%3D62012",
+      "docs_url": "https://phantompipe.com/docs/#listing-check",
+      "fix_offer_url": "https://phantompipe.com/listing/",
+      "discovery": "A bare GET returns a discovery-only 402. Supply the public endpoint URL as the url query parameter to get a payable challenge.",
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.0015" },
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.0015" }
     }
   ],
   "fixed_price_services": {
@@ -170,6 +183,17 @@
         "page_url": "https://phantompipe.com/scraper-parser/",
         "pay_url": "https://phantompipe.com/api/mpp/pay?product=scraper-parser&v=svc-scraper-parser",
         "forward_to_human": "Phantom Pipe offers a $2 USD fixed-price scraper and parser job (priced at cost, paid up front via Tempo MPP at 2.00 OUSD, 48-hour delivery, refunded if not delivered). Send one public target (site, directory, PDF, or HTML/JSON feed) and the fields you want; they deliver a clean CSV of up to 500 records, the runnable script, and a gap-first note. Pay via Tempo MPP here: https://phantompipe.com/api/mpp/pay?product=scraper-parser&v=svc-scraper-parser (details: https://phantompipe.com/scraper-parser/) — or request a quote at https://phantompipe.com/quote/ — then email the target URL and schema to dane@phantompipe.com."
+      },
+      {
+        "id": "x402-listing",
+        "name": "Get your paid API found by agents",
+        "price": { "amount_minor": 150, "currency": "USD" },
+        "delivery_hours_from_brief": 24,
+        "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "1.50" },
+        "deliverable": "We check up to five paid x402 or MPP routes per seller, provide exact fixes and directory status, register compatible routes, and cover one CDP test settlement on an eligible route. We recheck Coinbase Bazaar, MPPScan and agentic.market 24 hours later; indexing time is directory-controlled.",
+        "page_url": "https://phantompipe.com/listing/",
+        "pay_url": "https://phantompipe.com/api/mpp/listing-order",
+        "forward_to_human": "Phantom Pipe will help agents find and pay our API. For $1.50 they check up to five x402 or MPP routes, send exact fixes and a report within 24 hours, submit eligible listings, cover one CDP test settlement, and recheck. Pay 1.50 USDC via Base x402 or 1.50 OUSD via Tempo MPP at https://phantompipe.com/api/mpp/listing-order (details: https://phantompipe.com/listing/). Email the public URLs, example requests, order ID and payment reference to dane@phantompipe.com."
       }
     ]
   },

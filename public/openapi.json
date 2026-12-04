@@ -88,6 +88,20 @@
       },
       "head": {"summary":"Read response headers", "responses":{"200":{"description":"Alias for /services/"}}}
     },
+    "/listing/": {
+      "get": {
+        "summary": "Directory listing service for paid x402 and MPP APIs",
+        "responses": {"200":{"description":"Scope, price, Tempo MPP link and brief instructions.", "content":{"text/html":{"schema":{"type":"string"}}}}}
+      },
+      "head": {"summary":"Read response headers", "responses":{"200":{"description":"Directory listing service offer page."}}}
+    },
+    "/listing": {
+      "get": {
+        "summary": "Alias for /listing/",
+        "responses": {"200":{"description":"Directory listing service offer page.", "content":{"text/html":{"schema":{"type":"string"}}}}}
+      },
+      "head": {"summary":"Read response headers", "responses":{"200":{"description":"Directory listing service offer page."}}}
+    },
     "/agent-bill-audit/": {
       "get": {
         "summary": "Fixed-price AI agent API and hosting bill audit offer",
@@ -698,6 +712,70 @@
             "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
           },
           "502": {"$ref":"#/components/responses/PaymentUnavailable"},
+          "503": {"$ref":"#/components/responses/PaymentUnavailable"}
+        }
+      }
+    },
+    "/api/mpp/listing-check": {
+      "get": {
+        "operationId": "getListingCheck",
+        "summary": "Check paid API listing readiness and get exact fixes",
+        "description": "A bare GET returns a discovery-only 402. Supply the public endpoint URL to get a payable challenge; retry the same URL with one payment credential. Invalid or unreachable URLs are not charged.",
+        "x-example-url": "https://phantompipe.com/api/mpp/listing-check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fuk-new-companies%3Fsic%3D62012",
+        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "x-payment-info": {
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
+          "protocols": [{"mpp":{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}]
+        },
+        "parameters": [{
+          "name": "url", "in": "query", "required": false,
+          "description": "Public HTTPS payment endpoint URL, including any public example query; do not include credentials.",
+          "schema": {"type":"string", "format":"uri"}
+        }],
+        "responses": {
+          "200": {
+            "description": "Paid report with one result per check (null pass means unverified).",
+            "headers": {
+              "Payment-Receipt": {"description":"Tempo MPP receipt.", "schema":{"type":"string"}},
+              "Payment-Response": {"description":"Base x402 receipt.", "schema":{"type":"string"}}
+            },
+            "content": {"application/json":{"schema":{
+              "type":"object", "required":["url","checks","amount_usd","fix_offer_url","data_source","source_retrieved_at"],
+              "properties": {
+                "url":{"type":"string","format":"uri"},
+                "checks":{"type":"array","items":{"type":"object","required":["id","pass","detail","fix"],"properties":{
+                  "id":{"type":"string"},"pass":{"type":["boolean","null"]},"detail":{"type":"string"},"fix":{"type":["string","null"]}
+                }}},
+                "amount_usd":{"const":"0.0015"},
+                "fix_offer_url":{"const":"https://phantompipe.com/listing/"},
+                "data_source":{"type":"string"},
+                "source_retrieved_at":{"type":"string","format":"date-time"}
+              }
+            }}}
+          },
+          "400": {"description":"Invalid, disallowed or unreachable target URL, or invalid payment request; no new charge."},
+          "402": {"description":"Tempo MPP and Base x402 challenge. Bare path is discovery only.",
+            "headers": {"WWW-Authenticate":{"schema":{"type":"string"}}, "Payment-Required":{"schema":{"type":"string"}}}
+          },
+          "429": {"description":"Too many listing checks; retry later."},
+          "503": {"$ref":"#/components/responses/PaymentUnavailable"}
+        }
+      }
+    },
+    "/api/mpp/listing-order": {
+      "get": {
+        "summary": "Start or pay a $1.50 directory listing job",
+        "description": "Start without credentials and retain the URL from the 303 redirect. Pay on that URL via Tempo MPP or Base x402 and keep the order and transaction references for intake.",
+        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "parameters":[{"name":"order", "in":"query", "required":false, "schema":{"type":"string", "format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Payment settled; includes order_id and brief instructions."},
+          "303": {"description":"Fresh order payment URL.", "headers":{"Location":{"schema":{"type":"string","format":"uri"}}}},
+          "400": {"description":"Invalid order or payment request."},
+          "402": {"description":"Request for 1.50 OUSD on Tempo or 1.50 USDC on Base.",
+            "headers":{"WWW-Authenticate":{"schema":{"type":"string"}},"Payment-Required":{"schema":{"type":"string"}}}
+          },
           "503": {"$ref":"#/components/responses/PaymentUnavailable"}
         }
       }
