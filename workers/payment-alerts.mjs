@@ -1,6 +1,6 @@
 import { formatUnits } from 'viem';
 import { rivals, rivalsPath } from './rival-sources.mjs';
-import { companiesPath, maxSicCodes } from './uk-company-query.mjs';
+import { companiesPath, maxSicCodes, normalTown } from './uk-company-query.mjs';
 
 const endpoints = new Set([companiesPath, rivalsPath, '/api/prepaid/top-up']);
 const rivalIds = new Set(rivals.map(({ id }) => id));
@@ -8,20 +8,26 @@ const testPayer = '0x96103e7569707f4792f0b76a37f27835b0855842';
 const devinMessages = /^https:\/\/api\.devin\.ai\/v3\/organizations\/org-[\w-]+\/sessions\/devin-[\w-]+\/messages$/;
 const weekPattern = /^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])(?![\s\S])/;
 const sicPattern = /^\d{5}(?![\s\S])/;
-const townPattern = /^\p{L}[\p{L} .'’-]{0,39}(?![\s\S])/u;
 
 function allowedItems(items, limit, allowed) {
   return Array.isArray(items) ? items.filter((item) => typeof item === 'string' && allowed(item)).slice(0, limit) : [];
 }
 
-function alertFilter(endpoint, scope, query) {
+function alertFilter(endpoint, scope, query, companies) {
   if (endpoint === companiesPath && query) {
     const { days } = query;
+    const localities = new Map();
+    for (const { locality } of companies ?? []) {
+      if (typeof locality === 'string' && locality.trim()) {
+        const key = normalTown(locality);
+        if (!localities.has(key)) localities.set(key, locality);
+      }
+    }
     const safe = {
       ...(Number.isInteger(days) && days >= 1 && days <= 90 && { days }),
       sic: allowedItems(query.sic, maxSicCodes, (item) => sicPattern.test(item)),
       towns: Array.isArray(query.towns) ? query.towns.slice(0, 3).map((town) =>
-        typeof town === 'string' && townPattern.test(town) ? town : '[unprintable town]') : [],
+        (typeof town === 'string' && localities.get(normalTown(town))) || '[unmatched town]') : [],
     };
     return { scope: endpoint + ':' + JSON.stringify(safe), query: safe };
   }
@@ -46,7 +52,7 @@ export function notifyPayment(ctx, env, getEvent) {
   const failed = () => console.warn('Payment alert delivery failed');
   try {
     ctx.waitUntil(Promise.resolve().then(async () => {
-      const { scope, rail, funders, deposits, units, query, transaction, receipt } = await getEvent();
+      const { scope, rail, funders, deposits, units, query, companies, transaction, receipt } = await getEvent();
       const endpoint = scope.split(':', 1)[0];
       if (!endpoints.has(endpoint)) return;
       const ignored = new Set([testPayer, ...(env.PAYMENT_ALERT_IGNORE_PAYERS ?? '').toLowerCase().split(/[\s,]+/)]);
@@ -59,7 +65,7 @@ export function notifyPayment(ctx, env, getEvent) {
         rail, payer: payers.length === 1 ? payers[0] : null, ...(payers.length > 1 && { payers }),
         transaction: transaction ?? null, receipt: receipt ?? null,
         amount: formatUnits(amount, 6), currency: rail === 'mpp' ? 'OUSD' : 'USDC',
-        endpoint, ...alertFilter(endpoint, scope, query), timestamp,
+        endpoint, ...alertFilter(endpoint, scope, query, companies), timestamp,
       };
       if (!devinMessages.test(url)) throw new Error('Invalid Devin session message URL');
       const response = await fetch(url, {

@@ -336,6 +336,7 @@ export class PayPerCallLedger {
           return {
             rail: 'mpp', scope: snapshot.scope, funders: confirmed ? [confirmed.payer] : [],
             units: alert.challenge.request.amount, transaction, query: alert.filter ?? snapshot.result.filter,
+            companies: snapshot.result.companies,
           };
         });
       }
@@ -389,7 +390,7 @@ export class PayPerCallLedger {
       notifyPayment(this.ctx, this.env, () => ({
         rail: paid.version ? 'x402' : 'mpp', scope: paidScope, funders: [payer],
         transaction: paid.hash ?? Receipt.deserialize(paid.receipt).reference,
-        units: units ?? usdUnits(amount), query: paid.result.filter ?? query,
+        units: units ?? usdUnits(amount), query: paid.result.filter ?? query, companies: paid.result.companies,
       }));
     };
     const rail = version ? this.baseRail() : null;

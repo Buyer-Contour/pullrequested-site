@@ -413,7 +413,9 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     const receipt = crypto.randomUUID();
     if (sample) recordSampleWallets(kv, id, account.fundingWallets);
     kv.put(key, { scope, result, receipt });
-    if (!sample) event = { rail: 'prepaid_debit', scope, receipt, units, funders: account.fundingWallets, query: result.filter };
+    if (!sample) event = {
+      rail: 'prepaid_debit', scope, receipt, units, funders: account.fundingWallets, query: result.filter, companies: result.companies,
+    };
     return json(result, 200, { 'Prepaid-Receipt': receipt });
   });
   if (event) notify?.(event);
