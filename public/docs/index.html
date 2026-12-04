@@ -162,6 +162,16 @@ curl -i 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&amp;rivals=
         <p>Responses include the normalized <code>filter</code>, UTC <code>snapshot_date</code>, <code>data_source</code>, and <code>source_retrieved_at</code>. Unavailable dates or invalid filters are null. Sources are public web pages and public store or profile JSON only; when Infinite Objects&rsquo; store blocks automated requests, its public product page is read through the public <code>r.jina.ai</code> reader and <code>source_url</code> still names the product page. Values are what the source showed at check time; a change is not evidence of why it changed. Errors: <code>invalid_query</code>, <code>invalid_week</code>, <code>week_not_started</code>, <code>invalid_rivals</code> (400), <code>week_not_tracked</code> (404), and <code>rival_sources_unavailable</code> (502), all without a challenge.</p>
       </section>
 
+      <section class="notes-section notes-prose" aria-labelledby="x402-check">
+        <p class="eyebrow">Free diagnostic</p>
+        <h2 id="x402-check">Check an x402 listing.</h2>
+        <p>Use the <a href="/x402-check/">free listing checker</a> or send JSON containing a public HTTPS API URL. The checker strips query parameters and fragments, sends an unauthenticated GET without following redirects, validates x402 v1 and v2 offers, and matches the bare path in Coinbase Bazaar for the offer’s payment recipients.</p>
+        <pre><code>curl -sS https://phantompipe.com/tools/x402-check \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://phantompipe.com/api/mpp/uk-new-companies"}'</code></pre>
+        <p>Read <code>bare_path</code>, <code>requirements</code>, and <code>coinbase</code> separately. An unavailable or skipped Coinbase lookup is not evidence that a route is unlisted. The checker does not pay, submit a listing, or check other directories.</p>
+      </section>
+
       <section class="notes-section notes-prose" aria-labelledby="mcp">
         <p class="eyebrow">03 / Model Context Protocol</p>
         <h2 id="mcp">Connect an MCP client.</h2>

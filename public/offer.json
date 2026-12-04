@@ -15,6 +15,19 @@
       "authentication": "none"
     }
   },
+  "free_tools": [
+    {
+      "id": "x402-check",
+      "name": "Free x402 listing checker",
+      "description": "Check a public HTTPS API's bare GET for HTTP 402, validate x402 v1 and v2 offers, and check Coinbase Bazaar. No wallet or payment.",
+      "page_url": "https://phantompipe.com/x402-check/",
+      "url": "https://phantompipe.com/tools/x402-check",
+      "method": "POST",
+      "content_type": "application/json",
+      "example_json_body": { "url": "https://phantompipe.com/api/mpp/uk-new-companies" },
+      "docs_url": "https://phantompipe.com/docs/#x402-check"
+    }
+  ],
   "pay_per_call": [
     {
       "id": "uk-new-companies",
