@@ -3,7 +3,7 @@
   "info": {
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
-    "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.001 per non-empty result via x402 (Base USDC), Tempo MPP, or prepaid; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
+    "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.0015 per non-empty result via x402 (Base USDC), Tempo MPP, or prepaid; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
     "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For a payable result, follow the HTTP 402 challenge and retry with one credential. Quickstart: https://phantompipe.com/docs/#first-call",
     "contact": {"email":"dane@phantompipe.com"}
   },
@@ -675,14 +675,14 @@
       "get": {
         "operationId": "getUkNewCompanies",
         "summary": "Find recently incorporated UK companies from Companies House by SIC code and registered-office town",
-        "description": "Build lead lists of recent UK incorporations from Companies House. Filter by 1 to 10 five-digit SIC codes, a 1–90 day incorporation window (default 30), and optionally up to 3 registered-office towns. Returns up to 10 active companies, newest first, with company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record. Empty results are free. Non-empty results cost 0.001 OUSD via Tempo MPP (network fees extra) or 0.001 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. An authenticated repeat for the same payer, normalized filter and UTC snapshot date gets the original saved result without another charge. Open a valid lookup URL in a browser to pay via Base x402.",
+        "description": "Build lead lists of recent UK incorporations from Companies House. Filter by 1 to 10 five-digit SIC codes, a 1–90 day incorporation window (default 30), and optionally up to 3 registered-office towns. Returns up to 10 active companies, newest first, with company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record. Empty results are free. Non-empty results cost 0.0015 OUSD via Tempo MPP (network fees extra) or 0.0015 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. An authenticated repeat for the same payer, normalized filter and UTC snapshot date gets the original saved result without another charge. Open a valid lookup URL in a browser to pay via Base x402.",
         "x-example-url": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
         "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
         "x-payment-info": {
           "offers": [
-            {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1000", "description":"UK new companies lookup"}
+            {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"UK new companies lookup"}
           ],
-          "price": {"mode":"fixed", "currency":"USD", "amount":"0.001"},
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
           "protocols": [
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
@@ -748,12 +748,12 @@
       "get": {
         "operationId": "getUsNewBusinesses",
         "summary": "Find recent business filings in Colorado and New York",
-        "description": "Returns up to 10 recent filings from official state open-data APIs, newest first. Coverage is limited to the source datasets and New York lists active entities only. Use optional state, day window, exact source entity type or name keyword filters. Includes dataset links, reuse terms and upstream update times. A non-empty response costs 0.001 OUSD via Tempo MPP (network fees extra), or 0.001 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. Empty results are free. Repeat with the same payer, normalized filter and UTC snapshot date to receive the saved result without another charge.",
+        "description": "Returns up to 10 recent filings from official state open-data APIs, newest first. Coverage is limited to the source datasets and New York lists active entities only. Use optional state, day window, exact source entity type or name keyword filters. Includes dataset links, reuse terms and upstream update times. A non-empty response costs 0.0015 OUSD via Tempo MPP (network fees extra), or 0.0015 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. Empty results are free. Repeat with the same payer, normalized filter and UTC snapshot date to receive the saved result without another charge.",
         "x-example-url": "https://phantompipe.com/api/mpp/us-new-businesses",
         "security": [{},{"MppCredential":[]},{"X402Credential":[]},{"X402LegacyCredential":[]},{"PrepaidKey":[]}],
         "x-payment-info": {
-          "offers": [{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be","amount":"1000","description":"US new business filings lookup"}],
-          "price": {"mode":"fixed","currency":"USD","amount":"0.001"},
+          "offers": [{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be","amount":"1500","description":"US new business filings lookup"}],
+          "price": {"mode":"fixed","currency":"USD","amount":"0.0015"},
           "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},{"x402":{}}],
           "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
           "empty_results_free": true,
@@ -781,7 +781,7 @@
             "description": "Payment required for non-empty results. Choose one credential and retry the same URL. Browsers accepting HTML see a Base USDC paywall.",
             "headers": {"WWW-Authenticate":{"description":"Tempo MPP signed-pull challenge.","schema":{"type":"string"}},"Payment-Required":{"description":"Base64-encoded x402 v2 offer with Bazaar input and output schemas. For v1 use accepts in the JSON body.","schema":{"type":"string"}}},
             "content": {
-              "application/problem+json": {"schema":{"type":"object","required":["amount_usd","payment_options","docs_url","filter","snapshot_date","sources"],"properties":{"amount_usd":{"type":"string","const":"0.001"},"payment_options":{"type":"object"},"docs_url":{"type":"string","format":"uri"},"filter":{"type":"object","required":["state","days","entity_type","keyword"],"properties":{"state":{"type":["string","null"],"enum":["CO","NY",null]},"days":{"type":"integer","minimum":1,"maximum":90},"entity_type":{"type":["string","null"],"maxLength":80},"keyword":{"type":["string","null"],"maxLength":80}}},"snapshot_date":{"type":"string","format":"date"},"sources":{"type":"array","minItems":1,"maxItems":2,"items":{"type":"object","required":["state","dataset","source_url","licence","licence_url","data_updated_at"],"properties":{"state":{"type":"string","enum":["CO","NY"]},"dataset":{"type":"string"},"source_url":{"type":"string","format":"uri"},"licence":{"type":"string"},"licence_url":{"type":"string","format":"uri"},"data_updated_at":{"type":"string","format":"date-time"}}}},"accepts":{"type":"array","items":{"type":"object"}},"pay_in_browser":{"type":"string","format":"uri"},"data_source":{"type":"string"},"source_retrieved_at":{"type":"string","format":"date-time"}}}},
+              "application/problem+json": {"schema":{"type":"object","required":["amount_usd","payment_options","docs_url","filter","snapshot_date","sources"],"properties":{"amount_usd":{"type":"string","const":"0.0015"},"payment_options":{"type":"object"},"docs_url":{"type":"string","format":"uri"},"filter":{"type":"object","required":["state","days","entity_type","keyword"],"properties":{"state":{"type":["string","null"],"enum":["CO","NY",null]},"days":{"type":"integer","minimum":1,"maximum":90},"entity_type":{"type":["string","null"],"maxLength":80},"keyword":{"type":["string","null"],"maxLength":80}}},"snapshot_date":{"type":"string","format":"date"},"sources":{"type":"array","minItems":1,"maxItems":2,"items":{"type":"object","required":["state","dataset","source_url","licence","licence_url","data_updated_at"],"properties":{"state":{"type":"string","enum":["CO","NY"]},"dataset":{"type":"string"},"source_url":{"type":"string","format":"uri"},"licence":{"type":"string"},"licence_url":{"type":"string","format":"uri"},"data_updated_at":{"type":"string","format":"date-time"}}}},"accepts":{"type":"array","items":{"type":"object"}},"pay_in_browser":{"type":"string","format":"uri"},"data_source":{"type":"string"},"source_retrieved_at":{"type":"string","format":"date-time"}}}},
               "text/html": {"schema":{"type":"string"}}
             }
           },
@@ -852,13 +852,13 @@
       "get": {
         "operationId": "getBuyerMap",
         "summary": "Get a one-call account research buyer map",
-        "description": "Returns dated CC0 Wikidata account facts, signals, evidence-backed role hypotheses and gaps for one domain. Empty and ambiguous matches are free. Non-empty results cost 0.001 OUSD via Tempo MPP (network fees extra) or 0.001 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. An authenticated repeat for the same payer, normalized domain and UTC snapshot date returns the saved result without another charge.",
+        "description": "Returns dated CC0 Wikidata account facts, signals, evidence-backed role hypotheses and gaps for one domain. Empty and ambiguous matches are free. Non-empty results cost 0.0015 OUSD via Tempo MPP (network fees extra) or 0.0015 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. An authenticated repeat for the same payer, normalized domain and UTC snapshot date returns the saved result without another charge.",
         "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
         "x-payment-info": {
           "offers": [
-            {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1000", "description":"Account research buyer map"}
+            {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"Account research buyer map"}
           ],
-          "price": {"mode":"fixed", "currency":"USD", "amount":"0.001"},
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
           "protocols": [
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
@@ -899,8 +899,8 @@
         "description": "Same result and terms as GET. Send the domain in JSON, not in the query. An empty body or empty object without credentials returns a discovery-only 402; send a domain without credentials to get a payable challenge. Repeat the same normalized domain and payer for the saved result within the UTC snapshot day.",
         "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
         "x-payment-info": {
-          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1000", "description":"Account research buyer map"}],
-          "price": {"mode":"fixed", "currency":"USD", "amount":"0.001"},
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"Account research buyer map"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
           "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
           "empty_results_free": true,
           "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"]
@@ -928,13 +928,13 @@
       "get": {
         "operationId": "getWalletCheck",
         "summary": "Check a Base wallet or ERC-8004 agent address",
-        "description": "Read code presence, nonce, ETH and USDC balances and ERC-8004 agent NFT ownership at a finalized Base block. Costs 0.001 OUSD via Tempo MPP, or 0.001 USDC via x402 or prepaid. A repeat for the same payer, normalized address and UTC snapshot date returns the saved result without another charge.",
+        "description": "Read code presence, nonce, ETH and USDC balances and ERC-8004 agent NFT ownership at a finalized Base block. Costs 0.0015 OUSD via Tempo MPP, or 0.0015 USDC via x402 or prepaid. A repeat for the same payer, normalized address and UTC snapshot date returns the saved result without another charge.",
         "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
         "x-payment-info": {
-          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1000", "description":"Base wallet and ERC-8004 agent registration check"}],
-          "price": {"mode":"fixed", "currency":"USD", "amount":"0.001"},
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"Base wallet and ERC-8004 agent registration check"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
           "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid."},
+          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid."},
           "charge_once_per": ["payer", "normalized_address", "utc_source_snapshot_date"]
         },
         "parameters": [
@@ -955,10 +955,10 @@
         "description": "Same fields and pricing as GET, with address in JSON, not in the query. An empty body or object without credentials returns a discovery-only 402.",
         "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
         "x-payment-info": {
-          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1000", "description":"Base wallet and ERC-8004 agent registration check"}],
-          "price": {"mode":"fixed", "currency":"USD", "amount":"0.001"},
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"Base wallet and ERC-8004 agent registration check"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
           "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.001", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid."},
+          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid."},
           "charge_once_per": ["payer", "normalized_address", "utc_source_snapshot_date"]
         },
         "requestBody": {
@@ -980,13 +980,13 @@
       "get": {
         "operationId": "getRivalChanges",
         "summary": "Weekly change report for three tracked rivals",
-        "description": "Compares this ISO week's snapshot of public sources for Milo (Plazmi), Botto and Infinite Objects with the previous stored week. Every row has source_url and last_checked. Changed fields cost 0.10 each via Tempo MPP (OUSD), Base x402 (USDC), or prepaid Bearer key. Unchanged, baseline and unavailable rows are free, and a report with no changed fields returns 200 without a challenge. An authenticated repeat for the same payer, week and rival set gets the saved report without another charge.",
+        "description": "Compares this ISO week's snapshot of public sources for Milo (Plazmi), Botto and Infinite Objects with the previous stored week. Every row has source_url and last_checked. Changed fields cost 0.01 each via Tempo MPP (OUSD), Base x402 (USDC), or prepaid Bearer key. Unchanged, baseline and unavailable rows are free, and a report with no changed fields returns 200 without a challenge. An authenticated repeat for the same payer, week and rival set gets the saved report without another charge.",
         "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
         "x-payment-info": {
           "offers": [
-            {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "description":"Rival changes, 0.10 per changed field"}
+            {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "description":"Rival changes, 0.01 per changed field"}
           ],
-          "price": {"mode":"dynamic", "currency":"USD", "min":"0.10", "max":"0.80", "amount_per_changed_field":"0.10"},
+          "price": {"mode":"dynamic", "currency":"USD", "min":"0.01", "max":"0.08", "amount_per_changed_field":"0.01"},
           "protocols": [
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
@@ -1002,7 +1002,7 @@
         "responses": {
           "200": {"description":"A report with no changed fields (free), or the saved report after payment.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/RivalChanges"}}}},
           "400": {"description":"Unknown or duplicate parameter, invalid or future ISO week, invalid rival set, or invalid payment credential; invalid queries are rejected before payment.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
-          "402": {"description":"Changed fields only. The challenge lists changed_fields, amount_usd (0.10 per field), payment_options, and docs_url.", "headers":{"WWW-Authenticate":{"description":"Tempo MPP challenge.", "schema":{"type":"string"}}, "Payment-Required":{"description":"Base USDC x402 v2 requirements. For v1 use accepts in the response body.", "schema":{"type":"string"}}}},
+          "402": {"description":"Changed fields only. The challenge lists changed_fields, amount_usd (0.01 per field), payment_options, and docs_url.", "headers":{"WWW-Authenticate":{"description":"Tempo MPP challenge.", "schema":{"type":"string"}}, "Payment-Required":{"description":"Base USDC x402 v2 requirements. For v1 use accepts in the response body.", "schema":{"type":"string"}}}},
           "404": {"description":"week_not_tracked; no challenge.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
           "502": {"description":"rival_sources_unavailable: every source failed; no charge.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
           "503": {"description":"Rival reports or settlements are temporarily unavailable, or a receipt is pending.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
@@ -1188,7 +1188,7 @@
       "PrepaidBalance": {
         "type":"object",
         "required":["buyer_id","currency","balance"],
-        "properties":{"buyer_id":{"type":"string","format":"uuid"},"currency":{"const":"USDC"},"balance":{"type":"string","example":"0.004001"}}
+        "properties":{"buyer_id":{"type":"string","format":"uuid"},"currency":{"const":"USDC"},"balance":{"type":"string","example":"0.003501"}}
       },
       "WalletAddress": {"type":"string", "pattern":"^0x(?!0{40}$)[0-9a-fA-F]{40}$", "description":"A nonzero Base wallet or contract address."},
       "WalletCheck": {
@@ -1209,7 +1209,7 @@
           "snapshot_date":{"type":"string", "format":"date"},
           "basescan_url":{"type":"string", "format":"uri"},
           "data_source":{"const":"Base mainnet public chain state"},
-          "amount_usd":{"const":"0.001"}
+          "amount_usd":{"const":"0.0015"}
         }
       },
       "BuyerMapSource": {
@@ -1235,7 +1235,7 @@
             "type":"object","required":["type","value","event_date"],
             "properties":{"type":{"enum":["founded","reported_headcount"]},"value":{"type":["integer","string"]},"event_date":{"type":"string","description":"Source date at the source's precision: year, year and month, or full date."}}
           }]}},
-          "gaps":{"type":"array","items":{"type":"string"}}, "amount_usd":{"type":"string","enum":["0.000","0.001"],"description":"List price, zero for empty reports."},
+          "gaps":{"type":"array","items":{"type":"string"}}, "amount_usd":{"type":"string","enum":["0.000","0.0015"],"description":"List price, zero for empty reports."},
           "filter":{"type":"object","required":["domain"],"properties":{"domain":{"type":"string"}}},
           "snapshot_date":{"type":"string","format":"date"}, "data_source":{"const":"Wikidata (CC0 1.0)"},
           "source_retrieved_at":{"type":"string","format":"date-time"}

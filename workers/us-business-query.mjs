@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
 export const usBusinessesPath = '/api/mpp/us-new-businesses';
-export const usBusinessesPrice = '0.001';
+export const usBusinessesPrice = '0.0015';
 export const usBusinessesDocs = 'https://phantompipe.com/docs/#us-new-businesses';
 export const usBusinessesSource = 'Official state business filing datasets (Socrata)';
 

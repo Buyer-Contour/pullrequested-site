@@ -92,7 +92,7 @@ test('the Worker quote page renders with Tempo configured and no Stripe credenti
   const card = await worker.fetch(new Request(`${env.PAYMENTS_ORIGIN}/q/evidence-brief-10`), env);
   assert.equal(card.status, 303);
   const cardToken = new URL(card.headers.get('Location'), env.PAYMENTS_ORIGIN).pathname.slice(3);
-  assert.equal(readQuote(cardToken, env.WORKER_QUOTE_SIGNING_SECRET).amount_cents, 100);
+  assert.equal(readQuote(cardToken, env.WORKER_QUOTE_SIGNING_SECRET).amount_cents, 80);
   const taggedCard = await worker.fetch(new Request(`${env.PAYMENTS_ORIGIN}/q/evidence-brief-10?v=media-1`), env);
   assert.equal(taggedCard.status, 303);
   const cardQuote = new URL(taggedCard.headers.get('Location'), env.PAYMENTS_ORIGIN);
@@ -112,7 +112,7 @@ test('the Worker quote page renders with Tempo configured and no Stripe credenti
   });
   assert.equal(mpp.status, 303);
   const mppToken = new URL(mpp.headers.get('Location'), env.PAYMENTS_ORIGIN).searchParams.get('quote');
-  assert.equal(readQuote(mppToken, env.WORKER_QUOTE_SIGNING_SECRET).amount_cents, 100);
+  assert.equal(readQuote(mppToken, env.WORKER_QUOTE_SIGNING_SECRET).amount_cents, 80);
 
   const taggedMpp = await worker.fetch(new Request(`${env.PAYMENTS_ORIGIN}/api/mpp/pay?product=evidence-brief-10&v=media-1`), env);
   const mppQuote = new URL(taggedMpp.headers.get('Location'), env.PAYMENTS_ORIGIN);
@@ -123,7 +123,7 @@ test('the Worker quote page renders with Tempo configured and no Stripe credenti
     assert.match(response.headers.get('WWW-Authenticate'), /^Payment /);
     const { request } = Challenge.fromResponse(response);
     assert.equal(request.recipient, basePayTo);
-    assert.equal(request.amount, '1000000');
+    assert.equal(request.amount, '800000');
   }
   const invalid = await worker.fetch(new Request(`${env.PAYMENTS_ORIGIN}/api/mpp/pay?quote=invalid&v=media-1`), env);
   assert.equal(invalid.status, 400);

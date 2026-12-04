@@ -52,10 +52,10 @@ test('MPP requires an explicitly configured network and emits a quote-bound Temp
   assert.equal((await wrongQuote.json()).error, 'payment_not_verified');
 });
 
-test('separate five-cent row quotes create distinct 0.05 OUSD challenges on Tempo mainnet', async () => {
+test('separate eight-cent row quotes create distinct 0.08 OUSD challenges on Tempo mainnet', async () => {
   const { handler } = setup(createMppRail({ origin, recipient, secretKey, testnet: false, store: Store.memory() }));
   const rows = ['row-1', 'row-2'].map((row) =>
-    makeQuote({ amount_cents: 5, description: `Evidence brief: ${row}` }, signingSecret));
+    makeQuote({ amount_cents: 8, description: `Evidence brief: ${row}` }, signingSecret));
   const challenges = [];
   for (const { token } of rows) {
     const response = await handler(request(token));
@@ -63,14 +63,14 @@ test('separate five-cent row quotes create distinct 0.05 OUSD challenges on Temp
     const challenge = Challenge.fromResponse(response);
     assert.equal(challenge.method, 'tempo');
     assert.equal(challenge.request.currency.toLowerCase(), tempoOusd);
-    assert.equal(challenge.request.amount, '50000');
+    assert.equal(challenge.request.amount, '80000');
     assert.equal(challenge.request.methodDetails.chainId, 4217);
     challenges.push(challenge);
   }
   assert.notEqual(challenges[0].id, challenges[1].id);
 });
 
-test('the durable MPP link redirects to a fixed-price quote for a 1.00 OUSD challenge', async () => {
+test('the durable MPP link redirects to a fixed-price quote for a 0.80 OUSD challenge', async () => {
   const { handler, values } = setup(createMppRail({ origin, recipient, secretKey, testnet: true, store: Store.memory() }));
   const url = new URL(`${mppPath}?product=evidence-brief-10&amount_cents=1`, origin);
   const response = await handler(new Request(url));
@@ -82,14 +82,14 @@ test('the durable MPP link redirects to a fixed-price quote for a 1.00 OUSD chal
   assert.equal(final.pathname, mppPath);
   assert.equal(final.searchParams.has('product'), false);
   const quote = readQuote(final.searchParams.get('quote'), signingSecret);
-  assert.equal(quote.amount_cents, 100);
-  assert.equal(quote.description, '20-row evidence brief (20 accepted rows at $0.05 each)');
+  assert.equal(quote.amount_cents, 80);
+  assert.equal(quote.description, '10-row evidence brief (10 accepted rows at $0.08 each)');
   const challengeResponse = await handler(new Request(final));
   assert.equal(challengeResponse.status, 402);
   const challenge = Challenge.fromResponse(challengeResponse);
   assert.equal(challenge.method, 'tempo');
   assert.equal(challenge.request.currency.toLowerCase(), tempoOusd);
-  assert.equal(challenge.request.amount, '1000000');
+  assert.equal(challenge.request.amount, '800000');
   assert.equal(values.size, 0);
 
   const another = await handler(new Request(url));
@@ -101,14 +101,24 @@ test('the durable MPP link redirects to a fixed-price quote for a 1.00 OUSD chal
   assert.deepEqual(await wrongEndpoint.json(), { error: 'use_signed_quote_url' });
   const unknown = await handler(new Request(new URL(`${mppPath}?product=not-listed`, origin)));
   assert.equal(unknown.status, 404);
+
+  const twentyRows = await handler(new Request(new URL(`${mppPath}?product=evidence-brief-20`, origin)));
+  assert.equal(twentyRows.status, 303);
+  const twentyRowsUrl = new URL(twentyRows.headers.get('Location'), origin);
+  const bulkQuote = readQuote(twentyRowsUrl.searchParams.get('quote'), signingSecret);
+  assert.equal(bulkQuote.amount_cents, 160);
+  assert.equal(bulkQuote.description, '20-row evidence brief (20 accepted rows at $0.08 each)');
+  const bulkChallenge = await handler(new Request(twentyRowsUrl));
+  assert.equal(bulkChallenge.status, 402);
+  assert.equal(Challenge.fromResponse(bulkChallenge).request.amount, '1600000');
 });
 
 test('fixed-price service products redirect to signed Tempo MPP quotes and issue OUSD challenges', async () => {
   const { handler, values } = setup(createMppRail({ origin, recipient, secretKey, testnet: false, store: Store.memory() }));
   for (const [slug, cents, atomic] of [
-    ['agent-bill-audit', 100, '1000000'],
-    ['scraper-parser', 200, '2000000'],
-    ['icp-lead-list', 1_400, '14000000'],
+    ['agent-bill-audit', 75, '750000'],
+    ['scraper-parser', 225, '2250000'],
+    ['icp-lead-list', 540, '5400000'],
   ]) {
     const response = await handler(new Request(new URL(`${mppPath}?product=${slug}&v=svc-${slug}`, origin)));
     assert.equal(response.status, 303);

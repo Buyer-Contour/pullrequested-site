@@ -83,7 +83,7 @@ test('the fixed-price catalog and agent discovery agree with the Tempo MPP produ
   assert.equal(catalog.refund_if_not_delivered, true);
   for (const { id, name, price, deliverable, pay_url, page_url, forward_to_human } of catalog.services) {
     const displayName = name.replaceAll('&', '&amp;');
-    const displayPrice = '$' + price.amount_minor / 100;
+    const displayPrice = '$' + (price.amount_minor / 100).toFixed(2);
     assert.deepEqual(microserviceFor(id), { amount_cents: price.amount_minor, description: name });
     assert.equal(price.currency, 'USD');
     assert.equal(pay_url, `https://phantompipe.com/api/mpp/pay?product=${id}&v=svc-${id}`);
@@ -193,7 +193,7 @@ test('the evidence brief publishes its sample, buyer checks and post-acceptance 
   const home = read('public/index.html');
   const { price, sample, request, acceptance, payment, receipt_schema: receipt } = brief;
 
-  assert.deepEqual(price, { unit: 'accepted_account_row', currency: 'USD', amount_minor_per_row: 5 });
+  assert.deepEqual(price, { unit: 'accepted_account_row', currency: 'USD', amount_minor_per_row: 8 });
   assert.deepEqual(sample, { row_count: 3, amount_minor: 0, currency: 'USD', counts_toward_paid_rows: false });
   assert.ok(intake.fields.service.enum.includes(request.service));
   assert.match(request.before_work, /agree in writing.*maximum total/);
@@ -216,7 +216,7 @@ test('the evidence brief publishes its sample, buyer checks and post-acceptance 
   assert.deepEqual(row.required, ['account_domain', 'fit_note', 'owning_role', 'role_source_url', 'trigger', 'opener']);
   assert.deepEqual(row.properties.trigger.required, ['summary', 'source_url', 'date']);
 
-  for (const copy of [home, llms]) assert.ok(copy.includes('$0.05 USD per accepted row'));
+  for (const copy of [home, llms]) assert.ok(copy.includes('$0.08 USD per accepted row'));
   for (const phrase of ['90 calendar days', '48 hours', '24 hours', '/api/mpp/pay', 'a separate signed quote for each accepted paid row']) {
     assert.ok(llms.includes(phrase), phrase);
   }
@@ -331,7 +331,7 @@ test('offer and llms document issued-quote payment rails without claiming live a
   assert.equal(offer.quote_payment.agent_mpp.status, 'pending');
   assert.ok(!('agent' in offer.quote_payment));
   assert.ok(!('agent_usdc' in offer.quote_payment));
-  assert.match(llms, /Individual \$0\.05 evidence brief quotes and fixed-price service orders settle via Tempo MPP/);
+  assert.match(llms, /Individual \$0\.08 evidence brief quotes and fixed-price service orders settle via Tempo MPP/);
   assert.match(llms, /Tempo MPP is pending production verification/);
   for (const rail of ['human', 'agent_mpp']) {
     assert.ok(llms.includes(quote_payment[rail].url_template));

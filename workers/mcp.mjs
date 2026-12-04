@@ -76,13 +76,13 @@ const tools = [
   },
   {
     name: 'get_us_new_businesses_link',
-    description: 'Build a URL for recent US business filings from Colorado and New York. Pay 0.001 per non-empty call via Tempo MPP, Base USDC x402, or a prepaid Bearer key over HTTP. This tool does not fetch results or pay. If the HTTP endpoint returns 503 source_unavailable, you were not charged; honor Retry-After.',
+    description: 'Build a URL for recent US business filings from Colorado and New York. Pay 0.0015 per non-empty call via Tempo MPP, Base USDC x402, or a prepaid Bearer key over HTTP. This tool does not fetch results or pay. If the HTTP endpoint returns 503 source_unavailable, you were not charged; honor Retry-After.',
     annotations: readOnly,
     inputSchema: usBusinessesDiscovery.querySchema,
   },
   {
     name: 'get_rival_changes_link',
-    description: `Build the weekly rival report URL for Milo (Plazmi), Botto and Infinite Objects. Changed fields cost 0.10 each via Tempo MPP, Base USDC x402, or prepaid. A report with no changes is free. This tool does not fetch the report or pay. ${prepaidOffer.deposit_quote} ${prepaidOffer.balance_policy}`,
+    description: `Build the weekly rival report URL for Milo (Plazmi), Botto and Infinite Objects. Changed fields cost 0.01 each via Tempo MPP, Base USDC x402, or prepaid. A report with no changes is free. This tool does not fetch the report or pay. ${prepaidOffer.deposit_quote} ${prepaidOffer.balance_policy}`,
     annotations: readOnly,
     inputSchema: {
       type: 'object',
@@ -109,7 +109,7 @@ const tools = [
   },
   {
     name: 'get_wallet_check_link',
-    description: 'Build a Base wallet and ERC-8004 agent check URL. The HTTP API costs 0.001 via Tempo MPP, Base USDC x402 or prepaid. This tool does not read the chain or pay.',
+    description: 'Build a Base wallet and ERC-8004 agent check URL. The HTTP API costs 0.0015 via Tempo MPP, Base USDC x402 or prepaid. This tool does not read the chain or pay.',
     annotations: readOnly,
     inputSchema: walletCheckDiscovery.querySchema,
   },

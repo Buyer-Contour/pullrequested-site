@@ -32,7 +32,7 @@ function assertMatchesSchema(value, schema, at = '$') {
 }
 
 const path = '/api/mpp/uk-new-companies';
-const baseAmount = '1000';
+const baseAmount = '1500';
 const query = '?days=30&sic=62012,62020,63110&town=London,Manchester,Birmingham';
 const source = 'Companies House public register';
 const recipient = '0x0000000000000000000000000000000000000042';
@@ -45,7 +45,7 @@ function transferReceipt(challenge, from = payer) {
   return {
     from, to: tempoOusd, status: '0x1', transactionHash: tx, blockHash: tx, blockNumber: '0x1',
     logs: [{ address: tempoOusd, topics: encodeEventTopics({ abi: transfer, eventName: 'TransferWithMemo',
-      args: { from, to: recipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [1000n]) }],
+      args: { from, to: recipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [1500n]) }],
   };
 }
 
@@ -224,14 +224,14 @@ test('UK lookup negotiates a Base paywall after validation and only for unpaid b
   assert.equal(browser.headers.get('Payment-Required'), api.headers.get('Payment-Required'));
   const page = await browser.text();
   assert.match(page, /appName: "Phantom Pipe"/);
-  assert.match(page, /amount: 0\.001/);
+  assert.match(page, /amount: 0\.0015/);
   assert.match(page, /<body>\s*<p[^>]*>Payment network: <strong>Base<\/strong><\/p>/);
   assert.match(page, /connectors:\[.*?appName:window\.x402\.appName\|\|"x402 Paywall",preference:"eoaOnly"\}\)\]/);
   assert.doesNotMatch(page, /appName:window\.x402\.appName\|\|"x402 Paywall"\}\)/);
   assert.match(page, /headers\.set\('Accept', 'text\/html'\)/);
   const body = await api.json();
   assert.equal(body.pay_in_browser, 'https://phantompipe.com' + path + query);
-  assert.equal(body.amount_usd, '0.001');
+  assert.equal(body.amount_usd, '0.0015');
   assert.equal(body.docs_url, 'https://phantompipe.com/docs/#uk-new-companies');
   assert.deepEqual(body.payment_options.prepaid.sample.once_per, ['buyer_id', 'funding_wallet']);
   const withCredential = await call(query, { headers: { ...html.headers, 'Payment-Signature': 'invalid' } });
@@ -258,7 +258,7 @@ test('an upstream redirect is not followed and logs only the status and error cl
   ]);
 });
 
-test('exact multi-town query issues a query-bound 0.001 OUSD challenge and paid retries return the same sanitized snapshot', async (t) => {
+test('exact multi-town query issues a query-bound 0.0015 OUSD challenge and paid retries return the same sanitized snapshot', async (t) => {
   let receiptWrites = 0;
   const call = client({ failReceiptWrite: () => ++receiptWrites === 1 });
   const queried = [];
@@ -304,7 +304,7 @@ test('exact multi-town query issues a query-bound 0.001 OUSD challenge and paid 
   assert.equal(offered.status, 402);
   assert.deepEqual(queried.sort(), ['birmingham', 'london', 'manchester']);
   challenge = Challenge.fromResponse(offered);
-  assert.equal(challenge.request.amount, '1000');
+  assert.equal(challenge.request.amount, '1500');
   assert.equal(challenge.request.currency.toLowerCase(), tempoOusd);
   assert.equal(challenge.request.methodDetails.chainId, 4217);
   assert.equal(challenge.request.recipient, recipient);
@@ -720,7 +720,7 @@ test('Base receipt recovery keeps a used authorization despite disagreeing RPCs 
   };
   const logs = [log, { ...log, logIndex: '0x1',
     topics: encodeEventTopics({ abi: events, eventName: 'Transfer', args: { from: payer, to: basePayTo } }),
-    data: encodeAbiParameters([{ type: 'uint256' }], [1000n]) }];
+    data: encodeAbiParameters([{ type: 'uint256' }], [BigInt(baseAmount)]) }];
   let used = true;
   let indexedReceipt = false;
   let finalizedTimestamp = validBefore - 1;
@@ -767,7 +767,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const account = privateKeyToAccount(`0x${'2'.repeat(64)}`);
   const blockTime = Math.floor(Date.now() / 1000);
   const day = new Date().toISOString().slice(0, 10);
-  const authHeader = async (nonce, version, value = 1000n) => {
+  const authHeader = async (nonce, version, value = 1500n) => {
     const authorization = { from: account.address, to: basePayTo, value, validAfter: BigInt(blockTime - 15),
       validBefore: BigInt(blockTime + 240), nonce: '0x' + nonce.repeat(64) };
     const signature = await account.signTypedData({
@@ -875,7 +875,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
     type: 'tempo', chainId: 4217, nonce: 0, validBefore: blockTime + 20, gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
     calls: [{ to: tempoOusd, data: encodeFunctionData({
       abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
-      args: [recipient, 1000n, Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm })],
+      args: [recipient, 1500n, Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm })],
     }) }],
   }, { serializer: Transaction.serialize });
   const acrossRails = await call(filter, { headers: { Authorization: Credential.serialize({
@@ -945,7 +945,7 @@ test('a payment for a pre-x402 Tempo challenge seeds dedupe after x402 is enable
     maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
     calls: [{ to: tempoOusd, data: encodeFunctionData({
       abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
-      args: [recipient, 1000n, Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm })],
+      args: [recipient, 1500n, Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm })],
     }) }],
   }, { serializer: Transaction.serialize });
   const repeat = await call(search, { headers: { Authorization: Credential.serialize({

@@ -83,9 +83,9 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   })).structuredContent;
   assert.equal(new URL(companyLink.url).pathname, '/api/mpp/uk-new-companies');
   assert.equal(new URL(companyLink.url).searchParams.get('town'), 'birmingham,london,manchester');
-  assert.equal(companyLink.amount_ousd, '0.001');
+  assert.equal(companyLink.amount_ousd, '0.0015');
   assert.equal(companyLink.alternative_payment, 'Base USDC x402');
-  assert.equal(companyLink.amount_usdc, '0.001');
+  assert.equal(companyLink.amount_usdc, '0.0015');
   assert.equal(companyLink.empty_results_free, true);
   assert.equal(companyLink.prepaid.sample_requires_top_up, true);
   assert.equal(companyLink.prepaid.max_deposit_usdc, '1.000000');
@@ -104,7 +104,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const usLink = (await call('get_us_new_businesses_link', { state: 'co', keyword: "O'Brien" })).structuredContent;
   assert.equal(new URL(usLink.url).pathname, '/api/mpp/us-new-businesses');
   assert.deepEqual(Object.fromEntries(new URL(usLink.url).searchParams), { state: 'CO', days: '7', keyword: "o'brien" });
-  assert.equal(usLink.amount_usdc, '0.001');
+  assert.equal(usLink.amount_usdc, '0.0015');
   assert.equal(usLink.empty_results_free, true);
   assert.equal(usLink.pay_in_browser, usLink.url);
   const sampleLink = (await call('get_us_new_businesses_link', { state: 'CO', sample: 'true' })).structuredContent;
@@ -118,8 +118,8 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const rivalLink = (await call('get_rival_changes_link', { week: '2026-W49', rivals: 'infinite-objects,botto' }))
     .structuredContent;
   assert.equal(rivalLink.url, 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&rivals=botto%2Cinfinite-objects');
-  assert.equal(rivalLink.amount_per_changed_field, '0.10');
-  assert.equal(rivalLink.prepaid.amount_per_changed_field, '0.10');
+  assert.equal(rivalLink.amount_per_changed_field, '0.01');
+  assert.equal(rivalLink.prepaid.amount_per_changed_field, '0.01');
   assert.equal((await call('get_rival_changes_link', {})).structuredContent.url, 'https://phantompipe.com/api/mpp/rival-changes');
   assert.equal((await call('get_rival_changes_link', { rivals: 'acme' })).isError, true);
   assert.equal((await call('get_rival_changes_link', { week: '49' })).isError, true);

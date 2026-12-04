@@ -120,7 +120,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   ]);
   assert.deepEqual(lookup['x-payment-info'].offers.map(({ method, intent, currency, amount }) => ({
     method, intent, currency, amount,
-  })), [{ method: 'tempo', intent: 'charge', currency: '0x20c0000000000000000000006a37da5c996874be', amount: '1000' }]);
+  })), [{ method: 'tempo', intent: 'charge', currency: '0x20c0000000000000000000006a37da5c996874be', amount: '1500' }]);
   assert.deepEqual(lookup.parameters.find(({ name }) => name === 'sic').schema.examples, [['62012']]);
   assert.equal(lookup['x-example-url'], companies.example_url);
   assert.equal(companies.pay_in_browser, companies.example_url);

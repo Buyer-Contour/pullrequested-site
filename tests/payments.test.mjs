@@ -124,13 +124,13 @@ test('the durable quote link issues new fixed-price quotes for Tempo MPP without
   assert.equal(first.headers.get('Referrer-Policy'), 'no-referrer');
   const firstToken = new URL(first.headers.get('Location'), origin).pathname.slice(3);
   const quote = readQuote(firstToken, signingSecret, { now: testNow });
-  assert.equal(quote.amount_cents, 100);
-  assert.equal(quote.description, '20-row evidence brief (20 accepted rows at $0.05 each)');
+  assert.equal(quote.amount_cents, 80);
+  assert.equal(quote.description, '10-row evidence brief (10 accepted rows at $0.08 each)');
   const page = await handlers.page(new Request(to('/q', firstToken)));
   assert.equal(page.status, 200);
   const body = await page.text();
   assert.ok(body.includes(quote.description));
-  assert.match(body, /Total: \$1\.00 USD \(1\.00 OUSD on Tempo\)/);
+  assert.match(body, /Total: \$0\.80 USD \(0\.80 OUSD on Tempo\)/);
   assert.ok(body.includes(`href="/api/mpp/pay?quote=${firstToken}"`));
   assert.doesNotMatch(body, /Stripe Checkout|checkout\.stripe\.com/i);
 
@@ -142,7 +142,7 @@ test('the durable quote link issues new fixed-price quotes for Tempo MPP without
   const laterQuote = readQuote(laterToken, signingSecret, { now: testNow + 24 * 60 * 60 });
   assert.notEqual(laterQuote.id, quote.id);
   assert.ok(laterQuote.expires_at > quote.expires_at);
-  assert.equal(laterQuote.amount_cents, 100);
+  assert.equal(laterQuote.amount_cents, 80);
   assert.equal(entries.size, 0);
   assert.equal(calls.checkout.length, 0);
   const checkout = await handlers.checkout(new Request(to('/api/checkout', laterToken), { method: 'POST' }));
@@ -155,13 +155,13 @@ test('the durable quote link issues new fixed-price quotes for Tempo MPP without
 test('fixed-price services route to Tempo MPP and never open Stripe Checkout', async () => {
   const { handlers, calls } = fixture({ testMode: false });
   for (const [slug, amount] of [
-    ['icp-lead-list', 1_400],
-    ['crm-dedupe-enrichment', 2_800],
-    ['competitor-teardown', 200],
-    ['podcast-newsletter-placement', 200],
-    ['local-business-review-replies', 100],
-    ['agent-bill-audit', 100],
-    ['scraper-parser', 200],
+    ['icp-lead-list', 540],
+    ['crm-dedupe-enrichment', 900],
+    ['competitor-teardown', 113],
+    ['podcast-newsletter-placement', 120],
+    ['local-business-review-replies', 30],
+    ['agent-bill-audit', 75],
+    ['scraper-parser', 225],
   ]) {
     const tag = `v=svc-${slug}`;
     const opened = await handlers.page(new Request(`${to('/q', slug)}&${tag}&amount_cents=1`));
@@ -239,8 +239,8 @@ test('Netlify payment functions mint both durable links with the configured sign
   assert.equal(mpp.status, 303);
   const cardToken = new URL(card.headers.get('Location'), origin).pathname.slice(3);
   const mppToken = new URL(mpp.headers.get('Location'), origin).searchParams.get('quote');
-  assert.equal(readQuote(cardToken, signingSecret).amount_cents, 100);
-  assert.equal(readQuote(mppToken, signingSecret).amount_cents, 100);
+  assert.equal(readQuote(cardToken, signingSecret).amount_cents, 80);
+  assert.equal(readQuote(mppToken, signingSecret).amount_cents, 80);
 });
 
 test('quote page escapes descriptions, /api/checkout redirects back to /q without Stripe, and webhooks stay verified', async () => {

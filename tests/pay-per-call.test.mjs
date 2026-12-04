@@ -175,13 +175,13 @@ test('bare buyer-map probes advertise the rails and input schema without enablin
     const response = await request(route, init);
     assert.equal(response.status, 402);
     const challenge = Challenge.fromResponse(response);
-    assert.equal(challenge.request.amount, '1000');
+    assert.equal(challenge.request.amount, '1500');
     const body = await response.json();
     assert.equal(body.discovery_only, true);
     assert.equal(body.source_retrieved_at, null);
     assert.deepEqual(body.input_schema.required, ['domain']);
     const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64').toString());
-    assert.equal(offer.accepts[0].amount, '1000');
+    assert.equal(offer.accepts[0].amount, '1500');
     const key = init.method === 'GET' ? 'queryParams' : 'body';
     const { info, schema } = offer.extensions.bazaar;
     assert.equal(info.input.method, init.method);
@@ -283,7 +283,7 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
 
   const challenge = await request(url);
   assert.equal(challenge.status, 402);
-  assert.equal(Challenge.fromResponse(challenge).request.amount, '1000');
+  assert.equal(Challenge.fromResponse(challenge).request.amount, '1500');
   assert.ok(challenge.headers.has('Payment-Required'));
   const terms = await challenge.json();
   assert.equal(terms.prepaid.scheme, 'Bearer');
@@ -315,7 +315,7 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
   assert.equal(report.account.name, 'Example Co');
   assert.deepEqual(report.account.parent, ['Current Parent', 'Parent Until 2099']);
   assert.match(report.buyer_roles.find(({ role }) => role.startsWith('Parent-company')).evidence, /Current Parent, Parent Until 2099/);
-  assert.equal(report.amount_usd, '0.001');
+  assert.equal(report.amount_usd, '0.0015');
   for (const row of [report.account, ...report.buyer_roles, ...report.signals]) {
     assert.equal(row.source_date, report.snapshot_date);
     assert.equal(row.source_url, 'https://www.wikidata.org/wiki/Q1');
@@ -363,15 +363,15 @@ test('bare US filing lookup advertises all payment rails and source terms withou
   const response = await request(usBusinessesPath);
   assert.equal(response.status, 402);
   const challenge = Challenge.fromResponse(response);
-  assert.equal(challenge.request.amount, '1000');
+  assert.equal(challenge.request.amount, '1500');
   assert.equal(challenge.method, 'tempo');
   const body = await response.json();
-  assert.equal(body.amount_usd, '0.001');
+  assert.equal(body.amount_usd, '0.0015');
   assert.equal(body.pay_in_browser, origin + usBusinessesPath);
   assert.deepEqual(body.filter, { state: null, days: 7, entity_type: null, keyword: null });
   assert.equal(body.payment_options.prepaid.scheme, 'Bearer');
-  assert.equal(body.payment_options.mpp.amount, '0.001');
-  assert.equal(body.payment_options.x402.amount, '0.001');
+  assert.equal(body.payment_options.mpp.amount, '0.0015');
+  assert.equal(body.payment_options.x402.amount, '0.0015');
   assert.equal(body.businesses, undefined);
   assert.deepEqual(body.sources.map(({ state, licence, data_updated_at }) => [state, licence, data_updated_at]), [
     ['CO', 'Public Domain', '2026-12-03T12:16:04.000Z'], ['NY', 'OPEN-NY Terms of Use', '2026-12-03T12:16:04.000Z'],
@@ -379,7 +379,7 @@ test('bare US filing lookup advertises all payment rails and source terms withou
   assert.match(response.headers.get('Link'), /rel="license"; title="OPEN-NY Terms of Use"/);
   const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64').toString());
   assert.deepEqual(offer.accepts.map(({ network, amount, asset }) => ({ network, amount, asset })), [
-    { network: 'eip155:8453', amount: '1000', asset: baseUsdc },
+    { network: 'eip155:8453', amount: '1500', asset: baseUsdc },
   ]);
   assert.deepEqual(offer.extensions.bazaar.info.input.queryParams, usBusinessesDiscovery.queryParams);
   assert.deepEqual(body.accepts[0].outputSchema.output,
@@ -528,7 +528,7 @@ test('US filings use the shared prepaid ledger and deduplicate normalized filter
   assert.deepEqual(await repeat.json(), body);
   assert.equal(upstream.mock.callCount(), 2);
   const balance = await (await request('/api/prepaid/balance', { headers })).json();
-  assert.equal(Number(balance.balance), (units - 1000) / 1e6);
+  assert.equal(Number(balance.balance), (units - 1500) / 1e6);
 });
 
 test('top-up rejects malformed hashes and limits valid claims by IP and credential before RPC', async (t) => {
@@ -850,7 +850,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal(repeat.headers.get('Prepaid-Receipt'), paid.headers.get('Prepaid-Receipt'));
   assert.deepEqual(await repeat.json(), paidBody);
   const after = await balance();
-  assert.equal(BigInt(after.replace('.', '')), amount + additionalAmount - 1000n);
+  assert.equal(BigInt(after.replace('.', '')), amount + additionalAmount - 1500n);
   assert.equal((await claim()).status, 200);
   assert.equal(await balance(), after);
   const accountKey = 'prepaid:account:' + first.buyer_id;
@@ -875,7 +875,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
     amount: '0.3', currency: 'USDC', endpoint: '/api/prepaid/top-up', scope: '/api/prepaid/top-up', query: null,
   }, {
     rail: 'prepaid_debit', payer: from, transaction: null, receipt: paid.headers.get('Prepaid-Receipt'),
-    amount: '0.001', currency: 'USDC', endpoint: path, scope: path + ':' + JSON.stringify(alertFilter), query: alertFilter,
+    amount: '0.0015', currency: 'USDC', endpoint: path, scope: path + ':' + JSON.stringify(alertFilter), query: alertFilter,
   }]);
 });
 
@@ -1201,14 +1201,14 @@ test('bare wallet checks advertise both rails and Bazaar schemas without queryin
     const response = await request(walletCheckPath, init);
     assert.equal(response.status, 402);
     const challenge = Challenge.fromResponse(response);
-    assert.equal(challenge.request.amount, '1000');
+    assert.equal(challenge.request.amount, '1500');
     assert.equal(challenge.request.recipient, basePayTo);
     const { accepts, discovery_only, input_schema } = await response.json();
     assert.equal(discovery_only, true);
     assert.equal(accepts[0].payTo, basePayTo);
     assert.deepEqual(input_schema, walletCheckDiscovery.querySchema);
     const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
-    assert.equal(offer.accepts[0].amount, '1000');
+    assert.equal(offer.accepts[0].amount, '1500');
     assert.equal(offer.accepts[0].payTo, basePayTo);
     const { info, schema } = offer.extensions.bazaar;
     const key = init.method === 'GET' ? 'queryParams' : 'body';
@@ -1269,7 +1269,7 @@ test('incomplete wallet RPC reads return a free 503 before x402, MPP or prepaid 
   const payer = privateKeyToAccount('0x' + '2'.repeat(64));
   unavailable = true;
   const stateMock = t.mock.method(env.PAY_PER_CALL_STATE, 'getByName', () => assert.fail('payment state must not be opened'));
-  for (const headers of [{}, await signX402V2(payer, offer, 'a', '1000'), { Authorization: mpp }, { Authorization: 'Bearer test' }]) {
+  for (const headers of [{}, await signX402V2(payer, offer, 'a', '1500'), { Authorization: mpp }, { Authorization: 'Bearer test' }]) {
     const response = await request(path, { headers });
     assert.equal(response.status, 503);
     assert.equal(response.headers.get('Retry-After'), '30');
@@ -1315,7 +1315,7 @@ test('wallet POST settles x402 through CDP only after a complete fallback snapsh
   const quote = await call(walletCheckExample.toLowerCase());
   assert.equal(quote.status, 402);
   const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
-  const paid = await call(walletCheckExample, await signX402V2(payer, offer, 'a', '1000'));
+  const paid = await call(walletCheckExample, await signX402V2(payer, offer, 'a', '1500'));
   assert.equal(paid.status, 200);
   const result = await paid.json();
   assert.equal(Object.keys(result)[0], 'gaps');
@@ -1333,7 +1333,7 @@ test('wallet POST settles x402 through CDP only after a complete fallback snapsh
   assert.equal(cdpCalls[1].paymentRequirements.payTo, basePayTo);
   assert.deepEqual(cdpCalls[1].paymentPayload.extensions.bazaar, offer.extensions.bazaar);
   block = '0x43';
-  const repeat = await call(walletCheckExample.toLowerCase(), await signX402V2(payer, offer, 'b', '1000'));
+  const repeat = await call(walletCheckExample.toLowerCase(), await signX402V2(payer, offer, 'b', '1500'));
   assert.equal(repeat.status, 200);
   assert.equal(repeat.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
   assert.deepEqual(await repeat.json(), result);
@@ -1359,7 +1359,7 @@ test('wallet checks debit a funded prepaid key only once for the normalized addr
   assert.ok(first.headers.get('Prepaid-Receipt'));
   assert.equal(second.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
   assert.deepEqual(await second.json(), await first.json());
-  assert.equal(ledger.get(accountKey).balanceUnits, '4000');
+  assert.equal(ledger.get(accountKey).balanceUnits, '3500');
 });
 
 test('signCdpJwt signs valid EdDSA and ES256 JWTs with CDP claims', async () => {
