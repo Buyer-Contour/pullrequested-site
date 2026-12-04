@@ -33,6 +33,7 @@ function storage() {
         .filter((key) => key.startsWith(prefix) && (!startAfter || key > startAfter)).slice(0, limit)
         .map((key) => [key, structuredClone(values.get(key))])),
     },
+    async list(options) { return this.kv.list(options); },
     setAlarm: async () => {},
     transactionSync: (fn) => fn(),
     values,
@@ -65,6 +66,79 @@ function fixture(baseRail) {
   };
   return { env, dbs, request: (path, init) => site.fetch(new Request(origin + path, init), env) };
 }
+
+test('ledger export is GET-only and rejects unauthorized requests before calling the ledger', async () => {
+  const { env, dbs, request } = fixture();
+  const route = '/api/internal/ledger-export';
+  const headers = { Authorization: 'Bearer test-export-token' };
+  for (const secret of [undefined, '']) {
+    env.LEDGER_EXPORT_TOKEN = secret;
+    assert.equal((await request(route, { headers })).status, 404);
+  }
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  for (const headers of [{}, { Authorization: 'Basic test-export-token' }, { Authorization: 'Bearer wrong' }]) {
+    const response = await request(route, { headers });
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.get('WWW-Authenticate'), 'Bearer');
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  }
+  for (const method of ['HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+    const response = await request(route, { method, headers });
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get('Allow'), 'GET');
+  }
+  assert.equal(dbs.size, 0);
+});
+
+test('ledger export paginates only the requested purchase or top-up prefix without writes', async (t) => {
+  const { env, dbs, request } = fixture();
+  const route = '/api/internal/ledger-export';
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const headers = { Authorization: 'Bearer test-export-token' };
+  const ledger = env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const db = dbs.get('company-payment-ledger');
+  const purchases = Array.from({ length: 11 }, (_, index) => ({
+    key: 'purchase:' + String(index).padStart(2, '0'), value: { paid: true, result: { index } },
+  }));
+  const topUp = { key: 'prepaid:top-up:buyer:tx', value: { credited_usdc: '0.01' } };
+  const prepaid = { key: 'prepaid:purchase:buyer:query', value: { receipt: 'receipt' } };
+  for (const { key, value } of [...purchases, topUp, prepaid,
+    { key: 'prepaid:top-up-funders:buyer:tx', value: true },
+    { key: 'prepaid:key:not-for-export', value: 'buyer' }]) {
+    db.kv.put(key, value);
+  }
+  const pending = { version: 2, serializedTransaction: 'signed-transaction',
+    proof: { payer: from, units: '1000', data: 'signed-authorization' } };
+  db.kv.put('purchase:pending', pending);
+  const snapshot = structuredClone(db.values);
+  for (const method of ['put', 'delete']) t.mock.method(db.kv, method, () => assert.fail('export must not write'));
+  t.mock.method(db, 'setAlarm', () => assert.fail('export must not set an alarm'));
+
+  const first = await request(route, { headers });
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get('Cache-Control'), 'no-store');
+  const { prefix, entries, next_cursor } = await first.json();
+  assert.equal(prefix, 'purchase:');
+  assert.deepEqual(entries, purchases.slice(0, 10));
+  assert.ok(next_cursor);
+  const continued = { ...headers, 'Ledger-Export-Cursor': next_cursor };
+  const second = await request(route, { headers: continued });
+  assert.deepEqual(await second.json(), {
+    prefix, entries: [...purchases.slice(10), { key: 'purchase:pending', value: {
+      version: 2, proof: { payer: from, units: '1000' },
+    } }], next_cursor: null,
+  });
+  for (const [prefix, record] of [['prepaid:top-up:', topUp], ['prepaid:purchase:', prepaid]]) {
+    const response = await request(route + '?prefix=' + prefix, { headers });
+    assert.deepEqual(await response.json(), { prefix, entries: [record], next_cursor: null });
+  }
+  assert.equal((await request(route + '?prefix=prepaid:', { headers })).status, 400);
+  assert.equal((await request(route + '?prefix=prepaid:top-up:', { headers: continued })).status, 400);
+  assert.equal((await request(route, { headers: { ...headers, 'Ledger-Export-Cursor': 'bad!' } })).status, 400);
+  assert.equal((await ledger.fetch('https://results.internal' + route, { method: 'POST' })).status, 405);
+  assert.deepEqual(db.values, snapshot);
+  assert.equal(dbs.size, 1);
+});
 
 test('bare buyer-map probes advertise the rails and input schema without enabling settlement', async (t) => {
   const { request, dbs } = fixture();

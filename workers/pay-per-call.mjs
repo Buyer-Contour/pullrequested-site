@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { Challenge, Credential, Receipt } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
@@ -9,10 +10,56 @@ import { baseSettlement, parseX402, usdUnits, x402Offer, x402Response } from './
 const challengeMs = 5 * 60_000;
 const snapshotMs = 15 * 60_000;
 const upstreamRequestsPerMinute = 80;
+export const ledgerExportPath = '/api/internal/ledger-export';
+const ledgerExportPrefixes = new Set(['purchase:', 'prepaid:top-up:', 'prepaid:purchase:']);
+const ledgerExportPageSize = 10;
 const json = (body, status = 200, headers = {}) => Response.json(body, {
   status,
   headers: { 'Cache-Control': 'no-store', ...headers },
 });
+
+export async function readLedgerExport(request, env) {
+  if (!env.LEDGER_EXPORT_TOKEN) return json({ error: 'not_found' }, 404);
+  if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, { Allow: 'GET' });
+  const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
+  const hash = (value) => createHash('sha256').update(value).digest();
+  if (!token || !timingSafeEqual(hash(token), hash(env.LEDGER_EXPORT_TOKEN))) {
+    return json({ error: 'unauthorized' }, 401, { 'WWW-Authenticate': 'Bearer' });
+  }
+  const url = new URL('https://results.internal' + ledgerExportPath);
+  const prefix = new URL(request.url).searchParams.get('prefix');
+  if (prefix !== null) url.searchParams.set('prefix', prefix);
+  const cursor = request.headers.get('Ledger-Export-Cursor');
+  try {
+    return await env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName).fetch(url.toString(), {
+      headers: cursor === null ? {} : { 'Ledger-Export-Cursor': cursor },
+    });
+  } catch {
+    return json({ error: 'ledger_export_unavailable' }, 503);
+  }
+}
+
+function exportRecord(key, value) {
+  if (!key.startsWith('purchase:') || !value?.serializedTransaction) return { key, value };
+  const { serializedTransaction, proof, ...metadata } = value;
+  return { key, value: { ...metadata, ...(proof && { proof: { payer: proof.payer, units: proof.units } }) } };
+}
+
+async function exportLedgerPage(request, storage) {
+  if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, { Allow: 'GET' });
+  const prefix = new URL(request.url).searchParams.get('prefix') ?? 'purchase:';
+  if (!ledgerExportPrefixes.has(prefix)) return json({ error: 'invalid_prefix' }, 400);
+  const cursor = request.headers.get('Ledger-Export-Cursor');
+  const startAfter = cursor === null ? undefined : Buffer.from(cursor, 'base64url').toString('utf8');
+  if (startAfter !== undefined &&
+      (!startAfter.startsWith(prefix) || Buffer.from(startAfter).toString('base64url') !== cursor)) {
+    return json({ error: 'invalid_cursor' }, 400);
+  }
+  const page = [...await storage.list({ prefix, startAfter, limit: ledgerExportPageSize + 1 })];
+  const entries = page.slice(0, ledgerExportPageSize).map(([key, value]) => exportRecord(key, value));
+  const next_cursor = page.length > ledgerExportPageSize ? Buffer.from(entries.at(-1).key).toString('base64url') : null;
+  return json({ prefix, entries, next_cursor });
+}
 
 const mppSteps = {
   currency: 'OUSD', network: 'Tempo',
@@ -278,6 +325,7 @@ export class PayPerCallLedger {
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
+    if (path === ledgerExportPath) return exportLedgerPage(request, this.storage);
     if (request.method === 'POST' && path.startsWith('/prepaid/')) {
       return handlePrepaidLedger(this.storage, path, await request.json(), (...args) => verifyBaseDeposit(this.env, ...args));
     }
