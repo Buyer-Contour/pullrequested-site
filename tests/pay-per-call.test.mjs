@@ -8,6 +8,7 @@ import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
+import { cdpFacilitatorUrl, signCdpJwt } from '../workers/pay-per-call-cdp.mjs';
 import { handlePrepaidLedger, prepaidKeyHash } from '../workers/prepaid.mjs';
 import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 
@@ -1133,4 +1134,232 @@ test('payment alert uses returned localities and never echoes an unmatched town 
   assert.equal(alerts.length, 1);
   assert.equal(alerts[0].scope, path + ':' + JSON.stringify(safe));
   assert.deepEqual(alerts[0].query, safe);
+});
+
+async function makeEd25519KeySecret() {
+  const pair = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
+  const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  const raw = Buffer.concat([Buffer.from(jwk.d, 'base64url'), Buffer.from(jwk.x, 'base64url')]);
+  return { secret: raw.toString('base64'), publicKey: pair.publicKey };
+}
+
+async function signX402V2(payer, offer, nonce, value, { includeExtensions = false } = {}) {
+  const authorization = {
+    from: payer.address, to: basePayTo, value, validAfter: '0',
+    validBefore: String(Math.floor(Date.now() / 1000) + 240), nonce: '0x' + nonce.repeat(64),
+  };
+  const signature = await payer.signTypedData({
+    domain: { name: 'USD Coin', version: '2', chainId: 8453, verifyingContract: baseUsdc },
+    primaryType: 'TransferWithAuthorization',
+    types: { TransferWithAuthorization: [
+      { name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' },
+      { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' },
+    ] },
+    message: { ...authorization, value: BigInt(value), validAfter: 0n, validBefore: BigInt(authorization.validBefore) },
+  });
+  const proof = {
+    x402Version: 2, accepted: offer.accepts[0], resource: offer.resource,
+    ...(includeExtensions && offer.extensions ? { extensions: offer.extensions } : {}),
+    payload: { authorization, signature },
+  };
+  return { 'Payment-Signature': Buffer.from(JSON.stringify(proof)).toString('base64') };
+}
+
+test('signCdpJwt signs valid EdDSA and ES256 JWTs with CDP claims', async () => {
+  const ed = await makeEd25519KeySecret();
+  const edJwt = await signCdpJwt({
+    apiKeyId: 'key-ed-1', apiKeySecret: ed.secret,
+    method: 'POST', host: 'api.cdp.coinbase.com', path: '/platform/v2/x402/settle', now: 1_700_000_000,
+  });
+  const [edH, edP, edS] = edJwt.split('.');
+  const edHeader = JSON.parse(Buffer.from(edH, 'base64url').toString('utf8'));
+  const edPayload = JSON.parse(Buffer.from(edP, 'base64url').toString('utf8'));
+  assert.equal(edHeader.alg, 'EdDSA');
+  assert.equal(edHeader.kid, 'key-ed-1');
+  assert.equal(edHeader.typ, 'JWT');
+  assert.match(edHeader.nonce, /^[0-9a-f]{32}$/);
+  assert.deepEqual(edPayload, {
+    sub: 'key-ed-1', iss: 'cdp', iat: 1_700_000_000, nbf: 1_700_000_000, exp: 1_700_000_120,
+    uris: ['POST api.cdp.coinbase.com/platform/v2/x402/settle'],
+  });
+  const edOk = await crypto.subtle.verify(
+    'Ed25519', ed.publicKey, Buffer.from(edS, 'base64url'), new TextEncoder().encode(`${edH}.${edP}`),
+  );
+  assert.equal(edOk, true);
+
+  const ecPair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', ecPair.privateKey)).toString('base64');
+  const pem = `-----BEGIN PRIVATE KEY-----\\n${pkcs8}\\n-----END PRIVATE KEY-----`;
+  const ecJwt = await signCdpJwt({
+    apiKeyId: 'key-ec-1', apiKeySecret: pem,
+    method: 'POST', host: 'api.cdp.coinbase.com', path: '/platform/v2/x402/verify', now: 1_700_000_000,
+  });
+  const [ecH, ecP, ecS] = ecJwt.split('.');
+  assert.equal(JSON.parse(Buffer.from(ecH, 'base64url').toString('utf8')).alg, 'ES256');
+  const ecOk = await crypto.subtle.verify(
+    { name: 'ECDSA', hash: 'SHA-256' }, ecPair.publicKey, Buffer.from(ecS, 'base64url'), new TextEncoder().encode(`${ecH}.${ecP}`),
+  );
+  assert.equal(ecOk, true);
+});
+
+test('CDP Facilitator settles x402 v2 with Bazaar metadata, dedupes repeats, and skips direct rail', async (t) => {
+  let directCalls = 0;
+  const { env, alertJobs } = fixture({
+    authorizationUsed: async () => { directCalls++; return false; },
+    canPay: async () => { directCalls++; return true; },
+    prepare: async () => { directCalls++; throw new Error('should not call direct rail'); },
+    confirm: async () => { directCalls++; throw new Error('should not call direct rail'); },
+  });
+  const ed = await makeEd25519KeySecret();
+  env.CDP_API_KEY_ID = 'cdp-key-id';
+  env.CDP_API_KEY_SECRET = ed.secret;
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+  const alerts = [];
+  const deliver = enableAlerts(env, alerts);
+  const cdpCalls = [];
+  t.mock.method(console, 'info', () => {});
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = String(input);
+    if (url === alertUrl) return deliver(init);
+    if (url === `${cdpFacilitatorUrl}/verify`) {
+      cdpCalls.push({ op: 'verify', auth: init.headers.Authorization, body: JSON.parse(init.body) });
+      return Response.json({ isValid: true, payer: payer.address });
+    }
+    if (url === `${cdpFacilitatorUrl}/settle`) {
+      cdpCalls.push({ op: 'settle', auth: init.headers.Authorization, body: JSON.parse(init.body) });
+      return Response.json(
+        { success: true, transaction: tx, network: 'eip155:8453', payer: payer.address },
+        { headers: { 'EXTENSION-RESPONSES': Buffer.from(JSON.stringify({ bazaar: { status: 'processing' } })).toString('base64') } },
+      );
+    }
+    if (url === env.BASE_RPC_URL) {
+      return Response.json({ jsonrpc: '2.0', id: 1, result: '0x100' });
+    }
+    throw new Error('Unexpected fetch: ' + url);
+  });
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const url = origin + path + '?sic=62012';
+  const result = { companies: [{ locality: 'London' }], source_retrieved_at: '2026-12-04T00:00:00Z' };
+  const terms = {
+    amount: '0.001', scope: path + ':{"days":7,"sic":["62012"],"towns":[]}', description: 'UK new companies',
+    result, discovery: usBusinessesDiscovery,
+  };
+  const call = (headers) => chargeForResult(new Request(url, { headers }), env, terms);
+  const quote = await call();
+  assert.equal(quote.status, 402);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  assert.ok(offer.extensions?.bazaar);
+  const first = await call(await signX402V2(payer, offer, 'a', '1000', { includeExtensions: false }));
+  assert.equal(first.status, 200);
+  assert.equal(JSON.parse(Buffer.from(first.headers.get('Payment-Response'), 'base64')).transaction, tx);
+  assert.equal(directCalls, 0);
+  assert.deepEqual(cdpCalls.map((c) => c.op), ['verify', 'settle']);
+  assert.match(cdpCalls[0].auth, /^Bearer [^.]+\.[^.]+\.[^.]+$/);
+  assert.equal(cdpCalls[1].body.x402Version, 2);
+  assert.equal(cdpCalls[1].body.paymentRequirements.payTo, basePayTo);
+  assert.deepEqual(cdpCalls[1].body.paymentPayload.resource, offer.resource);
+  assert.deepEqual(cdpCalls[1].body.paymentPayload.extensions.bazaar, offer.extensions.bazaar);
+  const repeat = await call(await signX402V2(payer, offer, 'b', '1000'));
+  assert.equal(repeat.status, 200);
+  assert.equal(cdpCalls.length, 2);
+  await Promise.all(alertJobs);
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].rail, 'x402');
+});
+
+test('CDP Facilitator rejects KYT/insufficient funds without falling back, and falls back to direct rail on 402 quota', async (t) => {
+  let directPrepared = 0;
+  const { env } = fixture({
+    authorizationUsed: async () => false,
+    canPay: async () => true,
+    prepare: async () => { directPrepared++; return { serializedTransaction: '0x02', hash: tx, fromBlock: '1' }; },
+    confirm: async () => ({ status: 'paid', hash: tx }),
+  });
+  const ed = await makeEd25519KeySecret();
+  env.CDP_API_KEY_ID = 'cdp-key-id';
+  env.CDP_API_KEY_SECRET = ed.secret;
+  let mode = 'kyt';
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = String(input);
+    if (url === env.BASE_RPC_URL) return Response.json({ jsonrpc: '2.0', id: 1, result: '0x100' });
+    if (url === `${cdpFacilitatorUrl}/verify`) {
+      if (mode === 'kyt') return Response.json({ isValid: false, invalidReason: 'kyt_risk_detected' }, { status: 400 });
+      if (mode === 'funds') return Response.json({ isValid: false, invalidReason: 'insufficient_funds' }, { status: 400 });
+      return Response.json({ isValid: true });
+    }
+    if (url === `${cdpFacilitatorUrl}/settle`) {
+      return Response.json({ errorType: 'payment_method_required' }, { status: 402 });
+    }
+    throw new Error('Unexpected fetch: ' + url);
+  });
+  const payer = privateKeyToAccount('0x' + '3'.repeat(64));
+  const url = origin + usBusinessesPath;
+  const result = { rows: [{ name: 'Beta LLC' }], source_retrieved_at: '2026-12-04T00:00:00Z' };
+  const terms = { amount: '0.001', scope: usBusinessesPath + ':kyt', description: 'US new businesses', result };
+  const call = (headers) => chargeForResult(new Request(url, { headers }), env, terms);
+  const quote = await call();
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const kytRes = await call(await signX402V2(payer, offer, '1', '1000'));
+  assert.equal(kytRes.status, 400);
+  assert.equal((await kytRes.json()).error, 'invalid_x402_credential');
+  assert.equal(directPrepared, 0);
+
+  mode = 'funds';
+  const fundsRes = await call(await signX402V2(payer, offer, '2', '1000'));
+  assert.equal(fundsRes.status, 402);
+  assert.equal((await fundsRes.json()).error, 'insufficient_base_usdc');
+  assert.equal(directPrepared, 0);
+
+  mode = 'quota';
+  const fallbackRes = await call(await signX402V2(payer, offer, '3', '1000'));
+  assert.equal(fallbackRes.status, 200);
+  assert.equal(directPrepared, 1);
+  assert.equal(JSON.parse(Buffer.from(fallbackRes.headers.get('Payment-Response'), 'base64')).transaction, tx);
+});
+
+test('CDP uncertain settle recovers onchain without double-submitting to direct rail', async (t) => {
+  let directCalls = 0;
+  const { env, dbs } = fixture({
+    authorizationUsed: async () => { directCalls++; return false; },
+    canPay: async () => { directCalls++; return true; },
+    prepare: async () => { directCalls++; throw new Error('must not double-submit on uncertain settle'); },
+    confirm: async () => { directCalls++; throw new Error('must not double-submit on uncertain settle'); },
+  });
+  const ed = await makeEd25519KeySecret();
+  env.CDP_API_KEY_ID = 'cdp-key-id';
+  env.CDP_API_KEY_SECRET = ed.secret;
+  let onchainPaid = false;
+  const ledgerStub = env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  assert.ok(ledgerStub);
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({
+    currentBlock: async () => '100',
+    inspect: async () => (onchainPaid ? { status: 'paid', hash: tx } : { status: 'pending' }),
+  }));
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = String(input);
+    if (url === `${cdpFacilitatorUrl}/verify`) return Response.json({ isValid: true });
+    if (url === `${cdpFacilitatorUrl}/settle`) return Response.json({ errorType: 'internal_error' }, { status: 500 });
+    throw new Error('Unexpected fetch: ' + url);
+  });
+  const payer = privateKeyToAccount('0x' + '4'.repeat(64));
+  const url = origin + usBusinessesPath;
+  const result = { rows: [{ name: 'Gamma LLC' }], source_retrieved_at: '2026-12-04T00:00:00Z' };
+  const terms = { amount: '0.001', scope: usBusinessesPath + ':uncertain', description: 'US new businesses', result };
+  const call = (headers) => chargeForResult(new Request(url, { headers }), env, terms);
+  const offer = JSON.parse(Buffer.from((await call()).headers.get('Payment-Required'), 'base64'));
+  const headers = await signX402V2(payer, offer, '9', '1000');
+
+  const first = await call(headers);
+  assert.equal(first.status, 503);
+  assert.equal((await first.json()).error, 'company_receipt_pending');
+  assert.equal(directCalls, 0);
+  assert.ok(dbs.get('company-payment-ledger').values.size > 0);
+
+  onchainPaid = true;
+  const retry = await call(headers);
+  assert.equal(retry.status, 200);
+  assert.equal(JSON.parse(Buffer.from(retry.headers.get('Payment-Response'), 'base64')).transaction, tx);
+  assert.equal(directCalls, 0);
 });
