@@ -17,6 +17,37 @@
     "docs": {"homepage":"https://phantompipe.com/", "apiReference":"https://phantompipe.com/docs/#uk-new-companies", "llms":"https://phantompipe.com/llms.txt"}
   },
   "paths": {
+    "/x402-check/": {
+      "get": {
+        "summary": "Free x402 listing checker page",
+        "responses": {"200":{"description":"Checker page","content":{"text/html":{"schema":{"type":"string"}}}}}
+      }
+    },
+    "/tools/x402-check": {
+      "post": {
+        "summary": "Check an x402 offer and its Coinbase Bazaar listing",
+        "description": "Probes the bare HTTPS URL with an unauthenticated GET, without following redirects. Does not pay or submit a listing.",
+        "security": [],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"type":"object","required":["url"],"properties":{"url":{"type":"string","format":"uri","maxLength":2048}}},"example":{"url":"https://phantompipe.com/api/mpp/uk-new-companies"}}}},
+        "responses": {
+          "200": {
+            "description": "The three diagnostic results. Unavailable or not checked does not mean unlisted.",
+            "content": {"application/json":{"schema":{
+              "type":"object","required":["url","bare_path","requirements","coinbase","listing_service_url"],
+              "properties":{
+                "url":{"type":"string","format":"uri"},
+                "bare_path":{"type":"object","required":["status","message"],"properties":{"status":{"enum":["payment_required","not_402","unavailable"]},"http_status":{"type":"integer"},"message":{"type":"string"}}},
+                "requirements":{"type":"object","required":["status"],"properties":{"status":{"enum":["valid","invalid","not_checked"]},"offers":{"type":"array","items":{"type":"object"}},"issues":{"type":"array","items":{"type":"string"}},"message":{"type":"string"}}},
+                "coinbase":{"type":"object","required":["status","message"],"properties":{"status":{"enum":["indexed","not_found","unavailable","not_checked"]},"message":{"type":"string"}}},
+                "listing_service_url":{"type":"string","format":"uri"}
+              }
+            }}}
+          },
+          "400": {"description":"Missing, malformed, or disallowed URL or JSON"},
+          "415": {"description":"Request must use application/json"}
+        }
+      }
+    },
     "/": {
       "parameters": [{"$ref":"#/components/parameters/Variant"}],
       "get": {

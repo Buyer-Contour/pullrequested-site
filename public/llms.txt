@@ -8,6 +8,7 @@
 - [Recent US business filings](https://phantompipe.com/api/mpp/us-new-businesses): up to 10 filings across Colorado and New York, newest first. Optional `state` (CO or NY; default both), `days` (1–90 UTC calendar dates including today; default 7), `entity_type` (exact source type, case-insensitive), and `keyword` (case-insensitive literal name substring). Each dataset includes reuse terms and its upstream row-update time; New York includes active entities only. 0.001 per non-empty call via Base USDC x402, Tempo OUSD MPP, or prepaid key; empty results are free. HTTP 503 `source_unavailable` means no charge; honor `Retry-After`. Open the URL in a browser for the Base paywall. Use `get_offer` with ID `us-new-businesses` or `get_us_new_businesses_link` in MCP. [API guide](https://phantompipe.com/docs/#us-new-businesses).
 - [Weekly rival changes](https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects): 0.10 per changed field, up to 0.80.
 - [Payment quickstart](https://phantompipe.com/docs/#first-call) · [OpenAPI 3.1](https://phantompipe.com/openapi.json) · [Offer catalog](https://phantompipe.com/offer.json).
+- [Free x402 listing checker](https://phantompipe.com/x402-check/): checks the bare HTTPS GET, x402 v1/v2 requirements, and Coinbase Bazaar. No wallet or payment. Agents can POST `{"url":"https://example.com/api/paid"}` as JSON to [the checker API](https://phantompipe.com/tools/x402-check). [API guide](https://phantompipe.com/docs/#x402-check).
 
 ```sh
 URL='https://phantompipe.com/api/mpp/uk-new-companies?sic=62012'

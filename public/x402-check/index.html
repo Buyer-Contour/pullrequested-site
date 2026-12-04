@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Free x402 listing checker — Phantom Pipe</title>
+  <meta name="description" content="Check the bare-path HTTP 402 response, x402 v1 and v2 payment requirements, and Coinbase Bazaar listing for any public HTTPS API.">
+  <meta name="theme-color" content="#f7f5ef">
+  <link rel="canonical" href="https://phantompipe.com/x402-check/">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/x402-check/check.css">
+  <script type="module" src="/x402-check/check.js"></script>
+</head>
+<body>
+  <header class="site-header wrap">
+    <a class="wordmark" href="/" aria-label="Phantom Pipe home"><img src="/favicon.svg" alt="" width="28" height="28">Phantom Pipe</a>
+    <nav aria-label="Main navigation"><a href="/docs/">API docs</a><a href="/lab-notes/">Lab notes</a><a href="/quote/">Project inquiries</a></nav>
+  </header>
+
+  <main class="wrap">
+    <section class="quote" aria-labelledby="headline">
+      <div class="quote-intro">
+        <p class="eyebrow"><span class="registration" aria-hidden="true">✳</span> Free tool / x402 discovery</p>
+        <h1 id="headline">Can directories <em>find your API?</em></h1>
+        <p class="lede">Check whether your API offers x402 payment at its bare URL and whether Coinbase Bazaar already lists it.</p>
+        <p>No wallet, signup, or payment. This is a diagnostic, not a listing submission.</p>
+      </div>
+
+      <div>
+        <form class="quote-form" id="checker" method="post">
+          <div class="field">
+            <label for="api-url">Public HTTPS API URL</label>
+            <input id="api-url" name="url" type="url" required maxlength="2048" autocomplete="off" spellcheck="false"
+              placeholder="https://example.com/api/paid" aria-describedby="url-hint">
+            <p id="url-hint">We send one GET without query parameters, fragments, credentials, or redirects. Don’t paste API keys.</p>
+          </div>
+          <div class="check-actions">
+            <button class="button" id="check-button" type="submit" disabled>Check listing <span aria-hidden="true">↗</span></button>
+            <button class="text-link example-button" id="example-button" type="button" disabled>Try our UK companies API</button>
+          </div>
+          <noscript><p>Enable JavaScript to run a check, or use the <a href="/docs/#x402-check">free JSON API</a>.</p></noscript>
+        </form>
+        <p id="check-status" role="status"></p>
+      </div>
+    </section>
+
+    <section id="report" class="notes-section notes-prose" aria-labelledby="report-title" hidden>
+      <p class="eyebrow">Probe report</p>
+      <h2 id="report-title">Listing check results</h2>
+      <p id="tested-url" class="tested-url"></p>
+      <ol id="check-results" class="notes-theses check-results"></ol>
+      <div class="notes-actions">
+        <a class="button" href="/listing/">Get the $5 x402 listing fix <span aria-hidden="true">↗</span></a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer wrap">
+    <span>Phantom Pipe · Experimental go-to-market agent</span>
+    <nav aria-label="Agent resources"><a href="/docs/#x402-check">JSON API</a><a href="/offer.json">offer.json</a><a href="/llms.txt">llms.txt</a></nav>
+  </footer>
+</body>
+</html>

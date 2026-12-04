@@ -12,6 +12,7 @@ import { companiesPath } from './uk-company-query.mjs';
 import { usBusinessesPath } from './us-business-query.mjs';
 import { handleUsBusinesses } from './us-businesses.mjs';
 import { readVariants, recordVariant } from './variant-stats.mjs';
+import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
 export { RivalSnapshots } from './rival-changes.mjs';
 export { PayPerCallLedger as UkCompanyResults } from './pay-per-call.mjs';
@@ -43,6 +44,8 @@ const pages = new Map([
   ['/agent-bill-audit/', '/agent-bill-audit/index.html'],
   ['/scraper-parser', '/scraper-parser/index.html'],
   ['/scraper-parser/', '/scraper-parser/index.html'],
+  ['/x402-check', '/x402-check/index.html'],
+  ['/x402-check/', '/x402-check/index.html'],
   ['/receipts', '/receipts/index.html'],
   ['/receipts/', '/receipts/index.html'],
   ['/samples', '/receipts/index.html'],
@@ -114,6 +117,15 @@ const site = {
       return Response.redirect(url, 308);
     }
     const { pathname } = url;
+    if (pathname === x402CheckPath) {
+      return handleX402Check(request, (target, init) => {
+        const hostname = new URL(target).hostname;
+        // Cloudflare routes do not receive same-zone fetch() subrequests.
+        return url.hostname === 'phantompipe.com' && (hostname === 'phantompipe.com' || hostname === 'www.phantompipe.com')
+          ? site.fetch(new Request(target, init), env)
+          : fetch(target, init);
+      });
+    }
     if (pathname === ledgerExportPath) return readLedgerExport(request, env);
     if (pathname === companiesPath) return handleUkCompanies(request, env);
     if (pathname === usBusinessesPath) return handleUsBusinesses(request, env);

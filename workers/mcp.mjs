@@ -18,7 +18,7 @@ const readOnly = { readOnlyHint: true, openWorldHint: false };
 const tools = [
   {
     name: 'list_offers',
-    description: 'List Phantom Pipe services, published prices, and samples. Scoped work may need a quote. The quote_request details are for direct HTTP intake; use the submit_brief tool schema for MCP inquiries.',
+    description: 'List Phantom Pipe services, published prices, samples, and free tools. Scoped work may need a quote. The quote_request details are for direct HTTP intake; use the submit_brief tool schema for MCP inquiries.',
     annotations: readOnly,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
@@ -217,16 +217,17 @@ async function callTool(name, args, siteRequest) {
     });
   }
 
-  const { services, evidence_brief: evidence, fixed_price_services: fixed, per_row_pricing: perRow, quote_request: intake, pay_per_call: payPerCall } = offer;
+  const { services, evidence_brief: evidence, fixed_price_services: fixed, per_row_pricing: perRow, quote_request: intake, pay_per_call: payPerCall, free_tools: freeTools = [] } = offer;
   const evidenceOffer = { id: 'evidence-brief', ...evidence };
   if (name === 'get_offer') {
-    const item = [...fixed.services, ...services, ...payPerCall, evidenceOffer].find(({ id }) => id === args.id);
+    const item = [...fixed.services, ...services, ...payPerCall, ...freeTools, evidenceOffer].find(({ id }) => id === args.id);
     return item ? toolResult(item) : toolResult({ error: 'Offer not found.' }, true);
   }
 
   return toolResult({
     offer_url: new URL('/offer.json', offer.url).href,
     fixed_price_services: fixed.services,
+    free_tools: freeTools,
     pay_per_call: payPerCall,
     scoped_services: services.map(({ id, name: serviceName, deliverables, sample }) => ({
       id, name: serviceName, deliverables, ...(sample && { sample_price: sample.price }),
