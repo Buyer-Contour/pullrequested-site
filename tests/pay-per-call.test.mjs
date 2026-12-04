@@ -130,6 +130,7 @@ test('listing check snapshots the shared probe report and does not charge for an
       if (!reachable) throw new TypeError('unreachable');
       const x402 = { x402Version:2, resource:{url:target}, accepts:[{
         amount:'100', asset:baseUsdc, maxTimeoutSeconds:300, network:'eip155:8453', payTo:basePayTo, scheme:'exact',
+        extra:{name:'USD Coin',version:'2'},
       }], extensions:{bazaar:{info:{input:{type:'http',method:'GET'},output:{type:'json',example:{ok:true}}},
         schema:{properties:{input:{type:'object'},output:{type:'object'}}}}} };
       return Response.json({}, { status: 402, headers: { 'Payment-Required': Buffer.from(JSON.stringify(x402)).toString('base64') } });
