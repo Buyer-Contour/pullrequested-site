@@ -139,7 +139,7 @@ curl -i -H "Authorization: Bearer $PHANTOMPIPE_KEY" \
 
       <section class="notes-section notes-prose" aria-labelledby="wallet-check">
         <h2 id="wallet-check">Check a Base wallet or agent address.</h2>
-        <p>Send one EVM address, not an ENS name. A bare GET or empty POST returns a discovery-only HTTP 402 with schemas and payment headers. Do not pay it; submit an address without credentials to start a payable lookup.</p>
+        <p>Send one nonzero EVM address, not an ENS name. A bare GET or empty POST returns a discovery-only HTTP 402 with schemas and payment headers. Do not pay it; submit an address without credentials to start a payable lookup.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
 curl -i 'https://phantompipe.com/api/mpp/wallet-check' -H 'Content-Type: application/json' \
   -d '{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}'</code></pre>

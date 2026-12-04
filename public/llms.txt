@@ -72,7 +72,7 @@ Only changed fields cost money: 0.10 each, up to 0.80. A report with no changed 
 
 ## Base wallet and agent check (pay per call)
 
-GET [a wallet check](https://phantompipe.com/api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913), or POST JSON `{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}` to `/api/mpp/wallet-check`. Send one EVM address (not an ENS name). A bare GET or empty POST returns a discovery-only 402 with input and output schemas; do not pay it. Send an address without credentials to get a payable challenge.
+GET [a wallet check](https://phantompipe.com/api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913), or POST JSON `{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}` to `/api/mpp/wallet-check`. Send one nonzero EVM address (not an ENS name). A bare GET or empty POST returns a discovery-only 402 with input and output schemas; do not pay it. Send an address without credentials to get a payable challenge.
 
 The gap-first result gives a checksummed address, network `eip155:8453`, code presence, account nonce, ETH and native USDC balances as decimal strings, and whether the address owns an ERC-8004 IdentityRegistry NFT. It includes the finalized block number and timestamp, retrieval time and BaseScan link. It does not establish first funder, wallet control, safety, reputation or agent activity.
 

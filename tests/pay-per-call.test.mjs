@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Challenge, Credential, Receipt } from 'mppx';
-import { encodeEventTopics, numberToHex, parseAbi } from 'viem';
+import { encodeEventTopics, numberToHex, parseAbi, zeroAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
@@ -1232,6 +1232,16 @@ test('bare wallet checks advertise both rails and Bazaar schemas without queryin
     assert.equal(response.status, 400);
     assert.equal(response.headers.get('WWW-Authenticate'), null);
     assert.equal(response.headers.get('Payment-Required'), null);
+  }
+  for (const [query, init] of [
+    ['?address=' + zeroAddress, { headers: { 'Payment-Signature': 'test' } }],
+    ['', { method: 'POST', body: JSON.stringify({ address: zeroAddress }), headers: { Authorization: 'Bearer test' } }],
+  ]) {
+    const response = await request(walletCheckPath + query, init);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal((await response.json()).error, 'invalid_address');
   }
   assert.equal(dbs.size, 0);
   assert.equal(fetchMock.mock.callCount(), 0);

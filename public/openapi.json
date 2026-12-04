@@ -1190,7 +1190,7 @@
         "required":["buyer_id","currency","balance"],
         "properties":{"buyer_id":{"type":"string","format":"uuid"},"currency":{"const":"USDC"},"balance":{"type":"string","example":"0.004001"}}
       },
-      "WalletAddress": {"type":"string", "pattern":"^0x[0-9a-fA-F]{40}$", "description":"A Base wallet or contract address."},
+      "WalletAddress": {"type":"string", "pattern":"^0x(?!0{40}$)[0-9a-fA-F]{40}$", "description":"A nonzero Base wallet or contract address."},
       "WalletCheck": {
         "type":"object",
         "required":["gaps","address","chain","is_contract","nonce","eth_balance","usdc_balance","erc8004_registered","block_number","source_date","source_retrieved_at","snapshot_date","basescan_url","data_source","amount_usd"],

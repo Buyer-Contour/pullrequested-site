@@ -137,6 +137,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(walletLink.url, walletCheck.example_url);
   assert.equal(walletLink.amount_usdc, walletCheck.alternative_payment.amount);
   assert.equal((await call('get_wallet_check_link', { address: 'example.eth' })).isError, true);
+  assert.equal((await call('get_wallet_check_link', { address: '0x' + '0'.repeat(40) })).isError, true);
   const links = (await call('get_quote_payment_links', { signed_quote_token: 'token+/=' })).structuredContent;
   assert.equal(links.card_url, origin + '/q/token%2B%2F%3D');
   assert.equal(new URL(links.mpp_url).searchParams.get('quote'), 'token+/=');
