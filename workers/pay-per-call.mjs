@@ -494,10 +494,12 @@ export class PayPerCallLedger {
       const now = Math.floor(Date.now() / 1000);
       let outcome;
       const basePending = this.storage.kv.get('base-pending');
-      if (basePending && (version || basePending === purchaseKey)) {
+      if (basePending && (basePending === purchaseKey || (version && !cdp))) {
         const pending = this.storage.kv.get(basePending);
         const pendingRail = rail ?? this.baseRail();
-        const settlement = await this.confirmBaseAttempt(pendingRail, basePending, pending, true);
+        const settlement = pendingRail
+          ? await this.confirmBaseAttempt(pendingRail, basePending, pending, true)
+          : await this.baseInspector().inspect({ ...pending.proof, ...pending }, true);
         if (settlement.status === 'pending') {
           return fail('company_receipt_pending', 503, sourceAt);
         }
