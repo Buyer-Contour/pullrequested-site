@@ -132,6 +132,24 @@ test('invalid, empty and unavailable lookups do not offer a charge and report so
   assert.equal(upstream.mock.calls.length, 4);
 });
 
+test('bare UK companies path returns a discovery-only 402 with Bazaar metadata and rejects credentials', async (t) => {
+  const call = client({ baseEnabled: () => true });
+  const upstream = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('should not call Companies House on discovery-only probe');
+  });
+  const discovery = await call('');
+  assert.equal(discovery.status, 402);
+  const offer = JSON.parse(Buffer.from(discovery.headers.get('Payment-Required'), 'base64'));
+  assert.equal(offer.resource.url, 'https://phantompipe.com' + path);
+  assert.deepEqual(offer.extensions.bazaar.info.input, { type: 'http', method: 'GET', queryParams: { sic: '62012', days: '30' } });
+  const body = await discovery.json();
+  assert.match(body.hint, /Discovery only/);
+  const withCredential = await call('', { headers: { 'Payment-Signature': 'e30=' } });
+  assert.equal(withCredential.status, 400);
+  assert.equal((await withCredential.json()).error, 'sic_required');
+  assert.equal(upstream.mock.calls.length, 0);
+});
+
 test('four or ten SIC codes can receive a Base offer while extra codes fail before any lookup', async (t) => {
   const four = ['62012', '62020', '63110', '63120'];
   const ten = [...four, '56101', '70229', '68209', '47910', '96090', '82990'];

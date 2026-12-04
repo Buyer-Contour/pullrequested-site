@@ -162,7 +162,7 @@ export async function chargeForResult(request, env, {
     const x402Enabled = !!env.BASE_SETTLER_PRIVATE_KEY || cdpEnabled;
     const pullOnly = x402Enabled || !legacyTempoFallback;
     const baseProof = legacyX402 !== null || modernX402 !== null;
-    if (discoveryOnly && (authorization !== null || baseProof)) return fail('domain_required', 400);
+    if (discoveryOnly && (authorization !== null || baseProof)) return fail(discoveryOnly.error ?? 'domain_required', 400);
     if ((legacyX402 !== null && modernX402 !== null) || (authorization !== null && baseProof)) {
       return fail('use_one_payment_credential', 400);
     }
@@ -298,7 +298,7 @@ export async function chargeForResult(request, env, {
     const payInBrowser = x402 && browserPaywall ? request.url : undefined;
     const response = await paymentError(challenge.challenge, sourceAt, true, x402,
       source, {
-        hint: discoveryOnly ? 'Discovery only. Supply a company domain without credentials to get a payable challenge.'
+        hint: discoveryOnly ? (discoveryOnly.hint ?? 'Discovery only. Supply a company domain without credentials to get a payable challenge.')
           : prepaidError ? paymentRecovery[prepaidError] : request.method === 'POST'
             ? 'Choose one payment rail and retry the same JSON request with only that credential.'
             : 'Choose one payment rail and retry the same URL with only that credential.',
