@@ -493,8 +493,9 @@ export class PayPerCallLedger {
       }
       const now = Math.floor(Date.now() / 1000);
       let outcome;
-      const basePending = this.storage.kv.get('base-pending');
-      if (basePending && (basePending === purchaseKey || (version && !cdp))) {
+      const recoverBasePending = async () => {
+        const basePending = this.storage.kv.get('base-pending');
+        if (!basePending) return null;
         const pending = this.storage.kv.get(basePending);
         const pendingRail = rail ?? this.baseRail();
         const settlement = pendingRail
@@ -521,6 +522,12 @@ export class PayPerCallLedger {
           if (saved.identity === identity) return fail('base_settlement_unavailable', 503, sourceAt);
           saved = null;
         }
+        return null;
+      };
+      const basePending = this.storage.kv.get('base-pending');
+      if (basePending && (basePending === purchaseKey || (version && !cdp))) {
+        const blocked = await recoverBasePending();
+        if (blocked) return blocked;
       }
       if (saved && saved.identity !== identity) {
         if (saved.version || saved.expires + 30 > now) return fail('company_receipt_pending', 503, sourceAt);
@@ -601,6 +608,8 @@ export class PayPerCallLedger {
         }
         if (!rail) return fail('base_settlement_unavailable', 503, sourceAt);
         if (!saved) {
+          const blocked = await recoverBasePending();
+          if (blocked) return blocked;
           if (this.storage.kv.get('base-pending')) return fail('company_receipt_pending', 503, sourceAt);
           const transaction = await rail.prepare(proof);
           saved = { ...transaction, version, identity, result, proof: { ...proof, units: usdUnits(amount) }, expires: proof.validBefore };
