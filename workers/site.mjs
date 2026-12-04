@@ -2,7 +2,7 @@ import serverManifest from '../server.json' with { type: 'json' };
 import { withVariant } from '../lib/variants.mjs';
 import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { handleMcp } from './mcp.mjs';
-import { chargeForResult } from './pay-per-call.mjs';
+import { chargeForResult, ledgerExportPath, readLedgerExport } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { createRivalChanges } from './rival-changes.mjs';
@@ -114,6 +114,7 @@ const site = {
       return Response.redirect(url, 308);
     }
     const { pathname } = url;
+    if (pathname === ledgerExportPath) return readLedgerExport(request, env);
     if (pathname === companiesPath) return handleUkCompanies(request, env);
     if (pathname === usBusinessesPath) return handleUsBusinesses(request, env);
     if (pathname === buyerMapPath) return handleBuyerMap(request, env);
