@@ -724,8 +724,8 @@
         "x-example-url": "https://phantompipe.com/api/mpp/listing-check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fuk-new-companies%3Fsic%3D62012",
         "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
         "x-payment-info": {
-          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"10000"}],
-          "price": {"mode":"fixed", "currency":"USD", "amount":"0.01"},
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"2000"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.002"},
           "protocols": [{"mpp":{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}]
         },
         "parameters": [{
@@ -747,7 +747,7 @@
                 "checks":{"type":"array","items":{"type":"object","required":["id","pass","detail","fix"],"properties":{
                   "id":{"type":"string"},"pass":{"type":["boolean","null"]},"detail":{"type":"string"},"fix":{"type":["string","null"]}
                 }}},
-                "amount_usd":{"const":"0.01"},
+                "amount_usd":{"const":"0.002"},
                 "fix_offer_url":{"const":"https://phantompipe.com/listing/"},
                 "data_source":{"type":"string"},
                 "source_retrieved_at":{"type":"string","format":"date-time"}
@@ -765,7 +765,7 @@
     },
     "/api/mpp/listing-order": {
       "get": {
-        "summary": "Start or pay a $5 directory listing job",
+        "summary": "Start or pay a $1.50 directory listing job",
         "description": "Start without credentials and retain the URL from the 303 redirect. Pay on that URL via Tempo MPP or Base x402 and keep the order and transaction references for intake.",
         "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
         "parameters":[{"name":"order", "in":"query", "required":false, "schema":{"type":"string", "format":"uuid"}}],
@@ -773,7 +773,7 @@
           "200": {"description":"Payment settled; includes order_id and brief instructions."},
           "303": {"description":"Fresh order payment URL.", "headers":{"Location":{"schema":{"type":"string","format":"uri"}}}},
           "400": {"description":"Invalid order or payment request."},
-          "402": {"description":"Request for 5 OUSD on Tempo or 5 USDC on Base.",
+          "402": {"description":"Request for 1.50 OUSD on Tempo or 1.50 USDC on Base.",
             "headers":{"WWW-Authenticate":{"schema":{"type":"string"}},"Payment-Required":{"schema":{"type":"string"}}}
           },
           "503": {"$ref":"#/components/responses/PaymentUnavailable"}

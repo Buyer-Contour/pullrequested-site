@@ -76,7 +76,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const listing = (await call('get_offer', { id: 'x402-listing' })).structuredContent;
   assert.equal(new URL(listing.page_url).pathname, '/listing/');
   assert.equal(new URL(listing.pay_url).pathname, '/api/mpp/listing-order');
-  assert.deepEqual(listing.price, { amount_minor: 500, currency: 'USD' });
+  assert.deepEqual(listing.price, { amount_minor: 150, currency: 'USD' });
   assert.equal(listing.delivery_hours_from_brief, 24);
   assert.deepEqual((await call('get_offer', { id: 'listing-check' })).structuredContent,
     offer.pay_per_call.find(({ id }) => id === 'listing-check'));

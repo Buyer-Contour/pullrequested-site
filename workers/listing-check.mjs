@@ -3,7 +3,7 @@ import { bareUrl, runX402Checks } from '../lib/x402-probe.mjs';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 
 export const listingCheckPath = '/api/mpp/listing-check';
-export const listingCheckPrice = '0.01';
+export const listingCheckPrice = '0.002';
 export const listingCheckExampleTarget = 'https://phantompipe.com/api/mpp/uk-new-companies?sic=62012';
 export const listingCheckDescription = 'Check x402 and MPP listing readiness and get exact fixes';
 const source = 'Public payment endpoints and discovery indexes';

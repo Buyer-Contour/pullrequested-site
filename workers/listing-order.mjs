@@ -2,6 +2,7 @@ import { chargeForResult, failure } from './pay-per-call.mjs';
 import { acceptsBrowserHtml, renderCompanyPaywall, renderCompanyResults } from './uk-company-paywall.mjs';
 
 export const listingOrderPath = '/api/mpp/listing-order';
+const listingOrderPrice = '1.50';
 const offerUrl = 'https://phantompipe.com/listing/';
 const orderPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -20,12 +21,12 @@ export async function handleListingOrder(request, env) {
   if (url.searchParams.size !== 1 || !orderPattern.test(order)) return failure('invalid_order', 400);
   const wantsHtml = acceptsBrowserHtml(request);
   const response = await chargeForResult(request, env, {
-    amount: '5', description: 'x402 and MPP directory listing service', scope: listingOrderPath + ':' + order,
+    amount: listingOrderPrice, description: 'x402 and MPP directory listing service', scope: listingOrderPath + ':' + order,
     docsUrl: offerUrl,
     browserPaywall: wantsHtml ? renderCompanyPaywall : undefined,
     result: {
       order_id: order,
-      amount_usd: '5',
+      amount_usd: listingOrderPrice,
       offer_url: offerUrl,
       delivery_hours_from_brief: 24,
       brief: 'Email up to five public route URLs, example requests, and your order ID and payment reference to dane@phantompipe.com.',

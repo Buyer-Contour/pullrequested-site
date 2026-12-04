@@ -83,11 +83,11 @@ test('the fixed-price catalog and agent discovery agree with the Tempo MPP produ
   assert.equal(catalog.refund_if_not_delivered, true);
   for (const { id, name, price, deliverable, pay_url, page_url, forward_to_human, delivery_hours_from_brief } of catalog.services) {
     const displayName = name.replaceAll('&', '&amp;');
-    const displayPrice = '$' + price.amount_minor / 100;
+    const displayPrice = '$' + (price.amount_minor / 100).toFixed(price.amount_minor % 100 ? 2 : 0);
     const siteOrder = id === 'x402-listing';
     if (siteOrder) {
       assert.equal(delivery_hours_from_brief, 24);
-      assert.equal(price.amount_minor, 500);
+      assert.equal(price.amount_minor, 150);
       assert.equal(pay_url, 'https://phantompipe.com/api/mpp/listing-order');
     } else {
       assert.deepEqual(microserviceFor(id), { amount_cents: price.amount_minor, description: name });
@@ -323,7 +323,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.deepEqual(manifest.resources.find(({ path }) => path === walletCheckPath).payment,
     { ...paid.payment, amount: usdUnits(walletCheckPrice), amount_usdc: walletCheckPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === '/api/mpp/listing-check').payment,
-    { ...paid.payment, amount: '10000', amount_usdc: '0.01' });
+    { ...paid.payment, amount: '2000', amount_usdc: '0.002' });
   assert.ok(free.every((resource) => !('payment' in resource)));
   for (const product of offer.pay_per_call) {
     const resource = manifest.resources.find(({ path }) => path === new URL(product.url).pathname);
