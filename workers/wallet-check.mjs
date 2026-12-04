@@ -110,7 +110,7 @@ async function readSnapshot(url, address) {
   async function rpc(method, params) {
     const requestId = ++id;
     const response = await fetch(url, {
-      method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
+      method: 'POST', redirect: 'manual', signal, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }),
     });
     if (!response.ok) throw new Error('base_rpc_unavailable');
