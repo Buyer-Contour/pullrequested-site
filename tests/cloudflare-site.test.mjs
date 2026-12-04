@@ -127,6 +127,8 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.includes(`href="${companies.pay_in_browser}"`));
   assert.ok(docsHtml.includes(`href="${offer.integrations.x402_discovery_url}"`));
   assert.equal(lookup['x-payment-info'].empty_results_free, true);
+  assert.deepEqual(spec.components.schemas.WalletCheck.properties.amount_usd.enum, ['0.001', '0.0015']);
+  assert.deepEqual(spec.components.schemas.BuyerMap.properties.amount_usd.enum, ['0.000', '0.001', '0.0015']);
   const rival = offer.pay_per_call.find(({ id }) => id === 'rival-changes');
   const rivalLookup = spec.paths[new URL(rival.url).pathname].get;
   assert.deepEqual(rivalLookup['x-payment-info'].price, {

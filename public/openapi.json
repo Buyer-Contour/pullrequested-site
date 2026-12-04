@@ -1209,7 +1209,7 @@
           "snapshot_date":{"type":"string", "format":"date"},
           "basescan_url":{"type":"string", "format":"uri"},
           "data_source":{"const":"Base mainnet public chain state"},
-          "amount_usd":{"const":"0.0015"}
+          "amount_usd":{"type":"string","enum":["0.001","0.0015"],"description":"Price at purchase; a saved result may reflect the previous price."}
         }
       },
       "BuyerMapSource": {
@@ -1235,7 +1235,7 @@
             "type":"object","required":["type","value","event_date"],
             "properties":{"type":{"enum":["founded","reported_headcount"]},"value":{"type":["integer","string"]},"event_date":{"type":"string","description":"Source date at the source's precision: year, year and month, or full date."}}
           }]}},
-          "gaps":{"type":"array","items":{"type":"string"}}, "amount_usd":{"type":"string","enum":["0.000","0.0015"],"description":"List price, zero for empty reports."},
+          "gaps":{"type":"array","items":{"type":"string"}}, "amount_usd":{"type":"string","enum":["0.000","0.001","0.0015"],"description":"Price at purchase (possibly the previous price for a saved result), zero for empty reports."},
           "filter":{"type":"object","required":["domain"],"properties":{"domain":{"type":"string"}}},
           "snapshot_date":{"type":"string","format":"date"}, "data_source":{"const":"Wikidata (CC0 1.0)"},
           "source_retrieved_at":{"type":"string","format":"date-time"}

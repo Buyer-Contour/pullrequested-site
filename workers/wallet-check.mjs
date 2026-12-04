@@ -37,7 +37,8 @@ const properties = {
   snapshot_date: { type: 'string', format: 'date' },
   basescan_url: { type: 'string', format: 'uri' },
   data_source: { const: source },
-  amount_usd: { const: walletCheckPrice },
+  amount_usd: { type: 'string', enum: ['0.001', walletCheckPrice],
+    description: 'Price at purchase; a saved result may reflect the previous price.' },
 };
 export const walletCheckDiscovery = {
   queryParams: { address: walletCheckExample },
