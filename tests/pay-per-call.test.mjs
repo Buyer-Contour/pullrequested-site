@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Challenge, Credential, Receipt } from 'mppx';
-import { encodeEventTopics, numberToHex, parseAbi, zeroAddress } from 'viem';
+import { Attribution } from 'mppx/tempo';
+import { encodeAbiParameters, encodeEventTopics, numberToHex, parseAbi, zeroAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import { tempoOusd } from '../lib/payments/mpp.mjs';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
@@ -1069,6 +1071,44 @@ test('shared charge accepts a sibling scope, variable price, exact Base proof an
   }]);
 });
 
+test('a repriced Tempo report honors only an old challenge with a confirmed transfer', async (t) => {
+  const { env } = fixture();
+  const url = origin + '/api/mpp/rival-changes';
+  const old = { changed_fields: 2, amount_usd: '0.20', source_retrieved_at: '2026-12-04T00:00:00Z' };
+  const terms = { scope: '/api/mpp/rival-changes:2026-W49:milo', description: 'Rival changes 2026-W49' };
+  const call = (amount, result, authorization) => chargeForResult(
+    new Request(url, { headers: authorization ? { Authorization: authorization } : undefined }),
+    env, { ...terms, amount, result, legacyTempoFallback: true },
+  );
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+  const challenge = Challenge.fromResponse(await call('0.20', old));
+  const authorization = Credential.serialize({ challenge, payload: { type: 'hash', hash: tx } });
+  const updated = { ...old, amount_usd: '0.02' };
+  const transfer = parseAbi(['event TransferWithMemo(address indexed from, address indexed to, uint256 amount, bytes32 indexed memo)']);
+  const memo = Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm });
+  const receipt = {
+    from, to: tempoOusd, status: '0x1', transactionHash: tx, blockHash, blockNumber: '0x1',
+    logs: [{ address: tempoOusd, topics: encodeEventTopics({ abi: transfer, eventName: 'TransferWithMemo',
+      args: { from, to: tempoRecipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [200000n]) }],
+  };
+  const deadline = Date.parse(challenge.expires);
+  let timestamp = deadline + 1;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method } = await new Request(input, init).json();
+    assert.ok(['eth_getTransactionReceipt', 'eth_getBlockByHash'].includes(method), method);
+    const result = method === 'eth_getTransactionReceipt' ? receipt : { hash: blockHash, timestampMillis: numberToHex(timestamp) };
+    return Response.json({ jsonrpc: '2.0', id, result });
+  });
+  assert.equal((await call('0.02', updated, authorization)).status, 400);
+  timestamp = deadline - 1;
+  for (let retry = 0; retry < 2; retry++) {
+    const paid = await call('0.02', updated, authorization);
+    assert.equal(paid.status, 200);
+    assert.equal(Receipt.fromResponse(paid).reference, tx);
+    assert.deepEqual(await paid.json(), old);
+  }
+});
+
 test('settled MPP notifies for an outside payer only, excluding test and configured wallets', async (t) => {
   const { env, alertJobs } = fixture();
   const alerts = [];
@@ -1542,7 +1582,7 @@ test('CDP uncertain settle recovers onchain without double-submitting to direct 
   const url = origin + usBusinessesPath;
   const result = { rows: [{ name: 'Gamma LLC' }], source_retrieved_at: '2026-12-04T00:00:00Z' };
   const terms = { amount: '0.001', scope: usBusinessesPath + ':uncertain', description: 'US new businesses', result };
-  const call = (headers) => chargeForResult(new Request(url, { headers }), env, terms);
+  const call = (headers, amount = terms.amount) => chargeForResult(new Request(url, { headers }), env, { ...terms, amount });
   const offer = JSON.parse(Buffer.from((await call()).headers.get('Payment-Required'), 'base64'));
   const headers = await signX402V2(payer, offer, '9', '1000');
 
@@ -1553,9 +1593,14 @@ test('CDP uncertain settle recovers onchain without double-submitting to direct 
   assert.ok(dbs.get('company-payment-ledger').values.size > 0);
 
   onchainPaid = true;
-  const retry = await call(headers);
+  const stale = await call(await signX402V2(payer, offer, '8', '1000'), '0.0015');
+  assert.equal(stale.status, 400);
+  const retry = await call(headers, '0.0015');
   assert.equal(retry.status, 200);
   assert.equal(JSON.parse(Buffer.from(retry.headers.get('Payment-Response'), 'base64')).transaction, tx);
+  const replay = await call(headers, '0.0015');
+  assert.equal(replay.status, 200);
+  assert.deepEqual(await replay.json(), result);
   assert.equal(directCalls, 0);
 });
 
