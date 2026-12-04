@@ -9,7 +9,7 @@ import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
 import { handlePrepaidLedger, prepaidKeyHash } from '../workers/prepaid.mjs';
-import { usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
+import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 
 const origin = 'https://phantompipe.com';
 const tempoRecipient = /^MPP_PAY_TO = "([^"]+)"$/m.exec(readFileSync(new URL('../wrangler.site.toml', import.meta.url), 'utf8'))[1];
@@ -366,6 +366,26 @@ test('US filings retry transient fetch errors and return dated empty results for
   assert.equal(body.snapshot_date, body.source_retrieved_at.slice(0, 10));
   assert.equal(signals.size, 3);
   assert.equal(upstream.mock.callCount(), 4);
+});
+
+test('US filings accept a healthy Socrata response after 1.5 seconds without retrying', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  });
+  const now = Date.parse('2026-12-04T13:00:00Z');
+  const upstream = t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    signal.throwIfAborted();
+    if (url.pathname.startsWith('/api/views/')) return Response.json({ rowsUpdatedAt: 1796300164 });
+    return Response.json([{ entityid: '100', entityname: 'Acme LLC', entitytype: 'DLLC', entityformdate: '2026-12-04' }]);
+  });
+  const result = searchUsBusinesses(parseUsBusinessQuery(new URLSearchParams('state=CO')), now);
+  t.mock.timers.tick(1500);
+  assert.deepEqual((await result).businesses, [{ state: 'CO', filing_id: '100', name: 'Acme LLC', entity_type: 'DLLC', filed_on: '2026-12-04' }]);
+  assert.equal(upstream.mock.callCount(), 2);
 });
 
 test('US filings use the shared prepaid ledger and deduplicate normalized filters', async (t) => {
