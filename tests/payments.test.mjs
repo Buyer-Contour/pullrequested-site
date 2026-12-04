@@ -124,13 +124,13 @@ test('the durable quote link issues new fixed-price quotes for Tempo MPP without
   assert.equal(first.headers.get('Referrer-Policy'), 'no-referrer');
   const firstToken = new URL(first.headers.get('Location'), origin).pathname.slice(3);
   const quote = readQuote(firstToken, signingSecret, { now: testNow });
-  assert.equal(quote.amount_cents, 80);
-  assert.equal(quote.description, '10-row evidence brief (10 accepted rows at $0.08 each)');
+  assert.equal(quote.amount_cents, 160);
+  assert.equal(quote.description, '20-row evidence brief (20 accepted rows at $0.08 each)');
   const page = await handlers.page(new Request(to('/q', firstToken)));
   assert.equal(page.status, 200);
   const body = await page.text();
   assert.ok(body.includes(quote.description));
-  assert.match(body, /Total: \$0\.80 USD \(0\.80 OUSD on Tempo\)/);
+  assert.match(body, /Total: \$1\.60 USD \(1\.60 OUSD on Tempo\)/);
   assert.ok(body.includes(`href="/api/mpp/pay?quote=${firstToken}"`));
   assert.doesNotMatch(body, /Stripe Checkout|checkout\.stripe\.com/i);
 
@@ -142,7 +142,7 @@ test('the durable quote link issues new fixed-price quotes for Tempo MPP without
   const laterQuote = readQuote(laterToken, signingSecret, { now: testNow + 24 * 60 * 60 });
   assert.notEqual(laterQuote.id, quote.id);
   assert.ok(laterQuote.expires_at > quote.expires_at);
-  assert.equal(laterQuote.amount_cents, 80);
+  assert.equal(laterQuote.amount_cents, 160);
   assert.equal(entries.size, 0);
   assert.equal(calls.checkout.length, 0);
   const checkout = await handlers.checkout(new Request(to('/api/checkout', laterToken), { method: 'POST' }));
@@ -239,8 +239,8 @@ test('Netlify payment functions mint both durable links with the configured sign
   assert.equal(mpp.status, 303);
   const cardToken = new URL(card.headers.get('Location'), origin).pathname.slice(3);
   const mppToken = new URL(mpp.headers.get('Location'), origin).searchParams.get('quote');
-  assert.equal(readQuote(cardToken, signingSecret).amount_cents, 80);
-  assert.equal(readQuote(mppToken, signingSecret).amount_cents, 80);
+  assert.equal(readQuote(cardToken, signingSecret).amount_cents, 160);
+  assert.equal(readQuote(mppToken, signingSecret).amount_cents, 160);
 });
 
 test('quote page escapes descriptions, /api/checkout redirects back to /q without Stripe, and webhooks stay verified', async () => {
