@@ -121,9 +121,13 @@ const site = {
       return handleX402Check(request, (target, init) => {
         const hostname = new URL(target).hostname;
         // Cloudflare routes do not receive same-zone fetch() subrequests.
-        return url.hostname === 'phantompipe.com' && (hostname === 'phantompipe.com' || hostname === 'www.phantompipe.com')
-          ? site.fetch(new Request(target, init), env)
-          : fetch(target, init);
+        if (url.hostname === 'phantompipe.com' && (hostname === 'phantompipe.com' || hostname === 'www.phantompipe.com')) {
+          const probe = new Request(target, init);
+          const visitorIp = request.headers.get('CF-Connecting-IP');
+          if (visitorIp) probe.headers.set('CF-Connecting-IP', visitorIp);
+          return site.fetch(probe, env);
+        }
+        return fetch(target, init);
       });
     }
     if (pathname === ledgerExportPath) return readLedgerExport(request, env);

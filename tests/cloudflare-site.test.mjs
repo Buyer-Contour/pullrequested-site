@@ -80,6 +80,26 @@ test('free x402 checker uses the site router for its own bare GET and never forw
   assert.deepEqual(paths, ['/platform/v2/x402/discovery/merchant']);
 });
 
+test('free x402 checker buckets same-site US filings probes by visitor IP', async () => {
+  const keys = [];
+  const visitorIps = ['192.0.2.1', '192.0.2.2'];
+  for (const ip of visitorIps) {
+    const response = await site.fetch(new Request(origin + '/tools/x402-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip },
+      body: JSON.stringify({ url: origin + '/api/mpp/us-new-businesses' }),
+    }), {
+      ...env,
+      UK_COMPANY_LOOKUPS: { limit: ({ key }) => {
+        keys.push(key);
+        return { success: false };
+      } },
+    });
+    assert.equal((await response.json()).bare_path.http_status, 429);
+  }
+  assert.deepEqual(keys, visitorIps.map((ip) => 'us:' + ip));
+});
+
 test('free x402 checker rejects untrusted request formats and unsafe URLs before fetching', async (t) => {
   const path = '/tools/x402-check';
   t.mock.method(globalThis, 'fetch', () => assert.fail('Invalid requests must not fetch'));
