@@ -10,6 +10,10 @@ routes = [
   { pattern = "www.phantompipe.com/*", zone_id = "454ab4be94fd5278a1e1c697c86320df" },
 ]
 
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 [vars]
 MPP_NETWORK = "tempo"
 MPP_PAY_TO = "0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765"
