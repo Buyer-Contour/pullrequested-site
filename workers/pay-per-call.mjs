@@ -381,6 +381,23 @@ export class PayPerCallLedger {
     return next;
   }
 
+  async recoverExpiredTempoOrder(key, scope, saved) {
+    if (saved.version || saved.expires + 30 > Math.floor(Date.now() / 1000)) return saved;
+    const config = mppConfig(this.env);
+    if (!config) return saved;
+    const receipt = await confirmedTempoPayment({ challenge: saved.challenge }, saved.hash, config);
+    if (!receipt) {
+      this.storage.kv.delete(key);
+      return null;
+    }
+    const paid = { paid: true, hash: saved.hash, receipt, result: saved.result };
+    this.storage.kv.put(key, paid);
+    notifyPayment(this.ctx, this.env, () => ({
+      rail: 'mpp', scope, funders: [saved.payer], units: saved.challenge.request.amount, transaction: saved.hash,
+    }));
+    return paid;
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     const path = url.pathname;
@@ -405,9 +422,12 @@ export class PayPerCallLedger {
       const purchase = (key) => handlePrepaidLedger(this.storage, path, input, (...args) => verifyBaseDeposit(this.env, ...args),
         (event) => notifyPayment(this.ctx, this.env, () => event), key);
       if (path === '/prepaid/purchase' && input.oncePerOrder) {
-        return this.queuePayment(() => {
+        return this.queuePayment(async () => {
           const key = orderKey(input.scope);
-          const saved = this.storage.kv.get(key);
+          let saved = this.storage.kv.get(key);
+          if (saved && !saved.paid) {
+            saved = await this.recoverExpiredTempoOrder(key, input.scope, saved).catch(() => saved);
+          }
           if (saved) return saved.paid ? paidOrderResponse(saved) : failure('company_receipt_pending', 503);
           return purchase(key);
         });
@@ -603,7 +623,11 @@ export class PayPerCallLedger {
         const blocked = await recoverBasePending();
         if (blocked) return blocked;
       }
-      if (saved && saved.identity !== paymentIdentity) {
+      if (oncePerOrder && saved && saved.identity !== paymentIdentity) {
+        saved = await this.recoverExpiredTempoOrder(purchaseKey, scope, saved);
+        if (saved?.paid) return paidOrderResponse(saved);
+        if (saved) return fail('company_receipt_pending', 503, sourceAt);
+      } else if (saved && saved.identity !== paymentIdentity) {
         if (saved.version || saved.expires + 30 > now) return fail('company_receipt_pending', 503, sourceAt);
         const { config } = createPayment(this.env, true);
         const receipt = await confirmedTempoPayment({ challenge: saved.challenge }, saved.hash, config);

@@ -210,6 +210,47 @@ test('a listing order returns the original receipt across wallets and UTC dates'
   assert.equal(transfers, 1);
 });
 
+test('a funded prepaid key can pay for a listing order after an unpaid Tempo attempt expires', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-04T23:50:00Z') });
+  const { dbs, request } = fixture();
+  const start = await request('/api/mpp/listing-order');
+  const order = new URL(start.headers.get('Location'));
+  const path = order.pathname + order.search;
+  const quote = await request(path);
+  const challenge = Challenge.fromResponse(quote);
+  const buyer = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const accountKey = 'prepaid:account:' + buyer.buyer_id;
+  const db = [...dbs.values()].find(({ kv }) => kv.get(accountKey));
+  db.kv.put(accountKey, { ...db.kv.get(accountKey), balanceUnits: '2000000' });
+  const scope = order.pathname + ':' + order.searchParams.get('order');
+  db.kv.put('purchase:order::' + scope, {
+    identity: from + ':tempo:' + tx, payer: from, hash: tx, challenge,
+    expires: Math.floor(Date.now() / 1000) + 60, result: { order_id: order.searchParams.get('order') },
+  });
+
+  const rpc = t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method, params } = await new Request(input, init).json();
+    assert.equal(method, 'eth_getTransactionReceipt');
+    assert.deepEqual(params, [tx]);
+    return Response.json({ jsonrpc: '2.0', id, result: null });
+  });
+  const headers = { Authorization: 'Bearer ' + buyer.key };
+  const pending = await request(path, { headers });
+  assert.equal(pending.status, 503);
+  assert.equal(rpc.mock.callCount(), 0);
+  assert.equal(db.kv.get(accountKey).balanceUnits, '2000000');
+
+  t.mock.timers.tick(91_000);
+  const paid = await request(path, { headers });
+  assert.equal(paid.status, 200);
+  const receipt = paid.headers.get('Prepaid-Receipt');
+  assert.ok(receipt);
+  assert.equal(rpc.mock.callCount(), 1);
+  assert.equal(db.kv.get(accountKey).balanceUnits, '500000');
+  assert.equal((await request(path)).headers.get('Prepaid-Receipt'), receipt);
+  assert.equal(db.kv.get(accountKey).balanceUnits, '500000');
+});
+
 test('a new Base payment for the same listing check returns a fresh report the same day', async (t) => {
   let status = 200;
   let transfers = 0;
