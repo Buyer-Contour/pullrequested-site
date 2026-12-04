@@ -9,6 +9,7 @@ import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
 import { handlePrepaidLedger, prepaidKeyHash } from '../workers/prepaid.mjs';
+import { usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 
 const origin = 'https://phantompipe.com';
 const tempoRecipient = /^MPP_PAY_TO = "([^"]+)"$/m.exec(readFileSync(new URL('../wrangler.site.toml', import.meta.url), 'utf8'))[1];
@@ -236,6 +237,132 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
   const other = await funded('0x' + '9'.repeat(64));
   assert.equal((await request(url + '&sample=true', { headers: other })).status, 409);
   assert.equal((await request(route + '?domain=example.org&sample=true', { headers })).status, 409);
+});
+
+test('bare US filing lookup advertises all payment rails and source terms without disclosing filings', async (t) => {
+  const { request, dbs } = fixture();
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+  const yesterday = new Date(now - 86_400_000).toISOString().slice(0, 10);
+  const upstream = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.redirect, 'manual');
+    const colorado = url.host === 'data.colorado.gov';
+    assert.ok(colorado || url.host === 'data.ny.gov');
+    const id = colorado ? '4ykn-tg5h' : 'n9v6-gdp6';
+    if (url.pathname === '/api/views/' + id + '.json') return Response.json({ rowsUpdatedAt: 1796300164 });
+    assert.equal(url.pathname, '/resource/' + id + '.json');
+    assert.equal(url.searchParams.get('$limit'), '10');
+    const fields = colorado ? 'entityid,entityname,entitytype,entityformdate'
+      : 'dos_id,current_entity_name,entity_type,initial_dos_filing_date';
+    assert.equal(url.searchParams.get('$select'), fields);
+    return Response.json(colorado
+      ? [{ entityid: '100', entityname: 'Colorado test', entitytype: 'DLLC', entityformdate: yesterday }]
+      : [{ dos_id: '101', current_entity_name: 'New York test', entity_type: 'DOMESTIC BUSINESS CORPORATION', initial_dos_filing_date: today }]);
+  });
+  const response = await request(usBusinessesPath);
+  assert.equal(response.status, 402);
+  const challenge = Challenge.fromResponse(response);
+  assert.equal(challenge.request.amount, '1000');
+  assert.equal(challenge.method, 'tempo');
+  const body = await response.json();
+  assert.equal(body.amount_usd, '0.001');
+  assert.equal(body.pay_in_browser, origin + usBusinessesPath);
+  assert.deepEqual(body.filter, { state: null, days: 7, entity_type: null, keyword: null });
+  assert.equal(body.payment_options.prepaid.scheme, 'Bearer');
+  assert.equal(body.payment_options.mpp.amount, '0.001');
+  assert.equal(body.payment_options.x402.amount, '0.001');
+  assert.equal(body.businesses, undefined);
+  assert.deepEqual(body.sources.map(({ state, licence, data_updated_at }) => [state, licence, data_updated_at]), [
+    ['CO', 'Public Domain', '2026-12-03T12:16:04.000Z'], ['NY', 'OPEN-NY Terms of Use', '2026-12-03T12:16:04.000Z'],
+  ]);
+  assert.match(response.headers.get('Link'), /rel="license"; title="OPEN-NY Terms of Use"/);
+  const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64').toString());
+  assert.deepEqual(offer.accepts.map(({ network, amount, asset }) => ({ network, amount, asset })), [
+    { network: 'eip155:8453', amount: '1000', asset: baseUsdc },
+  ]);
+  assert.deepEqual(offer.extensions.bazaar.info.input.queryParams, usBusinessesDiscovery.queryParams);
+  assert.deepEqual(body.accepts[0].outputSchema.output,
+    { ...usBusinessesDiscovery.outputSchema, example: usBusinessesDiscovery.outputExample });
+  assert.deepEqual(dbs.get(challenge.id).kv.get('result').result.businesses.map(({ state }) => state), ['NY', 'CO']);
+  assert.equal(upstream.mock.callCount(), 4);
+  const html = await request(usBusinessesPath, { headers: { Accept: 'text/html' } });
+  assert.equal(html.status, 402);
+  assert.match(html.headers.get('Content-Type'), /^text\/html/);
+  assert.match(await html.text(), /Payment network: <strong>Base<\/strong>/);
+  assert.equal(upstream.mock.callCount(), 4);
+});
+
+test('US filings validate filters before lookup and do not charge on empty results or source errors', async (t) => {
+  const { request, env } = fixture();
+  const upstream = t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url.host, 'data.colorado.gov');
+    if (url.pathname === '/api/views/4ykn-tg5h.json') return Response.json({ rowsUpdatedAt: 1796300164 });
+    const where = url.searchParams.get('$where');
+    if (where.includes("'throttle'")) return new Response(null, { status: 429 });
+    if (where.includes("'unavailable'")) return new Response(null, { status: 500 });
+    const today = new Date().toISOString().slice(0, 10);
+    assert.ok(where.includes(`entityformdate >= '${today}T00:00:00.000'`));
+    assert.ok(where.includes("lower(entitytype) = 'dllc'"));
+    assert.ok(where.includes("contains(lower(entityname), 'o''brien')"));
+    return Response.json([]);
+  });
+  for (const query of ['?state=AK', '?days=0', '?days=91', '?days=7&days=8', '?keyword=%5C', '?keyword=', '?other=1', '?sample=false']) {
+    const response = await request(usBusinessesPath + query);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+  }
+  assert.equal((await request(usBusinessesPath, { method: 'HEAD' })).status, 405);
+  assert.equal(upstream.mock.callCount(), 0);
+  const empty = await request(usBusinessesPath + "?state=co&days=1&entity_type=DLLC&keyword=O%27Brien");
+  assert.equal(empty.status, 200);
+  assert.equal(empty.headers.get('Payment-Required'), null);
+  const result = await empty.json();
+  assert.deepEqual(result.businesses, []);
+  assert.deepEqual(result.filter, { state: 'CO', days: 1, entity_type: 'dllc', keyword: "o'brien" });
+  assert.deepEqual(result.sources.map(({ state }) => state), ['CO']);
+  assert.equal(result.snapshot_date, result.source_retrieved_at.slice(0, 10));
+  for (const [keyword, status, retryAfter] of [['throttle', 503, '60'], ['unavailable', 502, null]]) {
+    const response = await request(usBusinessesPath + '?state=CO&keyword=' + keyword);
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get('Retry-After'), retryAfter);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+    assert.equal(response.headers.get('Payment-Required'), null);
+  }
+  env.UK_COMPANY_LOOKUPS.limit = async ({ key }) => {
+    assert.equal(key, 'us:192.0.2.1');
+    return { success: false };
+  };
+  assert.equal((await request(usBusinessesPath, { headers: { 'CF-Connecting-IP': '192.0.2.1' } })).status, 429);
+});
+
+test('US filings use the shared prepaid ledger and deduplicate normalized filters', async (t) => {
+  const { request, dbs } = fixture();
+  const upstream = t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url.host, 'data.colorado.gov');
+    if (url.pathname.startsWith('/api/views/')) return Response.json({ rowsUpdatedAt: 1796300164 });
+    return Response.json([{ entityid: '100', entityname: 'Acme LLC', entitytype: 'DLLC',
+      entityformdate: new Date().toISOString().slice(0, 10), agentfirstname: 'Not exposed' }]);
+  });
+  const created = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const headers = { Authorization: 'Bearer ' + created.key };
+  const keyHash = await prepaidKeyHash(headers.Authorization);
+  const units = depositUnits(created);
+  const db = dbs.get('company-payment-ledger');
+  assert.equal((await handlePrepaidLedger(db, '/prepaid/top-up', { keyHash, hash: tx }, async (_, find) =>
+    ({ logs: [{ index: 0, from, units, start: find(units).start }] }))).status, 200);
+  const query = usBusinessesPath + '?state=co&entity_type=DLLC&keyword=Acme';
+  const paid = await request(query, { headers });
+  assert.equal(paid.status, 200);
+  const receipt = paid.headers.get('Prepaid-Receipt');
+  assert.ok(receipt);
+  const body = await paid.json();
+  assert.deepEqual(body.businesses, [{ state: 'CO', filing_id: '100', name: 'Acme LLC', entity_type: 'DLLC', filed_on: body.snapshot_date }]);
+  const repeat = await request(usBusinessesPath + '?keyword=acme&days=7&entity_type=dllc&state=CO', { headers });
+  assert.equal(repeat.headers.get('Prepaid-Receipt'), receipt);
+  assert.deepEqual(await repeat.json(), body);
+  assert.equal(upstream.mock.callCount(), 2);
+  const balance = await (await request('/api/prepaid/balance', { headers })).json();
+  assert.equal(Number(balance.balance), (units - 1000) / 1e6);
 });
 
 test('top-up rejects malformed hashes and limits valid claims by IP and credential before RPC', async (t) => {

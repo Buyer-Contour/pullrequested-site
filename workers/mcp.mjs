@@ -2,6 +2,7 @@ import serverManifest from '../server.json' with { type: 'json' };
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
+import { usBusinessesDiscovery, usBusinessesDocs, usBusinessesPath, usBusinessesPrice, parseUsBusinessQuery } from './us-business-query.mjs';
 import { prepaidOffer } from './prepaid.mjs';
 import { fieldPrice, rivals, rivalsPath } from './rival-sources.mjs';
 import { validRivalWeek } from './rival-changes.mjs';
@@ -73,6 +74,12 @@ const tools = [
     },
   },
   {
+    name: 'get_us_new_businesses_link',
+    description: 'Build a URL for recent US business filings from Colorado and New York. Pay 0.001 per non-empty call via Tempo MPP, Base USDC x402, or a prepaid Bearer key over HTTP. This tool does not fetch results or pay.',
+    annotations: readOnly,
+    inputSchema: usBusinessesDiscovery.querySchema,
+  },
+  {
     name: 'get_rival_changes_link',
     description: `Build the weekly rival report URL for Milo (Plazmi), Botto and Infinite Objects. Changed fields cost 0.10 each via Tempo MPP, Base USDC x402, or prepaid. A report with no changes is free. This tool does not fetch the report or pay. ${prepaidOffer.deposit_quote} ${prepaidOffer.balance_policy}`,
     annotations: readOnly,
@@ -122,6 +129,22 @@ function toolResult(data, isError = false) {
 }
 
 async function callTool(name, args, siteRequest) {
+  if (name === 'get_us_new_businesses_link') {
+    let query;
+    const { sample, ...filters } = args;
+    try { query = parseUsBusinessQuery(new URLSearchParams(filters)); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    const url = new URL(usBusinessesPath, 'https://phantompipe.com');
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== null) url.searchParams.set(key, value);
+    }
+    if (sample) url.searchParams.set('sample', sample);
+    return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', amount_ousd: usBusinessesPrice,
+      docs_url: usBusinessesDocs, pay_in_browser: url.href, alternative_payment: 'Base USDC x402',
+      amount_usdc: usBusinessesPrice, empty_results_free: true,
+      prepaid: { ...prepaidOffer, sample_query: 'sample=true', sample_requires_top_up: true, sample_once_per: ['buyer_id', 'funding_wallet'] },
+      charge_once_per: ['payer', 'normalized_filter', 'utc_source_snapshot_date'] });
+  }
   if (name === 'get_buyer_map_link') {
     let query;
     try { query = parseBuyerMapQuery(new URLSearchParams(args)); }

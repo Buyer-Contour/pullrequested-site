@@ -83,6 +83,14 @@ test('API and MCP discovery assets agree with the public site routes', async () 
     for (const verb of verbs) assert.ok(spec.paths[path][verb].responses);
   }
   const companies = offer.pay_per_call.find(({ id }) => id === 'uk-new-companies');
+  const usFilings = offer.pay_per_call.find(({ id }) => id === 'us-new-businesses');
+  const usOperation = spec.paths[new URL(usFilings.url).pathname].get;
+  assert.equal(usOperation['x-payment-info'].price.amount, usFilings.payment.amount);
+  assert.deepEqual(usOperation['x-payment-info'].protocols, spec.paths[new URL(companies.url).pathname].get['x-payment-info'].protocols);
+  assert.deepEqual(usOperation.parameters.map(({ name }) => name), ['state', 'days', 'entity_type', 'keyword', 'sample']);
+  assert.ok(usOperation.parameters.every(({ required }) => !required));
+  assert.ok(usOperation.responses[402].headers['Payment-Required']);
+  assert.match(docsHtml, /id="us-new-businesses"/);
   const lookup = spec.paths[new URL(companies.url).pathname].get;
   assert.equal(lookup.summary, 'Find recently incorporated UK companies from Companies House by SIC code and registered-office town');
   assert.match(lookup.description, /lead lists of recent UK incorporations from Companies House.*SIC codes.*1–90 day incorporation window.*registered-office towns/);
@@ -143,6 +151,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   const cardData = await card.json();
   assert.match(cardData.description, /Companies House lead lists by SIC and town/);
   assert.equal(cardData.description, (await (await get('/server.json')).json()).description);
+  assert.match(cardData.description, /US filings/);
   assert.deepEqual(cardData.remotes, [{ type: mcp.transport, url: mcp.url }]);
   assert.equal(cardData.version, '1.0.3');
   assert.equal(cardData.version, mcp.version);
@@ -314,14 +323,18 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(await llms.text(), '');
   const discoveryDocument = await get('/.well-known/x402.json');
   assert.equal(discoveryDocument.headers.get('Content-Type'), 'application/json; charset=utf-8');
-  const ukLookup = (await discoveryDocument.json()).resources.find(({ path }) => path === '/api/mpp/uk-new-companies');
+  const { resources } = await discoveryDocument.json();
+  const ukLookup = resources.find(({ path }) => path === '/api/mpp/uk-new-companies');
   assert.match(ukLookup.description, /lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town/);
+  const usLookup = resources.find(({ path }) => path === '/api/mpp/us-new-businesses');
+  assert.equal(usLookup.url, origin + '/api/mpp/us-new-businesses');
+  assert.deepEqual(usLookup.payment, ukLookup.payment);
   const discovery = await get('/.well-known/x402');
   assert.equal(discovery.status, 200);
   assert.equal(discovery.headers.get('Content-Type'), 'application/json; charset=utf-8');
   assert.equal(discovery.headers.get('Access-Control-Allow-Origin'), '*');
   assert.deepEqual(await discovery.json(), { version: 1, resources: [
-    origin + '/api/mpp/uk-new-companies?sic=62012', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
+    origin + '/api/mpp/uk-new-companies?sic=62012', origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
   ] });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
