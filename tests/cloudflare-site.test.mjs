@@ -34,7 +34,7 @@ test('free x402 checker page, agent catalog, and API documentation resolve toget
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /id="checker"/);
-  assert.match(html, /href="\/listing\/">Get the \$5 x402 listing fix/);
+  assert.match(html, /href="\/listing\/">Get the \$1\.50 x402 listing fix/);
   assert.equal((await get('/x402-check')).status, 200);
   const script = await get('/x402-check/check.js');
   assert.equal(script.status, 200);
