@@ -114,8 +114,8 @@
       "docs_url": "https://phantompipe.com/docs/#listing-check",
       "fix_offer_url": "https://phantompipe.com/listing/",
       "discovery": "A bare GET returns a discovery-only 402. Supply the public endpoint URL as the url query parameter to get a payable challenge.",
-      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.002" },
-      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.002" }
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.0015" },
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.0015" }
     }
   ],
   "fixed_price_services": {

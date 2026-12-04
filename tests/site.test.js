@@ -323,7 +323,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.deepEqual(manifest.resources.find(({ path }) => path === walletCheckPath).payment,
     { ...paid.payment, amount: usdUnits(walletCheckPrice), amount_usdc: walletCheckPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === '/api/mpp/listing-check').payment,
-    { ...paid.payment, amount: '2000', amount_usdc: '0.002' });
+    { ...paid.payment, amount: '1500', amount_usdc: '0.0015' });
   assert.ok(free.every((resource) => !('payment' in resource)));
   for (const product of offer.pay_per_call) {
     const resource = manifest.resources.find(({ path }) => path === new URL(product.url).pathname);

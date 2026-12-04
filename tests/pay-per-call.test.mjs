@@ -99,15 +99,15 @@ test('listing check exposes a bare discovery 402 with both rails and never probe
   const route = '/api/mpp/listing-check';
   const response = await request(route);
   assert.equal(response.status, 402);
-  assert.equal(Challenge.fromResponse(response).request.amount, '2000');
+  assert.equal(Challenge.fromResponse(response).request.amount, '1500');
   const x402 = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
   assert.equal(x402.resource.url, origin + route);
-  assert.equal(x402.accepts[0].amount, '2000');
+  assert.equal(x402.accepts[0].amount, '1500');
   const bazaar = x402.extensions.bazaar;
   assert.match(bazaar.info.input.queryParams.url, /^https:\/\/phantompipe.com/);
   assert.deepEqual(bazaar.schema.properties.input.properties.queryParams.required, ['url']);
   assert.ok(bazaar.schema.properties.output.properties.example.required.includes('checks'));
-  assert.equal(bazaar.schema.properties.output.properties.example.properties.amount_usd.const, '0.002');
+  assert.equal(bazaar.schema.properties.output.properties.example.properties.amount_usd.const, '0.0015');
   for (const suffix of ['?url=', '?url=http://example.com', '?url=https://127.0.0.1', '?url=https://user:secret@example.com', '?url=https://example.com&url=https://example.net', '?typo=x']) {
     const invalid = await request(route + suffix);
     assert.equal(invalid.status, 400, suffix);
@@ -150,7 +150,7 @@ test('listing check snapshots the shared probe report and does not charge for an
   const saved = await env.PAY_PER_CALL_STATE.getByName(challenge.id).fetch('https://results.internal/');
   const { result: snapshot } = await saved.json();
   assert.equal(snapshot.url, target);
-  assert.equal(snapshot.amount_usd, '0.002');
+  assert.equal(snapshot.amount_usd, '0.0015');
   assert.equal(snapshot.fix_offer_url, origin + '/listing/');
   const checks = Object.fromEntries(snapshot.checks.map(({ id, pass }) => [id, pass]));
   assert.deepEqual(checks, { bare_path_402: true, x402_requirements: true, mpp_challenge: false, discovery_descriptor: false,
@@ -224,12 +224,12 @@ test('a new Base payment for the same listing check returns a fresh report the s
   t.mock.method(globalThis, 'fetch', async (url) => new Response(null, { status: url === target ? status : 404 }));
   const payer = privateKeyToAccount('0x' + '2'.repeat(64));
   const offer = JSON.parse(Buffer.from((await request(path)).headers.get('Payment-Required'), 'base64'));
-  const original = await signX402V2(payer, offer, 'a', '2000');
+  const original = await signX402V2(payer, offer, 'a', '1500');
   const first = await request(path, { headers: original });
   assert.equal(first.status, 200);
   assert.equal((await first.json()).checks.find(({ id }) => id === 'bare_path_402').pass, false);
   status = 402;
-  const second = await request(path, { headers: await signX402V2(payer, offer, 'b', '2000') });
+  const second = await request(path, { headers: await signX402V2(payer, offer, 'b', '1500') });
   assert.equal(second.status, 200);
   assert.equal((await second.json()).checks.find(({ id }) => id === 'bare_path_402').pass, true);
   const retry = await request(path, { headers: original });
@@ -258,7 +258,7 @@ test('a listing check Base receipt and report are recoverable without contacting
   });
   const offer = JSON.parse(Buffer.from((await request(path)).headers.get('Payment-Required'), 'base64'));
   const payer = privateKeyToAccount('0x' + '2'.repeat(64));
-  const headers = await signX402V2(payer, offer, 'a', '2000');
+  const headers = await signX402V2(payer, offer, 'a', '1500');
   const first = await request(path, { headers });
   assert.equal(first.status, 200);
   const originalProbes = probes;
