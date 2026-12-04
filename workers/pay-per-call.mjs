@@ -6,7 +6,8 @@ import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
 import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
 import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails } from './pay-per-call-tempo.mjs';
-import { baseSettlement, parseX402, usdUnits, x402Offer, x402Response } from './pay-per-call-x402.mjs';
+import { cdpFacilitator } from './pay-per-call-cdp.mjs';
+import { baseReader, baseSettlement, cdpSettlementInput, parseX402, usdUnits, x402Offer, x402Response } from './pay-per-call-x402.mjs';
 
 const challengeMs = 5 * 60_000;
 const snapshotMs = 15 * 60_000;
@@ -41,7 +42,7 @@ export async function readLedgerExport(request, env) {
 }
 
 function exportRecord(key, value) {
-  if (!key.startsWith('purchase:') || !value?.serializedTransaction) return { key, value };
+  if (!key.startsWith('purchase:') || (!value?.serializedTransaction && !value?.proof)) return { key, value };
   const { serializedTransaction, proof, ...metadata } = value;
   return { key, value: { ...metadata, ...(proof && { proof: { payer: proof.payer, units: proof.units } }) } };
 }
@@ -157,7 +158,8 @@ export async function chargeForResult(request, env, {
   const legacyX402 = request.headers.get('X-Payment');
   const modernX402 = request.headers.get('Payment-Signature');
   try {
-    const x402Enabled = !!env.BASE_SETTLER_PRIVATE_KEY;
+    const cdpEnabled = !!(env.CDP_API_KEY_ID?.trim() && env.CDP_API_KEY_SECRET?.trim()) && env.X402_FACILITATOR !== 'direct';
+    const x402Enabled = !!env.BASE_SETTLER_PRIVATE_KEY || cdpEnabled;
     const pullOnly = x402Enabled || !legacyTempoFallback;
     const baseProof = legacyX402 !== null || modernX402 !== null;
     if (discoveryOnly && (authorization !== null || baseProof)) return fail('domain_required', 400);
@@ -269,7 +271,9 @@ export async function chargeForResult(request, env, {
       const version = legacyX402 !== null ? 1 : 2;
       const proof = await parseX402(legacyX402 ?? modernX402, version, units);
       if (!proof) return isFree ? json(result) : fail('invalid_x402_credential', 400, sourceAt);
-      return await settle(env, { ...terms, result, proof, filter, version, free: isFree });
+      const offer = x402Offer(request.url, units, description, discovery, request.method);
+      const cdpRequest = cdpSettlementInput(proof, offer, version);
+      return await settle(env, { ...terms, result, proof, cdpRequest, filter, version, free: isFree });
     }
     const { payment } = createPayment(env, pullOnly);
     const challenge = await payment.charge({
@@ -325,6 +329,14 @@ export class PayPerCallLedger {
 
   baseRail() {
     return baseSettlement(this.env);
+  }
+
+  cdpRail() {
+    return cdpFacilitator(this.env);
+  }
+
+  baseInspector() {
+    return baseReader(this.env);
   }
 
   async fetch(request) {
@@ -421,7 +433,7 @@ export class PayPerCallLedger {
   }
 
   async settlePayment(input) {
-    const { scope, amount, description, result, proof, version, authorization, url, recordedReceipt, previouslyRecorded,
+    const { scope, amount, description, result, proof, cdpRequest, version, authorization, url, recordedReceipt, previouslyRecorded,
       legacy, free: isFree, filter } = input;
     const sourceAt = result.source_retrieved_at ?? null;
     const fail = (error, status, date = sourceAt) => failure(error, status, date, undefined, result.data_source, filter);
@@ -441,12 +453,15 @@ export class PayPerCallLedger {
         units: units ?? usdUnits(amount), query: paid.result.filter ?? query, companies: paid.result.companies,
       }));
     };
+    const cdp = version ? this.cdpRail() : null;
     const rail = version ? this.baseRail() : null;
     if (version && (saved || !isFree)) {
-      if (!rail) return fail('base_settlement_unavailable', 503, sourceAt);
-      if (await rail.authorizationUsed(proof)) return fail('fresh_x402_authorization_required', 400, sourceAt);
-      if (proof.validAfter >= Math.floor(Date.now() / 1000) || proof.validBefore <= Math.floor(Date.now() / 1000)
-        || proof.validBefore > Math.floor(Date.now() / 1000) + 300) {
+      if (!rail && !cdp) return fail('base_settlement_unavailable', 503, sourceAt);
+      if (!saved?.cdpPending && !cdp && await rail.authorizationUsed(proof)) {
+        return fail('fresh_x402_authorization_required', 400, sourceAt);
+      }
+      if (!saved?.cdpPending && (proof.validAfter >= Math.floor(Date.now() / 1000) || proof.validBefore <= Math.floor(Date.now() / 1000)
+        || proof.validBefore > Math.floor(Date.now() / 1000) + 300)) {
         return fail('invalid_x402_validity_window', 400, sourceAt);
       }
     }
@@ -457,16 +472,35 @@ export class PayPerCallLedger {
     if (!saved && purchaseKey !== key) return fail('payment_replayed', 409, sourceAt);
     if (!saved && isFree) return json(result);
     try {
-      if (version && !saved && !await rail.canPay(proof.payer, usdUnits(amount))) {
+      if (saved?.cdpPending) {
+        const view = await this.baseInspector().inspect({ ...saved.proof, ...saved }, true);
+        if (view.status === 'paid') {
+          const paid = { paid: true, hash: view.hash, result: saved.result, version: saved.version };
+          this.storage.kv.put(purchaseKey, paid);
+          alertPurchase(paid, { units: saved.proof.units });
+          return response(paid);
+        }
+        if (view.status === 'expired') {
+          this.storage.kv.delete(purchaseKey);
+          if (saved.identity === identity) return fail('base_settlement_unavailable', 503, sourceAt);
+          saved = null;
+        } else {
+          return fail('company_receipt_pending', 503, sourceAt);
+        }
+      }
+      if (version && !saved && !cdp && !await rail.canPay(proof.payer, usdUnits(amount))) {
         return fail('insufficient_base_usdc', 402, sourceAt);
       }
       const now = Math.floor(Date.now() / 1000);
       let outcome;
-      const basePending = this.storage.kv.get('base-pending');
-      if (basePending && (version || basePending === purchaseKey)) {
+      const recoverBasePending = async () => {
+        const basePending = this.storage.kv.get('base-pending');
+        if (!basePending) return null;
         const pending = this.storage.kv.get(basePending);
         const pendingRail = rail ?? this.baseRail();
-        const settlement = await this.confirmBaseAttempt(pendingRail, basePending, pending, true);
+        const settlement = pendingRail
+          ? await this.confirmBaseAttempt(pendingRail, basePending, pending, true)
+          : await this.baseInspector().inspect({ ...pending.proof, ...pending }, true);
         if (settlement.status === 'pending') {
           return fail('company_receipt_pending', 503, sourceAt);
         }
@@ -488,6 +522,12 @@ export class PayPerCallLedger {
           if (saved.identity === identity) return fail('base_settlement_unavailable', 503, sourceAt);
           saved = null;
         }
+        return null;
+      };
+      const basePending = this.storage.kv.get('base-pending');
+      if (basePending && (basePending === purchaseKey || (version && !cdp))) {
+        const blocked = await recoverBasePending();
+        if (blocked) return blocked;
       }
       if (saved && saved.identity !== identity) {
         if (saved.version || saved.expires + 30 > now) return fail('company_receipt_pending', 503, sourceAt);
@@ -512,8 +552,64 @@ export class PayPerCallLedger {
         return response(paid);
       }
       if (version) {
+        if (!saved && cdp && cdpRequest) {
+          const verified = await cdp.verify(cdpRequest);
+          if (verified.status === 'insufficient_funds') return fail('insufficient_base_usdc', 402, sourceAt);
+          if (verified.status === 'rejected') return fail('invalid_x402_credential', 400, sourceAt);
+          if (verified.status === 'valid') {
+            let fromBlock;
+            try {
+              fromBlock = await this.baseInspector().currentBlock();
+            } catch {
+              return fail('company_receipt_pending', 503, sourceAt);
+            }
+            const pendingProof = { ...proof, units: usdUnits(amount) };
+            this.storage.transactionSync(() => {
+              this.storage.kv.put(purchaseKey, {
+                cdpPending: true, fromBlock, version, identity, result, proof: pendingProof, expires: proof.validBefore,
+              });
+              this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
+            });
+            const settled = await cdp.settle(cdpRequest);
+            if (settled.status === 'paid') {
+              const paid = { paid: true, hash: settled.hash, result, version };
+              this.storage.kv.put(purchaseKey, paid);
+              alertPurchase(paid);
+              return response(paid);
+            }
+            if (settled.status === 'insufficient_funds' || settled.status === 'rejected') {
+              this.storage.transactionSync(() => {
+                this.storage.kv.delete(purchaseKey);
+                this.storage.kv.delete(nonceKey);
+              });
+              return fail(settled.status === 'insufficient_funds' ? 'insufficient_base_usdc' : 'company_payment_failed', 402, sourceAt);
+            }
+            if (settled.status === 'uncertain') {
+              const view = await this.baseInspector().inspect({ ...pendingProof, fromBlock }, false);
+              if (view.status === 'paid') {
+                const paid = { paid: true, hash: view.hash, result, version };
+                this.storage.kv.put(purchaseKey, paid);
+                alertPurchase(paid);
+                return response(paid);
+              }
+              return fail('company_receipt_pending', 503, sourceAt);
+            }
+            this.storage.transactionSync(() => {
+              this.storage.kv.delete(purchaseKey);
+              this.storage.kv.delete(nonceKey);
+            });
+            console.warn('CDP facilitator settle unavailable, falling back to direct Base settlement', { status: settled.httpStatus });
+          } else {
+            console.warn('CDP facilitator verify unavailable, falling back to direct Base settlement', { status: verified.httpStatus });
+          }
+          if (!rail) return fail('base_settlement_unavailable', 503, sourceAt);
+          if (await rail.authorizationUsed(proof)) return fail('fresh_x402_authorization_required', 400, sourceAt);
+          if (!await rail.canPay(proof.payer, usdUnits(amount))) return fail('insufficient_base_usdc', 402, sourceAt);
+        }
         if (!rail) return fail('base_settlement_unavailable', 503, sourceAt);
         if (!saved) {
+          const blocked = await recoverBasePending();
+          if (blocked) return blocked;
           if (this.storage.kv.get('base-pending')) return fail('company_receipt_pending', 503, sourceAt);
           const transaction = await rail.prepare(proof);
           saved = { ...transaction, version, identity, result, proof: { ...proof, units: usdUnits(amount) }, expires: proof.validBefore };

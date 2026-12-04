@@ -104,7 +104,8 @@ export function x402Response(transaction, payer, version) {
 export async function parseX402(header, version, units) {
   if (!header || header.length > 8192 || !/^[A-Za-z0-9+/]+={0,2}$/.test(header)) return null;
   try {
-    const { x402Version, payload, network, scheme, accepted } = JSON.parse(Buffer.from(header, 'base64').toString());
+    const paymentPayload = JSON.parse(Buffer.from(header, 'base64').toString());
+    const { x402Version, payload, network, scheme, accepted } = paymentPayload;
     if (x402Version !== version || (version === 1
       ? scheme !== 'exact' || !['base', baseNetwork].includes(network)
       : accepted?.scheme !== 'exact' || accepted.network !== baseNetwork || accepted.amount !== units ||
@@ -121,12 +122,30 @@ export async function parseX402(header, version, units) {
     if (!isAddressEqual(from, signer)) return null;
     const { v, yParity, r, s } = parseSignature(payload.signature);
     return { payer: signer.toLowerCase(), nonce: nonce.toLowerCase(), units, validAfter: Number(validAfter),
-      validBefore: Number(validBefore), data: encodeFunctionData({ abi, functionName: 'transferWithAuthorization',
+      validBefore: Number(validBefore), paymentPayload, data: encodeFunctionData({ abi, functionName: 'transferWithAuthorization',
         args: [from, to, message.value, message.validAfter, message.validBefore, nonce,
           Number(v ?? (27 + yParity)), r, s] }) };
   } catch {
     return null;
   }
+}
+
+export function cdpSettlementInput(proof, offer, version) {
+  if (version === 1) {
+    return { x402Version: 1, paymentPayload: proof.paymentPayload, paymentRequirements: offer.legacy.accepts[0] };
+  }
+  const bazaarExt = offer.v2.extensions?.bazaar;
+  const existingExtensions = proof.paymentPayload.extensions && typeof proof.paymentPayload.extensions === 'object'
+    ? proof.paymentPayload.extensions : undefined;
+  const extensions = bazaarExt && !existingExtensions?.bazaar
+    ? { ...existingExtensions, bazaar: bazaarExt }
+    : existingExtensions;
+  const paymentPayload = {
+    ...proof.paymentPayload,
+    resource: proof.paymentPayload.resource ?? offer.v2.resource,
+    ...(extensions && { extensions }),
+  };
+  return { x402Version: 2, paymentPayload, paymentRequirements: offer.v2.accepts[0] };
 }
 
 function baseRpcEndpoints(preferredUrl) {
@@ -294,6 +313,18 @@ async function recoverConsumedNonce(rpc, address, payment) {
   if (view.authorizationUsed) return { status: 'pending', authorizationUsed: true };
   if (view.unavailable) return { status: 'pending' };
   return { status: 'retry_nonce', minimumNonce: confirmedNonce };
+}
+
+export function baseReader(env) {
+  const rpc = createPublicClient({ chain: base, transport: baseRpcTransport(env.BASE_RPC_URL) });
+  return {
+    async currentBlock() {
+      return String(await rpc.getBlockNumber());
+    },
+    async inspect(payment, recovering = true) {
+      return inspectBasePayment(rpc, payment, recovering);
+    },
+  };
 }
 
 export function baseSettlement(env) {
