@@ -3886,3 +3886,36 @@ test('CDP persists pending state before settle, aborts when currentBlock fails, 
   assert.equal(settleCalls, 1);
   assert.equal(pendingRecordedBeforeSettle, true);
 });
+
+test('web-read defers upstream fetch inside chargeForResult so Tempo checkout uses the saved snapshot when upstream disappears', async (t) => {
+  const { env } = fixture();
+  let upstreamDown = false;
+  let fetches = 0;
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = String(input);
+    if (url === 'https://example.com/ephemeral') {
+      fetches++;
+      if (upstreamDown) return new Response('Gone', { status: 500 });
+      return new Response('<html><head><title>Ephemeral</title></head><body><h1>Hello</h1><p>Saved copy.</p></body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    }
+    throw new Error('Unexpected fetch: ' + url);
+  });
+
+  const targetUrl = origin + webReadPath + '?url=' + encodeURIComponent('https://example.com/ephemeral');
+  const challengeRes = await site.fetch(new Request(targetUrl), env);
+  assert.equal(challengeRes.status, 402);
+  assert.equal(fetches, 1);
+  const wwwAuth = challengeRes.headers.get('WWW-Authenticate');
+  assert.ok(wwwAuth);
+
+  // Now upstream disappears; redeeming the Tempo challenge must NOT refetch upstream (it should reach Tempo verification, not 503).
+  upstreamDown = true;
+  const badCredRes = await site.fetch(new Request(targetUrl, {
+    headers: { Authorization: 'Payment invalid-token' },
+  }), env);
+  assert.equal(badCredRes.status, 400);
+  assert.equal(fetches, 1);
+});

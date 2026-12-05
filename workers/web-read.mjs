@@ -834,9 +834,7 @@ export async function handleWebRead(request, env) {
   if (env.UK_COMPANY_LOOKUPS && !(await env.UK_COMPANY_LOOKUPS.limit({ key: 'web-read:' + ip })).success) {
     return fail('web_read_rate_limited', 429, { 'Retry-After': '60' });
   }
-  const page = await fetchPublicPage(query.url);
-  if (page instanceof Response) return page;
   const scopeHash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(query.url));
   const scope = webReadPath + ':' + Buffer.from(scopeHash).toString('hex');
-  return chargeForResult(request, env, { ...terms, scope, result: page, free: false });
+  return chargeForResult(request, env, { ...terms, scope, result: () => fetchPublicPage(query.url), free: false });
 }
