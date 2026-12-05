@@ -1998,6 +1998,7 @@
         "type": "object",
         "required": ["url","final_url","title","markdown","content_type","truncated","fetch_ms","fetched_at","source_retrieved_at","snapshot_date","data_source","amount_usd"],
         "properties": {
+          "next": {"type":"array","description":"Present on paid answers; empty if no related route can be prefilled.","items":{"type":"object","required":["route","url","price","why"],"additionalProperties":false,"properties":{"route":{"type":"string"},"url":{"type":"string","format":"uri"},"price":{"type":"string","description":"Advertised decimal USD price."},"why":{"type":"string"}}}},
           "url": {"type":"string","format":"uri","description":"Normalized requested URL."},
           "final_url": {"type":"string","format":"uri","description":"Final URL after following redirects."},
           "title": {"type":["string","null"],"description":"Extracted page title, or null if none found."},

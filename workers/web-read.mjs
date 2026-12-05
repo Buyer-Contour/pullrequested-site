@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import { chargeForResult, failure } from './pay-per-call.mjs';
+import { nextLinksSchema } from './next-routes.mjs';
 
 export const webReadPath = '/api/mpp/web-read';
 export const webReadDocs = 'https://phantompipe.com/docs/#web-read';
@@ -51,7 +52,7 @@ const properties = {
 export const webReadDiscovery = {
   queryParams: { url: webReadExample },
   querySchema: { type: 'object', required: ['url'], additionalProperties: false, properties: params },
-  outputSchema: { type: 'object', required: Object.keys(properties), properties },
+  outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
   outputExample: {
     url: webReadExample,
     final_url: webReadExample,
