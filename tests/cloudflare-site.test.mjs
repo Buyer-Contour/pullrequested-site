@@ -586,7 +586,7 @@ test('sanctions documentation, registry and OpenAPI publish the dated informatio
   }
   for (const path of ['/server.json', '/.well-known/mcp.json']) {
     const manifest = await (await get(path)).json();
-    assert.match(manifest.description, /dated sanctions hits, not compliance/);
+    assert.match(manifest.description, /email; dated sanctions, not compliance/);
     assert.equal(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].sanctions_check, sanctionsNotice);
   }
 });
