@@ -11,7 +11,8 @@ import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from 
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { handleMcp } from './mcp.mjs';
 import { nextRouteDescription } from './next-routes.mjs';
-import { chargeForResult, ledgerExportPath, readFollowOnStats, readLedgerExport } from './pay-per-call.mjs';
+import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
+import { chargeForResult, ledgerExportPath, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { createRivalChanges, rivalsExample } from './rival-changes.mjs';
@@ -168,7 +169,7 @@ const site = {
       });
     }
     if (pathname === ledgerExportPath) return readLedgerExport(request, env);
-    if (pathname === followOnStatsPath) return readFollowOnStats(request, env);
+    if (pathname === followOnStatsPath || pathname === outsidePayerStatsPath) return readPaidRouteStats(request, env);
     if (pathname === companiesPath) return handleUkCompanies(request, env);
     if (pathname === ukCompanyPath) return handleUkCompany(request, env);
     if (pathname === usBusinessesPath) return handleUsBusinesses(request, env);

@@ -15,9 +15,9 @@ export function recordFollowOn(storage, { scope, payer, kind = 'wallet', time = 
   const key = lastPrefix + hash(kind + ':' + payer.toLowerCase());
   const seenKey = receipt && 'follow-on:legacy-receipt:' + hash(receipt);
   try {
-    storage.transactionSync(() => {
+    return storage.transactionSync(() => {
       const { kv } = storage;
-      if (seenKey && kv.get(seenKey)) return;
+      if (seenKey && kv.get(seenKey)) return 'duplicate';
       const previous = kv.get(key);
       if (previous && time < previous.time) {
         if (seenKey) kv.put(seenKey, true);
@@ -43,7 +43,11 @@ function parseDay(value) {
   return Number.isFinite(time) && utcDate(time) === value ? time : NaN;
 }
 
-export async function listFollowOns(request, storage, now = Date.now()) {
+export function listFollowOns(request, storage, now) {
+  return listDailyCounts(request, storage, countPrefix, now);
+}
+
+export async function listDailyCounts(request, storage, prefix, now = Date.now()) {
   const headers = { 'Cache-Control': 'no-store' };
   const params = new URL(request.url).searchParams;
   const today = utcDate(now);
@@ -55,6 +59,6 @@ export async function listFollowOns(request, storage, now = Date.now()) {
     return Response.json({ error: 'invalid_date_range' }, { status: 400, headers });
   }
   const days = Array.from({ length: (last - first) / dayMs + 1 }, (_, index) => utcDate(first + index * dayMs));
-  const tallies = await Promise.all(days.map((day) => storage.list({ prefix: countPrefix + day + ':' })));
+  const tallies = await Promise.all(days.map((day) => storage.list({ prefix: prefix + day + ':' })));
   return Response.json({ from, through, counts: tallies.flatMap((tally) => [...tally.values()]) }, { headers });
 }
