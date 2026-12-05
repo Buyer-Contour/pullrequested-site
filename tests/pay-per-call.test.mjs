@@ -4039,7 +4039,7 @@ test('package-check filters advisory provenance and charges once per normalized 
     if (url === 'https://pypi.org/pypi/demo-package/json') {
       return Response.json({ info: { name: 'Demo_Package', version: '2.0.0' } });
     }
-    if (url === 'https://pypi.org/pypi/demo-package/1.0rc1/json') {
+    if (url === 'https://pypi.org/pypi/demo-package/1.0RC1/json') {
       return Response.json({ info: { name: 'Demo_Package', version: '1.0rc1', yanked: true } });
     }
     if (url === 'https://storage.googleapis.com/cve-osv-conversion/nvd-osv/' + nvd.id + '.json') return Response.json(nvd);
@@ -4050,7 +4050,7 @@ test('package-check filters advisory provenance and charges once per normalized 
     assert.equal(init.method, 'POST');
     const { page_token, ...payload } = JSON.parse(init.body);
     if (payload.package.ecosystem === 'PyPI') {
-      assert.deepEqual(payload, { package: { ecosystem: 'PyPI', name: 'demo-package' }, version: '1.0rc1' });
+      assert.deepEqual(payload, { package: { ecosystem: 'PyPI', name: 'demo-package' }, version: '1.0RC1' });
       return Response.json({ vulns: [{ id: 'MAL-2026-101', affected }] });
     }
     assert.deepEqual(payload, { package: { ecosystem: 'npm', name: 'lodash' }, version: '4.17.20' });
@@ -4153,6 +4153,26 @@ test('package-check accepts published legacy PyPI versions and leaves release ex
   }
   assert.equal(urls.length, before);
   assert.equal(urls.filter((url) => url === osvEndpoint).length, 1);
+});
+
+test('package-check preserves the exact spelling of mixed-case legacy PyPI versions for both sources', async (t) => {
+  const { request } = fixture();
+  const version = '2013-09-11T19-27-10';
+  const fetchMock = t.mock.method(globalThis, 'fetch', (url, init) => {
+    if (url === 'https://pypi.org/pypi/limnoria/json') {
+      return Response.json({ info: { name: 'limnoria', version: '2026.1.1' } });
+    }
+    if (url === `https://pypi.org/pypi/limnoria/${version}/json`) {
+      return Response.json({ info: { name: 'limnoria', version } });
+    }
+    assert.equal(url, osvEndpoint);
+    assert.deepEqual(JSON.parse(init.body), { package: { ecosystem: 'PyPI', name: 'limnoria' }, version });
+    return Response.json({});
+  });
+  const response = await request(packageCheckPath + '?' + new URLSearchParams({ ecosystem: 'pypi', name: 'Limnoria', version }));
+  assert.equal(response.status, 402);
+  assert.equal((await response.json()).discovery_only, undefined);
+  assert.equal(fetchMock.mock.callCount(), 3);
 });
 
 const nameAbi = parseAbi([

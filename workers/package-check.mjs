@@ -98,7 +98,7 @@ export function parsePackageCheck(input) {
   }
   if (!validVersion(ecosystem, input.version)) throw new Error('invalid_version');
   return { ecosystem, name: normalizeName(ecosystem, name),
-    version: (ecosystem === 'pypi' ? input.version.toLowerCase() : input.version).replace(/^v([0-9])/i, '$1') };
+    version: ecosystem === 'pypi' ? input.version : input.version.replace(/^v/i, '') };
 }
 
 async function readQuery(request) {
@@ -251,8 +251,8 @@ export async function handlePackageCheck(request, env) {
     const signal = AbortSignal.timeout(8000);
     const registry = await readRegistry(query, signal);
     if (!registry) return fail('package_or_version_not_found', 404);
-    query = { ...query, version: registry.version };
     const { advisories, attribution } = await readAdvisories(query, signal);
+    query = { ...query, version: registry.version };
     const observed = new Date().toISOString();
     result = { ...query, ...registry, vulnerable: advisories.length > 0, advisories, attribution,
       source_date: observed, source_retrieved_at: observed, snapshot_date: observed.slice(0, 10),
