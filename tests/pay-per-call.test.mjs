@@ -182,6 +182,11 @@ test('sanctions check uses both official feeds and charges match and no-match on
     assert.deepEqual(result.matches, expected);
     assert.deepEqual(result.list_dates, sanctionsListDates);
     assert.deepEqual(result.sources, sanctionsSources);
+    const address = input.address ?? (body && JSON.parse(body).address);
+    assert.deepEqual(result.next.map(({ route }) => route), address ? ['wallet-check', 'name-lookup'] : []);
+    for (const { url } of result.next) {
+      assert.equal(new URL(url).searchParams.get('address').toLowerCase(), address.toLowerCase());
+    }
     return response.headers.get('Prepaid-Receipt');
   }
   const ofacMatch = { list: 'ofac_sdn', name: 'Example & Co', program: 'CUBA', listed_date: '1999-06-11', score: 100 };
@@ -2391,6 +2396,9 @@ test('wallet checks debit a funded prepaid key only once for the normalized addr
   const token = wallet.next.find(({ route }) => route === 'token-check');
   assert.equal(new URL(token.url).searchParams.get('address'), walletCheckExample);
   assert.equal(token.price, '0.0015');
+  const sanctions = wallet.next.find(({ route }) => route === 'sanctions-check');
+  assert.equal(new URL(sanctions.url).pathname, sanctionsCheckPath);
+  assert.equal(new URL(sanctions.url).searchParams.get('address'), walletCheckExample);
   assert.equal(ledger.get(accountKey).balanceUnits, '3500');
   const followOn = () => chargeForResult(new Request(token.url, { headers }), env, {
     amount: token.price, scope: tokenCheckPath + ':' + walletCheckExample, description: 'Base ERC-20 token check',

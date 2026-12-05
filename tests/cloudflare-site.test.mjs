@@ -576,7 +576,10 @@ test('sanctions documentation, registry and OpenAPI publish the dated informatio
   assert.equal(product.docs_url, sanctionsCheckDocs);
   assert.ok(product.description.includes(sanctionsNotice));
   assert.equal(product.payment.empty_results_free, false);
-  assert.deepEqual(spec.components.schemas.SanctionsCheck, sanctionsCheckDiscovery.outputSchema);
+  const { SanctionsCheck, PaidNextLinks } = spec.components.schemas;
+  assert.deepEqual(SanctionsCheck.properties.next, { $ref: '#/components/schemas/PaidNextLinks' });
+  assert.deepEqual({ ...SanctionsCheck, properties: { ...SanctionsCheck.properties, next: PaidNextLinks } },
+    sanctionsCheckDiscovery.outputSchema);
   assert.deepEqual(spec.components.schemas.SanctionsCheckInput, sanctionsCheckDiscovery.querySchema);
   for (const method of product.methods) {
     const operation = spec.paths[sanctionsCheckPath][method.toLowerCase()];
@@ -593,6 +596,7 @@ test('sanctions documentation, registry and OpenAPI publish the dated informatio
     const manifest = await (await get(path)).json();
     assert.match(manifest.description, /dated sanctions ≠ compliance/);
     assert.equal(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].sanctions_check, sanctionsNotice);
+    assert.match(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].paid_answer, /query-prefilled next links/);
   }
 });
 
