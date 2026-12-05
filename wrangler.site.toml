@@ -41,6 +41,10 @@ class_name = "UkCompanyResults"
 name = "RIVAL_SNAPSHOTS"
 class_name = "RivalSnapshots"
 
+[[durable_objects.bindings]]
+name = "SEC_EDGAR"
+class_name = "SecEdgar"
+
 [[ratelimits]]
 name = "UK_COMPANY_LOOKUPS"
 namespace_id = "1001"
@@ -57,3 +61,7 @@ new_sqlite_classes = ["UkCompanyResults"]
 [[migrations]]
 tag = "v3"
 new_sqlite_classes = ["RivalSnapshots"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["SecEdgar"]

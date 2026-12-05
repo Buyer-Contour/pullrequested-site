@@ -46,6 +46,8 @@ For the [Basename and ENS lookup](https://phantompipe.com/docs/#name-lookup), ru
 
 The [UK company profile lookup](https://phantompipe.com/docs/#uk-company) also ships with `npx wrangler@4 deploy --config wrangler.site.toml` only. It reuses the existing site Worker secret `COMPANIES_HOUSE_API_KEY`, upstream quota and payment bindings; no new secret or migration is required. After deploying, check the bare route for a discovery-only 402 and `curl -i 'https://phantompipe.com/api/mpp/uk-company?number=00445790'` for a payable 402 before submitting to directories.
 
+For [SEC EDGAR filings](https://phantompipe.com/docs/#sec-filings), run `npx wrangler@4 deploy --config wrangler.site.toml` only. The site Worker migration adds the `SEC_EDGAR` Durable Object for shared caching and fair-access pacing, using the public SEC API with `Phantom Pipe dane@phantompipe.com` as its User-Agent. No new secret or payments Worker deploy is required. After deployment, check bare GET and POST at `https://phantompipe.com/api/mpp/sec-filings` for a discovery-only 402, and `?ticker=AAPL` for a payable 402.
+
 ### Prepaid refunds
 
 Use `POST /api/prepaid/keys?amount=5.00` to request a 5 USDC top-up in one Base transfer, or `POST /api/prepaid/top-up?amount=5.00` with the existing Bearer key. Send the exact quoted amount, which may differ slightly. Each transfer is capped at 5 USDC.

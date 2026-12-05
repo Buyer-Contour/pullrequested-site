@@ -10,6 +10,7 @@ import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { createRivalChanges } from './rival-changes.mjs';
 import { rivalsPath } from './rival-sources.mjs';
+import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
 import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
 import { handleUkCompany, ukCompanyExample, ukCompanyPath } from './uk-company-profile.mjs';
@@ -22,6 +23,7 @@ import { handleNameLookup, nameLookupExample, nameLookupPath } from './name-look
 import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
 export { RivalSnapshots } from './rival-changes.mjs';
+export { SecEdgar } from './sec-filings.mjs';
 export { PayPerCallLedger as UkCompanyResults } from './pay-per-call.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult });
@@ -31,6 +33,7 @@ function x402Discovery(request, url) {
     url.origin + companiesPath + '?sic=62012',
     url.origin + ukCompanyPath + '?number=' + ukCompanyExample,
     url.origin + usBusinessesPath,
+    url.origin + secFilingsPath + '?ticker=' + secFilingsExample,
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
     url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
@@ -149,6 +152,7 @@ const site = {
     if (pathname === companiesPath) return handleUkCompanies(request, env);
     if (pathname === ukCompanyPath) return handleUkCompany(request, env);
     if (pathname === usBusinessesPath) return handleUsBusinesses(request, env);
+    if (pathname === secFilingsPath) return handleSecFilings(request, env);
     if (pathname === buyerMapPath) return handleBuyerMap(request, env);
     if (pathname === listingCheckPath) return handleListingCheck(request, env);
     if (pathname === listingOrderPath) return handleListingOrder(request, env);

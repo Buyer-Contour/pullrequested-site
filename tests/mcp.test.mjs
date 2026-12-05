@@ -51,7 +51,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
     'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
-    'get_token_check_link', 'get_email_check_link', 'get_name_lookup_link',
+    'get_token_check_link', 'get_email_check_link', 'get_name_lookup_link', 'get_sec_filings_link',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
   assert.match(tools.find(({ name }) => name === 'get_uk_new_companies_link').description, /Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town/);
@@ -188,6 +188,15 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(addressLink.url, nameLookup.url + '?address=0x2211d1D0020DAEA8039E46Cf1367962070d77DA9');
   assert.equal((await call('get_name_lookup_link', { name: 'not a name' })).isError, true);
   assert.equal((await call('get_name_lookup_link', { name: 'vitalik.eth', address: '0x2211d1d0020daea8039e46cf1367962070d77da9' })).isError, true);
+  const secFilings = offer.pay_per_call.find(({ id }) => id === 'sec-filings');
+  assert.deepEqual((await call('get_offer', { id: 'sec-filings' })).structuredContent, secFilings);
+  const secLink = (await call('get_sec_filings_link', { ticker: 'aapl' })).structuredContent;
+  assert.equal(secLink.url, secFilings.example_url);
+  assert.equal(secLink.prepaid.amount, secFilings.prepaid.amount);
+  assert.deepEqual(secLink.charge_once_per, secFilings.charge_once_per);
+  const filtered = (await call('get_sec_filings_link', { cik: '320193', forms: '8-k, 10-k, 8-K' })).structuredContent;
+  assert.equal(filtered.url, secFilings.url + '?cik=0000320193&forms=10-K%2C8-K');
+  assert.equal((await call('get_sec_filings_link', { ticker: 'AAPL', cik: '320193' })).isError, true);
   const links = (await call('get_quote_payment_links', { signed_quote_token: 'token+/=' })).structuredContent;
   assert.equal(links.card_url, origin + '/q/token%2B%2F%3D');
   assert.equal(new URL(links.mpp_url).searchParams.get('quote'), 'token+/=');

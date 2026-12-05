@@ -20,6 +20,7 @@ import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
 import { cdpFacilitatorUrl, signCdpJwt } from '../workers/pay-per-call-cdp.mjs';
 import { handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../workers/prepaid.mjs';
 import { tokenCheckDiscovery, tokenCheckExample, tokenCheckPath } from '../workers/token-check.mjs';
+import { SecEdgar, secFilingsDiscovery, secFilingsPath } from '../workers/sec-filings.mjs';
 import { ukCompanyDiscovery, ukCompanyExample, ukCompanyPath } from '../workers/uk-company-profile.mjs';
 import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../workers/wallet-check.mjs';
@@ -62,6 +63,216 @@ test('the UK companies discovery-only 402 passes the x402 SDK validators', async
   const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
   assertValidBazaar(offer.extensions.bazaar);
   assertPrepaidFirst(await response.json());
+});
+
+test('SEC filings exposes both discovery-only challenges without reading EDGAR or payment state', async (t) => {
+  const { request, dbs } = fixture();
+  const outbound = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(secFilingsPath, init);
+    assert.equal(response.status, 402);
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.discovery_only, true);
+    assert.deepEqual(body.input_schema, secFilingsDiscovery.querySchema);
+    const challenge = Challenge.fromResponse(response).request;
+    assert.equal(challenge.recipient, basePayTo);
+    assert.equal(challenge.amount, '1500');
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(offer.accepts[0].payTo, basePayTo);
+    assert.equal(offer.accepts[0].amount, '1500');
+    const discovery = offer.extensions.bazaar;
+    assertValidBazaar(discovery);
+    assert.equal(discovery.info.input.method, init.method);
+    const key = init.method === 'GET' ? 'queryParams' : 'body';
+    assert.deepEqual(discovery.info.input[key], secFilingsDiscovery.queryParams);
+    assert.deepEqual(discovery.schema.properties.output.properties.example, secFilingsDiscovery.outputSchema);
+    const cikInput = structuredClone(discovery);
+    cikInput.info.input[key] = { cik: '320193', forms: '8-K, 10-K' };
+    assertValidBazaar(cikInput);
+    for (const invalid of [{}, { cik: '0000000000' }, { ticker: 'AAPL', cik: '320193' }]) {
+      const extension = structuredClone(discovery);
+      extension.info.input[key] = invalid;
+      assert.equal(validateDiscoveryExtension(extension).valid, false);
+    }
+    assert.equal((await request(secFilingsPath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);
+  }
+  for (const [query, init] of [
+    ['?ticker=AAPL&cik=320193'], ['?forms=8-K'], ['?cik=000'], ['?ticker='], ['?ticker=AAPL&ticker=MSFT'],
+    ['?ticker=AAPL&forms=8-K,,10-K'], ['?extra=value'], ['', { method: 'POST', body: '{"cik":320193}' }],
+    ['', { method: 'POST', body: '[' }], ['?ticker=AAPL', { method: 'POST', body: '{}' }],
+  ]) {
+    const response = await request(secFilingsPath + query, { ...init, headers: { Authorization: 'Bearer invalid' } });
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('Payment-Required'), null);
+  }
+  assert.equal((await request(secFilingsPath, { method: 'HEAD' })).headers.get('Allow'), 'GET, POST');
+  assert.equal(outbound.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+const edgarIndex = 'https://www.sec.gov/files/company_tickers.json';
+const edgarSubmissions = 'https://data.sec.gov/submissions/CIK0000320193.json';
+const edgarArchive = 'https://data.sec.gov/submissions/CIK0000320193-submissions-001.json';
+const edgarIssuer = { cik: '0000320193', name: 'Apple Inc.', sic: '3571' };
+
+function edgarTable(rows) {
+  return {
+    form: rows.map(([form]) => form),
+    filingDate: rows.map(([, date]) => date),
+    acceptanceDateTime: rows.map(([, date]) => date + 'T12:00:00Z'),
+    accessionNumber: rows.map(([, , accession]) => '0000320193-24-' + String(accession).padStart(6, '0')),
+    items: rows.map(([, , , items]) => items ?? ''),
+  };
+}
+
+function bindEdgar(env) {
+  const edgar = new SecEdgar({ storage: storage() });
+  env.SEC_EDGAR = { getByName(name) {
+    assert.equal(name, 'sec-edgar');
+    return { fetch: (url) => edgar.fetch(new Request(url)) };
+  } };
+}
+
+test('SEC filings reads a cached ticker index, recent submissions and needed archive before prepaid charges', async (t) => {
+  const { env, request, dbs } = fixture();
+  bindEdgar(env);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:59:30Z') });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push(url);
+    assert.equal(init.redirect, 'manual');
+    assert.equal(init.headers['User-Agent'], 'Phantom Pipe dane@phantompipe.com');
+    t.mock.timers.tick(125);
+    if (url === edgarIndex) return Response.json({ 0: { ticker: 'AAPL', cik_str: 320193 } });
+    if (url === edgarSubmissions) return Response.json({
+      ...edgarIssuer, filings: {
+        recent: edgarTable([['8-K', '2024-05-02', 68, '2.02, 9.01'], ['10-Q', '2024-05-03', 70]]),
+        files: [{ name: 'CIK0000320193-submissions-001.json', filingTo: '2024-04-29' }],
+      },
+    });
+    if (url === edgarArchive) return Response.json(edgarTable([
+      ['8-K/A', '2024-04-29', 25, '8.01'],
+      ...Array.from({ length: 23 }, (_, i) => ['10-K', '2024-04-' + String(i + 1).padStart(2, '0'), i + 1]),
+    ]));
+    assert.fail('Unexpected source ' + url);
+  });
+  const unpaid = await request(secFilingsPath + '?cik=320193');
+  assert.equal(unpaid.status, 402);
+  assert.equal((await unpaid.json()).discovery_only, undefined);
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  const first = await request(secFilingsPath + '?ticker=aapl&forms=8-k,%2010-k,8-K', { headers });
+  assert.equal(first.status, 200);
+  assert.ok(first.headers.get('Prepaid-Receipt'));
+  const result = await first.json();
+  assert.deepEqual({ cik: result.cik, name: result.name, sic: result.sic }, edgarIssuer);
+  assert.deepEqual(result.forms, ['10-K', '8-K']);
+  assert.equal(result.filings.length, 20);
+  assert.equal(result.older_filings_not_scanned, false);
+  assert.deepEqual(result.filings[0], secFilingsDiscovery.outputExample.filings[0]);
+  assert.deepEqual(result.filings.slice(1).map(({ form, filed_date }) => [form, filed_date]),
+    Array.from({ length: 19 }, (_, i) => ['10-K', '2024-04-' + String(23 - i).padStart(2, '0')]));
+  assert.deepEqual(result.filings[1].items, []);
+  assert.equal(result.source_date, '2024-05-03');
+  assert.equal(result.source_url, edgarSubmissions);
+  assert.equal(result.snapshot_date, '2026-12-05');
+  assert.equal(result.data_source, 'SEC EDGAR');
+  assert.match(result.data_license, /US public domain/);
+  const post = () => request(secFilingsPath, { method: 'POST', headers, body: '{"cik":"320193","forms":"10-K,8-K"}' });
+  for (const repeat of [await post(), await request(secFilingsPath + '?ticker=AAPL&forms=10-k,8-k', { method: 'POST', headers })]) {
+    assert.equal(repeat.status, 200);
+    assert.equal(repeat.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
+    assert.deepEqual(await repeat.json(), result);
+  }
+  assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+  t.mock.timers.tick(60_000);
+  const nextDay = await post();
+  assert.equal(nextDay.status, 200);
+  const next = await nextDay.json();
+  assert.equal(next.snapshot_date, '2026-12-06');
+  assert.equal(next.source_retrieved_at, result.source_retrieved_at);
+  assert.equal(ledger.get(accountKey).balanceUnits, '2000');
+  assert.deepEqual(calls, [edgarSubmissions, edgarArchive, edgarIndex]);
+});
+
+test('SEC filings caps older submissions, charges partial matches and serves empty results free', async (t) => {
+  const { env, request, dbs } = fixture();
+  bindEdgar(env);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T17:00:00Z') });
+  const files = Array.from({ length: 7 }, (_, i) => ({
+    name: 'CIK0000320193-submissions-00' + (i + 1) + '.json', filingTo: '2024-04-0' + (7 - i),
+  }));
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(url);
+    t.mock.timers.tick(125);
+    if (url === edgarSubmissions) return Response.json({
+      ...edgarIssuer, filings: { recent: edgarTable([['8-K', '2024-05-02', 68]]), files },
+    });
+    const index = files.findIndex(({ name }) => url.endsWith('/' + name));
+    assert.ok(index >= 0 && index < 5, 'do not fetch beyond the archive limit');
+    return Response.json(edgarTable([['10-K', files[index].filingTo, index + 1]]));
+  });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '5000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  const partial = await request(secFilingsPath + '?cik=320193&forms=10-K', { headers });
+  assert.equal(partial.status, 200);
+  assert.ok(partial.headers.get('Prepaid-Receipt'));
+  const result = await partial.json();
+  assert.equal(result.amount_usd, '0.0015');
+  assert.equal(result.older_filings_not_scanned, true);
+  assert.deepEqual(result.filings.map(({ filed_date }) => filed_date), files.slice(0, 5).map(({ filingTo }) => filingTo));
+
+  const empty = await request(secFilingsPath + '?cik=320193&forms=10-Q', { headers });
+  assert.equal(empty.status, 200);
+  assert.equal(empty.headers.get('Payment-Required'), null);
+  assert.equal(empty.headers.get('Prepaid-Receipt'), null);
+  const noMatches = await empty.json();
+  assert.deepEqual(noMatches.filings, []);
+  assert.equal(noMatches.older_filings_not_scanned, true);
+  assert.equal(noMatches.amount_usd, '0.000');
+  assert.equal(ledger.get(account).balanceUnits, '3500');
+  assert.deepEqual(calls, [edgarSubmissions, ...files.slice(0, 5).map(({ name }) => new URL(name, edgarSubmissions).href)]);
+});
+
+test('SEC filings spaces outgoing reads globally and honors SEC backoff before any payment', async (t) => {
+  const { env, request, dbs } = fixture();
+  bindEdgar(env);
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push({ url, time: Date.now() });
+    if (url === edgarIndex) return Response.json({ 0: { ticker: 'AAPL', cik_str: 320193 } });
+    assert.equal(url, edgarSubmissions);
+    return new Response(null, { status: 429, headers: { 'Retry-After': '120' } });
+  });
+  const notFound = await request(secFilingsPath + '?ticker=NOTREAL');
+  assert.equal(notFound.status, 404);
+  const headers = { 'Payment-Signature': 'would-not-be-processed' };
+  const responses = await Promise.all([
+    request(secFilingsPath + '?ticker=AAPL', { headers }),
+    request(secFilingsPath + '?cik=320193', { headers }),
+  ]);
+  responses.push(await request(secFilingsPath + '?cik=123456', { headers }));
+  for (const response of responses) {
+    assert.equal(response.status, 503);
+    assert.ok(Number(response.headers.get('Retry-After')) >= 119);
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+    assert.equal(response.headers.get('Payment-Receipt'), null);
+    const { error, charged } = await response.json();
+    assert.equal(error, 'source_unavailable');
+    assert.equal(charged, false);
+  }
+  assert.deepEqual(calls.map(({ url }) => url), [edgarIndex, edgarSubmissions]);
+  assert.ok(calls[1].time - calls[0].time >= 125);
+  assert.equal(dbs.size, 0);
 });
 
 function storage() {
