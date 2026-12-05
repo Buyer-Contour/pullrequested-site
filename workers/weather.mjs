@@ -179,9 +179,12 @@ export async function handleWeather(request, env) {
   let query;
   try { query = parseWeather(Object.fromEntries(params)); }
   catch (error) { return fail(error.message, 400); }
-  if (!query) return chargeForResult(request, env, { ...terms, scope: weatherPath + ':discovery',
-    discoveryOnly: { error: 'location_required', hint: 'Discovery only. GET with lat and lon, or city with optional country.' },
-  });
+  if (!query) {
+    const probe = request.method === 'GET' ? request : new Request(request.url, { headers: request.headers });
+    return chargeForResult(probe, env, { ...terms, scope: weatherPath + ':discovery',
+      discoveryOnly: { error: 'location_required', hint: 'Discovery only. GET with lat and lon, or city with optional country.' },
+    });
+  }
   const scope = weatherPath + ':' + query.key;
   const snapshot = new Date().toISOString().slice(0, 10);
   return chargeForResult(request, env, {

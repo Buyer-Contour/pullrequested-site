@@ -3284,7 +3284,6 @@ test('bare weather GET and POST advertise both rails and a valid Bazaar schema w
   const { env, request, dbs } = fixture();
   env.MET_WEATHER = { getByName: () => assert.fail('unexpected source read') };
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '' }, { method: 'POST', body: '{}' }]) {
-    const { method } = init;
     const response = await request(weatherPath, init);
     assert.equal(response.status, 402);
     assert.equal(Challenge.fromResponse(response).request.amount, '1500');
@@ -3293,13 +3292,17 @@ test('bare weather GET and POST advertise both rails and a valid Bazaar schema w
     assert.equal(offer.accepts[0].payTo, basePayTo);
     assertValidBazaar(offer.extensions.bazaar);
     const input = offer.extensions.bazaar.info.input;
-    assert.equal(input.method, method);
-    assert.deepEqual(input[method === 'GET' ? 'queryParams' : 'body'], weatherDiscovery.queryParams);
+    assert.equal(input.method, 'GET');
+    assert.equal(Object.hasOwn(input, 'body'), false);
+    assert.deepEqual(input.queryParams, weatherDiscovery.queryParams);
     const body = await response.json();
     assert.equal(body.discovery_only, true);
     assert.deepEqual(body.input_schema, weatherDiscovery.querySchema);
     assert.equal((await request(weatherPath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);
   }
+  const postedQuery = await request(weatherPath, { method: 'POST', body: JSON.stringify(weatherDiscovery.queryParams) });
+  assert.equal(postedQuery.status, 405);
+  assert.equal(postedQuery.headers.get('Allow'), 'GET');
   assert.equal(dbs.size, 0);
 });
 
