@@ -143,6 +143,7 @@ curl -i -H "Authorization: Bearer $PHANTOMPIPE_KEY" \
 
       <section class="notes-section notes-prose" aria-labelledby="wallet-check">
         <h2 id="wallet-check">Check a Base wallet or agent address.</h2>
+        <p>On Dec. 5, 2026, independent tester Settled paid 0.0015 USDC on Base for wallet-check and received 687 bytes of JSON. Its delivery check reported <code>as_advertised</code> (15 of 15 schema fields present). <a href="https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check">View Settled’s receipt</a>.</p>
         <p>Send one nonzero EVM address, not an ENS name. A bare GET or empty POST returns a discovery-only HTTP 402 with schemas and payment headers. Do not pay it; submit an address without credentials to start a payable lookup.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
 curl -i 'https://phantompipe.com/api/mpp/wallet-check' -H 'Content-Type: application/json' \

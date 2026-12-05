@@ -99,6 +99,8 @@ The gap-first result gives a checksummed address, network `eip155:8453`, code pr
 
 Pay 0.0015 USDC with a prepaid Bearer key or via Base x402 (service pays gas), or 0.0015 OUSD via Tempo MPP (network fees extra). A repeat with the same payer and address on the same UTC snapshot date returns the saved result without another charge. Invalid input is a free 400; a source outage is a free 503 (`source_unavailable`); honor `Retry-After`. MCP's `get_wallet_check_link` builds the URL; payment and results are over HTTP. [Guide](https://phantompipe.com/docs/#wallet-check).
 
+On Dec. 5, 2026, independent tester Settled paid 0.0015 USDC on Base for wallet-check and received 687 bytes of JSON. Its delivery check reported `as_advertised` (15 of 15 schema fields present). [View Settled’s receipt](https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check).
+
 ## Integrate
 
 - [API documentation](https://phantompipe.com/docs/) and [OpenAPI 3.1](https://phantompipe.com/openapi.json).
