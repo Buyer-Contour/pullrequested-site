@@ -3,8 +3,8 @@
   "info": {
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
-    "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.0015 per non-empty result via x402 (Base USDC), Tempo MPP, or prepaid; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
-    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For a payable result, follow the HTTP 402 challenge and retry with one credential. Quickstart: https://phantompipe.com/docs/#first-call",
+    "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.0015 per non-empty result with a refundable prepaid Base USDC key, or via x402 (Base USDC) or Tempo MPP; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
+    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call",
     "contact": {"email":"dane@phantompipe.com"}
   },
   "servers": [{"url":"https://phantompipe.com"}],
@@ -17,6 +17,51 @@
     "docs": {"homepage":"https://phantompipe.com/", "apiReference":"https://phantompipe.com/docs/#uk-new-companies", "llms":"https://phantompipe.com/llms.txt"}
   },
   "paths": {
+    "/api/prepaid/keys": {
+      "post": {
+        "summary":"Create a prepaid buyer account and key",
+        "description":"Save the plaintext key; it is returned only once. With amount, the unique quote may differ slightly from the request. If omitted, new quotes range from 0.005001 to 0.010000 native USDC on Base. Send the exact returned amount_usdc before expires_at, then claim the finalized transfer before claim_by. Transfers mined during the next 24 hours can still be claimed; do not initiate new transfers after expires_at. An existing key can request a different amount without invalidating earlier quotes. Unused balance never expires and is refunded on request to the wallet that paid.",
+        "parameters":[{"$ref":"#/components/parameters/PrepaidAmount"}],
+        "security":[{}, {"PrepaidKey":[]}],
+        "responses":{
+          "200":{"description":"Existing buyer balance and deposit instructions; no key returned."},
+          "201":{"description":"Prepaid key and deposit instructions.", "content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/PrepaidBalance"},{"type":"object","required":["key","deposit"],"properties":{"key":{"type":"string"},"deposit":{"type":"object","required":["network","asset","pay_to","amount_usdc","expires_at","claim_by"],"properties":{"network":{"const":"eip155:8453"},"asset":{"type":"string"},"pay_to":{"type":"string"},"amount_usdc":{"type":"string","example":"0.100001"},"expires_at":{"type":"string","format":"date-time"},"claim_by":{"type":"string","format":"date-time"}}}}}]}}}},
+          "400":{"description":"Invalid amount query parameter."},
+          "401":{"description":"Invalid prepaid key."},
+          "429":{"description":"Key creation rate limited."},
+          "503":{"description":"Key creation unavailable or all deposit slots currently reserved."}
+        }
+      }
+    },
+    "/api/prepaid/top-up": {
+      "post": {
+        "summary":"Quote or claim a Base USDC deposit for the prepaid key",
+        "description":"Request a quote with amount and no request body, or claim a finalized transfer with a tx_hash body and no amount. The transfer must match the exact reserved amount. Requesting a different amount leaves earlier transfers claimable until their own claim_by. Unused balance never expires and is refunded on request to the wallet that paid.",
+        "parameters":[{"$ref":"#/components/parameters/PrepaidAmount"}],
+        "security":[{"PrepaidKey":[]}],
+        "requestBody":{"description":"Required to claim; omit when requesting a quote with amount.","content":{"application/json":{"schema":{"type":"object","required":["tx_hash"],"properties":{"tx_hash":{"type":"string","pattern":"^0x[0-9a-fA-F]{64}$"}}}}}},
+        "responses":{
+          "200":{"description":"Quote: current balance and deposit instructions. Claim: tx_hash, credited_usdc, log_indices and current balance."},
+          "400":{"description":"Invalid amount, quote with a request body, invalid transaction hash or no qualifying transfer."},
+          "401":{"description":"Invalid or missing prepaid key."},
+          "409":{"description":"Deposit not finalized, claim window expired, or already claimed by another account."},
+          "429":{"description":"Deposit quote or claim rate limited."},
+          "503":{"description":"Deposit quote or verification unavailable."}
+        }
+      }
+    },
+    "/api/prepaid/balance": {
+      "get": {
+        "summary":"Check the prepaid buyer account's USDC balance",
+        "description":"Unused balance never expires and is refunded on request to the wallet that paid.",
+        "security":[{"PrepaidKey":[]}],
+        "responses":{
+          "200":{"description":"Current prepaid balance.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/PrepaidBalance"}}}},
+          "401":{"description":"Invalid or missing prepaid key."},
+          "503":{"description":"Balance unavailable."}
+        }
+      }
+    },
     "/x402-check/": {
       "get": {
         "summary": "Free x402 listing checker page",
@@ -722,8 +767,9 @@
         "summary": "Check paid API listing readiness and get exact fixes",
         "description": "A bare GET returns a discovery-only 402. Supply the public endpoint URL to get a payable challenge; retry the same URL with one payment credential. Invalid or unreachable URLs are not charged.",
         "x-example-url": "https://phantompipe.com/api/mpp/listing-check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fuk-new-companies%3Fsic%3D62012",
-        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
         "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
           "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500"}],
           "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
           "protocols": [{"mpp":{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}]
@@ -755,7 +801,7 @@
             }}}
           },
           "400": {"description":"Invalid, disallowed or unreachable target URL, or invalid payment request; no new charge."},
-          "402": {"description":"Tempo MPP and Base x402 challenge. Bare path is discovery only.",
+          "402": {"description":"Refundable prepaid top-up instructions and pay-per-call x402 and MPP challenges. Bare path is discovery only.",
             "headers": {"WWW-Authenticate":{"schema":{"type":"string"}}, "Payment-Required":{"schema":{"type":"string"}}}
           },
           "429": {"description":"Too many listing checks; retry later."},
@@ -766,14 +812,17 @@
     "/api/mpp/listing-order": {
       "get": {
         "summary": "Start or pay a $1.50 directory listing job",
-        "description": "Start without credentials and retain the URL from the 303 redirect. Pay on that URL via Tempo MPP or Base x402 and keep the order and transaction references for intake.",
-        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "description": "Start without credentials and retain the URL from the 303 redirect. Pay on that URL with a funded prepaid Bearer key, or via Base x402 or Tempo MPP, and keep the order and transaction references for intake.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
+        "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"1.50", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}}
+        },
         "parameters":[{"name":"order", "in":"query", "required":false, "schema":{"type":"string", "format":"uuid"}}],
         "responses": {
           "200": {"description":"Payment settled; includes order_id and brief instructions."},
           "303": {"description":"Fresh order payment URL.", "headers":{"Location":{"schema":{"type":"string","format":"uri"}}}},
           "400": {"description":"Invalid order or payment request."},
-          "402": {"description":"Request for 1.50 OUSD on Tempo or 1.50 USDC on Base.",
+          "402": {"description":"Request for 1.50 USDC with a prepaid key or Base x402, or 1.50 OUSD via Tempo MPP.",
             "headers":{"WWW-Authenticate":{"schema":{"type":"string"}},"Payment-Required":{"schema":{"type":"string"}}}
           },
           "503": {"$ref":"#/components/responses/PaymentUnavailable"}
@@ -784,10 +833,11 @@
       "get": {
         "operationId": "getUkNewCompanies",
         "summary": "Find recently incorporated UK companies from Companies House by SIC code and registered-office town",
-        "description": "Build lead lists of recent UK incorporations from Companies House. Filter by 1 to 10 five-digit SIC codes, a 1–90 day incorporation window (default 30), and optionally up to 3 registered-office towns. Returns up to 10 active companies, newest first, with company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record. Empty results are free. Non-empty results cost 0.0015 OUSD via Tempo MPP (network fees extra) or 0.0015 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. An authenticated repeat for the same payer, normalized filter and UTC snapshot date gets the original saved result without another charge. Open a valid lookup URL in a browser to pay via Base x402.",
+        "description": "Build lead lists of recent UK incorporations from Companies House. Filter by 1 to 10 five-digit SIC codes, a 1–90 day incorporation window (default 30), and optionally up to 3 registered-office towns. Returns up to 10 active companies, newest first, with company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record. Empty results are free. Non-empty results cost 0.0015 USDC with a prepaid Bearer key or via Base x402 (gas paid by the service), or 0.0015 OUSD via Tempo MPP (network fees extra). An authenticated repeat for the same payer, normalized filter and UTC snapshot date gets the original saved result without another charge. Open a valid lookup URL in a browser to pay via Base x402.",
         "x-example-url": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
-        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
         "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}, "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
           "offers": [
             {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"UK new companies lookup"}
           ],
@@ -796,7 +846,6 @@
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
           ],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
           "empty_results_free": true,
           "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
         },
@@ -857,14 +906,14 @@
       "get": {
         "operationId": "getUsNewBusinesses",
         "summary": "Find recent business filings in Colorado and New York",
-        "description": "Returns up to 10 recent filings from official state open-data APIs, newest first. Coverage is limited to the source datasets and New York lists active entities only. Use optional state, day window, exact source entity type or name keyword filters. Includes dataset links, reuse terms and upstream update times. A non-empty response costs 0.0015 OUSD via Tempo MPP (network fees extra), or 0.0015 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. Empty results are free. Repeat with the same payer, normalized filter and UTC snapshot date to receive the saved result without another charge.",
+        "description": "Returns up to 10 recent filings from official state open-data APIs, newest first. Coverage is limited to the source datasets and New York lists active entities only. Use optional state, day window, exact source entity type or name keyword filters. Includes dataset links, reuse terms and upstream update times. A non-empty response costs 0.0015 USDC with a prepaid Bearer key or via Base x402 (gas paid by the service), or 0.0015 OUSD via Tempo MPP (network fees extra). Empty results are free. Repeat with the same payer, normalized filter and UTC snapshot date to receive the saved result without another charge.",
         "x-example-url": "https://phantompipe.com/api/mpp/us-new-businesses",
         "security": [{},{"MppCredential":[]},{"X402Credential":[]},{"X402LegacyCredential":[]},{"PrepaidKey":[]}],
         "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}, "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
           "offers": [{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be","amount":"1500","description":"US new business filings lookup"}],
           "price": {"mode":"fixed","currency":"USD","amount":"0.0015"},
           "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},{"x402":{}}],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
           "empty_results_free": true,
           "charge_once_per": ["payer","normalized_filter","utc_source_snapshot_date"]
         },
@@ -912,48 +961,29 @@
         }
       }
     },
-    "/api/prepaid/keys": {
+    "/api/prepaid/refund": {
       "post": {
-        "summary":"Create a prepaid buyer account and key",
-        "description":"Save the plaintext key; it is returned only once. With amount, the unique quote may differ slightly from the request. If omitted, new quotes range from 0.005001 to 0.010000 native USDC on Base. Send the exact returned amount_usdc before expires_at, then claim the finalized transfer before claim_by. Transfers mined during the next 24 hours can still be claimed; do not initiate new transfers after expires_at. An existing key can request a different amount without invalidating earlier quotes. Unused balance never expires and is refunded on request to the wallet that paid.",
-        "parameters":[{"$ref":"#/components/parameters/PrepaidAmount"}],
-        "security":[{}, {"PrepaidKey":[]}],
-        "responses":{
-          "200":{"description":"Existing buyer balance and deposit instructions; no key returned."},
-          "201":{"description":"Prepaid key and deposit instructions.", "content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/PrepaidBalance"},{"type":"object","required":["key","deposit"],"properties":{"key":{"type":"string"},"deposit":{"type":"object","required":["network","asset","pay_to","amount_usdc","expires_at","claim_by"],"properties":{"network":{"const":"eip155:8453"},"asset":{"type":"string"},"pay_to":{"type":"string"},"amount_usdc":{"type":"string","example":"0.100001"},"expires_at":{"type":"string","format":"date-time"},"claim_by":{"type":"string","format":"date-time"}}}}}]}}}},
-          "400":{"description":"Invalid amount query parameter."},
-          "401":{"description":"Invalid prepaid key."},
-          "429":{"description":"Key creation rate limited."},
-          "503":{"description":"Key creation unavailable or all deposit slots currently reserved."}
+        "summary": "Request a refund of unused prepaid Base USDC",
+        "description": "Reserve the selected funding wallet’s tracked unspent share for manual payout. For older keys without full tracking, reserve all remaining balance for DANE to verify eligible amounts and wallets. Unused balance never expires and is refundable on request.",
+        "security": [{"PrepaidKey":[]}],
+        "requestBody": {"required":true, "content":{"application/json":{"schema":{"type":"object", "required":["refund_address"], "properties":{"refund_address":{"$ref":"#/components/schemas/WalletAddress"}}}}}},
+        "responses": {
+          "202": {"description":"Refund queued for manual payout; the reserved balance is no longer spendable.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/PrepaidRefund"}}}},
+          "400": {"description":"Malformed address or the wallet did not fund this key."},
+          "401": {"description":"Invalid or missing prepaid key."},
+          "409": {"description":"No unused balance to refund."},
+          "503": {"description":"The prepaid ledger is temporarily unavailable."}
         }
-      }
-    },
-    "/api/prepaid/top-up": {
-      "post": {
-        "summary":"Quote or claim a Base USDC deposit for the prepaid key",
-        "description":"Request a quote with amount and no request body, or claim a finalized transfer with a tx_hash body and no amount. The transfer must match the exact reserved amount. Requesting a different amount leaves earlier transfers claimable until their own claim_by. Unused balance never expires and is refunded on request to the wallet that paid.",
-        "parameters":[{"$ref":"#/components/parameters/PrepaidAmount"}],
-        "security":[{"PrepaidKey":[]}],
-        "requestBody":{"description":"Required to claim; omit when requesting a quote with amount.","content":{"application/json":{"schema":{"type":"object","required":["tx_hash"],"properties":{"tx_hash":{"type":"string","pattern":"^0x[0-9a-fA-F]{64}$"}}}}}},
-        "responses":{
-          "200":{"description":"Quote: current balance and deposit instructions. Claim: tx_hash, credited_usdc, log_indices and current balance."},
-          "400":{"description":"Invalid amount, quote with a request body, invalid transaction hash or no qualifying transfer."},
-          "401":{"description":"Invalid or missing prepaid key."},
-          "409":{"description":"Deposit not finalized, claim window expired, or already claimed by another account."},
-          "429":{"description":"Deposit quote or claim rate limited."},
-          "503":{"description":"Deposit quote or verification unavailable."}
-        }
-      }
-    },
-    "/api/prepaid/balance": {
+      },
       "get": {
-        "summary":"Check the prepaid buyer account's USDC balance",
-        "description":"Unused balance never expires and is refunded on request to the wallet that paid.",
-        "security":[{"PrepaidKey":[]}],
-        "responses":{
-          "200":{"description":"Current prepaid balance.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/PrepaidBalance"}}}},
-          "401":{"description":"Invalid or missing prepaid key."},
-          "503":{"description":"Balance unavailable."}
+        "summary": "Look up a prepaid refund request",
+        "security": [{"PrepaidKey":[]}],
+        "parameters": [{"name":"request_id", "in":"query", "required":true, "schema":{"type":"string", "format":"uuid"}}],
+        "responses": {
+          "200": {"description":"The refund request and its queue status.", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/PrepaidRefund"}}}},
+          "400": {"description":"Invalid or missing request ID."},
+          "401": {"description":"Invalid or missing prepaid key."},
+          "404": {"description":"No refund request for this key and ID."}
         }
       }
     },
@@ -961,9 +991,10 @@
       "get": {
         "operationId": "getBuyerMap",
         "summary": "Get a one-call account research buyer map",
-        "description": "Returns dated CC0 Wikidata account facts, signals, evidence-backed role hypotheses and gaps for one domain. Empty and ambiguous matches are free. Non-empty results cost 0.0015 OUSD via Tempo MPP (network fees extra) or 0.0015 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. An authenticated repeat for the same payer, normalized domain and UTC snapshot date returns the saved result without another charge.",
-        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "description": "Returns dated CC0 Wikidata account facts, signals, evidence-backed role hypotheses and gaps for one domain. Empty and ambiguous matches are free. Non-empty results cost 0.0015 USDC with a prepaid Bearer key or via Base x402 (gas paid by the service), or 0.0015 OUSD via Tempo MPP (network fees extra). An authenticated repeat for the same payer, normalized domain and UTC snapshot date returns the saved result without another charge.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
         "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}, "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
           "offers": [
             {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"Account research buyer map"}
           ],
@@ -972,7 +1003,6 @@
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
           ],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "sample_query":"sample=true", "sample_requires_top_up":true, "sample_once_per":["buyer_id","funding_wallet"]},
           "empty_results_free": true,
           "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"]
         },
@@ -1006,8 +1036,9 @@
         "operationId": "postBuyerMap",
         "summary": "Get a buyer map using a JSON request body",
         "description": "Same result and terms as GET. Send the domain in JSON, not in the query. An empty body or empty object without credentials returns a discovery-only 402; send a domain without credentials to get a payable challenge. Repeat the same normalized domain and payer for the saved result within the UTC snapshot day.",
-        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
         "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
           "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"Account research buyer map"}],
           "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
           "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
@@ -1037,13 +1068,13 @@
       "get": {
         "operationId": "getWalletCheck",
         "summary": "Check a Base wallet or ERC-8004 agent address",
-        "description": "Read code presence, nonce, ETH and USDC balances and ERC-8004 agent NFT ownership at a finalized Base block. Costs 0.0015 OUSD via Tempo MPP, or 0.0015 USDC via x402 or prepaid. A repeat for the same payer, normalized address and UTC snapshot date returns the saved result without another charge.",
-        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "description": "Read code presence, nonce, ETH and USDC balances and ERC-8004 agent NFT ownership at a finalized Base block. Costs 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. A repeat for the same payer, normalized address and UTC snapshot date returns the saved result without another charge.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
         "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
           "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"Base wallet and ERC-8004 agent registration check"}],
           "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
           "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid."},
           "charge_once_per": ["payer", "normalized_address", "utc_source_snapshot_date"]
         },
         "parameters": [
@@ -1062,12 +1093,12 @@
         "operationId": "postWalletCheck",
         "summary": "Check a Base wallet using a JSON request body",
         "description": "Same fields and pricing as GET, with address in JSON, not in the query. An empty body or object without credentials returns a discovery-only 402.",
-        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
         "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
           "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"Base wallet and ERC-8004 agent registration check"}],
           "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
           "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid."},
           "charge_once_per": ["payer", "normalized_address", "utc_source_snapshot_date"]
         },
         "requestBody": {
@@ -1089,9 +1120,10 @@
       "get": {
         "operationId": "getRivalChanges",
         "summary": "Weekly change report for three tracked rivals",
-        "description": "Compares this ISO week's snapshot of public sources for Milo (Plazmi), Botto and Infinite Objects with the previous stored week. Every row has source_url and last_checked. Changed fields cost 0.01 each via Tempo MPP (OUSD), Base x402 (USDC), or prepaid Bearer key. Unchanged, baseline and unavailable rows are free, and a report with no changed fields returns 200 without a challenge. An authenticated repeat for the same payer, week and rival set gets the saved report without another charge.",
-        "security": [{}, {"MppCredential":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"PrepaidKey":[]}],
+        "description": "Compares this ISO week's snapshot of public sources for Milo (Plazmi), Botto and Infinite Objects with the previous stored week. Every row has source_url and last_checked. Changed fields cost 0.01 each with a prepaid Bearer key, Base x402 (USDC), or Tempo MPP (OUSD). Unchanged, baseline and unavailable rows are free, and a report with no changed fields returns 200 without a challenge. An authenticated repeat for the same payer, week and rival set gets the saved report without another charge.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
         "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}, "funding_note":"The balance on the same Bearer key must cover the quoted amount. Use the amount query parameter to request a deposit large enough to cover the report."},
           "offers": [
             {"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "description":"Rival changes, 0.01 per changed field"}
           ],
@@ -1100,7 +1132,6 @@
             {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},
             {"x402":{}}
           ],
-          "prepaid": {"scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"1.000000", "deposit_quote":"Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "funding_note":"The balance on the same Bearer key must cover the quoted amount. Use the amount query parameter to request a deposit large enough to cover the report."},
           "empty_results_free": true,
           "charge_once_per": ["payer", "iso_week", "rival_set"]
         },
@@ -1294,6 +1325,15 @@
       }
     },
     "schemas": {
+      "PrepaidRefund": {
+        "type":"object",
+        "required":["request_id","status","buyer_id","network","currency","refund_address","amount_usdc","requested_at"],
+        "properties":{
+          "request_id":{"type":"string","format":"uuid"}, "status":{"const":"queued"}, "buyer_id":{"type":"string","format":"uuid"},
+          "network":{"const":"eip155:8453"}, "currency":{"const":"USDC"}, "refund_address":{"$ref":"#/components/schemas/WalletAddress"},
+          "amount_usdc":{"type":"string","example":"0.098500","description":"Reserved amount, not an approved payout when manual_review_required is true."}, "manual_review_required":{"type":"boolean","description":"True for older keys that require DANE to verify eligible amounts and funding wallets."}, "requested_at":{"type":"string","format":"date-time"}
+        }
+      },
       "PrepaidBalance": {
         "type":"object",
         "required":["buyer_id","currency","balance"],

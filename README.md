@@ -38,6 +38,10 @@ For the [Base wallet check](https://phantompipe.com/docs/#wallet-check), run `np
 
 After deployment, check `curl -i https://phantompipe.com/api/mpp/wallet-check` and `curl -i -X POST https://phantompipe.com/api/mpp/wallet-check` with no credentials. Both should return 402 with `discovery_only: true`, `WWW-Authenticate` and `Payment-Required` when the site payment rails are configured; do not submit payment against these probes.
 
+### Prepaid refunds
+
+The site ledger reserves the unused balance and records a request ID as soon as a buyer queues a refund. AgentMail alerts (when configured) include that ID. To review the durable records, use the existing authenticated `GET /api/internal/ledger-export?prefix=prepaid:refund:` endpoint with the site Worker's `LEDGER_EXPORT_TOKEN`; paginate using the returned `next_cursor` as `Ledger-Export-Cursor`. Verify the request ID, Base payout address and USDC amount against the ledger before paying. Record the request ID and payout transaction together in the operator's payout records and check there before sending, so an already paid request is never sent twice. The buyer-facing status is the queue acknowledgment, not an on-chain payout confirmation. For records with `manual_review_required: true`, `amount_usdc` is the amount reserved, not an approved payout, and `refund_address` is an unverified buyer-supplied address. Use the `prepaid:top-up:` and `prepaid:purchase:` exports and Base transaction receipts to reconcile the eligible unspent share and original wallet of each funder before paying. Never refund a settled pay-per-call charge as a prepaid deposit.
+
 ### Pitch variant counts
 
 Give each pitch a short, non-personal variant ID using lowercase letters, digits, and hyphens (1–40 characters). Example links for `media-1`:

@@ -5,7 +5,7 @@ import { formatUnits } from 'viem';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
+import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
 import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails } from './pay-per-call-tempo.mjs';
 import { cdpFacilitator } from './pay-per-call-cdp.mjs';
 import { baseReader, baseSettlement, cdpSettlementInput, parseX402, usdUnits, x402Offer, x402Response } from './pay-per-call-x402.mjs';
@@ -14,7 +14,7 @@ const challengeMs = 5 * 60_000;
 const snapshotMs = 15 * 60_000;
 const upstreamRequestsPerMinute = 80;
 export const ledgerExportPath = '/api/internal/ledger-export';
-const ledgerExportPrefixes = new Set(['purchase:', 'prepaid:top-up:', 'prepaid:purchase:']);
+const ledgerExportPrefixes = new Set(['purchase:', 'prepaid:top-up:', 'prepaid:purchase:', prepaidRefundPrefix]);
 const ledgerExportPageSize = 10;
 const json = (body, status = 200, headers = {}) => Response.json(body, {
   status,
@@ -93,7 +93,7 @@ const paymentRecovery = {
 export function failure(error, status, sourceAt = null, headers, source, filter) {
   const details = typeof error === 'string' ? { error } : { error: error.message, ...error.details };
   const nextStep = Object.hasOwn(paymentRecovery, details.error) ? paymentRecovery[details.error] : undefined;
-  return json({ ...details, ...(nextStep && { next_step: nextStep }),
+  return json({ ...(status === 402 && { prepaid: prepaidSteps }), ...details, ...(nextStep && { next_step: nextStep }),
     ...(filter && { filter, snapshot_date: sourceAt?.slice(0, 10) ?? null }),
     data_source: source, source_retrieved_at: sourceAt }, status,
   details.error === 'company_receipt_pending' ? { 'Retry-After': '5', ...headers } : headers);
@@ -108,8 +108,8 @@ async function paymentError(response, sourceAt, advertise = false, x402, source,
   let data = {};
   try { data = await response.json(); } catch {}
   if (x402) headers.set('Payment-Required', x402.header);
-  return new Response(JSON.stringify({ ...data, ...x402?.legacy, ...(advertise && { prepaid: prepaidOffer }),
-    ...metadata, data_source: source, source_retrieved_at: sourceAt }), {
+  return new Response(JSON.stringify({ ...(response.status === 402 && { prepaid: metadata?.payment_options?.prepaid ?? prepaidSteps }),
+    ...data, ...x402?.legacy, ...metadata, data_source: source, source_retrieved_at: sourceAt }), {
     status: response.status, headers,
   });
 }
@@ -352,12 +352,12 @@ export async function chargeForResult(request, env, {
       source, {
         hint: discoveryOnly ? (discoveryOnly.hint ?? 'Discovery only. Supply a company domain without credentials to get a payable challenge.')
           : prepaidError ? paymentRecovery[prepaidError] : request.method === 'POST'
-            ? 'Choose one payment rail and retry the same JSON request with only that credential.'
-            : 'Choose one payment rail and retry the same URL with only that credential.',
+            ? 'Use a refundable prepaid top-up, or pay per call. Retry the same JSON request with only one credential.'
+            : 'Use a refundable prepaid top-up, or pay per call. Retry the same URL with only one credential.',
         ...(discoveryOnly && { discovery_only: true, input_schema: discovery.querySchema, example_input: discovery.queryParams }),
         ...(prepaidError && { error: prepaidError, next_step: paymentRecovery[prepaidError] }),
-        docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: discoveryOnly ? undefined : {
-          mpp, ...(x402Enabled && { x402: { ...x402Steps, amount } }), prepaid,
+        docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: {
+          prepaid, ...(x402Enabled && { x402: { ...x402Steps, amount } }), mpp,
         },
         filter: result.filter, snapshot_date: result.snapshot_date, sources: result.sources,
       });

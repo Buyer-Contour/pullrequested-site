@@ -166,7 +166,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
     assert.ok(!(path in spec.paths), path);
   }
   const methods = { '/mcp': ['post'], '/quote': ['post'], '/quote/status/{request_id}': ['get'],
-    '/q/{quote_or_product}': ['get'], '/api/mpp/pay': ['get'], '/api/stats/variants': ['get'] };
+    '/q/{quote_or_product}': ['get'], '/api/mpp/pay': ['get'], '/api/stats/variants': ['get'], '/api/prepaid/refund': ['get', 'post'] };
   for (const [path, verbs] of Object.entries(methods)) {
     for (const verb of verbs) assert.ok(spec.paths[path][verb].responses);
   }
@@ -228,13 +228,21 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(docsHtml, /Funding rival reports:.*must cover the quoted/);
   const balancePolicy = 'Unused balance never expires and is refunded on request to the wallet that paid.';
   assert.ok(docsHtml.includes(balancePolicy));
+  assert.ok(docsHtml.indexOf('Refundable prepaid Base USDC (recommended)') < docsHtml.indexOf('<strong>Base x402:</strong>'));
+  assert.ok(docsHtml.includes('POST /api/prepaid/refund'));
   assert.equal(spec.components.parameters.PrepaidAmount.name, 'amount');
   for (const path of ['/api/prepaid/keys', '/api/prepaid/top-up']) {
     assert.deepEqual(spec.paths[path].post.parameters, [{ $ref: '#/components/parameters/PrepaidAmount' }]);
   }
   for (const product of offer.pay_per_call.filter(({ prepaid }) => prepaid)) {
-    const prepaid = spec.paths[new URL(product.url).pathname].get['x-payment-info'].prepaid;
+    const info = spec.paths[new URL(product.url).pathname].get['x-payment-info'];
+    assert.equal(Object.keys(info)[0], 'prepaid');
+    assert.ok(Object.keys(product).indexOf('prepaid') < Object.keys(product).indexOf('payment'));
+    const { prepaid } = info;
     for (const terms of [product.prepaid, prepaid]) {
+      assert.equal(terms.recommended, true);
+      assert.equal(terms.refund.request, 'POST /api/prepaid/refund');
+      assert.equal(terms.refund.status, 'GET /api/prepaid/refund?request_id=<request_id>');
       assert.equal(terms.min_deposit_usdc, '0.005001');
       assert.equal(terms.max_deposit_usdc, '1.000000');
       assert.match(terms.deposit_quote, /\?amount=0\.10.*default 0\.005001–0\.010000/);

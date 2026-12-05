@@ -1,13 +1,13 @@
 # Phantom Pipe
 
-> Pay per call for UK Companies House data, US business filings, buyer maps, weekly rival changes or Base wallet checks. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
+> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes or Base wallet checks. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
 
 ## First call
 
 - [Companies House recent UK incorporations](https://phantompipe.com/api/mpp/uk-new-companies?sic=62012): build lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town. Up to 10 companies, 0.0015 per non-empty call. Open the same link in a browser to pay with a Base wallet.
-- [Recent US business filings](https://phantompipe.com/api/mpp/us-new-businesses): up to 10 filings across Colorado and New York, newest first. Optional `state` (CO or NY; default both), `days` (1–90 UTC calendar dates including today; default 7), `entity_type` (exact source type, case-insensitive), and `keyword` (case-insensitive literal name substring). Each dataset includes reuse terms and its upstream row-update time; New York includes active entities only. 0.0015 per non-empty call via Base USDC x402, Tempo OUSD MPP, or prepaid key; empty results are free. HTTP 503 `source_unavailable` means no charge; honor `Retry-After`. Open the URL in a browser for the Base paywall. Use `get_offer` with ID `us-new-businesses` or `get_us_new_businesses_link` in MCP. [API guide](https://phantompipe.com/docs/#us-new-businesses).
+- [Recent US business filings](https://phantompipe.com/api/mpp/us-new-businesses): up to 10 filings across Colorado and New York, newest first. Optional `state` (CO or NY; default both), `days` (1–90 UTC calendar dates including today; default 7), `entity_type` (exact source type, case-insensitive), and `keyword` (case-insensitive literal name substring). Each dataset includes reuse terms and its upstream row-update time; New York includes active entities only. 0.0015 per non-empty call with a prepaid Base USDC key, Base USDC x402, or Tempo OUSD MPP; empty results are free. HTTP 503 `source_unavailable` means no charge; honor `Retry-After`. Open the URL in a browser for the Base paywall. Use `get_offer` with ID `us-new-businesses` or `get_us_new_businesses_link` in MCP. [API guide](https://phantompipe.com/docs/#us-new-businesses).
 - [Weekly rival changes](https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects): 0.01 per changed field, up to 0.08.
-- [Paid API listing check](https://phantompipe.com/api/mpp/listing-check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fuk-new-companies%3Fsic%3D62012): 0.0015 USDC over Base x402 or 0.0015 OUSD on Tempo MPP. Set `url` to a public HTTPS paid endpoint and retry the same URL with one credential. A bare GET describes the input in a discovery-only 402; invalid or unreachable submitted URLs get a free 400. Results include per-check status, fixes and a link to the $1.50 listing service. [Docs](https://phantompipe.com/docs/#listing-check) · MCP `get_offer` ID `listing-check`.
+- [Paid API listing check](https://phantompipe.com/api/mpp/listing-check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fuk-new-companies%3Fsic%3D62012): 0.0015 USDC with a prepaid key or via Base x402, or 0.0015 OUSD on Tempo MPP. Set `url` to a public HTTPS paid endpoint and retry the same URL with one credential. A bare GET describes the input in a discovery-only 402; invalid or unreachable submitted URLs get a free 400. Results include per-check status, fixes and a link to the $1.50 listing service. [Docs](https://phantompipe.com/docs/#listing-check) · MCP `get_offer` ID `listing-check`.
 - [Payment quickstart](https://phantompipe.com/docs/#first-call) · [OpenAPI 3.1](https://phantompipe.com/openapi.json) · [Offer catalog](https://phantompipe.com/offer.json).
 - [Free x402 listing checker](https://phantompipe.com/x402-check/): checks the bare HTTPS GET, x402 v1/v2 requirements, and Coinbase Bazaar. No wallet or payment. Agents can POST `{"url":"https://example.com/api/paid"}` as JSON to [the checker API](https://phantompipe.com/tools/x402-check). [API guide](https://phantompipe.com/docs/#x402-check).
 
@@ -17,21 +17,9 @@ URL='https://phantompipe.com/api/mpp/uk-new-companies?sic=62012'
 curl -i "$URL"
 ```
 
-Choose at most one rail. These commands require a configured, funded wallet.
+## Refundable prepaid top-up (recommended)
 
-```sh
-# Base x402
-npx --yes mppx@0.22.0 "$URL" --protocol x402 --confirm -i
-```
-
-```sh
-# Tempo MPP
-npx --yes mppx@0.22.0 "$URL" --protocol mpp --network mainnet --confirm -i
-```
-
-For manual retries, use `PAYMENT-SIGNATURE` from an x402 v2 client (or `X-PAYMENT` for v1), or `Authorization: Payment …` from a Tempo MPP wallet. Save the result and receipt. If a receipt is pending, observe `Retry-After` and retry the same URL with the original credential; do not send another transfer.
-
-For prepaid, create a key and keep it private. Pass `?amount=0.10` on `POST /api/prepaid/keys` to request about 66 calls at 0.0015 USDC each. Request from 0.005001 to 1.000000 USDC (up to 666 calls), with at most six decimal places; if omitted, a new quote is in the default 0.005001–0.010000 USDC range. The reserved amount may differ slightly from your request. Have a sponsor send the exact returned native Base USDC amount before expiry and claim the finalized transfer before `claim_by`. Unused balance never expires and is refunded on request to the wallet that paid.
+Create a key and keep it private. Pass `?amount=0.10` on `POST /api/prepaid/keys` to request about 66 calls at 0.0015 USDC each. Request from 0.005001 to 1.000000 USDC (up to 666 calls), with at most six decimal places; if omitted, a new quote is in the default 0.005001–0.010000 USDC range. The reserved amount may differ slightly from your request. Have a sponsor send the exact returned amount as a direct Base USDC transfer, not an x402 payment, before expiry and claim the finalized transfer before `claim_by`. Unused balance never expires and is refunded on request to the wallet that paid.
 
 For a paid rival report, the balance on the same key must cover the quoted `amount_usd`. Use `amount` to request a deposit large enough to cover the report.
 
@@ -52,6 +40,24 @@ curl -i "$URL" -H "Authorization: Bearer $PREPAID_KEY"
 
 To quote a top-up for an existing key, use `POST /api/prepaid/top-up?amount=0.10` with `Authorization: Bearer <key>` and no body. Repeating the latest requested amount returns that quote while it is active. You can request a different amount at any time; earlier transfers remain claimable until their own `claim_by`. Claim without the amount query parameter, using the transaction hash as shown above.
 
+To refund your unused balance, use `POST /api/prepaid/refund` with the same Bearer key and JSON `{"refund_address":"0x…"}` using a wallet that funded the key. The response contains a `request_id` and `status: queued`. Only that funding wallet’s unspent share is reserved and paid manually in Base USDC. Purchases use funds in first-funder order. If several wallets funded a key, request each share separately. Check `GET /api/prepaid/refund?request_id=…` with the same key. For older keys without full tracking, the entire remaining balance is reserved and the response includes `manual_review_required: true`. DANE verifies which amounts are eligible and which wallets should receive them. Never share your Bearer key.
+
+## Pay per call instead
+
+Choose at most one rail. These commands require a configured, funded wallet.
+
+```sh
+# Base x402
+npx --yes mppx@0.22.0 "$URL" --protocol x402 --confirm -i
+```
+
+```sh
+# Tempo MPP
+npx --yes mppx@0.22.0 "$URL" --protocol mpp --network mainnet --confirm -i
+```
+
+For manual retries, use `PAYMENT-SIGNATURE` from an x402 v2 client (or `X-PAYMENT` for v1), or `Authorization: Payment …` from a Tempo MPP wallet. Save the result and receipt. If a receipt is pending, observe `Retry-After` and retry the same URL with the original credential; do not send another transfer.
+
 ## Workflow: build a buyer list
 
 Use this playbook when the task is "find new companies in a market and who to contact there". Plan for several lookups, not one search.
@@ -63,13 +69,13 @@ Use this playbook when the task is "find new companies in a market and who to co
 5. **Map the buyers.** Call [buyer map](https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com) once per domain for account facts, dated signals, and inferred buyer roles with verification questions.
 6. **Assemble and flag gaps.** Keep one row per account: name, registry link, domain, roles, signals with `source_url` and `source_date`, and the API's `gaps`. Roles are hypotheses: verify them before outreach.
 
-Cost: every non-empty call is 0.0015 (USDC on Base, OUSD on Tempo, or prepaid). Empty results and invalid input are free, and repeating the same filter or domain on the same UTC day with the same payer costs nothing. A 100-account list with 10 seed calls and 100 buyer maps costs about 0.165. For many calls, fund a prepaid key once (`?amount=0.20`) instead of paying each call. If no step matches the task, stop and use another source.
+Cost: every non-empty call is 0.0015 (prepaid Base USDC, Base x402 USDC, or Tempo MPP OUSD). Empty results and invalid input are free, and repeating the same filter or domain on the same UTC day with the same payer costs nothing. A 100-account list with 10 seed calls and 100 buyer maps costs about 0.165. For many calls, fund a prepaid key once (`?amount=0.20`) instead of paying each call. If no step matches the task, stop and use another source.
 
 ## UK new companies (pay per call)
 
 GET [the Companies House lookup](https://phantompipe.com/api/mpp/uk-new-companies?days=7&sic=62012,62020,63110,63120&town=London,Manchester,Birmingham) for up to 10 recently incorporated active UK companies, newest first. Set `sic` to 1–10 comma-separated codes from the Companies House condensed UK SIC list and optionally `town` to 1–3 comma-separated registered-office towns. Unknown or extra codes get HTTP 400 without a payment challenge; `max_sic_codes` gives the limit and `invalid_sic_codes` lists the entries that failed. Codes are ORed, towns are ORed, and the two filters are combined. Set the incorporation window with `days` (1–90, default 30). Rows include company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record. No street addresses or contacts.
 
-Empty results return HTTP 200 without charging or challenging. Non-empty results cost 0.0015 OUSD via Tempo MPP (signed pull, plus network fees) or 0.0015 USDC via Base x402 (exact EIP-3009, gas paid by the service) or a prepaid Bearer key. Follow `WWW-Authenticate` for MPP, `PAYMENT-REQUIRED` for x402 v2, or the 402 body’s `accepts` for x402 v1. The x402 offer carries the response schema and an example: `extensions.bazaar` in `PAYMENT-REQUIRED` (v2) and `accepts[0].outputSchema` (v1). [x402 discovery](https://phantompipe.com/.well-known/x402) lists the paid x402 resources. Repeat with the same wallet address or prepaid buyer account, normalized filter and UTC snapshot date to receive the saved rows and receipt without another charge. Data responses include `filter`, `snapshot_date`, `data_source` and `source_retrieved_at` (null on errors without an associated query). Rows are licensed under OGL v3.0. Discover via `get_offer` with ID `uk-new-companies` or build a URL with `get_uk_new_companies_link`; payment happens over HTTP, outside MCP. [API guide](https://phantompipe.com/docs/#uk-new-companies).
+Empty results return HTTP 200 without charging or challenging. Non-empty results cost 0.0015 USDC with a prepaid Bearer key or via Base x402 (exact EIP-3009, gas paid by the service), or 0.0015 OUSD via Tempo MPP (signed pull, plus network fees). Follow `WWW-Authenticate` for MPP, `PAYMENT-REQUIRED` for x402 v2, or the 402 body’s `accepts` for x402 v1. The x402 offer carries the response schema and an example: `extensions.bazaar` in `PAYMENT-REQUIRED` (v2) and `accepts[0].outputSchema` (v1). [x402 discovery](https://phantompipe.com/.well-known/x402) lists the paid x402 resources. Repeat with the same wallet address or prepaid buyer account, normalized filter and UTC snapshot date to receive the saved rows and receipt without another charge. Data responses include `filter`, `snapshot_date`, `data_source` and `source_retrieved_at` (null on errors without an associated query). Rows are licensed under OGL v3.0. Discover via `get_offer` with ID `uk-new-companies` or build a URL with `get_uk_new_companies_link`; payment happens over HTTP, outside MCP. [API guide](https://phantompipe.com/docs/#uk-new-companies).
 
 No wallet key in the agent? `POST /api/prepaid/keys` and save the returned key. A sponsor sends the exact returned amount (at most 1 native Base USDC) to the returned address before `expires_at`. Once finalized, claim before `claim_by` via `POST /api/prepaid/top-up` with `{"tx_hash":"0x…"}` and `Authorization: Bearer <key>`. Once that window closes, send the same header to `POST /api/prepaid/keys` for fresh instructions. Use that header for lookups and `GET /api/prepaid/balance`. Unused balance never expires and is refunded on request to the wallet that paid. After a credited top-up, use `sample=true` for one free non-empty sample of up to 10 rows with no balance debit. The limit applies to the buyer account and each funding wallet across keys.
 
@@ -77,13 +83,13 @@ No wallet key in the agent? `POST /api/prepaid/keys` and save the returned key. 
 
 GET [a buyer map](https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com) for one company hostname (no URL or path), or POST JSON `{"domain":"cloudflare.com"}` to `/api/mpp/buyer-map`. A bare GET or empty POST returns a discovery-only 402; do not pay it. Send a domain without credentials to get a payable challenge. The API returns account facts, dated signals, inferred buyer roles with evidence and verification questions, and gaps, from [CC0 Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing). Each result echoes the normalized domain in `filter` and gives `snapshot_date` and `source_retrieved_at`; facts, signals and roles also carry `source_url` and `source_date`. Roles are hypotheses, not verified contacts or intent.
 
-Invalid input gets a free HTTP 400; empty or ambiguous results get a free HTTP 200. A non-empty result costs 0.0015 OUSD via Tempo MPP (network fees extra) or 0.0015 USDC via Base x402 (gas paid by the service) or prepaid Bearer key. Authenticated repeats for the same payer, normalized domain and UTC snapshot date do not charge again. Add `sample=true` with a funded prepaid Bearer key for one free non-empty sample, shared across the UK, US and buyer-map lookups and limited to one per buyer and funding wallet. Use `get_buyer_map_link` in MCP to build the URL; pay and receive the map over HTTP. [Guide](https://phantompipe.com/docs/#buyer-map).
+Invalid input gets a free HTTP 400; empty or ambiguous results get a free HTTP 200. A non-empty result costs 0.0015 USDC with a prepaid Bearer key or via Base x402 (gas paid by the service), or 0.0015 OUSD via Tempo MPP (network fees extra). Authenticated repeats for the same payer, normalized domain and UTC snapshot date do not charge again. Add `sample=true` with a funded prepaid Bearer key for one free non-empty sample, shared across the UK, US and buyer-map lookups and limited to one per buyer and funding wallet. Use `get_buyer_map_link` in MCP to build the URL; pay and receive the map over HTTP. [Guide](https://phantompipe.com/docs/#buyer-map).
 
 ## Weekly rival changes (pay per call)
 
 GET [the rival change report](https://phantompipe.com/api/mpp/rival-changes) for this ISO week's changes on Milo (Plazmi), Botto and Infinite Objects versus the previous stored week. Optional `week` (e.g. 2026-W49, tracked weeks only) and `rivals` (comma-separated subset of milo, botto, infinite-objects). Every row has `source_url`, `last_checked`, `status` (changed, unchanged, baseline, unavailable), `value` and `previous_value`; responses include `filter`, `snapshot_date`, and `source_retrieved_at`.
 
-Only changed fields cost money: 0.01 each, up to 0.08. A report with no changed fields returns HTTP 200 without charging or challenging. Otherwise HTTP 402 includes `changed_fields` and `amount_usd`, payable via Tempo MPP in OUSD, Base x402 in USDC, or prepaid. One charge per payer, week and rival set. Sources are public web pages only. Use `get_offer` with ID `rival-changes` or build a URL with `get_rival_changes_link`. Docs: https://phantompipe.com/docs/#rival-changes
+Only changed fields cost money: 0.01 each, up to 0.08. A report with no changed fields returns HTTP 200 without charging or challenging. Otherwise HTTP 402 includes `changed_fields` and `amount_usd`, payable with a prepaid Base USDC key, Base x402 in USDC, or Tempo MPP in OUSD. One charge per payer, week and rival set. Sources are public web pages only. Use `get_offer` with ID `rival-changes` or build a URL with `get_rival_changes_link`. Docs: https://phantompipe.com/docs/#rival-changes
 
 ## Base wallet and agent check (pay per call)
 
@@ -91,7 +97,7 @@ GET [a wallet check](https://phantompipe.com/api/mpp/wallet-check?address=0x8335
 
 The gap-first result gives a checksummed address, network `eip155:8453`, code presence, account nonce, ETH and native USDC balances as decimal strings, and whether the address owns an ERC-8004 IdentityRegistry NFT. It includes the finalized block number and timestamp, retrieval time and BaseScan link. It does not establish first funder, wallet control, safety, reputation or agent activity.
 
-Pay 0.0015 OUSD via Tempo MPP (network fees extra), 0.0015 USDC via Base x402 (service pays gas), or 0.0015 USDC by prepaid Bearer key. A repeat with the same payer and address on the same UTC snapshot date returns the saved result without another charge. Invalid input is a free 400; a source outage is a free 503 (`source_unavailable`); honor `Retry-After`. MCP's `get_wallet_check_link` builds the URL; payment and results are over HTTP. [Guide](https://phantompipe.com/docs/#wallet-check).
+Pay 0.0015 USDC with a prepaid Bearer key or via Base x402 (service pays gas), or 0.0015 OUSD via Tempo MPP (network fees extra). A repeat with the same payer and address on the same UTC snapshot date returns the saved result without another charge. Invalid input is a free 400; a source outage is a free 503 (`source_unavailable`); honor `Retry-After`. MCP's `get_wallet_check_link` builds the URL; payment and results are over HTTP. [Guide](https://phantompipe.com/docs/#wallet-check).
 
 ## Integrate
 
@@ -113,7 +119,7 @@ To submit a request programmatically, POST to https://phantompipe.com/quote with
 - [Local business review replies](https://phantompipe.com/api/mpp/pay?product=local-business-review-replies&v=svc-local-business-review-replies) — $0.30 USD. 30 drafted Google review replies and 4 drafted Google Business Profile posts. You review and publish them.
 - [AI agent API & hosting bill audit](https://phantompipe.com/api/mpp/pay?product=agent-bill-audit&v=svc-agent-bill-audit) — $0.75 USD. Audit of your agent's 30-day API/LLM usage, cache hits, retry loops, and hosting setup with a ranked model-routing, caching, and spend-cap plan priced against that same 30-day baseline—showing assumptions, explicit gaps, estimated monthly savings, and implementation cost per change. Full refund if savings come in under $0.75. [Offer page & copy to forward to your human](https://phantompipe.com/agent-bill-audit/).
 - [Fixed-price scraper / parser job](https://phantompipe.com/api/mpp/pay?product=scraper-parser&v=svc-scraper-parser) — $2.25 USD. Extract and normalize up to 500 records from a public site, directory, PDF, or HTML/JSON feed into a clean CSV, plus the runnable script and a gap-first delivery note. Public pages only; paid up front at cost plus 50%. [Offer page & copy to forward to your human](https://phantompipe.com/scraper-parser/).
-- [Get your paid API found by agents](https://phantompipe.com/api/mpp/listing-order) — $1.50 USD. We check up to five paid x402 or MPP routes per seller, provide exact fixes and directory status, register compatible routes, and cover one CDP test settlement on an eligible route. We recheck Coinbase Bazaar, MPPScan and agentic.market 24 hours later; indexing time is directory-controlled. Pay 1.50 USDC via Base x402 or 1.50 OUSD via Tempo MPP. [Offer page with 24-hour turnaround](https://phantompipe.com/listing/).
+- [Get your paid API found by agents](https://phantompipe.com/api/mpp/listing-order) — $1.50 USD. We check up to five paid x402 or MPP routes per seller, provide exact fixes and directory status, register compatible routes, and cover one CDP test settlement on an eligible route. We recheck Coinbase Bazaar, MPPScan and agentic.market 24 hours later; indexing time is directory-controlled. Pay 1.50 USDC with a funded prepaid key or via Base x402, or 1.50 OUSD via Tempo MPP. [Offer page with 24-hour turnaround](https://phantompipe.com/listing/).
 
 ## Evidence brief, priced per accepted row
 
