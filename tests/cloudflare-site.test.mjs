@@ -14,6 +14,7 @@ import { baseGasDiscovery, baseGasPath, baseGasPrice } from '../workers/base-gas
 import { secFilingsDiscovery, secFilingsPath, secFilingsPrice } from '../workers/sec-filings.mjs';
 import { webReadDiscovery, webReadExample, webReadPath, webReadPrice } from '../workers/web-read.mjs';
 import { domainCheckDiscovery, domainCheckPath, domainCheckPrice } from '../workers/domain-check.mjs';
+import { packageCheckDiscovery, packageCheckPath, packageCheckPrice } from '../workers/package-check.mjs';
 import { ukCompanyDiscovery, ukCompanyPath, ukCompanyPrice } from '../workers/uk-company-profile.mjs';
 import { walletCheckDiscovery, walletCheckPath } from '../workers/wallet-check.mjs';
 import { walletWatchDiscovery, walletWatchPath, walletWatchPrice } from '../workers/wallet-watch.mjs';
@@ -316,6 +317,22 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.includes(domainCheck.example_url));
   assert.match(docsHtml, /id="domain-check"/);
   assert.match(docsHtml, /get_domain_check_link/);
+  const packageCheck = offer.pay_per_call.find(({ id }) => id === 'package-check');
+  assert.deepEqual(packageCheck.methods, ['GET', 'POST']);
+  assert.deepEqual(packageCheck.example_json_body, packageCheckDiscovery.queryParams);
+  for (const method of packageCheck.methods) {
+    const { parameters, responses, 'x-payment-info': payment } = spec.paths[packageCheckPath][method.toLowerCase()];
+    assert.deepEqual(parameters.map(({ name }) => name), Object.keys(packageCheckDiscovery.queryParams));
+    assert.equal(responses[200].content['application/json'].schema.$ref, '#/components/schemas/PackageCheck');
+    assert.deepEqual(payment.prepaid, packageCheck.prepaid);
+    assert.equal(payment.price.amount, packageCheckPrice);
+    assert.deepEqual(payment.charge_once_per, packageCheck.charge_once_per);
+  }
+  assert.deepEqual(spec.components.schemas.PackageCheck, packageCheckDiscovery.outputSchema);
+  assert.deepEqual(spec.components.schemas.PackageCheckQuery, packageCheckDiscovery.querySchema);
+  assert.ok(docsHtml.includes(packageCheck.example_url));
+  assert.match(docsHtml, /id="package-check"/);
+  assert.match(docsHtml, /get_package_check_link/);
   const fxRate = offer.pay_per_call.find(({ id }) => id === 'fx-rate');
   assert.deepEqual(fxRate.methods, ['GET', 'POST']);
   assert.deepEqual(fxRate.example_json_body, fxRateDiscovery.queryParams);
@@ -631,6 +648,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + baseGasPath + '?' + new URLSearchParams(baseGasDiscovery.queryParams),
     origin + emailCheckPath + '?' + new URLSearchParams(emailCheckDiscovery.queryParams),
     origin + domainCheckPath + '?domain=' + domainCheckDiscovery.queryParams.domain,
+    origin + packageCheckPath + '?' + new URLSearchParams(packageCheckDiscovery.queryParams),
     origin + '/api/mpp/name-lookup?name=jesse.base.eth',
     origin + sanctionsCheckPath + '?address=' + sanctionsCheckDiscovery.queryParams.address,
     origin + counterpartyCheckPath + '?address=' + counterpartyCheckDiscovery.queryParams.address,

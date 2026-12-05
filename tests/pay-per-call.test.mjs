@@ -20,6 +20,7 @@ import { followOnStatsPath, legacyFollowOnPath, recordFollowOn } from '../worker
 import { outsidePayerStatsPath } from '../workers/outside-payer-stats.mjs';
 import { nextRouteMap, paidNext } from '../workers/next-routes.mjs';
 import { domainCheckDiscovery, domainCheckExample, domainCheckPath } from '../workers/domain-check.mjs';
+import { packageCheckDiscovery, packageCheckPath } from '../workers/package-check.mjs';
 import { fxRateDiscovery, fxRatePath } from '../workers/fx-rate.mjs';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
@@ -1309,6 +1310,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
       ['domain-check', 'domain', 'example.com'], ['sanctions-check', 'name', 'Acme'],
     ]],
     'domain-check': [{ domain: 'example.net' }, [['buyer-map', 'domain', 'example.net']]],
+    'package-check': [{ name: 'lodash' }, []],
     'email-check': [{ domain: 'example.net' }, [['domain-check', 'domain', 'example.net'], ['buyer-map', 'domain', 'example.net']]],
     'listing-check': [{ url: 'https://example.com/api/pay' }, [['domain-check', 'domain', 'example.com'], ['buyer-map', 'domain', 'example.com']]],
     'web-read': [{ final_url: 'https://example.com/article' }, [['domain-check', 'domain', 'example.com'], ['buyer-map', 'domain', 'example.com']]],
@@ -4096,6 +4098,240 @@ test('domain check charges prepaid once per normalized domain and UTC day after 
   assert.deepEqual([partial.mx, partial.mail_provider, partial.spf, partial.dmarc], [[], null, [], []]);
   assert.equal(partial.sources[2].name, 'Google Public DNS');
   assert.equal(ledger.get(account).balanceUnits, '2000');
+});
+
+const packageQuery = '?' + new URLSearchParams(packageCheckDiscovery.queryParams);
+const osvEndpoint = 'https://api.osv.dev/v1/query';
+const registryEndpoint = 'https://registry.npmjs.org/lodash/';
+const npmLatest = { name: 'lodash', version: '4.17.21' };
+const npmRelease = { name: 'lodash', version: '4.17.20', deprecated: 'Move to the latest release.' };
+const affected = [{ package: { ecosystem: 'npm', name: 'lodash' },
+  ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '4.17.21' }] }] }];
+
+test('package-check bare GET and POST offer discovery without source fetches or settlement', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+  for (const method of ['GET', 'POST']) {
+    const response = await request(packageCheckPath, { method });
+    assert.equal(response.status, 402);
+    const { request: challenge } = Challenge.fromResponse(response);
+    assert.equal(challenge.amount, '1500');
+    assert.equal(challenge.recipient, basePayTo);
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.discovery_only, true);
+    assert.deepEqual(body.input_schema, packageCheckDiscovery.querySchema);
+    const { accepts, extensions: { bazaar } } = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(accepts[0].amount, '1500');
+    assert.equal(accepts[0].payTo, basePayTo);
+    assertValidBazaar(bazaar);
+    assert.doesNotMatch(JSON.stringify(bazaar), /\(\?[=!<]/);
+    const key = method === 'GET' ? 'queryParams' : 'body';
+    assert.deepEqual(bazaar.info.input[key], packageCheckDiscovery.queryParams);
+    assert.deepEqual(bazaar.schema.properties.output.properties.example, packageCheckDiscovery.outputSchema);
+    bazaar.info.input[key].version = '^4.17.20';
+    assert.equal(validateDiscoveryExtension(bazaar).valid, false);
+    bazaar.info.input[key] = { ecosystem: 'pypi', name: 'pytz', version: '2013d' };
+    assertValidBazaar(bazaar);
+  }
+  for (const [query, init] of [
+    [''], ['?ecosystem=npm&name=lodash'], ['?ecosystem=go&name=lodash&version=4.17.20'],
+    ['?ecosystem=npm&name=../lodash&version=4.17.20'], ['?ecosystem=pypi&name=@foo/bar&version=4.17.20'],
+    ['?ecosystem=npm&name=lodash&version=4.17.20-01'], [packageQuery + '&version=4.17.21'],
+    [packageQuery + '&extra=1'], ['', { method: 'POST', body: '{' }],
+    ['', { method: 'POST', body: ' '.repeat(2049) }], [packageQuery, { method: 'POST', body: '{}' }],
+  ]) {
+    const response = await request(packageCheckPath + query, { ...init, headers: { 'Payment-Signature': 'invalid' } });
+    assert.equal(response.status, 400, query);
+    assert.equal(response.headers.get('Payment-Required'), null);
+  }
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+test('package-check is free on registry misses, redirects or failed advisory pagination', async (t) => {
+  const { request, dbs } = fixture();
+  let failAt;
+  let status;
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    assert.equal(init.redirect, 'manual');
+    if (url === failAt) return new Response(null, { status, headers: { Location: 'https://unapproved.example' } });
+    if (url === registryEndpoint + 'latest') return Response.json(npmLatest);
+    if (url === registryEndpoint + npmRelease.version) return Response.json(npmRelease);
+    assert.equal(url, osvEndpoint);
+    return Response.json({ next_page_token: 'repeated' });
+  });
+  const lookup = () => request(packageCheckPath + packageQuery, { headers: { 'Payment-Signature': 'invalid' } });
+  for ([failAt, status] of [[registryEndpoint + npmRelease.version, 302], [osvEndpoint, 429], [null, 0]]) {
+    const response = await lookup();
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Retry-After'), '30');
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal((await response.json()).charged, false);
+  }
+  [failAt, status] = [registryEndpoint + npmRelease.version, 404];
+  assert.equal((await lookup()).status, 404);
+  assert.equal(dbs.size, 0);
+});
+
+test('package-check filters advisory provenance and charges once per normalized query and UTC day', async (t) => {
+  const { request, dbs } = fixture();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:55:00Z') });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '6000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  const ghsa = {
+    id: 'GHSA-35jh-r3h4-6jhm', aliases: ['CVE-2021-23337', 'CGA-abcd-efgh-ijkl'],
+    summary: 'Command Injection in lodash', database_specific: { severity: 'HIGH' },
+    affected: [...affected, { package: { ecosystem: 'npm', name: 'lodash-es' },
+      ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '9.9.9' }] }] }],
+  };
+  const nvd = { id: 'CVE-2021-23337', affected, severity: [{ type: 'CVSS_V3', score: 'fixture-vector' }] };
+  const onlyCveList = { id: 'CVE-2021-99999', affected, summary: 'Do not resell this record' };
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    assert.equal(init.redirect, 'manual');
+    assert.ok(init.signal);
+    if (url === registryEndpoint + 'latest') return Response.json(npmLatest);
+    if (url === registryEndpoint + npmRelease.version) return Response.json(npmRelease);
+    if (url === 'https://pypi.org/pypi/demo-package/json') {
+      return Response.json({ info: { name: 'Demo_Package', version: '2.0.0' } });
+    }
+    if (url === 'https://pypi.org/pypi/demo-package/1.0RC1/json') {
+      return Response.json({ info: { name: 'Demo_Package', version: '1.0rc1', yanked: true } });
+    }
+    if (url === 'https://storage.googleapis.com/cve-osv-conversion/nvd-osv/' + nvd.id + '.json') return Response.json(nvd);
+    if (url === 'https://storage.googleapis.com/cve-osv-conversion/nvd-osv/' + onlyCveList.id + '.json') {
+      return Response.json({ id: onlyCveList.id, affected: [] });
+    }
+    assert.equal(url, osvEndpoint);
+    assert.equal(init.method, 'POST');
+    const { page_token, ...payload } = JSON.parse(init.body);
+    if (payload.package.ecosystem === 'PyPI') {
+      assert.deepEqual(payload, { package: { ecosystem: 'PyPI', name: 'demo-package' }, version: '1.0RC1' });
+      return Response.json({ vulns: [{ id: 'MAL-2026-101', affected }] });
+    }
+    assert.deepEqual(payload, { package: { ecosystem: 'npm', name: 'lodash' }, version: '4.17.20' });
+    if (page_token === 'next') return Response.json({ vulns: [nvd, onlyCveList, ghsa] });
+    assert.equal(page_token, undefined);
+    return Response.json({ vulns: [ghsa, { ...ghsa, id: 'CGA-abcd-efgh-ijkl' },
+      { ...ghsa, id: 'GHSA-aaaa-bbbb-cccc', withdrawn: '2026-05-01T00:00:00Z' }], next_page_token: 'next' });
+  });
+  const getNpm = () => request(packageCheckPath + packageQuery, { headers });
+  const response = await getNpm();
+  assert.equal(response.status, 200);
+  const receipt = response.headers.get('Prepaid-Receipt');
+  assert.ok(receipt);
+  const result = await response.json();
+  assert.deepEqual(result.advisories, [
+    { id: nvd.id, aliases: [], severity: 'fixture-vector', summary: null, fixed_in: ['4.17.21'] },
+    packageCheckDiscovery.outputExample.advisories[0],
+  ]);
+  assert.deepEqual(result.attribution.map(({ license }) => license).sort(), ['CC BY 4.0', 'CC BY 4.0', 'US public domain']);
+  assert.deepEqual([result.vulnerable, result.deprecated, result.latest_version, result.source_date, result.next],
+    [true, true, '4.17.21', '2026-12-05T23:55:00.000Z', []]);
+  const repeat = await request(packageCheckPath, { method: 'POST', headers,
+    body: JSON.stringify({ ecosystem: 'NPM', name: ' lodash ', version: 'v4.17.20' }) });
+  assert.equal(repeat.headers.get('Prepaid-Receipt'), receipt);
+  assert.deepEqual(await repeat.json(), result);
+  assert.equal(ledger.get(account).balanceUnits, '4500');
+  const pypi = await request(packageCheckPath + '?ecosystem=PyPI&name=Demo_Package&version=1.0RC1', { headers });
+  assert.equal(pypi.status, 200);
+  const pyBody = await pypi.json();
+  assert.deepEqual([pyBody.name, pyBody.latest_version, pyBody.deprecated, pyBody.vulnerable, pyBody.advisories, pyBody.attribution],
+    ['demo-package', '2.0.0', true, false, [], []]);
+  assert.equal(ledger.get(account).balanceUnits, '3000');
+  t.mock.timers.tick(10 * 60_000);
+  const followingDay = await getNpm();
+  assert.equal(followingDay.status, 200);
+  assert.notEqual(followingDay.headers.get('Prepaid-Receipt'), receipt);
+  assert.equal((await followingDay.json()).snapshot_date, '2026-12-06');
+  assert.equal(ledger.get(account).balanceUnits, '1500');
+});
+
+test('package-check preserves case-sensitive npm package names in fetches and purchase scopes', async (t) => {
+  const { request, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '4500' });
+  const osvNames = [];
+  const registryNames = [];
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    if (url === osvEndpoint) {
+      osvNames.push(JSON.parse(init.body).package.name);
+      return Response.json({});
+    }
+    const { origin, pathname } = new URL(url);
+    assert.equal(origin, 'https://registry.npmjs.org');
+    const [, name, version] = pathname.split('/');
+    registryNames.push(name);
+    return Response.json({ name, version: version === 'latest' ? '2.0.0' : version });
+  });
+  const lookup = (name) => request(packageCheckPath + '?' + new URLSearchParams({ ecosystem: 'npm', name, version: '1.3.5' }),
+    { headers: { Authorization: 'Bearer ' + key } });
+  const legacy = await lookup('JSONStream');
+  const trimmed = await lookup(' JSONStream ');
+  const lowercase = await lookup('jsonstream');
+  for (const response of [legacy, trimmed, lowercase]) assert.equal(response.status, 200);
+  assert.equal(trimmed.headers.get('Prepaid-Receipt'), legacy.headers.get('Prepaid-Receipt'));
+  assert.notEqual(lowercase.headers.get('Prepaid-Receipt'), legacy.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(osvNames, ['JSONStream', 'JSONStream', 'jsonstream']);
+  assert.deepEqual(registryNames, osvNames.flatMap((name) => [name, name]));
+  assert.equal((await legacy.json()).name, 'JSONStream');
+  assert.equal((await lowercase.json()).name, 'jsonstream');
+  assert.equal(ledger.get(account).balanceUnits, '1500');
+});
+
+test('package-check accepts published legacy PyPI versions and leaves release existence to the registry', async (t) => {
+  const { request } = fixture();
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    urls.push(url);
+    if (url === 'https://pypi.org/pypi/pytz/json') return Response.json({ info: { name: 'pytz', version: '2026.2' } });
+    if (url === 'https://pypi.org/pypi/pytz/2013d/json') return Response.json({ info: { name: 'pytz', version: '2013d' } });
+    if (url === 'https://pypi.org/pypi/pytz/2099d/json') return Response.json({ message: 'Not Found' }, { status: 404 });
+    assert.equal(url, osvEndpoint);
+    assert.deepEqual(JSON.parse(init.body), { package: { ecosystem: 'PyPI', name: 'pytz' }, version: '2013d' });
+    return Response.json({});
+  });
+  const path = (version) => packageCheckPath + '?' + new URLSearchParams({ ecosystem: 'pypi', name: 'PyTZ', version });
+  const existing = await request(path('2013d'));
+  assert.equal(existing.status, 402);
+  assert.equal((await existing.json()).discovery_only, undefined);
+  const headers = { 'Payment-Signature': 'invalid' };
+  const absent = await request(path('2099d'), { headers });
+  assert.equal(absent.status, 404);
+  assert.equal(absent.headers.get('Payment-Required'), null);
+  const before = urls.length;
+  for (const version of ['../2013d', '2013d 2', '1'.repeat(129)]) {
+    const invalid = await request(path(version), { headers });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.headers.get('Payment-Required'), null);
+  }
+  assert.equal(urls.length, before);
+  assert.equal(urls.filter((url) => url === osvEndpoint).length, 1);
+});
+
+test('package-check preserves the exact spelling of mixed-case legacy PyPI versions for both sources', async (t) => {
+  const { request } = fixture();
+  const version = '2013-09-11T19-27-10';
+  const fetchMock = t.mock.method(globalThis, 'fetch', (url, init) => {
+    if (url === 'https://pypi.org/pypi/limnoria/json') {
+      return Response.json({ info: { name: 'limnoria', version: '2026.1.1' } });
+    }
+    if (url === `https://pypi.org/pypi/limnoria/${version}/json`) {
+      return Response.json({ info: { name: 'limnoria', version } });
+    }
+    assert.equal(url, osvEndpoint);
+    assert.deepEqual(JSON.parse(init.body), { package: { ecosystem: 'PyPI', name: 'limnoria' }, version });
+    return Response.json({});
+  });
+  const response = await request(packageCheckPath + '?' + new URLSearchParams({ ecosystem: 'pypi', name: 'Limnoria', version }));
+  assert.equal(response.status, 402);
+  assert.equal((await response.json()).discovery_only, undefined);
+  assert.equal(fetchMock.mock.callCount(), 3);
 });
 
 const nameAbi = parseAbi([

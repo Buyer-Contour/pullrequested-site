@@ -6,6 +6,7 @@ import { counterpartyCheckExample, counterpartyCheckPath, handleCounterpartyChec
 import { emailCheckExample, emailCheckPath, handleEmailCheck } from './email-check.mjs';
 import { followOnStatsPath } from './follow-on-stats.mjs';
 import { domainCheckExample, domainCheckPath, handleDomainCheck } from './domain-check.mjs';
+import { handlePackageCheck, packageCheckDiscovery, packageCheckPath } from './package-check.mjs';
 import { fxRateDiscovery, fxRatePath, handleFxRate } from './fx-rate.mjs';
 import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
@@ -55,6 +56,7 @@ function x402Discovery(request, url) {
     url.origin + baseGasPath + '?' + new URLSearchParams(baseGasExample),
     url.origin + emailCheckPath + '?' + new URLSearchParams({ email: emailCheckExample }),
     url.origin + domainCheckPath + '?domain=' + domainCheckExample,
+    url.origin + packageCheckPath + '?' + new URLSearchParams(packageCheckDiscovery.queryParams),
     url.origin + nameLookupPath + '?name=' + nameLookupExample,
     url.origin + sanctionsCheckPath + '?address=' + sanctionsCheckExample,
     url.origin + counterpartyCheckPath + '?address=' + counterpartyCheckExample,
@@ -186,6 +188,7 @@ const site = {
     if (pathname === baseGasPath) return handleBaseGas(request, env);
     if (pathname === emailCheckPath) return handleEmailCheck(request, env);
     if (pathname === domainCheckPath) return handleDomainCheck(request, env);
+    if (pathname === packageCheckPath) return handlePackageCheck(request, env);
     if (pathname === nameLookupPath) return handleNameLookup(request, env);
     if (pathname === sanctionsCheckPath) return handleSanctionsCheck(request, env);
     if (pathname === counterpartyCheckPath) return handleCounterpartyCheck(request, env);

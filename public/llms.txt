@@ -171,6 +171,15 @@ GET [a domain check](https://phantompipe.com/api/mpp/domain-check?domain=example
 Get the registrar, creation and expiration dates, age in days, status, nameservers, MX, inferred mail provider, SPF and DMARC. The observation time and source terms accompany per-request IANA-bootstrapped Verisign RDAP and public DNS over HTTPS data.
 
 Pay 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. Repeat with the same payer and normalized domain on the same UTC snapshot date without another charge. Invalid or unsupported input is a free 400; an absent registry record is a free 404; a source outage is a free 503 with `Retry-After`. MCP's `get_domain_check_link` builds the URL; payment happens over HTTP. [Guide](https://phantompipe.com/docs/#domain-check).
+
+## Package vulnerability check (pay per call)
+
+GET [a package check](https://phantompipe.com/api/mpp/package-check?ecosystem=npm&name=lodash&version=4.17.20) or POST the same query or JSON `{"ecosystem":"npm","name":"lodash","version":"4.17.20"}`. Supply `npm` or `pypi`, a package name, and an exact published version. Bare GET and empty POST are discovery-only 402s; do not pay them.
+
+Get `latest_version`, `deprecated` (npm release deprecation, or a PyPI yanked release or inactive project), `vulnerable`, `advisories` with ID, aliases, severity, summary and fixed versions, advisory attribution, and `source_date` (observation time). The check uses registry JSON and only openly licensed OSV.dev advisory sources: GHSA, PyPA and Go (CC BY 4.0), RustSec (CC0), and verified NVD-only records (NVD is public domain; OSV.dev's conversion is credited). No match is not proof the package is safe.
+
+Both match and no-match results cost 0.0015 USDC with prepaid Bearer or Base x402, or 0.0015 OUSD via Tempo MPP, charged once per payer, normalized query and UTC day. Invalid input is a free 400, unknown packages or releases return a free 404, and source failures return a free 503 with `Retry-After`. MCP's `get_package_check_link` builds the URL; pay over HTTP. [Guide](https://phantompipe.com/docs/#package-check).
+
 ## Basename and ENS lookup (pay per call)
 
 GET [a name lookup](https://phantompipe.com/api/mpp/name-lookup?name=jesse.base.eth), GET `/api/mpp/name-lookup?address=0x…`, or POST JSON `{"name":"jesse.base.eth"}` or `{"address":"0x…"}`. Send exactly one of `name` or `address`. A bare GET or empty POST returns a discovery-only 402 with input and output schemas; do not pay it.

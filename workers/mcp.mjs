@@ -5,6 +5,7 @@ import { counterpartyCheckDiscovery, counterpartyCheckDocs, counterpartyCheckPat
 import { emailCheckDiscovery, emailCheckDocs, emailCheckPath, emailCheckPrice, normalizeEmail } from './email-check.mjs';
 import { nextRouteDescription, paidRouteId } from './next-routes.mjs';
 import { domainCheckDiscovery, domainCheckDocs, domainCheckPath, domainCheckPrice, normalizeDomainCheckInput } from './domain-check.mjs';
+import { packageCheckDiscovery, packageCheckDocs, packageCheckPath, packageCheckPrice, parsePackageCheck } from './package-check.mjs';
 import { fxRateDiscovery, fxRateDocs, fxRatePath, fxRatePrice, parseFxRate } from './fx-rate.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
@@ -169,6 +170,12 @@ const tools = [
     inputSchema: nameLookupDiscovery.querySchema,
   },
   {
+    name: 'get_package_check_link',
+    description: 'Build a paid npm or PyPI vulnerability check URL for an exact version. The HTTP API costs 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD via Tempo MPP. This tool does not query sources or pay.',
+    annotations: readOnly,
+    inputSchema: packageCheckDiscovery.querySchema,
+  },
+  {
     name: 'get_sec_filings_link',
     description: 'Build a URL for EDGAR issuer details and up to 20 latest SEC filings. Supply a ticker or CIK, optionally with comma-separated form codes. The HTTP API costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. This tool does not read EDGAR or pay.',
     annotations: readOnly,
@@ -277,6 +284,19 @@ async function callTool(name, args, siteRequest) {
     return toolResult({ url: url.href, method: 'GET', docs_url: domainCheckDocs, prepaid: prepaidOffer,
       alternative_payment: 'Base USDC x402', amount_usdc: domainCheckPrice, payment: 'Tempo MPP', amount_ousd: domainCheckPrice,
       charge_once_per: ['payer', 'normalized_domain', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_package_check_link') {
+    let query;
+    try { query = parsePackageCheck(args); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    if (!query) return toolResult({ error: 'package_required' }, true);
+    const url = new URL(packageCheckPath, 'https://phantompipe.com');
+    url.search = new URLSearchParams(query);
+    return toolResult({ url: url.href, method: 'GET', docs_url: packageCheckDocs,
+      prepaid: { ...prepaidOffer, amount: packageCheckPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: packageCheckPrice,
+      payment: 'Tempo MPP', amount_ousd: packageCheckPrice,
+      charge_once_per: ['payer', 'normalized_query', 'utc_source_snapshot_date'] });
   }
   if (name === 'get_token_check_link') {
     let address;
@@ -601,7 +621,7 @@ async function dispatch(message, siteRequest) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: `Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.`,
+      instructions: `Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.`,
     };
   } else if (method === 'ping') {
     result = {};

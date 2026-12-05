@@ -270,6 +270,23 @@
       "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"]
     },
     {
+      "id": "package-check",
+      "name": "Package vulnerability check",
+      "description": "Check one exact npm or PyPI release for known vulnerabilities in approved OSV.dev sources and get the registry’s latest version and deprecation or yanked status. A no-match result is not proof that the release is safe.",
+      "method": "GET",
+      "methods": ["GET","POST"],
+      "url": "https://phantompipe.com/api/mpp/package-check",
+      "docs_url": "https://phantompipe.com/docs/#package-check",
+      "example_url": "https://phantompipe.com/api/mpp/package-check?ecosystem=npm&name=lodash&version=4.17.20",
+      "example_json_body": {"ecosystem":"npm","name":"lodash","version":"4.17.20"},
+      "discovery": "A bare GET or empty POST returns a discovery-only 402. Supply ecosystem, name and version without credentials to get a payable challenge.",
+      "data_source": "OSV.dev and the npm or PyPI package registry",
+      "prepaid": {"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.0015","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>","instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+      "alternative_payment": {"protocol":"x402","scheme":"exact","network":"eip155:8453","currency":"USDC","amount":"0.0015"},
+      "payment": {"protocol":"MPP","network":"Tempo","currency":"OUSD","amount":"0.0015"},
+      "charge_once_per": ["payer","normalized_query","utc_source_snapshot_date"]
+    },
+    {
       "id": "name-lookup",
       "name": "Basename and ENS name lookup",
       "description": "Resolve a Basename (name.base.eth) or ENS name to its ETH address, or an address to its verified ENS and Basename primary names, from public Ethereum and Base mainnet contract state at finalized blocks. Unresolved lookups are free. Invalid input and source outages are not charged.",

@@ -317,6 +317,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { baseGasPath, baseGasPrice } = await import('../workers/base-gas.mjs');
   const { emailCheckPath, emailCheckPrice } = await import('../workers/email-check.mjs');
   const { domainCheckPath, domainCheckPrice } = await import('../workers/domain-check.mjs');
+  const { packageCheckPath, packageCheckPrice } = await import('../workers/package-check.mjs');
   const { nameLookupPath, nameLookupPrice } = await import('../workers/name-lookup.mjs');
   const { secFilingsPath, secFilingsPrice } = await import('../workers/sec-filings.mjs');
   const { sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } = await import('../workers/sanctions-check.mjs');
@@ -348,6 +349,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', sanctionsCheckPath],
     ['GET', counterpartyCheckPath],
     ['GET', domainCheckPath],
+    ['GET', packageCheckPath],
     ['GET', nameLookupPath],
     ['GET', webReadPath],
     ['GET', '/api/mpp/listing-check'],
@@ -426,6 +428,9 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const domainExample = new URL(domainOffer.example_url);
   assert.ok(listing.includes(`href="${domainExample.pathname}${domainExample.search}"`));
   assert.ok(listing.includes('href="/docs/#domain-check"'));
+  const packageResource = manifest.resources.find(({ path }) => path === packageCheckPath);
+  assert.deepEqual(packageResource.payment, { ...paid.payment, amount: usdUnits(packageCheckPrice), amount_usdc: packageCheckPrice });
+  assert.ok(listing.includes('href="/docs/#package-check"'));
   assert.deepEqual(manifest.resources.find(({ path }) => path === nameLookupPath).payment,
     { ...paid.payment, amount: usdUnits(nameLookupPrice), amount_usdc: nameLookupPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === '/api/mpp/listing-check').payment,
@@ -488,6 +493,12 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   const walletWatch = offer.pay_per_call.find(({ id }) => id === 'wallet-watch');
   for (const url of [walletWatch.url, walletWatch.example_url, walletWatch.docs_url]) {
     assert.ok(listing.includes(`href="${url}"`));
+  }
+  const packageCheck = offer.pay_per_call.find(({ id }) => id === 'package-check');
+  for (const url of [packageCheck.url, packageCheck.example_url, packageCheck.docs_url]) {
+    assert.ok(listing.includes(`href="${url}"`));
+    const { pathname, search, hash } = new URL(url);
+    assert.ok(!listing.includes(`href="${pathname}${search}${hash}"`));
   }
   assert.equal(offer.url, 'https://phantompipe.com/');
   assert.equal(offer.site_url, siteUrl);
