@@ -826,7 +826,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
     ]],
     'us-new-businesses': [{ businesses: [{ name: 'Acme & Sons' }] }, [['sanctions-check', 'name', 'Acme & Sons']]],
     'sec-filings': [{ name: 'Apple Inc.', website: 'https://www.apple.com/' }, [
-      ['domain-check', 'domain', 'www.apple.com'], ['buyer-map', 'domain', 'www.apple.com'], ['sanctions-check', 'name', 'Apple Inc.'],
+      ['domain-check', 'domain', 'apple.com'], ['buyer-map', 'domain', 'www.apple.com'], ['sanctions-check', 'name', 'Apple Inc.'],
     ]],
     'rival-changes': [{ rows: [{ status: 'changed', source_url: 'https://botto.com/a' },
       { status: 'unchanged', source_url: 'https://example.net' }] }, [['domain-check', 'domain', 'botto.com'], ['buyer-map', 'domain', 'botto.com']]],
@@ -855,6 +855,29 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
   assert.deepEqual(paidNext('wallet-check', { address: zeroAddress }), []);
   assert.deepEqual(paidNext('email-check', { domain: 'example.com/?injected=parameter' }), []);
   assert.deepEqual(paidNext('sec-filings', { website: 'https://user:pass@example.com/' }), []);
+});
+
+test('domain and sanctions links turn on when their offers are added to the catalog', () => {
+  const address = walletCheckExample;
+  const cases = [
+    ['uk-company', { company: { domain: 'tesco.com' } }, 'domain-check', 'domain', 'tesco.com'],
+    ['uk-company', { company: { website: 'https://www.tesco.com/' } }, 'domain-check', 'domain', 'tesco.com'],
+    ['sec-filings', { website: 'https://investor.apple.com/' }, 'domain-check', 'domain', 'apple.com'],
+    ['sec-filings', { domain: 'apple.com' }, 'domain-check', 'domain', 'apple.com'],
+    ['wallet-check', { address }, 'sanctions-check', 'address', address],
+  ];
+  const catalog = new Map(['domain-check', 'sanctions-check'].map((id) => [id, {
+    url: origin + '/api/mpp/' + id, prepaid: { amount: '0.0015' },
+  }]));
+  for (const [route, answer, target, key, value] of cases) {
+    assert.deepEqual(paidNext(route, answer, undefined, new Map()), []);
+    const [link] = paidNext(route, answer, undefined, catalog);
+    assert.equal(link.route, target);
+    assert.equal(link.url, catalog.get(target).url + '?' + new URLSearchParams({ [key]: value }));
+    assert.equal(link.price, catalog.get(target).prepaid.amount);
+  }
+  assert.deepEqual(paidNext('uk-company', { company: { website: 'https://example.org/' } }, undefined, catalog), []);
+  assert.deepEqual(paidNext('sec-filings', {}, undefined, catalog), []);
 });
 
 test('follow-on stats validate the token and count cross-route purchases on the second UTC day', async () => {

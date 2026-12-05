@@ -20,7 +20,7 @@ const domain = (value) => {
 };
 const registrationDomain = (value) => {
   const name = domain(value);
-  if (name && /\.(?:com|net)$/.test(name)) return name;
+  if (name && /\.(?:com|net)$/.test(name)) return name.split('.').slice(-2).join('.');
 };
 const webHost = (value) => {
   if (typeof value !== 'string' || !value) return;
@@ -33,7 +33,6 @@ const evm = (value) => {
   if (/^0x[\da-f]{40}$/i.test(value ?? '') && !/^0x0+$/i.test(value)) return getAddress(value.toLowerCase());
 };
 const companyNumber = (value) => /^(?:[0-9]{8}|[A-Z]{2}[0-9]{6})$/.test(value ?? '') ? value : undefined;
-const cik = (value) => /^\d{1,10}$/.test(value ?? '') && !/^0+$/.test(value) ? value : undefined;
 const name = (value) => {
   if (typeof value !== 'string') return;
   const trimmed = value.trim();
@@ -43,8 +42,7 @@ const name = (value) => {
 const sic = (codes) => codes?.find((code) => companySicCodes.has(code));
 const wallet = (result) => evm(result.address);
 const domainAnswer = (result) => domain(result.domain ?? result.filter?.domain);
-const issuerDomain = (result) => webHost(result.website);
-const profileDomain = (result) => webHost(result.company?.website);
+const companyDomain = (record) => domain(record?.domain) ?? webHost(record?.website);
 const spec = (route, key, value, why) => ({ route, key, value, why });
 const sanctionsAddress = (value) => spec('sanctions-check', 'address', value, 'Check the address for an informational sanctions-list match.');
 const sanctionsName = (value) => spec('sanctions-check', 'name', value, 'Check the name for an informational sanctions-list match; verify any match independently.');
@@ -74,15 +72,13 @@ export const nextRouteMap = {
   'uk-new-companies': (result) => (result.companies ?? []).slice(0, 3).map((company) =>
     spec('uk-company', 'number', companyNumber(company.company_number), 'Read the Companies House profile for ' + company.name + '.')),
   'uk-company': (result) => [
-    spec('sec-filings', 'cik', cik(result.company?.cik), 'Find SEC filings for the issuer linked in the company record.'),
-    checkDomain(profileDomain(result)),
+    checkDomain(companyDomain(result.company) ?? companyDomain(result)),
     sanctionsName(name(result.company?.name)),
     spec('uk-new-companies', 'sic', sic(result.company?.sic_codes), 'Find recent UK incorporations in the same SIC category.'),
   ],
   'sec-filings': (result) => [
-    spec('uk-company', 'number', companyNumber(result.uk_company_number), 'Read the Companies House record linked to this issuer.'),
-    checkDomain(issuerDomain(result)),
-    buyerMap(issuerDomain(result)),
+    checkDomain(companyDomain(result)),
+    buyerMap(companyDomain(result)),
     sanctionsName(name(result.name)),
   ],
   'us-new-businesses': (result) => (result.businesses ?? []).slice(0, 3).map((business) => sanctionsName(name(business.name))),
@@ -105,14 +101,14 @@ export function paidRouteId(scope) {
   return path === '/api/mpp/' + route && Object.hasOwn(nextRouteMap, route) ? route : undefined;
 }
 
-export function paidNext(route, result, scope) {
+export function paidNext(route, result, scope, catalog = paidOffers) {
   if (!Object.hasOwn(nextRouteMap, route)) return [];
   if (route === 'sanctions-check' && scope) {
     try { result = { ...result, query: JSON.parse(scope.slice(scope.indexOf(':') + 1)) }; } catch {}
   }
   const links = new Map();
   for (const candidate of nextRouteMap[route](result)) {
-    const target = paidOffers.get(candidate.route);
+    const target = catalog.get(candidate.route);
     if (!target || !candidate.value || !target.prepaid?.amount) continue;
     const url = new URL(target.url);
     url.searchParams.set(candidate.key, candidate.value);
