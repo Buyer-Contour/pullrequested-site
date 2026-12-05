@@ -12,6 +12,7 @@ import { packetToBytes } from 'viem/ens';
 import { privateKeyToAccount } from 'viem/accounts';
 import { Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
+import { emailCheckDiscovery, emailCheckExample, emailCheckPath } from '../workers/email-check.mjs';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
@@ -2086,6 +2087,194 @@ test('token check reads one finalized block and charges prepaid once across GET 
   assert.deepEqual([absent.is_contract, absent.name, absent.symbol, absent.decimals, absent.total_supply, absent.total_supply_raw],
     [false, null, null, null, null, null]);
   assert.equal(mock.mock.callCount() - before, 3, 'skip ERC-20 calls when code is absent');
+});
+
+test('bare email checks advertise prepaid first, x402 Bazaar and Tempo without DNS or settlement', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(emailCheckPath, init);
+    assert.equal(response.status, 402);
+    const { request: challenge } = Challenge.fromResponse(response);
+    assert.equal(challenge.amount, '1500');
+    assert.equal(challenge.recipient, basePayTo);
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.discovery_only, true);
+    assert.equal(body.source_date, null);
+    assert.ok(body.sources.some(({ licence }) => licence === 'CC0-1.0'));
+    assert.equal(body.accepts[0].payTo, basePayTo);
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.deepEqual([offer.accepts[0].amount, offer.accepts[0].payTo], ['1500', basePayTo]);
+    const bazaar = offer.extensions.bazaar;
+    const key = init.method === 'GET' ? 'queryParams' : 'body';
+    assert.equal(bazaar.info.input.method, init.method);
+    assert.deepEqual(bazaar.info.input[key], { email: emailCheckExample });
+    assert.deepEqual(bazaar.schema.properties.output.properties.example, emailCheckDiscovery.outputSchema);
+    assertValidBazaar(bazaar);
+    for (const email of ['not-an-email', 'x'.repeat(65) + '@gmail.com', 'user@gmail.com\n']) {
+      const invalid = structuredClone(bazaar);
+      invalid.info.input[key].email = email;
+      assert.equal(validateDiscoveryExtension(invalid).valid, false);
+    }
+    assert.equal((await request(emailCheckPath, { ...init, headers: { 'Payment-Signature': 'not-a-credential' } })).status, 400);
+  }
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+function emailQuery(email) {
+  return emailCheckPath + '?' + new URLSearchParams({ email });
+}
+
+function dnsAnswer(url, status, records = []) {
+  const name = url.searchParams.get('name');
+  const type = Number(url.searchParams.get('type'));
+  return Response.json({ Status: status, TC: false, Question: [{ name, type }],
+    Answer: records.map((data) => typeof data === 'string' ? { name, type, data } : data) });
+}
+
+test('email check rejects malformed input free before DNS or payment', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+  for (const email of ['', 'user..name@gmail.com', 'user@-example.com', '.user@gmail.com',
+    'x'.repeat(65) + '@gmail.com', '用户@gmail.com', ' user@gmail.com', 'user@127.0.0.1']) {
+    const response = await request(emailQuery(email));
+    assert.equal(response.status, 400);
+    const body = await response.json();
+    assert.deepEqual([body.error, body.syntax_valid, body.verdict, body.source_date], ['invalid_email', false, 'no', null]);
+  }
+  for (const [path, init] of [
+    [emailCheckPath + '?email=user%40gmail.com&email=user%40gmail.com', {}],
+    [emailCheckPath + '?address=user%40gmail.com', {}],
+    [emailQuery(emailCheckExample), { method: 'POST', body: '{}' }],
+    [emailCheckPath, { method: 'POST', body: 'not-json' }],
+    [emailCheckPath, { method: 'POST', body: '{"unexpected":true}' }],
+    [emailCheckPath, { method: 'POST', body: ' '.repeat(2049) }],
+  ]) {
+    const response = await request(path, { ...init, headers: { 'Payment-Signature': 'not-a-credential' } });
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+  }
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+test('email check uses only DNS and returns absolute verdicts with source attribution', async (t) => {
+  const { request, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '15000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    assert.ok(['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve'].includes(url.origin + url.pathname));
+    assert.equal(init.redirect, 'manual');
+    assert.equal(init.headers.Accept, 'application/dns-json');
+    const domain = url.searchParams.get('name');
+    const type = url.searchParams.get('type');
+    calls.push([url.hostname, domain, type]);
+    if (domain === 'gmail.com') return dnsAnswer(url, 0, ['40 alt4.gmail-smtp-in.l.google.com.', '5 Gmail-Smtp-In.l.google.com.']);
+    if (domain === 'example.com') return dnsAnswer(url, 0, ['0 .']);
+    if (domain === 'absent.example.com') return dnsAnswer(url, 3);
+    if (domain === 'sub.mailinator.com') return dnsAnswer(url, 0, [
+      { name: domain, type: 5, data: 'mailinator.com.' },
+      { name: 'mailinator.com.', type: 15, data: '10 mail.mailinator.com.' },
+    ]);
+    if (domain === 'fallback.example.com' && url.hostname === 'cloudflare-dns.com') return dnsAnswer(url, 2);
+    return dnsAnswer(url, 0, domain === 'fallback.example.com' && type === '28' ? ['2001:db8::1'] : []);
+  });
+  for (const [email, exists, mx, verdict, disposable, role, free] of [
+    ['INFO+test@GMAIL.COM', true, 'explicit', 'likely', false, true, true],
+    ['user@example.com', true, 'null', 'no', false, false, false],
+    ['user@absent.example.com', false, 'none', 'no', false, false, false],
+    ['user@sub.mailinator.com', true, 'explicit', 'unknown', true, false, false],
+    ['user@fallback.example.com', true, 'implicit', 'unknown', false, false, false],
+    ['user@no-route.example.com', true, 'none', 'no', false, false, false],
+  ]) {
+    const response = await request(emailQuery(email), { headers });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.deepEqual([body.domain_exists, body.mx_status, body.verdict, body.disposable, body.role_account, body.free_provider],
+      [exists, mx, verdict, disposable, role, free]);
+    assert.equal(body.email, email.toLowerCase());
+    assert.equal(body.syntax_valid, true);
+    assert.equal(body.source_date, body.source_retrieved_at);
+    assert.equal(body.snapshot_date, body.source_date.slice(0, 10));
+    assert.equal(body.sources.find(({ name }) => name === 'disposable-email-domains').licence, 'CC0-1.0');
+    if (free) assert.deepEqual(body.mx_records, [{ preference: 5, exchange: 'gmail-smtp-in.l.google.com' },
+      { preference: 40, exchange: 'alt4.gmail-smtp-in.l.google.com' }]);
+    if (mx === 'null') assert.deepEqual(body.mx_records, [{ preference: 0, exchange: '.' }]);
+    if (mx === 'implicit') assert.equal(body.sources[0].name, 'Google Public DNS');
+  }
+  assert.equal(ledger.get(account).balanceUnits, '6000');
+  assert.deepEqual(calls.filter(([, domain]) => domain === 'example.com'), [['cloudflare-dns.com', 'example.com', '15']]);
+  assert.deepEqual(calls.filter(([, domain]) => domain === 'absent.example.com'),
+    [['cloudflare-dns.com', 'absent.example.com', '15']]);
+});
+
+test('email DNS failure yields Retry-After and never charges a funded payer', async (t) => {
+  const { request, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '5000' });
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    if (url.hostname === 'cloudflare-dns.com') return new Response(null, { status: 503 });
+    if (url.hostname === 'dns.google') return dnsAnswer(url, 2);
+    assert.fail('unexpected fetch');
+  });
+  const response = await request(emailQuery(emailCheckExample), { headers: { Authorization: 'Bearer ' + key } });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Retry-After'), '30');
+  assert.equal(response.headers.get('Payment-Required'), null);
+  assert.equal(response.headers.get('Prepaid-Receipt'), null);
+  assert.equal(response.headers.get('WWW-Authenticate'), null);
+  const body = await response.json();
+  assert.deepEqual([body.error, body.charged, body.source_date], ['source_unavailable', false, null]);
+  assert.equal(fetchMock.mock.callCount(), 2);
+  assert.equal(ledger.get(account).balanceUnits, '5000');
+});
+
+test('email check charges prepaid once per lowercase email and UTC day across GET and POST', async (t) => {
+  const { request, dbs } = fixture();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:55:00Z') });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '5000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  let records = ['5 gmail-smtp-in.l.google.com.'];
+  t.mock.method(globalThis, 'fetch', async (input) => dnsAnswer(new URL(input), 0, records));
+  const challenge = await request(emailQuery(emailCheckExample));
+  assert.equal(challenge.status, 402);
+  const challengeBody = await challenge.json();
+  assert.equal(challengeBody.discovery_only, undefined);
+  assert.equal(challengeBody.source_date, '2026-12-05T23:55:00.000Z');
+  assert.equal(challengeBody.sources[0].name, 'Cloudflare Public DNS');
+  const first = await request(emailQuery(emailCheckExample.toUpperCase()), { headers });
+  assert.equal(first.status, 200);
+  assert.ok(first.headers.get('Prepaid-Receipt'));
+  const result = await first.json();
+  assert.equal(result.verdict, 'likely');
+  const postJson = () => request(emailCheckPath, { method: 'POST', headers, body: JSON.stringify({ email: emailCheckExample }) });
+  records = ['0 .'];
+  for (const repeat of [await postJson(), await request(emailQuery(emailCheckExample), { method: 'POST', headers })]) {
+    assert.equal(repeat.status, 200);
+    assert.equal(repeat.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
+    assert.deepEqual(await repeat.json(), result);
+  }
+  assert.equal(ledger.get(account).balanceUnits, '3500');
+  t.mock.timers.tick(10 * 60_000);
+  const next = await postJson();
+  assert.equal(next.status, 200);
+  const nextBody = await next.json();
+  assert.deepEqual([nextBody.verdict, nextBody.snapshot_date], ['no', '2026-12-06']);
+  assert.equal(ledger.get(account).balanceUnits, '2000');
 });
 
 const nameAbi = parseAbi([

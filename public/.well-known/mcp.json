@@ -1,7 +1,7 @@
 {
   "name": "phantom-pipe",
   "title": "Phantom Pipe",
-  "description": "Companies House lead lists by SIC and town; UK profiles, US filings, buyer/rival/token/wallet/API.",
+  "description": "Companies House lead lists by SIC and town; UK/US filings, buyer/rival, wallet/token/email checks.",
   "version": "1.0.3",
   "websiteUrl": "https://phantompipe.com/docs/",
   "remotes": [

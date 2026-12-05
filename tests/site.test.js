@@ -311,6 +311,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { usBusinessesPath, usBusinessesPrice } = await import('../workers/us-business-query.mjs');
   const { walletCheckPath, walletCheckPrice } = await import('../workers/wallet-check.mjs');
   const { tokenCheckPath, tokenCheckPrice } = await import('../workers/token-check.mjs');
+  const { emailCheckPath, emailCheckPrice } = await import('../workers/email-check.mjs');
   const { nameLookupPath, nameLookupPrice } = await import('../workers/name-lookup.mjs');
 
   assert.equal(manifest.x402Version, 2);
@@ -329,6 +330,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', buyerMapPath],
     ['GET', walletCheckPath],
     ['GET', tokenCheckPath],
+    ['GET', emailCheckPath],
     ['GET', nameLookupPath],
     ['GET', '/api/mpp/listing-check'],
     ['GET', '/offer.json'],
@@ -354,6 +356,11 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const tokenExample = new URL(offer.pay_per_call.find(({ id }) => id === 'token-check').example_url);
   assert.ok(listing.includes(`href="${tokenExample.pathname}${tokenExample.search}"`));
   assert.ok(listing.includes('href="/docs/#token-check"'));
+  assert.deepEqual(manifest.resources.find(({ path }) => path === emailCheckPath).payment,
+    { ...paid.payment, amount: usdUnits(emailCheckPrice), amount_usdc: emailCheckPrice });
+  const emailExample = new URL(offer.pay_per_call.find(({ id }) => id === 'email-check').example_url);
+  assert.ok(listing.includes(`href="${emailExample.pathname}${emailExample.search}"`));
+  assert.ok(listing.includes('href="/docs/#email-check"'));
   assert.deepEqual(manifest.resources.find(({ path }) => path === nameLookupPath).payment,
     { ...paid.payment, amount: usdUnits(nameLookupPrice), amount_usdc: nameLookupPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === '/api/mpp/listing-check').payment,

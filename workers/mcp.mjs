@@ -1,5 +1,6 @@
 import serverManifest from '../server.json' with { type: 'json' };
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
+import { emailCheckDiscovery, emailCheckDocs, emailCheckPath, emailCheckPrice, normalizeEmail } from './email-check.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
 import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
@@ -129,6 +130,12 @@ const tools = [
     inputSchema: tokenCheckDiscovery.querySchema,
   },
   {
+    name: 'get_email_check_link',
+    description: 'Build a DNS-only email check URL. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP. This tool does not query DNS or pay.',
+    annotations: readOnly,
+    inputSchema: emailCheckDiscovery.querySchema,
+  },
+  {
     name: 'get_name_lookup_link',
     description: 'Build a Basename or ENS lookup URL: name to address, or address to verified primary names. Send name or address, not both. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP; unresolved lookups are free. This tool does not read the chain or pay.',
     annotations: readOnly,
@@ -157,6 +164,18 @@ function toolResult(data, isError = false) {
 }
 
 async function callTool(name, args, siteRequest) {
+  if (name === 'get_email_check_link') {
+    let email;
+    try { email = normalizeEmail(args.email); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    const url = new URL(emailCheckPath, 'https://phantompipe.com');
+    url.searchParams.set('email', email);
+    return toolResult({ url: url.href, method: 'GET', docs_url: emailCheckDocs,
+      prepaid: { ...prepaidOffer, amount: emailCheckPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: emailCheckPrice,
+      payment: 'Tempo MPP', amount_ousd: emailCheckPrice,
+      charge_once_per: ['payer', 'normalized_email', 'utc_source_snapshot_date'] });
+  }
   if (name === 'get_token_check_link') {
     let address;
     try { address = normalizeWalletAddress(args.address); }
@@ -431,7 +450,7 @@ async function dispatch(message, siteRequest) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: 'For Companies House lead lists of recent UK incorporations or single-company profiles, buyer maps, rival reports, Base wallet and token checks, or Basename and ENS lookups, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
+      instructions: 'For Companies House lead lists of recent UK incorporations or single-company profiles, buyer maps, rival reports, Base wallet and token checks, DNS-only email checks, or Basename and ENS lookups, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
     };
   } else if (method === 'ping') {
     result = {};

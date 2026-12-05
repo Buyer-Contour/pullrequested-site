@@ -1,6 +1,6 @@
 # Phantom Pipe
 
-> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes Base wallet and token checks, or Basename and ENS lookups. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
+> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes, Base wallet and token checks, DNS-only email checks, or Basename and ENS lookups. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
 
 ## First call
 
@@ -117,6 +117,14 @@ GET [a token check](https://phantompipe.com/api/mpp/token-check?address=0x833589
 The result reports code presence, name, symbol, decimals, raw and formatted total supply, the finalized Base block number and timestamp, and a BaseScan token link. No code or missing, reverted or unreadable methods yield null metadata. This does not verify compliance or safety.
 
 Pay 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. Repeat the same normalized address with the same payer on the same UTC snapshot date without another charge. Invalid input is a free 400; source outages are a free 503 with `Retry-After`. Use MCP's `get_token_check_link` to build the URL; payment happens over HTTP. [Guide](https://phantompipe.com/docs/#token-check).
+
+## DNS-only email check (pay per call)
+
+GET [an email check](https://phantompipe.com/api/mpp/email-check?email=user%40gmail.com) or POST with the same query or JSON `{"email":"user@gmail.com"}`. A bare GET or empty POST returns a discovery-only 402 with schemas; do not pay it.
+
+Checks ASCII email syntax, domain and MX (including null MX and implicit A/AAAA routing) through public DNS; adds disposable ([CC0 blocklist](https://github.com/disposable-email-domains/disposable-email-domains), including subdomains), role-account and free-provider flags. Results include a DNS retrieval date and source/licence attribution. `likely` means explicit MX and not disposable; `unknown` means implicit routing or a routable disposable domain; `no` means bad syntax, NXDOMAIN, null MX or no route. No SMTP probing or mailbox verification.
+
+Pay 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. Repeat the same lowercased email with the same payer on the same UTC date without another charge. Invalid input gives a free 400; DNS failure gives a free 503 with `Retry-After`. MCP's `get_email_check_link` builds the URL but does not fetch or pay. [Guide](https://phantompipe.com/docs/#email-check).
 
 ## Basename and ENS lookup (pay per call)
 
