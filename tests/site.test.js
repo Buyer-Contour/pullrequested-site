@@ -392,6 +392,13 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   assert.doesNotMatch(quote, /data-netlify|name="form-name"/);
   assert.ok(asset('index.html').includes('href="/quote/"'));
   assert.ok(asset('index.html').includes('rel="canonical" href="https://phantompipe.com/"'));
+  const tokenCheck = offer.pay_per_call.find(({ id }) => id === 'token-check');
+  const listing = asset('listing/index.html');
+  for (const url of [tokenCheck.url, tokenCheck.example_url, tokenCheck.docs_url]) {
+    assert.ok(listing.includes(`href="${url}"`));
+    const { pathname, search, hash } = new URL(url);
+    assert.ok(!listing.includes(`href="${pathname}${search}${hash}"`));
+  }
   assert.equal(offer.url, 'https://phantompipe.com/');
   assert.equal(offer.site_url, siteUrl);
   assert.equal(offer.contact.url, siteUrl + 'quote/');
