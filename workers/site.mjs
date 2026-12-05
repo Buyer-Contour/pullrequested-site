@@ -4,6 +4,7 @@ import { baseGasExample, baseGasPath, handleBaseGas } from './base-gas.mjs';
 import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { emailCheckExample, emailCheckPath, handleEmailCheck } from './email-check.mjs';
 import { followOnStatsPath } from './follow-on-stats.mjs';
+import { domainCheckExample, domainCheckPath, handleDomainCheck } from './domain-check.mjs';
 import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { handleMcp } from './mcp.mjs';
@@ -45,6 +46,7 @@ function x402Discovery(request, url) {
     url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
     url.origin + baseGasPath + '?' + new URLSearchParams(baseGasExample),
     url.origin + emailCheckPath + '?' + new URLSearchParams({ email: emailCheckExample }),
+    url.origin + domainCheckPath + '?domain=' + domainCheckExample,
     url.origin + nameLookupPath + '?name=' + nameLookupExample,
     url.origin + sanctionsCheckPath + '?address=' + sanctionsCheckExample,
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
@@ -170,6 +172,7 @@ const site = {
     if (pathname === tokenCheckPath) return handleTokenCheck(request, env);
     if (pathname === baseGasPath) return handleBaseGas(request, env);
     if (pathname === emailCheckPath) return handleEmailCheck(request, env);
+    if (pathname === domainCheckPath) return handleDomainCheck(request, env);
     if (pathname === nameLookupPath) return handleNameLookup(request, env);
     if (pathname === sanctionsCheckPath) return handleSanctionsCheck(request, env);
     if (pathname.startsWith('/api/prepaid/')) {

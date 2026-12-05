@@ -51,7 +51,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
     'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
-    'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_name_lookup_link', 'get_sec_filings_link', 'get_sanctions_check_link',
+    'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_domain_check_link', 'get_name_lookup_link', 'get_sec_filings_link', 'get_sanctions_check_link',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
   assert.match(tools.find(({ name }) => name === 'get_uk_new_companies_link').description, /Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town/);
@@ -189,6 +189,15 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(emailLink.amount_ousd, emailCheck.payment.amount);
   assert.deepEqual(emailLink.charge_once_per, emailCheck.charge_once_per);
   assert.equal((await call('get_email_check_link', { email: 'invalid' })).isError, true);
+  const domainCheck = offer.pay_per_call.find(({ id }) => id === 'domain-check');
+  assert.deepEqual((await call('get_offer', { id: 'domain-check' })).structuredContent, domainCheck);
+  const domainLink = (await call('get_domain_check_link', { domain: 'EXAMPLE.COM.' })).structuredContent;
+  assert.equal(domainLink.url, domainCheck.example_url);
+  assert.equal(domainLink.amount_usdc, domainCheck.alternative_payment.amount);
+  assert.equal(domainLink.amount_ousd, domainCheck.payment.amount);
+  assert.equal(domainLink.prepaid.recommended, true);
+  assert.deepEqual(domainLink.charge_once_per, domainCheck.charge_once_per);
+  assert.equal((await call('get_domain_check_link', { domain: 'https://example.com' })).isError, true);
   const nameLookup = offer.pay_per_call.find(({ id }) => id === 'name-lookup');
   assert.deepEqual((await call('get_offer', { id: 'name-lookup' })).structuredContent, nameLookup);
   const nameLink = (await call('get_name_lookup_link', { name: 'Jesse.Base.eth' })).structuredContent;

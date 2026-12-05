@@ -302,7 +302,9 @@ test('quote request link keeps a contrasting label on hover', () => {
 });
 
 test('x402 manifest lists paid lookups with live Base terms and the free resources', async () => {
-  const manifest = JSON.parse(read('public/.well-known/x402.json'));
+  const manifestSource = read('public/.well-known/x402.json');
+  const manifest = JSON.parse(manifestSource);
+  assert.equal((manifestSource.match(/"method"\s*:/g) ?? []).length, manifest.resources.length);
   const offer = JSON.parse(read('public/offer.json'));
   const { basePayTo, baseUsdc, baseNetwork, usdUnits } = await import('../workers/pay-per-call-x402.mjs');
   const { companiesPath, companiesPrice } = await import('../workers/uk-company-query.mjs');
@@ -313,6 +315,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { tokenCheckPath, tokenCheckPrice } = await import('../workers/token-check.mjs');
   const { baseGasPath, baseGasPrice } = await import('../workers/base-gas.mjs');
   const { emailCheckPath, emailCheckPrice } = await import('../workers/email-check.mjs');
+  const { domainCheckPath, domainCheckPrice } = await import('../workers/domain-check.mjs');
   const { nameLookupPath, nameLookupPrice } = await import('../workers/name-lookup.mjs');
   const { secFilingsPath, secFilingsPrice } = await import('../workers/sec-filings.mjs');
   const { sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } = await import('../workers/sanctions-check.mjs');
@@ -337,6 +340,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', baseGasPath],
     ['GET', emailCheckPath],
     ['GET', sanctionsCheckPath],
+    ['GET', domainCheckPath],
     ['GET', nameLookupPath],
     ['GET', '/api/mpp/listing-check'],
     ['GET', '/offer.json'],
@@ -385,6 +389,13 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.deepEqual(sanctions.payment, { ...paid.payment, amount: usdUnits(sanctionsCheckPrice), amount_usdc: sanctionsCheckPrice });
   assert.ok(sanctions.description.includes(sanctionsNotice));
   assert.ok(listing.includes(sanctionsNotice[0].toLowerCase() + sanctionsNotice.slice(1)));
+  const domainResource = manifest.resources.find(({ path }) => path === domainCheckPath);
+  const domainOffer = offer.pay_per_call.find(({ id }) => id === 'domain-check');
+  assert.deepEqual(domainResource.payment, { ...paid.payment, amount: usdUnits(domainCheckPrice), amount_usdc: domainCheckPrice });
+  assert.equal(domainResource.url, domainOffer.example_url);
+  const domainExample = new URL(domainOffer.example_url);
+  assert.ok(listing.includes(`href="${domainExample.pathname}${domainExample.search}"`));
+  assert.ok(listing.includes('href="/docs/#domain-check"'));
   assert.deepEqual(manifest.resources.find(({ path }) => path === nameLookupPath).payment,
     { ...paid.payment, amount: usdUnits(nameLookupPrice), amount_usdc: nameLookupPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === '/api/mpp/listing-check').payment,
@@ -434,6 +445,12 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   const tokenCheck = offer.pay_per_call.find(({ id }) => id === 'token-check');
   const listing = asset('listing/index.html');
   for (const url of [tokenCheck.url, tokenCheck.example_url, tokenCheck.docs_url]) {
+    assert.ok(listing.includes(`href="${url}"`));
+    const { pathname, search, hash } = new URL(url);
+    assert.ok(!listing.includes(`href="${pathname}${search}${hash}"`));
+  }
+  const domainCheck = offer.pay_per_call.find(({ id }) => id === 'domain-check');
+  for (const url of [domainCheck.url, domainCheck.example_url, domainCheck.docs_url]) {
     assert.ok(listing.includes(`href="${url}"`));
     const { pathname, search, hash } = new URL(url);
     assert.ok(!listing.includes(`href="${pathname}${search}${hash}"`));

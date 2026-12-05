@@ -4,7 +4,7 @@
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
     "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.0015 per non-empty result with a refundable prepaid Base USDC key, or via x402 (Base USDC) or Tempo MPP; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
-    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas?snapshot=latest. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call",
+    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas?snapshot=latest. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. For domain registration and email DNS use GET /api/mpp/domain-check?domain=example.com. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call",
     "contact": {"email":"dane@phantompipe.com"}
   },
   "servers": [{"url":"https://phantompipe.com"}],
@@ -1432,6 +1432,64 @@
         }
       }
     },
+    "/api/mpp/domain-check": {
+      "get": {
+        "operationId": "getDomainCheck",
+        "summary": "Check domain registration and email DNS",
+        "description": "Read registration and email DNS facts for one .com or .net domain from registry RDAP (via IANA bootstrap) and public DNS over HTTPS. Mail provider is inferred from primary MX hosts. Costs 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. A repeat for the same payer, normalized domain and UTC snapshot date returns the saved result without another charge.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
+        "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"5.000000", "deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"Domain registration and email DNS check"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
+          "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
+          "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"]
+        },
+        "parameters": [
+          {"name":"domain", "in":"query", "description":"Required for a lookup. A bare request without credentials returns a discovery-only 402.", "schema":{"$ref":"#/components/schemas/DomainCheckInput"}, "example":"example.com"}
+        ],
+        "responses": {
+          "200": {"$ref":"#/components/responses/DomainCheckResult"},
+          "400": {"description":"Invalid or unsupported domain, query or payment credential. No charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/DomainCheckPaymentRequired"},
+          "404": {"description":"No registry RDAP record for this domain. No charge."},
+          "429": {"description":"Lookup rate limited; no charge."},
+          "503": {"$ref":"#/components/responses/DomainCheckUnavailable"}
+        }
+      },
+      "post": {
+        "operationId": "postDomainCheck",
+        "summary": "Check domain registration and email DNS using POST",
+        "description": "Same fields and pricing as GET. Send the domain in the query or as JSON, not both; an empty POST without credentials returns a discovery-only 402.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
+        "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"5.000000", "deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"Domain registration and email DNS check"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
+          "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
+          "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"]
+        },
+        "parameters": [
+          {"name":"domain", "in":"query", "description":"Supply a query domain only if there is no request body.", "schema":{"$ref":"#/components/schemas/DomainCheckInput"}, "example":"example.com"}
+        ],
+        "requestBody": {
+          "description": "Supply JSON only if the domain is not in the query.",
+          "content": {"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["domain"],
+            "properties":{"domain":{"$ref":"#/components/schemas/DomainCheckInput"}}},
+            "example":{"domain":"example.com"}}}
+        },
+        "responses": {
+          "200": {"$ref":"#/components/responses/DomainCheckResult"},
+          "400": {"description":"Invalid or unsupported domain, body, query or payment credential. No charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/DomainCheckPaymentRequired"},
+          "404": {"description":"No registry RDAP record for this domain. No charge."},
+          "429": {"description":"Lookup rate limited; no charge."},
+          "503": {"$ref":"#/components/responses/DomainCheckUnavailable"}
+        }
+      }
+    },
     "/api/mpp/name-lookup": {
       "get": {
         "operationId": "getNameLookup",
@@ -1793,6 +1851,23 @@
         "headers":{"Retry-After":{"schema":{"type":"string"}}},
         "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
       },
+      "DomainCheckResult": {
+        "description":"Paid or previously purchased domain registration and email DNS snapshot.",
+        "headers":{"Payment-Receipt":{"schema":{"type":"string"}}, "Payment-Response":{"schema":{"type":"string"}}, "X-Payment-Response":{"schema":{"type":"string"}}, "Prepaid-Receipt":{"schema":{"type":"string"}}},
+        "content":{"application/json":{"schema":{"$ref":"#/components/schemas/DomainCheck"}}}
+      },
+      "DomainCheckPaymentRequired": {
+        "description":"Discovery-only challenge for a bare request, or payment required after a successful RDAP and DNS lookups. Do not pay a response marked discovery_only.",
+        "headers":{
+          "WWW-Authenticate":{"description":"Tempo MPP challenge.","schema":{"type":"string"}},
+          "Payment-Required":{"description":"Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.","schema":{"type":"string"}}
+        }
+      },
+      "DomainCheckUnavailable": {
+        "description":"A source outage returns source_unavailable and charged:false with Retry-After; the service does not attempt payment. Other 503s may reflect settlement status.",
+        "headers":{"Retry-After":{"schema":{"type":"string"}}},
+        "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
       "InvalidQuote": {
         "description": "Missing or invalid signed quote token.",
         "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
@@ -1961,6 +2036,32 @@
         }
       },
       "TokenAddress": {"type":"string","pattern":"^0x[0-9a-fA-F]{40}$","not":{"const":"0x0000000000000000000000000000000000000000"},"description":"A nonzero Base token contract address."},
+      "DomainCheckInput": {"type":"string","maxLength":254,"pattern":"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)+(?:[cC][oO][mM]|[nN][eE][tT])\\.?$","not":{"anyOf":[{"pattern":"^.{253}[^.]$"},{"pattern":"\\s"}]},"description":"One registered .com or .net domain in ASCII (Punycode for IDNs), not a URL or IP address."},
+      "DomainCheck": {
+        "type":"object",
+        "required":["gaps","domain","registrar","created","expires","age_days","status","nameservers","mx","mail_provider","spf","dmarc","source_date","source_retrieved_at","snapshot_date","data_source","sources","amount_usd"],
+        "properties":{
+          "gaps":{"type":"array","items":{"type":"string"}},
+          "domain":{"$ref":"#/components/schemas/DomainCheckInput"},
+          "registrar":{"type":["string","null"]},
+          "created":{"type":["string","null"],"format":"date-time"},
+          "expires":{"type":["string","null"],"format":"date-time"},
+          "age_days":{"type":["integer","null"],"minimum":0},
+          "status":{"type":"array","items":{"type":"string"}},
+          "nameservers":{"type":"array","items":{"type":"string"}},
+          "mx":{"type":"array","items":{"type":"object","required":["priority","host"],"properties":{"priority":{"type":"integer","minimum":0,"maximum":65535},"host":{"type":"string"}}}},
+          "mail_provider":{"type":["string","null"]},
+          "spf":{"type":"array","items":{"type":"string"}},
+          "dmarc":{"type":"array","items":{"type":"string"}},
+          "source_date":{"type":"string","format":"date-time"},
+          "source_retrieved_at":{"type":"string","format":"date-time"},
+          "snapshot_date":{"type":"string","format":"date"},
+          "data_source":{"const":"IANA RDAP bootstrap, Verisign registry RDAP and public DNS over HTTPS"},
+          "sources":{"type":"array","items":{"type":"object","required":["name","url","terms_url"],"properties":{"name":{"type":"string"},"url":{"type":"string","format":"uri"},"terms_url":{"type":"string","format":"uri"}}}},
+          "next":{"$ref":"#/components/schemas/PaidNextLinks"},
+          "amount_usd":{"const":"0.0015"}
+        }
+      },
       "TokenCheck": {
         "type":"object",
         "required":["gaps","address","chain","is_contract","name","symbol","decimals","total_supply_raw","total_supply","block_number","source_date","source_retrieved_at","snapshot_date","basescan_url","data_source","amount_usd"],
