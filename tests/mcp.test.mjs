@@ -51,7 +51,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
     'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
-    'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_name_lookup_link', 'get_sec_filings_link',
+    'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_name_lookup_link', 'get_sec_filings_link', 'get_sanctions_check_link',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
   assert.match(tools.find(({ name }) => name === 'get_uk_new_companies_link').description, /Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town/);
@@ -206,6 +206,15 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const filtered = (await call('get_sec_filings_link', { cik: '320193', forms: '8-k, 10-k, 8-K' })).structuredContent;
   assert.equal(filtered.url, secFilings.url + '?cik=0000320193&forms=10-K%2C8-K');
   assert.equal((await call('get_sec_filings_link', { ticker: 'AAPL', cik: '320193' })).isError, true);
+  const sanctions = offer.pay_per_call.find(({ id }) => id === 'sanctions-check');
+  assert.deepEqual((await call('get_offer', { id: sanctions.id })).structuredContent, sanctions);
+  const sanctionsLink = (await call('get_sanctions_check_link', sanctions.example_json_body)).structuredContent;
+  assert.equal(sanctionsLink.url, sanctions.example_url);
+  assert.equal(sanctionsLink.prepaid.amount, sanctions.prepaid.amount);
+  assert.match(sanctionsLink.notice, /publication date, not a compliance determination/);
+  const namedSanctions = await call('get_sanctions_check_link', { name: 'Example Party' });
+  assert.equal(new URL(namedSanctions.structuredContent.url).searchParams.get('name'), 'example party');
+  assert.equal((await call('get_sanctions_check_link', { ...sanctions.example_json_body, name: 'Example Party' })).isError, true);
   const links = (await call('get_quote_payment_links', { signed_quote_token: 'token+/=' })).structuredContent;
   assert.equal(links.card_url, origin + '/q/token%2B%2F%3D');
   assert.equal(new URL(links.mpp_url).searchParams.get('quote'), 'token+/=');

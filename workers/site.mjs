@@ -12,6 +12,7 @@ import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from '
 import { createRivalChanges } from './rival-changes.mjs';
 import { rivalsPath } from './rival-sources.mjs';
 import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
+import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
 import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
 import { handleUkCompany, ukCompanyExample, ukCompanyPath } from './uk-company-profile.mjs';
@@ -25,6 +26,7 @@ import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
 export { RivalSnapshots } from './rival-changes.mjs';
 export { SecEdgar } from './sec-filings.mjs';
+export { SanctionsSnapshots } from './sanctions-sources.mjs';
 export { PayPerCallLedger as UkCompanyResults } from './pay-per-call.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult });
@@ -41,8 +43,9 @@ function x402Discovery(request, url) {
     url.origin + baseGasPath + '?' + new URLSearchParams(baseGasExample),
     url.origin + emailCheckPath + '?' + new URLSearchParams({ email: emailCheckExample }),
     url.origin + nameLookupPath + '?name=' + nameLookupExample,
+    url.origin + sanctionsCheckPath + '?address=' + sanctionsCheckExample,
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
-  ] }, null, 2) + '\n';
+  ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice } }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
   } });
@@ -164,6 +167,7 @@ const site = {
     if (pathname === baseGasPath) return handleBaseGas(request, env);
     if (pathname === emailCheckPath) return handleEmailCheck(request, env);
     if (pathname === nameLookupPath) return handleNameLookup(request, env);
+    if (pathname === sanctionsCheckPath) return handleSanctionsCheck(request, env);
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);
       if (prepaid) return prepaid;

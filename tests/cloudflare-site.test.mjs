@@ -5,6 +5,7 @@ import { recoverMessageAddress } from 'viem';
 import { emailCheckDiscovery, emailCheckPath, emailCheckPrice } from '../workers/email-check.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
+import { sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsNotice } from '../workers/sanctions-check.mjs';
 import { fieldPrice, trackedFields } from '../workers/rival-sources.mjs';
 import { tokenCheckDiscovery, tokenCheckPath, tokenCheckPrice } from '../workers/token-check.mjs';
 import { baseGasDiscovery, baseGasPath, baseGasPrice } from '../workers/base-gas.mjs';
@@ -556,10 +557,38 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + baseGasPath + '?' + new URLSearchParams(baseGasDiscovery.queryParams),
     origin + emailCheckPath + '?' + new URLSearchParams(emailCheckDiscovery.queryParams),
     origin + '/api/mpp/name-lookup?name=jesse.base.eth',
+    origin + sanctionsCheckPath + '?address=' + sanctionsCheckDiscovery.queryParams.address,
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
-  ] });
+  ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice } });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
+});
+
+test('sanctions documentation, registry and OpenAPI publish the dated informational match notice', async () => {
+  const offer = await (await get('/offer.json')).json();
+  const spec = await (await get('/openapi.json')).json();
+  const product = offer.pay_per_call.find(({ id }) => id === 'sanctions-check');
+  assert.equal(product.docs_url, sanctionsCheckDocs);
+  assert.ok(product.description.includes(sanctionsNotice));
+  assert.equal(product.payment.empty_results_free, false);
+  assert.deepEqual(spec.components.schemas.SanctionsCheck, sanctionsCheckDiscovery.outputSchema);
+  assert.deepEqual(spec.components.schemas.SanctionsCheckInput, sanctionsCheckDiscovery.querySchema);
+  for (const method of product.methods) {
+    const operation = spec.paths[sanctionsCheckPath][method.toLowerCase()];
+    assert.ok(operation.description.includes(sanctionsNotice));
+    assert.deepEqual(operation['x-payment-info'].charge_once_per, product.charge_once_per);
+    assert.equal(operation['x-payment-info'].prepaid.recommended, true);
+  }
+  for (const path of ['/docs/', '/llms.txt']) {
+    const body = await (await get(path)).text();
+    assert.ok(body.includes(sanctionsNotice));
+    assert.ok(body.includes(product.example_url));
+  }
+  for (const path of ['/server.json', '/.well-known/mcp.json']) {
+    const manifest = await (await get(path)).json();
+    assert.match(manifest.description, /dated sanctions ≠ compliance/);
+    assert.equal(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].sanctions_check, sanctionsNotice);
+  }
 });
 
 test('Cloudflare serves the fixed-price catalog and dedicated offer pages at both directory paths', async () => {

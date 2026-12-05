@@ -26,6 +26,8 @@ import { ukCompanyDiscovery, ukCompanyExample, ukCompanyPath } from '../workers/
 import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../workers/wallet-check.mjs';
 import { nameLookupDiscovery, nameLookupExample, nameLookupPath } from '../workers/name-lookup.mjs';
+import { sanctionsCheckDiscovery, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from '../workers/sanctions-check.mjs';
+import { SanctionsSnapshots, sanctionsSources } from '../workers/sanctions-sources.mjs';
 
 const origin = 'https://phantompipe.com';
 const tempoRecipient = /^MPP_PAY_TO = "([^"]+)"$/m.exec(readFileSync(new URL('../wrangler.site.toml', import.meta.url), 'utf8'))[1];
@@ -56,6 +58,185 @@ function assertPrepaidFirst(body) {
   assert.equal(body.prepaid.max_deposit_usdc, '5.000000');
   assert.match(body.prepaid.deposit_quote, /5 USDC top-up in one transfer, pass \?amount=5\.00/);
 }
+
+test('bare sanctions checks publish both rail challenges and a valid Bazaar schema without reading either list', async () => {
+  const { env, request, dbs } = fixture();
+  const obsoleteRecipient = '0x1f31A5bFf4F43e6a7670D1125f52d8a845d9C85F';
+  env.MPP_PAY_TO = obsoleteRecipient;
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => assert.fail('discovery must not read sanctions') };
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(sanctionsCheckPath, init);
+    assert.equal(response.status, 402, await response.clone().text());
+    const { request: terms } = Challenge.fromResponse(response);
+    assert.equal(terms.recipient, basePayTo);
+    assert.equal(terms.amount, '1500');
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.notice, sanctionsNotice);
+    assert.deepEqual(body.list_dates, { ofac_sdn: null, uk_sanctions_list: null });
+    assert.equal(body.discovery_only, true);
+    assert.deepEqual(body.input_schema, sanctionsCheckDiscovery.querySchema);
+    assert.equal(body.accepts[0].payTo, basePayTo);
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(offer.accepts[0].amount, '1500');
+    assert.equal(offer.accepts[0].payTo, basePayTo);
+    const extension = offer.extensions.bazaar;
+    assertValidBazaar(extension);
+    const key = init.method === 'GET' ? 'queryParams' : 'body';
+    assert.deepEqual(extension.info.input[key], { address: sanctionsCheckExample });
+    assert.deepEqual(extension.schema.properties.output.properties.example, sanctionsCheckDiscovery.outputSchema);
+    assert.doesNotMatch(JSON.stringify(extension), /\(\?[=!<]/);
+    const example = structuredClone(extension);
+    example.info.input[key].name = 'Example Party';
+    assert.equal(validateDiscoveryExtension(example).valid, false);
+    example.info.input[key] = { address: zeroAddress };
+    assert.equal(validateDiscoveryExtension(example).valid, false);
+    example.info.input[key] = { name: 'Example Party' };
+    assertValidBazaar(example);
+    assert.ok(!JSON.stringify([body, terms, offer, [...response.headers]]).toLowerCase().includes(obsoleteRecipient.toLowerCase()));
+    const withCredentials = await request(sanctionsCheckPath, { ...init, headers: { Authorization: 'Bearer test' } });
+    assert.equal(withCredentials.status, 400);
+    assert.equal((await withCredentials.json()).notice, sanctionsNotice);
+  }
+  assert.equal(dbs.size, 0);
+});
+
+const sanctionsAddress = '0x' + 'ab'.repeat(20);
+const ukSanctionsAddress = '0x' + 'cd'.repeat(20);
+const ukTronAddress = 'TDpwBeBt6KPz2HJRzNNXy62gT1yU1MFLTS';
+const ukBitcoinAddress = '3Q8H2ZWMtc4R1M3mkmhnTjCoYKTeCFigDP';
+const sanctionsListDates = { ofac_sdn: '2026-11-21', uk_sanctions_list: '2026-11-25' };
+const sanctionsFeeds = new Map([
+  [sanctionsSources.ofac_sdn.url, `<?xml version="1.0"?><sdnList>
+    <publshInformation><Publish_Date>11/21/2026</Publish_Date><Record_Count>1</Record_Count></publshInformation>
+    <sdnEntry><uid>36</uid><lastName>Example &amp; Co</lastName><sdnType>Entity</sdnType>
+    <programList><program>CUBA</program></programList><akaList><aka><lastName>Sample Alias</lastName></aka></akaList>
+    <idList><id><idType>Digital Currency Address - ETH</idType><idNumber>${sanctionsAddress}</idNumber></id></idList></sdnEntry></sdnList>`],
+  [sanctionsSources.ofac_sdn.listed_date_url, `<?xml version="1.0"?><Sanctions>
+    <DateOfIssue CalendarTypeID="1"><Year>2026</Year><Month>11</Month><Day>21</Day></DateOfIssue>
+    <SanctionsEntries><SanctionsEntry ProfileID="36" ListID="1550"><EntryEvent EntryEventTypeID="1">
+    <Date CalendarTypeID="1"><Year>1999</Year><Month>6</Month><Day>11</Day></Date>
+    </EntryEvent></SanctionsEntry>
+    <SanctionsEntry ListID="91512" ProfileID="36"><EntryEvent EntryEventTypeID="1">
+    <Date CalendarTypeID="1"><Year>2006</Year><Month>4</Month><Day>12</Day></Date>
+    </EntryEvent></SanctionsEntry></SanctionsEntries></Sanctions>`],
+  [sanctionsSources.uk_sanctions_list.url, `<?xml version="1.0"?><Designations><DateGenerated>25/11/2026</DateGenerated>
+    <Designation><UniqueID>CTD0001</UniqueID><DateDesignated>30/07/2019</DateDesignated><Names>
+    <Name><NameType>Primary Name</NameType></Name>
+    <Name><Name1>Éxample</Name1><Name6>Person</Name6><NameType>Primary name</NameType></Name></Names>
+    <NonLatinNames><NonLatinName><NameNonLatinScript>مثال</NameNonLatinScript></NonLatinName></NonLatinNames>
+    <RegimeName>Counter-Terrorism</RegimeName><OtherInformation>Associated with the following Ethereum crypto addresses:
+
+    ${ukSanctionsAddress}
+
+    Associated with the following Tron and Bitcoin crypto addresses:
+
+    ${ukTronAddress}; ${ukBitcoinAddress}
+    </OtherInformation></Designation></Designations>`],
+]);
+
+test('sanctions check uses both official feeds and charges match and no-match once per normalized query and UTC day', async (t) => {
+  const { env, dbs, request } = fixture();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-04T23:59:00Z') });
+  const rows = new Map();
+  const sql = { exec(statement, ...args) {
+    if (statement.startsWith('DELETE')) rows.clear();
+    if (statement.startsWith('INSERT')) rows.set(...(args.length === 1 ? [0, ...args] : args));
+    if (statement.startsWith('SELECT')) {
+      const output = [...rows].filter(([position]) => statement.includes('= 0') ? position === 0 : position > 0)
+        .map(([, payload]) => ({ payload }));
+      return Object.assign(output, { toArray: () => output });
+    }
+  } };
+  const context = { storage: { sql, transactionSync: (fn) => fn() } };
+  let snapshots = new SanctionsSnapshots(context);
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: (url, init) => snapshots.fetch(new Request(url, init)) }) };
+  const ofacDownload = 'https://wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com/Published/example/SDN.XML?sig=test';
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(init.redirect, 'manual');
+    assert.match(init.headers['User-Agent'], /PhantomPipe/);
+    if (url === sanctionsSources.ofac_sdn.url) return Response.redirect(ofacDownload, 302);
+    if (url === ofacDownload) url = sanctionsSources.ofac_sdn.url;
+    assert.ok(sanctionsFeeds.has(url));
+    const chunks = new TextEncoder().encode(sanctionsFeeds.get(url));
+    let i = 0;
+    return new Response(new ReadableStream({ pull(controller) {
+      if (i >= chunks.length) controller.close();
+      else { controller.enqueue(chunks.slice(i, i + 7)); i += 7; }
+    } }));
+  });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '10000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  const query = (input) => sanctionsCheckPath + '?' + new URLSearchParams(input);
+  async function buy(input, expected, method = 'GET', body) {
+    const response = await request(query(input), { method, body, headers });
+    assert.equal(response.status, 200, await response.clone().text());
+    const result = await response.json();
+    assert.equal(result.notice, sanctionsNotice);
+    assert.equal(result.match, expected.length > 0);
+    assert.deepEqual(result.matches, expected);
+    assert.deepEqual(result.list_dates, sanctionsListDates);
+    assert.deepEqual(result.sources, sanctionsSources);
+    return response.headers.get('Prepaid-Receipt');
+  }
+  const ofacMatch = { list: 'ofac_sdn', name: 'Example & Co', program: 'CUBA', listed_date: '1999-06-11', score: 100 };
+  const receipt = await buy({ address: sanctionsAddress }, [ofacMatch]);
+  snapshots = new SanctionsSnapshots(context);
+  assert.equal(await buy({}, [ofacMatch], 'POST', JSON.stringify({ address: sanctionsAddress.toUpperCase() })), receipt);
+  await buy({ address: ukSanctionsAddress }, [
+    { list: 'uk_sanctions_list', name: 'Éxample Person', program: 'Counter-Terrorism', listed_date: '2019-07-30', score: 100 }], 'POST', '');
+  for (const address of [ukTronAddress, ukBitcoinAddress]) {
+    const snapshot = await snapshots.fetch(new Request('https://sanctions.internal', { method: 'POST', body: JSON.stringify({ address }) }));
+    assert.equal(snapshot.status, 200);
+    assert.deepEqual((await snapshot.json()).matches, [
+      { list: 'uk_sanctions_list', name: 'Éxample Person', program: 'Counter-Terrorism', listed_date: '2019-07-30', score: 100 }]);
+  }
+  const aliasReceipt = await buy({ name: 'SAMPLE ALIS' }, [{ ...ofacMatch, score: 92 }]);
+  assert.equal(await buy({ name: '  Sámple   Alis ' }, [{ ...ofacMatch, score: 92 }]), aliasReceipt);
+  const noMatchReceipt = await buy({ name: 'No such designated party' }, []);
+  assert.ok(noMatchReceipt);
+  assert.equal(await buy({ name: 'NO SUCH DESIGNATED PARTY' }, []), noMatchReceipt);
+  assert.equal(ledger.get(account).balanceUnits, '4000');
+  assert.equal(fetchMock.mock.callCount(), 4);
+  t.mock.timers.tick(120_000);
+  assert.notEqual(await buy({ name: 'No such designated party' }, []), noMatchReceipt);
+  assert.equal(ledger.get(account).balanceUnits, '2500');
+  assert.equal(fetchMock.mock.callCount(), 8);
+});
+
+test('malformed sanctions requests and list failures are free before any payment processing', async () => {
+  const { env, request, dbs } = fixture();
+  let reads = 0;
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: () => { reads++; return new Response(null, { status: 503 }); } }) };
+  for (const [query, init] of [
+    ['?address=0xZZ'], ['?address=' + zeroAddress], ['?address=' + sanctionsAddress + '&name=Party'],
+    ['?name=one&name=two'], ['?name='], ['?name=!!'], ['?invalid=true'],
+    ['', { method: 'POST', body: 'null' }], ['', { method: 'POST', body: '{}' + ' '.repeat(2049) }],
+    ['?name=Party', { method: 'POST', body: '{"name":"Other Party"}' }],
+  ]) {
+    const response = await request(sanctionsCheckPath + query, { ...init, headers: { 'Payment-Signature': 'test' } });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).notice, sanctionsNotice);
+    assert.equal(response.headers.get('Payment-Required'), null);
+  }
+  assert.equal(reads, 0);
+  for (const headers of [{}, { 'Payment-Signature': 'test' }, { Authorization: 'Payment test' }, { Authorization: 'Bearer test' }]) {
+    const response = await request(sanctionsCheckPath + '?name=Party', { headers });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Retry-After'), '60');
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+    const result = await response.json();
+    assert.equal(result.error, 'source_unavailable');
+    assert.equal(result.charged, false);
+    assert.equal(result.notice, sanctionsNotice);
+  }
+  assert.equal(reads, 4);
+  assert.equal(dbs.size, 0);
+});
 
 test('the UK companies discovery-only 402 passes the x402 SDK validators', async () => {
   const { request } = fixture();

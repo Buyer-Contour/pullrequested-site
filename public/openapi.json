@@ -1380,6 +1380,56 @@
         }
       }
     },
+    "/api/mpp/sanctions-check": {
+      "get": {
+        "operationId": "getSanctionsCheck",
+        "summary": "Informational OFAC SDN and UK sanctions list match",
+        "description": "Look up one digital-currency address or name against the OFAC SDN and FCDO UK Sanctions lists. Informational list match with each list’s publication date, not a compliance determination or screening of record. Match and no-match results both cost 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD with Tempo MPP. Send exactly one address or name. Use query parameters. A repeat for the same payer and normalized query on the same UTC snapshot date returns the saved result.",
+        "security": [{},{"PrepaidKey":[]},{"X402Credential":[]},{"X402LegacyCredential":[]},{"MppCredential":[]}],
+        "x-payment-info": {
+          "prepaid": {"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.0015","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>","instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be","amount":"1500","description":"OFAC SDN and UK sanctions check. Informational list match with each list’s publication date, not a compliance determination or screening of record."}],
+          "price": {"mode":"fixed","currency":"USD","amount":"0.0015"},
+          "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},{"x402":{}}],
+          "charge_once_per": ["payer","normalized_query","utc_source_snapshot_date"]
+        },
+        "parameters": [{"name":"address","in":"query","schema":{"type":"string","pattern":"^(?:0[xX][0-9a-fA-F]{40}|[1-9A-Za-z][A-Za-z0-9]{25,127}|[A-Za-z][A-Za-z0-9]{0,15}:[A-Za-z0-9]{26,128})$","not":{"pattern":"^(?:0[xX]0{40}|0[xX].{0,39}|0[xX].{41,})$"},"description":"A nonzero EVM address or a listed digital-currency address in its native format."},"example":"0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"},{"name":"name","in":"query","schema":{"type":"string","minLength":1,"maxLength":200,"description":"A person, entity or vessel name (exact or close full-name match)."},"example":"AEROCARIBBEAN AIRLINES"}],
+        "responses": {
+          "200": {"description":"Paid match or no-match result; each list’s publication date appears in list_dates.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SanctionsCheck"},"example":{"notice":"Informational list match with each list’s publication date, not a compliance determination or screening of record.","match":false,"matches":[],"list_dates":{"ofac_sdn":"2026-12-02","uk_sanctions_list":"2026-12-02"},"sources":{"ofac_sdn":{"name":"US Treasury Office of Foreign Assets Control (OFAC) Specially Designated Nationals List","url":"https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML","listed_date_url":"https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML","license":"US government data (public domain)"},"uk_sanctions_list":{"name":"Foreign, Commonwealth & Development Office (FCDO), UK Sanctions List","url":"https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml","license":"Open Government Licence v3.0","license_url":"https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/","attribution":"Contains public sector information licensed under the Open Government Licence v3.0."}},"data_source":"OFAC SDN and FCDO UK Sanctions List","source_retrieved_at":"2026-12-03T01:00:00.000Z","snapshot_date":"2026-12-03","amount_usd":"0.0015"}}}},
+          "400": {"description":"Invalid input or payment credential. No charge.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SanctionsCheckNotice"}}}},
+          "401": {"description":"Invalid prepaid key.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SanctionsCheckNotice"}}}},
+          "402": {"description":"Discovery-only 402 for bare GET/POST without credentials; payable 402 for a valid query. Dates are null when discovery did not read the lists.","content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/SanctionsCheckNotice"}}},"headers":{"Payment-Required":{"schema":{"type":"string"},"description":"Base x402 challenge and Bazaar discovery"},"WWW-Authenticate":{"schema":{"type":"string"},"description":"Tempo MPP challenge"}}},
+          "429": {"description":"Lookup rate limited. No charge.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SanctionsCheckNotice"}}}},
+          "503": {"description":"The lookup is unavailable; source errors never charge and return charged: false with Retry-After. Unavailable dates are null.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SanctionsCheckNotice"}}},"headers":{"Retry-After":{"schema":{"type":"string"}}}}
+        }
+      },
+      "post": {
+        "operationId": "postSanctionsCheck",
+        "summary": "Informational OFAC SDN and UK sanctions list match",
+        "description": "Look up one digital-currency address or name against the OFAC SDN and FCDO UK Sanctions lists. Informational list match with each list’s publication date, not a compliance determination or screening of record. Match and no-match results both cost 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD with Tempo MPP. Send exactly one address or name. Use JSON or query parameters, not both. A repeat for the same payer and normalized query on the same UTC snapshot date returns the saved result.",
+        "security": [{},{"PrepaidKey":[]},{"X402Credential":[]},{"X402LegacyCredential":[]},{"MppCredential":[]}],
+        "x-payment-info": {
+          "prepaid": {"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.0015","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>","instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be","amount":"1500","description":"OFAC SDN and UK sanctions check. Informational list match with each list’s publication date, not a compliance determination or screening of record."}],
+          "price": {"mode":"fixed","currency":"USD","amount":"0.0015"},
+          "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},{"x402":{}}],
+          "charge_once_per": ["payer","normalized_query","utc_source_snapshot_date"]
+        },
+        "parameters": [{"name":"address","in":"query","schema":{"type":"string","pattern":"^(?:0[xX][0-9a-fA-F]{40}|[1-9A-Za-z][A-Za-z0-9]{25,127}|[A-Za-z][A-Za-z0-9]{0,15}:[A-Za-z0-9]{26,128})$","not":{"pattern":"^(?:0[xX]0{40}|0[xX].{0,39}|0[xX].{41,})$"},"description":"A nonzero EVM address or a listed digital-currency address in its native format."},"example":"0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"},{"name":"name","in":"query","schema":{"type":"string","minLength":1,"maxLength":200,"description":"A person, entity or vessel name (exact or close full-name match)."},"example":"AEROCARIBBEAN AIRLINES"}],
+        "requestBody": {
+          "required": false,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/SanctionsCheckInput"},"example":{"address":"0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"}}}
+        },
+        "responses": {
+          "200": {"description":"Paid match or no-match result; each list’s publication date appears in list_dates.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SanctionsCheck"},"example":{"notice":"Informational list match with each list’s publication date, not a compliance determination or screening of record.","match":false,"matches":[],"list_dates":{"ofac_sdn":"2026-12-02","uk_sanctions_list":"2026-12-02"},"sources":{"ofac_sdn":{"name":"US Treasury Office of Foreign Assets Control (OFAC) Specially Designated Nationals List","url":"https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML","listed_date_url":"https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML","license":"US government data (public domain)"},"uk_sanctions_list":{"name":"Foreign, Commonwealth & Development Office (FCDO), UK Sanctions List","url":"https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml","license":"Open Government Licence v3.0","license_url":"https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/","attribution":"Contains public sector information licensed under the Open Government Licence v3.0."}},"data_source":"OFAC SDN and FCDO UK Sanctions List","source_retrieved_at":"2026-12-03T01:00:00.000Z","snapshot_date":"2026-12-03","amount_usd":"0.0015"}}}},
+          "400": {"description":"Invalid input or payment credential. No charge.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SanctionsCheckNotice"}}}},
+          "401": {"description":"Invalid prepaid key.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SanctionsCheckNotice"}}}},
+          "402": {"description":"Discovery-only 402 for bare GET/POST without credentials; payable 402 for a valid query. Dates are null when discovery did not read the lists.","content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/SanctionsCheckNotice"}}},"headers":{"Payment-Required":{"schema":{"type":"string"},"description":"Base x402 challenge and Bazaar discovery"},"WWW-Authenticate":{"schema":{"type":"string"},"description":"Tempo MPP challenge"}}},
+          "429": {"description":"Lookup rate limited. No charge.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SanctionsCheckNotice"}}}},
+          "503": {"description":"The lookup is unavailable; source errors never charge and return charged: false with Retry-After. Unavailable dates are null.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SanctionsCheckNotice"}}},"headers":{"Retry-After":{"schema":{"type":"string"}}}}
+        }
+      }
+    },
     "/api/mpp/name-lookup": {
       "get": {
         "operationId": "getNameLookup",
@@ -1759,6 +1809,41 @@
           "data_license": {"const":"Public onchain facts; no proprietary vendor API data. Transfer estimates are derived by Phantom Pipe."},
           "sources": {"type":"array","items":{"type":"string","format":"uri"}},
           "amount_usd": {"type":"string","const":"0.0015"}
+        }
+      },
+      "SanctionsCheck": {
+        "type": "object",
+        "required": ["notice","match","matches","list_dates","sources","data_source","source_retrieved_at","snapshot_date","amount_usd"],
+        "properties": {
+          "notice": {"const":"Informational list match with each list’s publication date, not a compliance determination or screening of record."},
+          "match": {"type":"boolean"},
+          "matches": {"type":"array","items":{"type":"object","required":["list","name","program","listed_date","score"],"properties":{"list":{"enum":["ofac_sdn","uk_sanctions_list"]},"name":{"type":"string"},"program":{"type":"string"},"listed_date":{"anyOf":[{"type":"string","format":"date"},{"type":"null"}]},"score":{"type":"integer","minimum":1,"maximum":100}}}},
+          "list_dates": {"type":"object","required":["ofac_sdn","uk_sanctions_list"],"properties":{"ofac_sdn":{"type":"string","format":"date"},"uk_sanctions_list":{"type":"string","format":"date"}}},
+          "sources": {"type":"object","required":["ofac_sdn","uk_sanctions_list"],"properties":{"ofac_sdn":{"const":{"name":"US Treasury Office of Foreign Assets Control (OFAC) Specially Designated Nationals List","url":"https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML","listed_date_url":"https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML","license":"US government data (public domain)"}},"uk_sanctions_list":{"const":{"name":"Foreign, Commonwealth & Development Office (FCDO), UK Sanctions List","url":"https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml","license":"Open Government Licence v3.0","license_url":"https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/","attribution":"Contains public sector information licensed under the Open Government Licence v3.0."}}}},
+          "data_source": {"const":"OFAC SDN and FCDO UK Sanctions List"},
+          "source_retrieved_at": {"type":"string","format":"date-time"},
+          "snapshot_date": {"type":"string","format":"date"},
+          "amount_usd": {"const":"0.0015"}
+        }
+      },
+      "SanctionsCheckInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "maxProperties": 1,
+        "required": [],
+        "properties": {
+          "address": {"type":"string","pattern":"^(?:0[xX][0-9a-fA-F]{40}|[1-9A-Za-z][A-Za-z0-9]{25,127}|[A-Za-z][A-Za-z0-9]{0,15}:[A-Za-z0-9]{26,128})$","not":{"pattern":"^(?:0[xX]0{40}|0[xX].{0,39}|0[xX].{41,})$"},"description":"A nonzero EVM address or a listed digital-currency address in its native format."},
+          "name": {"type":"string","minLength":1,"maxLength":200,"description":"A person, entity or vessel name (exact or close full-name match)."}
+        }
+      },
+      "SanctionsCheckNotice": {
+        "type": "object",
+        "required": ["notice","list_dates","sources"],
+        "properties": {
+          "notice": {"const":"Informational list match with each list’s publication date, not a compliance determination or screening of record."},
+          "list_dates": {"type":"object","required":["ofac_sdn","uk_sanctions_list"],"properties":{"ofac_sdn":{"type":["string","null"],"format":"date"},"uk_sanctions_list":{"type":["string","null"],"format":"date"}}},
+          "sources": {"type":"object","required":["ofac_sdn","uk_sanctions_list"],"properties":{"ofac_sdn":{"const":{"name":"US Treasury Office of Foreign Assets Control (OFAC) Specially Designated Nationals List","url":"https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML","listed_date_url":"https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML","license":"US government data (public domain)"}},"uk_sanctions_list":{"const":{"name":"Foreign, Commonwealth & Development Office (FCDO), UK Sanctions List","url":"https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml","license":"Open Government Licence v3.0","license_url":"https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/","attribution":"Contains public sector information licensed under the Open Government Licence v3.0."}}}}
         }
       },
       "PrepaidRefund": {

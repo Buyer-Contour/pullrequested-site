@@ -12,6 +12,7 @@ import { validRivalWeek } from './rival-changes.mjs';
 import { tokenCheckDiscovery, tokenCheckDocs, tokenCheckPath, tokenCheckPrice } from './token-check.mjs';
 import { nameLookupDiscovery, nameLookupDocs, nameLookupPath, nameLookupPrice, parseNameLookup } from './name-lookup.mjs';
 import { parseSecFilings, secFilingsDiscovery, secFilingsDocs, secFilingsPath, secFilingsPrice } from './sec-filings.mjs';
+import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } from './sanctions-check.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -155,6 +156,12 @@ const tools = [
     annotations: readOnly,
     inputSchema: secFilingsDiscovery.querySchema,
   },
+  {
+    name: 'get_sanctions_check_link',
+    description: `Build an OFAC SDN and UK sanctions check URL for one address or name. ${sanctionsNotice} The HTTP API costs 0.0015 even without a match, with prepaid, Base x402 or Tempo MPP. This tool does not fetch results or pay.`,
+    annotations: readOnly,
+    inputSchema: sanctionsCheckDiscovery.querySchema,
+  },
 ];
 
 function rpcFailure(id, code, message) {
@@ -196,6 +203,17 @@ async function callTool(name, args, siteRequest) {
       alternative_payment: 'Base USDC x402', amount_usdc: emailCheckPrice,
       payment: 'Tempo MPP', amount_ousd: emailCheckPrice,
       charge_once_per: ['payer', 'normalized_email', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_sanctions_check_link') {
+    let query;
+    try { query = parseSanctionsQuery(args); }
+    catch (error) { return toolResult({ error: error.message, notice: sanctionsNotice }, true); }
+    const url = new URL(sanctionsCheckPath, 'https://phantompipe.com');
+    url.search = new URLSearchParams(query);
+    return toolResult({ url: url.href, method: 'GET', docs_url: sanctionsCheckDocs, notice: sanctionsNotice,
+      prepaid: { ...prepaidOffer, amount: sanctionsCheckPrice }, alternative_payment: 'Base USDC x402',
+      amount_usdc: sanctionsCheckPrice, payment: 'Tempo MPP', amount_ousd: sanctionsCheckPrice,
+      charge_once_per: sanctionsChargeOncePer });
   }
   if (name === 'get_token_check_link') {
     let address;
@@ -483,7 +501,7 @@ async function dispatch(message, siteRequest) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: 'For Companies House lead lists of recent UK incorporations or single-company profiles, buyer maps, rival reports, Base wallet and token checks or gas estimates, DNS-only email checks, or Basename and ENS lookups, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
+      instructions: `Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.`,
     };
   } else if (method === 'ping') {
     result = {};
