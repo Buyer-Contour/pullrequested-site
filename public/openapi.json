@@ -4,7 +4,7 @@
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
     "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.0015 per non-empty result with a refundable prepaid Base USDC key, or via x402 (Base USDC) or Tempo MPP; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
-    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call",
+    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call",
     "contact": {"email":"dane@phantompipe.com"}
   },
   "servers": [{"url":"https://phantompipe.com"}],
@@ -1226,6 +1226,62 @@
         }
       }
     },
+    "/api/mpp/email-check": {
+      "get": {
+        "operationId": "getEmailCheck",
+        "summary": "Check email syntax and DNS mail routing",
+        "description": "Check ASCII email syntax, public DNS domain and MX routing, and disposable, role-account and free-provider flags. No SMTP probing or mailbox verification. Returns likely for explicit MX on a non-disposable domain, unknown for implicit routing or a routable disposable domain, and no for NXDOMAIN, null MX or no route. Costs 0.0015 USDC prepaid or via Base x402, or 0.0015 OUSD via Tempo MPP, once per payer, lowercase email and UTC date.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
+        "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"5.000000", "deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"DNS-only email check"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
+          "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
+          "charge_once_per": ["payer", "normalized_email", "utc_source_snapshot_date"]
+        },
+        "parameters": [
+          {"name":"email", "in":"query", "description":"Required for a lookup. A bare request without credentials returns a discovery-only 402.", "schema":{"$ref":"#/components/schemas/EmailAddress"}, "example":"user@gmail.com"}
+        ],
+        "responses": {
+          "200": {"$ref":"#/components/responses/EmailCheckResult"},
+          "400": {"description":"Invalid email, query or payment credential. No charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/EmailCheckPaymentRequired"},
+          "429": {"description":"Lookup rate limited; no charge."},
+          "503": {"$ref":"#/components/responses/EmailCheckUnavailable"}
+        }
+      },
+      "post": {
+        "operationId": "postEmailCheck",
+        "summary": "Check email syntax and DNS mail routing using POST",
+        "description": "Same fields and pricing as GET. Send email in the query or JSON body, not both. An empty POST returns a discovery-only 402.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
+        "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"5.000000", "deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"DNS-only email check"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
+          "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
+          "charge_once_per": ["payer", "normalized_email", "utc_source_snapshot_date"]
+        },
+        "parameters": [
+          {"name":"email", "in":"query", "description":"Supply a query email only if there is no request body.", "schema":{"$ref":"#/components/schemas/EmailAddress"}, "example":"user@gmail.com"}
+        ],
+        "requestBody": {
+          "description": "Supply JSON only if the email is not in the query.",
+          "content": {"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["email"],
+            "properties":{"email":{"$ref":"#/components/schemas/EmailAddress"}}},
+            "example":{"email":"user@gmail.com"}}}
+        },
+        "responses": {
+          "200": {"$ref":"#/components/responses/EmailCheckResult"},
+          "400": {"description":"Invalid email, body, query or payment credential. No charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/EmailCheckPaymentRequired"},
+          "429": {"description":"Lookup rate limited; no charge."},
+          "503": {"$ref":"#/components/responses/EmailCheckUnavailable"}
+        }
+      }
+    },
     "/api/mpp/name-lookup": {
       "get": {
         "operationId": "getNameLookup",
@@ -1529,6 +1585,23 @@
         "headers":{"Retry-After":{"schema":{"type":"string"}}},
         "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
       },
+      "EmailCheckResult": {
+        "description":"Paid or previously purchased email check.",
+        "headers":{"Payment-Receipt":{"schema":{"type":"string"}}, "Payment-Response":{"schema":{"type":"string"}}, "X-Payment-Response":{"schema":{"type":"string"}}, "Prepaid-Receipt":{"schema":{"type":"string"}}},
+        "content":{"application/json":{"schema":{"$ref":"#/components/schemas/EmailCheck"}}}
+      },
+      "EmailCheckPaymentRequired": {
+        "description":"Discovery-only challenge for a bare request, or payment required after a successful DNS check. Do not pay a response marked discovery_only.",
+        "headers":{
+          "WWW-Authenticate":{"description":"Tempo MPP challenge.","schema":{"type":"string"}},
+          "Payment-Required":{"description":"Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.","schema":{"type":"string"}}
+        }
+      },
+      "EmailCheckUnavailable": {
+        "description":"A DNS source failure returns source_unavailable and charged:false with Retry-After; the service does not attempt payment. Other 503s may reflect settlement status.",
+        "headers":{"Retry-After":{"schema":{"type":"string"}}},
+        "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
       "InvalidQuote": {
         "description": "Missing or invalid signed quote token.",
         "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
@@ -1628,6 +1701,30 @@
           "basescan_url":{"type":"string","format":"uri"},
           "data_source":{"const":"Base mainnet public chain state"},
           "amount_usd":{"type":"string","const":"0.0015"}
+        }
+      },
+      "EmailAddress": {"type":"string","maxLength":254,"pattern":"^[A-Za-z0-9!#$%&'*+/=?^_`{}|~-]+(?:\\.[A-Za-z0-9!#$%&'*+/=?^_`{}|~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$","not":{"pattern":"^[^@]{65}|\\s"},"description":"One ASCII dot-atom email address with a dotted DNS hostname (punycode allowed); local part at most 64 characters."},
+      "EmailCheck": {
+        "type":"object",
+        "required":["gaps","email","syntax_valid","domain","domain_exists","mx_status","mx_records","disposable","role_account","free_provider","verdict","source_date","source_retrieved_at","snapshot_date","data_source","sources","amount_usd"],
+        "properties": {
+          "gaps":{"type":"array","items":{"type":"string"}},
+          "email":{"$ref":"#/components/schemas/EmailAddress"},
+          "syntax_valid":{"const":true},
+          "domain":{"type":"string"},
+          "domain_exists":{"type":"boolean"},
+          "mx_status":{"enum":["explicit","implicit","null","none"]},
+          "mx_records":{"type":"array","items":{"type":"object","required":["preference","exchange"],"properties":{"preference":{"type":"integer","minimum":0,"maximum":65535},"exchange":{"type":"string"}}}},
+          "disposable":{"type":"boolean"},
+          "role_account":{"type":"boolean"},
+          "free_provider":{"type":"boolean"},
+          "verdict":{"enum":["likely","unknown","no"]},
+          "source_date":{"type":"string","format":"date-time"},
+          "source_retrieved_at":{"type":"string","format":"date-time"},
+          "snapshot_date":{"type":"string","format":"date"},
+          "data_source":{"const":"Public DNS and the CC0 disposable-email-domains blocklist"},
+          "sources":{"type":"array","items":{"type":"object","required":["name","url","licence"],"properties":{"name":{"type":"string"},"url":{"type":"string","format":"uri"},"licence":{"type":"string"},"snapshot_date":{"type":"string","format":"date"}}}},
+          "amount_usd":{"const":"0.0015"}
         }
       },
       "BuyerMapSource": {

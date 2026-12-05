@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { recoverMessageAddress } from 'viem';
+import { emailCheckDiscovery, emailCheckPath, emailCheckPrice } from '../workers/email-check.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
 import { fieldPrice, trackedFields } from '../workers/rival-sources.mjs';
@@ -213,6 +214,24 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.includes(tokenCheck.example_url));
   assert.match(docsHtml, /id="token-check"/);
   assert.match(docsHtml, /get_token_check_link/);
+  const emailCheck = offer.pay_per_call.find(({ id }) => id === 'email-check');
+  assert.deepEqual(emailCheck.methods, ['GET', 'POST']);
+  for (const method of emailCheck.methods) {
+    const { parameters, responses, 'x-payment-info': paymentInfo } = spec.paths[emailCheckPath][method.toLowerCase()];
+    assert.equal(parameters[0].schema.$ref, '#/components/schemas/EmailAddress');
+    assert.equal(responses[200].$ref, '#/components/responses/EmailCheckResult');
+    assert.equal(responses[503].$ref, '#/components/responses/EmailCheckUnavailable');
+    assert.deepEqual(paymentInfo.prepaid, emailCheck.prepaid);
+    assert.equal(paymentInfo.price.amount, emailCheckPrice);
+    assert.deepEqual(paymentInfo.charge_once_per, emailCheck.charge_once_per);
+  }
+  assert.deepEqual(emailCheck.example_json_body, emailCheckDiscovery.queryParams);
+  const emailSchema = spec.components.schemas.EmailCheck;
+  assert.deepEqual({ ...emailSchema, properties: { ...emailSchema.properties, email: spec.components.schemas.EmailAddress } },
+    emailCheckDiscovery.outputSchema);
+  assert.ok(docsHtml.includes(emailCheck.example_url));
+  assert.match(docsHtml, /id="email-check"/);
+  assert.match(docsHtml, /get_email_check_link/);
   const nameLookup = offer.pay_per_call.find(({ id }) => id === 'name-lookup');
   for (const method of nameLookup.methods) {
     const operation = spec.paths['/api/mpp/name-lookup'][method.toLowerCase()];
@@ -503,6 +522,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
+    origin + emailCheckPath + '?' + new URLSearchParams(emailCheckDiscovery.queryParams),
     origin + '/api/mpp/name-lookup?name=jesse.base.eth',
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
   ] });
