@@ -17,7 +17,7 @@ Paid data answers include `next`: optional purchases suggested from the answer, 
 
 ```sh
 URL='https://phantompipe.com/api/mpp/uk-new-companies?sic=62012'
-# Or: URL='https://phantompipe.com/api/mpp/rival-changes'
+# Or: URL='https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects'
 curl -i "$URL"
 ```
 
@@ -91,7 +91,7 @@ Invalid input gets a free HTTP 400; empty or ambiguous results get a free HTTP 2
 
 ## Weekly rival changes (pay per call)
 
-GET [the rival change report](https://phantompipe.com/api/mpp/rival-changes) for this ISO week's changes on Milo (Plazmi), Botto and Infinite Objects versus the previous stored week. Optional `week` (e.g. 2026-W49, tracked weeks only) and `rivals` (comma-separated subset of milo, botto, infinite-objects). Every row has `source_url`, `last_checked`, `status` (changed, unchanged, baseline, unavailable), `value` and `previous_value`; responses include `filter`, `snapshot_date`, and `source_retrieved_at`.
+GET [the rival change report](https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects) for this ISO week's changes on Milo (Plazmi), Botto and Infinite Objects versus the previous stored week. Set `rivals` (milo, botto, infinite-objects, or a comma-separated subset) and optionally `week` (e.g. 2026-W49, tracked weeks only); POST the same fields as JSON if you prefer. The bare path returns a discovery-only 402 with input/output schemas and an example report. Every row has `source_url`, `last_checked`, `status` (changed, unchanged, baseline, unavailable), `value` and `previous_value`; responses include `filter`, `snapshot_date`, and `source_retrieved_at`.
 
 Only changed fields cost money: 0.01 each, up to 0.08. A report with no changed fields returns HTTP 200 without charging or challenging. Otherwise HTTP 402 includes `changed_fields` and `amount_usd`, payable with a prepaid Base USDC key, Base x402 in USDC, or Tempo MPP in OUSD. One charge per payer, week and rival set. Sources are public web pages only. Use `get_offer` with ID `rival-changes` or build a URL with `get_rival_changes_link`. Docs: https://phantompipe.com/docs/#rival-changes
 

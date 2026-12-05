@@ -316,7 +316,7 @@ async function callTool(name, args, siteRequest) {
     }
     const url = new URL(rivalsPath, 'https://phantompipe.com');
     if (args.week) url.searchParams.set('week', args.week);
-    if (selected) url.searchParams.set('rivals', ids.filter((id) => selected.includes(id)).join(','));
+    url.searchParams.set('rivals', ids.filter((id) => !selected || selected.includes(id)).join(','));
     return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', alternative_payment: 'Base USDC x402',
       docs_url: 'https://phantompipe.com/docs/#rival-changes', prepaid: { ...prepaidOffer, amount_per_changed_field: fieldPrice },
       amount_per_changed_field: fieldPrice, no_change_rows_free: true, charge_once_per: ['payer', 'iso_week', 'rival_set'] });

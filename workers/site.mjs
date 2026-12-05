@@ -11,7 +11,7 @@ import { nextRouteDescription } from './next-routes.mjs';
 import { chargeForResult, ledgerExportPath, readFollowOnStats, readLedgerExport } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
-import { createRivalChanges } from './rival-changes.mjs';
+import { createRivalChanges, rivalsExample } from './rival-changes.mjs';
 import { rivalsPath } from './rival-sources.mjs';
 import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
@@ -39,6 +39,7 @@ function x402Discovery(request, url) {
     url.origin + ukCompanyPath + '?number=' + ukCompanyExample,
     url.origin + usBusinessesPath,
     url.origin + secFilingsPath + '?ticker=' + secFilingsExample,
+    url.origin + rivalsPath + '?' + new URLSearchParams(rivalsExample),
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
     url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
