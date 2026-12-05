@@ -287,6 +287,24 @@
       "charge_once_per": ["payer","normalized_query","utc_source_snapshot_date"]
     },
     {
+      "id": "counterparty-check",
+      "name": "Base counterparty check bundle",
+      "description": "Check one Base address in a single call: wallet-check (contract status, nonce, ETH/USDC balances, ERC-8004), Basename/ENS reverse name-lookup, and OFAC SDN + UK sanctions-check together with one summary. Informational list match with each list’s publication date, not a compliance determination or screening of record. Costs 0.004 USDC with prepaid or Base x402, or 0.004 OUSD with Tempo MPP.",
+      "method": "GET",
+      "methods": ["GET","POST"],
+      "url": "https://phantompipe.com/api/mpp/counterparty-check",
+      "docs_url": "https://phantompipe.com/docs/#counterparty-check",
+      "example_url": "https://phantompipe.com/api/mpp/counterparty-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "example_json_body": {"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"},
+      "discovery": "Bare GET or empty POST returns a discovery-only 402. Supply a Base address without credentials to get a payable challenge. Invalid input and source outages are not charged.",
+      "data_source": "Base mainnet public chain state, Ethereum and Base ENS/Basename contract state, OFAC SDN and FCDO UK Sanctions List",
+      "sources": {"base_chain":{"name":"Base mainnet public chain state","license":"Public onchain state"},"ens_and_basenames":{"name":"Ethereum and Base mainnet public ENS and Basename contract state","license":"Public onchain state"},"ofac_sdn":{"name":"US Treasury Office of Foreign Assets Control (OFAC) Specially Designated Nationals List","url":"https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML","listed_date_url":"https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML","license":"US government data (public domain)"},"uk_sanctions_list":{"name":"Foreign, Commonwealth & Development Office (FCDO), UK Sanctions List","url":"https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml","license":"Open Government Licence v3.0","license_url":"https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/","attribution":"Contains public sector information licensed under the Open Government Licence v3.0."}},
+      "prepaid": {"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.004","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>","instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+      "alternative_payment": {"protocol":"x402","scheme":"exact","network":"eip155:8453","currency":"USDC","amount":"0.004"},
+      "payment": {"protocol":"MPP","network":"Tempo","currency":"OUSD","amount":"0.004","empty_results_free":false},
+      "charge_once_per": ["payer","normalized_address","utc_source_snapshot_date"]
+    },
+    {
       "id": "listing-check",
       "name": "Paid API listing check",
       "description": "Check bare-path HTTP 402, x402/MPP challenges, discovery metadata, descriptors and index presence. Get per-check fixes and a link to order hands-on listing help. Invalid or unreachable target URLs are free.",

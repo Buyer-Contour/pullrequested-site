@@ -1,6 +1,7 @@
 import serverManifest from '../server.json' with { type: 'json' };
 import { baseGasDocs, baseGasExample, baseGasPath, baseGasPrice } from './base-gas.mjs';
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
+import { counterpartyCheckDiscovery, counterpartyCheckDocs, counterpartyCheckPath, counterpartyCheckPrice } from './counterparty-check.mjs';
 import { emailCheckDiscovery, emailCheckDocs, emailCheckPath, emailCheckPrice, normalizeEmail } from './email-check.mjs';
 import { nextRouteDescription, paidRouteId } from './next-routes.mjs';
 import { domainCheckDiscovery, domainCheckDocs, domainCheckPath, domainCheckPrice, normalizeDomainCheckInput } from './domain-check.mjs';
@@ -179,6 +180,12 @@ const tools = [
     inputSchema: sanctionsCheckDiscovery.querySchema,
   },
   {
+    name: 'get_counterparty_check_link',
+    description: `Build a Base counterparty check bundle URL combining wallet-check, Basename/ENS reverse lookup, and OFAC/UK sanctions check with one summary. ${sanctionsNotice} The HTTP API costs ${counterpartyCheckPrice} with prepaid, Base x402 or Tempo MPP. This tool does not fetch results or pay.`,
+    annotations: readOnly,
+    inputSchema: counterpartyCheckDiscovery.querySchema,
+  },
+  {
     name: 'get_web_read_link',
     description: 'Build a URL to fetch a public web page and return clean markdown, title, final URL, fetch time and content type. The HTTP API costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. Unreachable URLs and block pages are never charged. This tool does not fetch the page or pay.',
     annotations: readOnly,
@@ -295,6 +302,18 @@ async function callTool(name, args, siteRequest) {
     return toolResult({ url: url.href, method: 'GET', docs_url: walletCheckDocs,
       payment: 'Tempo MPP', amount_ousd: walletCheckPrice,
       alternative_payment: 'Base USDC x402', amount_usdc: walletCheckPrice, prepaid: prepaidOffer,
+      charge_once_per: ['payer', 'normalized_address', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_counterparty_check_link') {
+    let address;
+    try { address = normalizeWalletAddress(args.address); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    const url = new URL(counterpartyCheckPath, 'https://phantompipe.com');
+    url.searchParams.set('address', address);
+    return toolResult({ url: url.href, method: 'GET', docs_url: counterpartyCheckDocs, notice: sanctionsNotice,
+      prepaid: { ...prepaidOffer, amount: counterpartyCheckPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: counterpartyCheckPrice,
+      payment: 'Tempo MPP', amount_ousd: counterpartyCheckPrice,
       charge_once_per: ['payer', 'normalized_address', 'utc_source_snapshot_date'] });
   }
   if (name === 'get_name_lookup_link') {

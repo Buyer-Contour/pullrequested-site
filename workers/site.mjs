@@ -2,6 +2,7 @@ import serverManifest from '../server.json' with { type: 'json' };
 import { withVariant } from '../lib/variants.mjs';
 import { baseGasExample, baseGasPath, handleBaseGas } from './base-gas.mjs';
 import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
+import { counterpartyCheckExample, counterpartyCheckPath, handleCounterpartyCheck } from './counterparty-check.mjs';
 import { emailCheckExample, emailCheckPath, handleEmailCheck } from './email-check.mjs';
 import { followOnStatsPath } from './follow-on-stats.mjs';
 import { domainCheckExample, domainCheckPath, handleDomainCheck } from './domain-check.mjs';
@@ -53,9 +54,10 @@ function x402Discovery(request, url) {
     url.origin + domainCheckPath + '?domain=' + domainCheckExample,
     url.origin + nameLookupPath + '?name=' + nameLookupExample,
     url.origin + sanctionsCheckPath + '?address=' + sanctionsCheckExample,
+    url.origin + counterpartyCheckPath + '?address=' + counterpartyCheckExample,
     url.origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
-  ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice }, paid_answer: nextRouteDescription }, null, 2) + '\n';
+  ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
   } });
@@ -182,6 +184,7 @@ const site = {
     if (pathname === domainCheckPath) return handleDomainCheck(request, env);
     if (pathname === nameLookupPath) return handleNameLookup(request, env);
     if (pathname === sanctionsCheckPath) return handleSanctionsCheck(request, env);
+    if (pathname === counterpartyCheckPath) return handleCounterpartyCheck(request, env);
     if (pathname === webReadPath) return handleWebRead(request, env);
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);

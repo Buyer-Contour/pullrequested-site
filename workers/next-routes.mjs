@@ -73,6 +73,9 @@ export const nextRouteMap = {
     spec('wallet-check', 'address', evm(result.query?.address), 'Inspect the queried address on Base.'),
     spec('name-lookup', 'address', evm(result.query?.address), 'Check the queried address for a verified Basename or ENS primary name.'),
   ],
+  'counterparty-check': (result) => [
+    spec('token-check', 'address', wallet(result), 'If this is a token contract, inspect its ERC-20 metadata.'),
+  ],
   'uk-new-companies': (result) => (result.companies ?? []).slice(0, 3).map((company) =>
     spec('uk-company', 'number', companyNumber(company.company_number), 'Read the Companies House profile for ' + company.name + '.')),
   'uk-company': (result) => [

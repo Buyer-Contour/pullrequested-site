@@ -164,6 +164,14 @@ const fail = (error, status, headers) => failure(error, status, null, headers, s
 const terms = { amount: walletCheckPrice, description: 'Base wallet and ERC-8004 agent registration check',
   docsUrl: walletCheckDocs, source, discovery: walletCheckDiscovery };
 
+export async function runWalletCheck(env, address) {
+  for (const url of new Set([env.BASE_RPC_URL?.trim(), defaultRpc, fallbackRpc].filter(Boolean))) {
+    try { return await readSnapshot(url, address); }
+    catch {}
+  }
+  throw new Error('source_unavailable');
+}
+
 export async function handleWalletCheck(request, env) {
   if (request.method !== 'GET' && request.method !== 'POST') {
     const response = fail('method_not_allowed', 405, { Allow: 'GET, POST' });
@@ -183,12 +191,8 @@ export async function handleWalletCheck(request, env) {
     if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'wallet-check:' + ip })).success) {
       return fail('wallet_check_rate_limited', 429, { 'Retry-After': '60' });
     }
-    for (const url of new Set([env.BASE_RPC_URL?.trim(), defaultRpc, fallbackRpc].filter(Boolean))) {
-      let result;
-      try { result = await readSnapshot(url, address); }
-      catch { continue; }
-      return chargeForResult(request, env, { ...terms, scope: walletCheckPath + ':' + address, result, free: false });
-    }
+    const result = await runWalletCheck(env, address);
+    return chargeForResult(request, env, { ...terms, scope: walletCheckPath + ':' + address, result, free: false });
   } catch {}
   return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
     503, { 'Retry-After': retryAfter });

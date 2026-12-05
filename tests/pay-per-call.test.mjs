@@ -34,6 +34,7 @@ import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../wo
 import { WalletWatches, walletWatchDiscovery, walletWatchPath, walletWatchPrice } from '../workers/wallet-watch.mjs';
 import { nameLookupDiscovery, nameLookupExample, nameLookupPath } from '../workers/name-lookup.mjs';
 import { sanctionsCheckDiscovery, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from '../workers/sanctions-check.mjs';
+import { counterpartyCheckDiscovery, counterpartyCheckExample, counterpartyCheckPath, counterpartyCheckPrice, counterpartySources } from '../workers/counterparty-check.mjs';
 import { SanctionsSnapshots, sanctionsSources } from '../workers/sanctions-sources.mjs';
 import { fetchSanctionsTls } from '../workers/sanctions-transport.mjs';
 
@@ -1155,6 +1156,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
     'token-check': [{ address }, [['wallet-check', 'address', address], ['name-lookup', 'address', address], ['sanctions-check', 'address', address]]],
     'name-lookup': [{ address }, [['wallet-check', 'address', address], ['token-check', 'address', address], ['sanctions-check', 'address', address]]],
     'sanctions-check': [{ query: { address } }, [['wallet-check', 'address', address], ['name-lookup', 'address', address]]],
+    'counterparty-check': [{ address }, [['token-check', 'address', address]]],
     'listing-order': [{ order_id: 'test' }, []],
   };
   for (const { id } of offers) assert.ok(Object.hasOwn(cases, id) && Object.hasOwn(nextRouteMap, id), id);
@@ -4632,4 +4634,200 @@ test('web-read ignores closing main tags inside HTML comments and scripts', asyn
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.match(body.markdown, /Tail content must not be cropped\./);
+});
+
+test('bare counterparty-check returns discovery-only 402 with 0.004 price, valid Bazaar schema, and rejects credentials', async () => {
+  const { env, request, dbs } = fixture();
+  const obsoleteRecipient = '0x1f31A5bFf4F43e6a7670D1125f52d8a845d9C85F';
+  env.MPP_PAY_TO = obsoleteRecipient;
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => assert.fail('discovery must not read sanctions') };
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(counterpartyCheckPath, init);
+    assert.equal(response.status, 402, await response.clone().text());
+    const { request: terms } = Challenge.fromResponse(response);
+    assert.equal(terms.recipient, basePayTo);
+    assert.equal(terms.amount, '4000');
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.prepaid.amount, counterpartyCheckPrice);
+    assert.equal(body.notice, sanctionsNotice);
+    assert.deepEqual(body.list_dates, { ofac_sdn: null, uk_sanctions_list: null });
+    assert.deepEqual(body.sources, counterpartySources);
+    assert.equal(body.discovery_only, true);
+    assert.deepEqual(body.input_schema, counterpartyCheckDiscovery.querySchema);
+    assert.equal(body.accepts[0].payTo, basePayTo);
+    assert.equal(body.accepts[0].maxAmountRequired, '4000');
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(offer.accepts[0].amount, '4000');
+    assert.equal(offer.accepts[0].payTo, basePayTo);
+    const extension = offer.extensions.bazaar;
+    assertValidBazaar(extension);
+    const key = init.method === 'GET' ? 'queryParams' : 'body';
+    assert.deepEqual(extension.info.input[key], { address: counterpartyCheckExample });
+    assert.deepEqual(extension.schema.properties.output.properties.example, counterpartyCheckDiscovery.outputSchema);
+    assert.doesNotMatch(JSON.stringify(extension), /\(\?[=!<]/);
+    const badExample = structuredClone(extension);
+    badExample.info.input[key] = { address: zeroAddress };
+    assert.equal(validateDiscoveryExtension(badExample).valid, false);
+    assert.ok(!JSON.stringify([body, terms, offer, [...response.headers]]).toLowerCase().includes(obsoleteRecipient.toLowerCase()));
+    const withCredentials = await request(counterpartyCheckPath, { ...init, headers: { Authorization: 'Bearer test' } });
+    assert.equal(withCredentials.status, 400);
+    assert.equal(withCredentials.headers.get('Payment-Required'), null);
+  }
+  assert.equal(dbs.size, 0);
+});
+
+test('counterparty-check rejects malformed inputs with free 400 and never charges', async () => {
+  const { env, request, dbs } = fixture();
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => assert.fail('invalid input must not read sanctions') };
+  const badCalls = [
+    [counterpartyCheckPath + '?address=not-an-address', { method: 'GET' }],
+    [counterpartyCheckPath + '?address=' + zeroAddress, { method: 'GET' }],
+    [counterpartyCheckPath + '?address=' + counterpartyCheckExample + '&extra=1', { method: 'GET' }],
+    [counterpartyCheckPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{bad' }],
+    [counterpartyCheckPath + '?address=' + counterpartyCheckExample, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address: counterpartyCheckExample }) }],
+  ];
+  for (const [url, init] of badCalls) {
+    const response = await request(url, init);
+    assert.equal(response.status, 400, url);
+    assert.equal(response.headers.get('Payment-Required'), null);
+    const body = await response.json();
+    assert.equal(body.notice, sanctionsNotice);
+    assert.deepEqual(body.sources, counterpartySources);
+  }
+  assert.equal(dbs.size, 0);
+});
+
+test('counterparty-check bundles wallet-check, name-lookup and sanctions-check with summary, 0.004 price, and dedupe', async (t) => {
+  const { env, dbs, request } = fixture();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T12:00:00Z') });
+  const rows = new Map();
+  const sql = { exec(statement, ...args) {
+    if (statement.startsWith('DELETE')) rows.clear();
+    if (statement.startsWith('INSERT')) rows.set(...(args.length === 1 ? [0, ...args] : args));
+    if (statement.startsWith('SELECT')) {
+      const output = [...rows].filter(([position]) => statement.includes('= 0') ? position === 0 : position > 0)
+        .map(([, payload]) => ({ payload }));
+      return Object.assign(output, { toArray: () => output });
+    }
+  } };
+  const snapshots = new SanctionsSnapshots({ storage: { sql, transactionSync: (fn) => fn() } });
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: (url, init) => snapshots.fetch(new Request(url, init)) }) };
+  const counterpartyFetch = async (url, init) => {
+    assert.equal(init.redirect, 'manual');
+    if (sanctionsFeeds.has(url)) return new Response(sanctionsFeeds.get(url));
+    const parsed = JSON.parse(init.body);
+    if (ethRpcOrigins.includes(new URL(url).origin)) return nameRpc(url, init);
+    if (parsed.method === 'eth_call' && [
+      '0xB94704422c2a1E396835A571837Aa5AE53285a95',
+      '0x0000000000D8e504002cC26E3Ec46D81971C1664',
+      basenameResolver,
+    ].includes(parsed.params?.[0]?.to)) return nameRpc(url, init);
+    const normalizedBody = parsed.method === 'eth_call'
+      ? init.body.replace(new RegExp(sanctionsAddress.slice(2), 'gi'), counterpartyCheckExample.slice(2).toLowerCase())
+      : init.body.replace(new RegExp(sanctionsAddress.slice(2), 'gi'), counterpartyCheckExample.slice(2));
+    return walletRpc({ ...init, body: normalizedBody });
+  };
+  t.mock.method(globalThis, 'fetch', counterpartyFetch);
+
+  // Unpaid valid request returns payable 402 at 0.004
+  const unpaid = await request(counterpartyCheckPath + '?address=' + counterpartyCheckExample);
+  assert.equal(unpaid.status, 402);
+  const unpaidOffer = JSON.parse(Buffer.from(unpaid.headers.get('Payment-Required'), 'base64'));
+  assert.equal(unpaidOffer.accepts[0].amount, '4000');
+  assert.equal(unpaidOffer.accepts[0].payTo, basePayTo);
+
+  // Paid request via prepaid Bearer key
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '10000' });
+  const headers = { Authorization: 'Bearer ' + key };
+
+  const first = await request(counterpartyCheckPath + '?address=' + counterpartyCheckExample, { headers });
+  assert.equal(first.status, 200, await first.clone().text());
+  const body = await first.json();
+  assert.equal(body.address, counterpartyCheckExample);
+  assert.equal(body.notice, sanctionsNotice);
+  assert.deepEqual(body.list_dates, sanctionsListDates);
+  assert.deepEqual(body.sources, counterpartySources);
+  assert.equal(body.snapshot_date, '2026-12-05');
+  assert.match(body.source_date, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(body.summary.sanctions_notice, sanctionsNotice);
+  assert.deepEqual(body.summary.sanctions_list_dates, sanctionsListDates);
+  assert.equal(body.summary.sanctions_list_match, false);
+  assert.equal(body.summary.sanctions_match_count, 0);
+  assert.equal(body.summary.account_type, body.wallet_check.is_contract ? 'contract' : 'eoa');
+  assert.equal(body.summary.is_contract, body.wallet_check.is_contract);
+  assert.equal(body.summary.eth_balance, body.wallet_check.eth_balance);
+  assert.equal(body.summary.usdc_balance, body.wallet_check.usdc_balance);
+  assert.equal(body.wallet_check.address, counterpartyCheckExample);
+  assert.equal(body.name_lookup.address, counterpartyCheckExample);
+  assert.equal(body.sanctions_check.match, false);
+  assert.equal(body.sanctions_check.notice, sanctionsNotice);
+  assert.deepEqual(body.next.map(({ route }) => route), ['token-check']);
+  assert.equal(ledger.get(accountKey).balanceUnits, '6000');
+
+  // Repeat same payer + normalized address (lowercase via POST JSON) same UTC day is free (deduped)
+  const second = await request(counterpartyCheckPath, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ address: counterpartyCheckExample.toLowerCase() }),
+  });
+  assert.equal(second.status, 200);
+  assert.equal(second.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
+  assert.equal(ledger.get(accountKey).balanceUnits, '6000');
+
+  // Sanctions match case preserves informational list match wording and count in summary
+  const matched = await request(counterpartyCheckPath + '?address=' + sanctionsAddress, { headers });
+  assert.equal(matched.status, 200);
+  const matchedBody = await matched.json();
+  assert.equal(matchedBody.summary.sanctions_list_match, true);
+  assert.equal(matchedBody.summary.sanctions_match_count, 1);
+  assert.equal(matchedBody.sanctions_check.match, true);
+  assert.equal(matchedBody.sanctions_check.matches[0].list, 'ofac_sdn');
+  assert.equal(matchedBody.summary.sanctions_notice, sanctionsNotice);
+  assert.equal(ledger.get(accountKey).balanceUnits, '2000');
+});
+
+test('counterparty-check returns free 503 with Retry-After and never charges when any upstream source fails', async (t) => {
+  const { env, dbs, request } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '10000' });
+  const headers = { Authorization: 'Bearer ' + key };
+
+  // Case 1: sanctions feed unavailable
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: () => Response.json({ error: 'source_unavailable', charged: false }, { status: 503, headers: { 'Retry-After': '60' } }) }) };
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const parsed = JSON.parse(init.body);
+    if (ethRpcOrigins.includes(new URL(url).origin)) return nameRpc(url, init);
+    if (parsed.method === 'eth_call' && [
+      '0xB94704422c2a1E396835A571837Aa5AE53285a95',
+      '0x0000000000D8e504002cC26E3Ec46D81971C1664',
+      basenameResolver,
+    ].includes(parsed.params?.[0]?.to)) return nameRpc(url, init);
+    const normalizedBody = parsed.method === 'eth_call'
+      ? init.body.replace(new RegExp(sanctionsAddress.slice(2), 'gi'), counterpartyCheckExample.slice(2).toLowerCase())
+      : init.body.replace(new RegExp(sanctionsAddress.slice(2), 'gi'), counterpartyCheckExample.slice(2));
+    return walletRpc({ ...init, body: normalizedBody });
+  });
+  const sanctionsFail = await request(counterpartyCheckPath + '?address=' + counterpartyCheckExample, { headers });
+  assert.equal(sanctionsFail.status, 503);
+  assert.equal(sanctionsFail.headers.get('Retry-After'), '60');
+  assert.equal(sanctionsFail.headers.get('Payment-Required'), null);
+  const failBody = await sanctionsFail.json();
+  assert.equal(failBody.error, 'source_unavailable');
+  assert.equal(failBody.charged, false);
+  assert.equal(failBody.notice, sanctionsNotice);
+  assert.equal(ledger.get(accountKey).balanceUnits, '10000');
+
+  // Case 2: wallet RPC unavailable
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: () => Response.json({ match: false, matches: [], list_dates: sanctionsListDates, snapshot_date: '2026-12-05' }) }) };
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  const rpcFail = await request(counterpartyCheckPath + '?address=' + counterpartyCheckExample, { headers });
+  assert.equal(rpcFail.status, 503);
+  assert.ok(Number(rpcFail.headers.get('Retry-After')) > 0);
+  assert.equal(ledger.get(accountKey).balanceUnits, '10000');
 });
