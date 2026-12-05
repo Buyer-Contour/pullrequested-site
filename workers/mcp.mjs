@@ -3,6 +3,7 @@ import { baseGasDocs, baseGasExample, baseGasPath, baseGasPrice } from './base-g
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { emailCheckDiscovery, emailCheckDocs, emailCheckPath, emailCheckPrice, normalizeEmail } from './email-check.mjs';
 import { nextRouteDescription, paidRouteId } from './next-routes.mjs';
+import { domainCheckDiscovery, domainCheckDocs, domainCheckPath, domainCheckPrice, normalizeDomainCheckInput } from './domain-check.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
 import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
@@ -146,6 +147,12 @@ const tools = [
     inputSchema: emailCheckDiscovery.querySchema,
   },
   {
+    name: 'get_domain_check_link',
+    description: 'Build a .com or .net domain registration and email DNS check URL. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP. This tool does not query sources or pay.',
+    annotations: readOnly,
+    inputSchema: domainCheckDiscovery.querySchema,
+  },
+  {
     name: 'get_name_lookup_link',
     description: 'Build a Basename or ENS lookup URL: name to address, or address to verified primary names. Send name or address, not both. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP; unresolved lookups are free. This tool does not read the chain or pay.',
     annotations: readOnly,
@@ -219,6 +226,16 @@ async function callTool(name, args, siteRequest) {
       prepaid: { ...prepaidOffer, amount: sanctionsCheckPrice }, alternative_payment: 'Base USDC x402',
       amount_usdc: sanctionsCheckPrice, payment: 'Tempo MPP', amount_ousd: sanctionsCheckPrice,
       charge_once_per: sanctionsChargeOncePer });
+  }
+  if (name === 'get_domain_check_link') {
+    let domain;
+    try { domain = normalizeDomainCheckInput(args.domain); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    const url = new URL(domainCheckPath, 'https://phantompipe.com');
+    url.searchParams.set('domain', domain);
+    return toolResult({ url: url.href, method: 'GET', docs_url: domainCheckDocs, prepaid: prepaidOffer,
+      alternative_payment: 'Base USDC x402', amount_usdc: domainCheckPrice, payment: 'Tempo MPP', amount_ousd: domainCheckPrice,
+      charge_once_per: ['payer', 'normalized_domain', 'utc_source_snapshot_date'] });
   }
   if (name === 'get_token_check_link') {
     let address;
@@ -507,7 +524,7 @@ async function dispatch(message, siteRequest) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: `Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.`,
+      instructions: `Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.`,
     };
   } else if (method === 'ping') {
     result = {};

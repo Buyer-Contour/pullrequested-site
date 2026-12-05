@@ -1,6 +1,6 @@
 # Phantom Pipe
 
-> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes, Base wallet and token checks, Base gas estimates, DNS-only email checks, or Basename and ENS lookups. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
+> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes, Base wallet and token checks, Base gas estimates, DNS-only email checks, domain checks, or Basename and ENS lookups. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
 
 ## First call
 
@@ -142,6 +142,14 @@ Pay 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via T
 GET [an SEC filing history](https://phantompipe.com/api/mpp/sec-filings?ticker=AAPL) or POST query parameters or JSON such as `{"cik":"0000320193","forms":"8-K,10-K"}` to `/api/mpp/sec-filings`. Supply just one ticker or CIK; `forms` is an optional comma-separated filter. The issuer and latest 20 matching filings include EDGAR accession links and 8-K item codes. Results include a source date, retrieval time, source URL and attribution to SEC EDGAR; the federal metadata is US public domain. That attribution does not cover the linked filing documents. A lookup scans at most five older submission files; `older_filings_not_scanned: true` means older files could contain more matches.
 
 Pay 0.0015 USDC with a prepaid Bearer key or Base x402, or 0.0015 OUSD via Tempo MPP. Empty filing results are free; partial results with at least one filing cost the usual price. The same payer, resolved CIK and normalized form filter are charged only once per UTC day. A bare GET or empty POST returns a discovery-only 402; do not pay it. Invalid input (400), unknown issuers (404) and source failures (503 with `Retry-After`) are free. MCP's `get_sec_filings_link` builds the URL; payment happens over HTTP. [Guide](https://phantompipe.com/docs/#sec-filings).
+
+## Domain registration and email DNS check (pay per call)
+
+GET [a domain check](https://phantompipe.com/api/mpp/domain-check?domain=example.com) or POST to the same URL. A POST can send JSON `{"domain":"example.com"}` to `/api/mpp/domain-check` instead. Send one registered .com or .net domain in ASCII (Punycode for IDNs). Bare GET and empty POST return a discovery-only 402; do not pay it.
+
+Get the registrar, creation and expiration dates, age in days, status, nameservers, MX, inferred mail provider, SPF and DMARC. The observation time and source terms accompany per-request IANA-bootstrapped Verisign RDAP and public DNS over HTTPS data.
+
+Pay 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. Repeat with the same payer and normalized domain on the same UTC snapshot date without another charge. Invalid or unsupported input is a free 400; an absent registry record is a free 404; a source outage is a free 503 with `Retry-After`. MCP's `get_domain_check_link` builds the URL; payment happens over HTTP. [Guide](https://phantompipe.com/docs/#domain-check).
 
 ## Basename and ENS lookup (pay per call)
 

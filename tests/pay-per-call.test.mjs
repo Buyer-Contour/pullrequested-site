@@ -18,6 +18,7 @@ import { rivalsPath } from '../workers/rival-sources.mjs';
 import { emailCheckDiscovery, emailCheckExample, emailCheckPath } from '../workers/email-check.mjs';
 import { followOnStatsPath, recordFollowOn } from '../workers/follow-on-stats.mjs';
 import { nextRouteMap, paidNext } from '../workers/next-routes.mjs';
+import { domainCheckDiscovery, domainCheckExample, domainCheckPath } from '../workers/domain-check.mjs';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
@@ -2977,6 +2978,161 @@ test('email check charges prepaid once per lowercase email and UTC day across GE
   assert.equal(next.status, 200);
   const nextBody = await next.json();
   assert.deepEqual([nextBody.verdict, nextBody.snapshot_date], ['no', '2026-12-06']);
+  assert.equal(ledger.get(account).balanceUnits, '2000');
+});
+
+const domainQuery = '?domain=' + domainCheckExample;
+const domainRdap = domainCheckDiscovery.outputExample.sources[1].url;
+
+function domainSources(input, init, { rdap, dns } = {}) {
+  const url = new URL(input);
+  assert.equal(init.redirect, 'manual');
+  assert.ok(init.signal);
+  if (url.origin === 'https://data.iana.org') {
+    assert.equal(url.href, 'https://data.iana.org/rdap/dns.json');
+    return Response.json({ services: [[['com'], ['https://rdap.verisign.com/com/v1/']]] });
+  }
+  if (url.href === domainRdap) {
+    if (rdap) return rdap;
+    return Response.json({
+      objectClassName: 'domain', ldhName: 'EXAMPLE.COM', status: ['active'],
+      entities: [
+        { roles: ['registrant'], vcardArray: ['vcard', [['fn', {}, 'text', 'Private contact']]] },
+        { roles: ['registrar'], vcardArray: ['vcard', [['fn', {}, 'text', 'Example Registrar']]] },
+      ],
+      events: [{ eventAction: 'registration', eventDate: '2026-12-04T00:00:00Z' },
+        { eventAction: 'expiration', eventDate: '2027-12-04T00:00:00Z' }],
+      nameservers: [{ ldhName: 'OLD.EXAMPLE.NET' }],
+    });
+  }
+  assert.ok(['https://cloudflare-dns.com', 'https://dns.google'].includes(url.origin), url.href);
+  if (dns) return dns(url);
+  const name = url.searchParams.get('name');
+  const type = url.searchParams.get('type');
+  assert.ok([domainCheckExample, '_dmarc.' + domainCheckExample].includes(name));
+  const answer = {
+    NS: [[2, 'NS2.EXAMPLE.NET.'], [2, 'ns1.example.net.']],
+    MX: [[15, '20 mx.example.net.'], [15, '10 ASPMX.L.GOOGLE.COM.']],
+    TXT: name.startsWith('_dmarc.') ? [[16, '"v=DMARC1;" " p=reject"']] :
+      [[16, '"site-verification=abc"'], [16, '"v=spf1 " "include:_spf.google.com -all"']],
+  }[type];
+  return Response.json({ Status: 0, Answer: answer.map(([type, data]) => ({ type, data })) });
+}
+
+test('domain check bare GET and POST advertise prepaid, x402 Bazaar and Tempo without reading or charging', async (t) => {
+  const { env, request, dbs } = fixture();
+  env.MPP_PAY_TO = from;
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+  for (const method of ['GET', 'POST']) {
+    const response = await request(domainCheckPath, { method });
+    assert.equal(response.status, 402);
+    const { request: challenge } = Challenge.fromResponse(response);
+    assert.equal(challenge.recipient, basePayTo);
+    assert.equal(challenge.amount, '1500');
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.discovery_only, true);
+    assert.deepEqual(body.input_schema, domainCheckDiscovery.querySchema);
+    const { accepts, extensions: { bazaar } } = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(accepts[0].payTo, basePayTo);
+    assert.equal(accepts[0].amount, '1500');
+    assertValidBazaar(bazaar);
+    const key = method === 'GET' ? 'queryParams' : 'body';
+    assert.equal(bazaar.info.input.method, method);
+    assert.deepEqual(bazaar.info.input[key], { domain: domainCheckExample });
+    assert.deepEqual(bazaar.schema.properties.output.properties.example, domainCheckDiscovery.outputSchema);
+    assert.doesNotMatch(JSON.stringify(bazaar.schema), /\(\?[=!<]/);
+    bazaar.info.input[key].domain = '127.0.0.1';
+    assert.equal(validateDiscoveryExtension(bazaar).valid, false);
+  }
+  const malformed = [
+    ['?domain=https%3A%2F%2Fexample.com'], ['?domain=127.0.0.1'], ['?domain=-example.com'],
+    ['?domain=example.com%0A'], ['?domain=example.org'], [domainQuery + '&domain=foo.com'],
+    [domainQuery, { method: 'POST', body: '{}' }], ['', { method: 'POST', body: '{' }],
+    ['', { method: 'POST', body: '{"domain":42}' }], ['', { method: 'POST', body: ' '.repeat(2049) }],
+    [''],
+  ];
+  for (const [query, init] of malformed) {
+    const response = await request(domainCheckPath + query, { ...init, headers: { 'Payment-Signature': 'invalid' } });
+    assert.equal(response.status, 400, query);
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+  }
+  assert.equal((await request(domainCheckPath, { method: 'HEAD' })).headers.get('Allow'), 'GET, POST');
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+test('domain check does not charge for failed sources, missing registration or registry quota', async (t) => {
+  const { env, request, dbs } = fixture();
+  let stub;
+  const mock = t.mock.method(globalThis, 'fetch', (input, init) => domainSources(input, init, stub));
+  for (const failure of [
+    { rdap: Response.redirect('https://unapproved.example', 302) },
+    { rdap: new Response(null, { status: 429 }) },
+    { dns: () => Response.json({ Status: 2 }) },
+  ]) {
+    stub = failure;
+    const response = await request(domainCheckPath + domainQuery, { headers: { 'Payment-Signature': 'invalid' } });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Retry-After'), '30');
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal((await response.json()).charged, false);
+  }
+  stub = { rdap: Response.json({ errorCode: 404 }, { status: 404 }) };
+  assert.equal((await request(domainCheckPath + domainQuery)).status, 404);
+  const before = mock.mock.callCount();
+  env.UK_COMPANY_LOOKUPS = { limit: async ({ key }) => ({ success: key !== 'domain-check:verisign' }) };
+  assert.equal((await request(domainCheckPath + domainQuery)).status, 429);
+  assert.equal(mock.mock.callCount(), before);
+  assert.equal(dbs.size, 0);
+});
+
+test('domain check charges prepaid once per normalized domain and UTC day after both sources succeed', async (t) => {
+  const { request, dbs } = fixture();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:55:00Z') });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '5000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  let stub;
+  const mock = t.mock.method(globalThis, 'fetch', (input, init) => domainSources(input, init, stub));
+  const response = await request(domainCheckPath + domainQuery, { headers });
+  assert.equal(response.status, 200);
+  const receipt = response.headers.get('Prepaid-Receipt');
+  assert.ok(receipt);
+  const result = await response.json();
+  assert.deepEqual(result, {
+    ...domainCheckDiscovery.outputExample,
+    registrar: 'Example Registrar', created: '2026-12-04T00:00:00.000Z', expires: '2027-12-04T00:00:00.000Z',
+    age_days: 1, status: ['active'], nameservers: ['ns1.example.net', 'ns2.example.net'],
+    mx: [{ priority: 10, host: 'aspmx.l.google.com' }, { priority: 20, host: 'mx.example.net' }],
+    mail_provider: 'Google Workspace', spf: ['v=spf1 include:_spf.google.com -all'], dmarc: ['v=DMARC1; p=reject'],
+    source_date: '2026-12-05T23:55:00.000Z', source_retrieved_at: '2026-12-05T23:55:00.000Z', snapshot_date: '2026-12-05',
+  });
+  assert.equal(mock.mock.callCount(), 6);
+  const post = () => request(domainCheckPath, { method: 'POST', headers, body: '{"domain":"EXAMPLE.COM."}' });
+  for (const repeat of [await post(), await request(domainCheckPath + domainQuery, { method: 'POST', headers })]) {
+    assert.equal(repeat.status, 200);
+    assert.equal(repeat.headers.get('Prepaid-Receipt'), receipt);
+    assert.deepEqual(await repeat.json(), result);
+  }
+  assert.equal(ledger.get(account).balanceUnits, '3500');
+  t.mock.timers.tick(10 * 60_000);
+  stub = { dns: () => Response.json({ Status: 2 }) };
+  assert.equal((await post()).status, 503);
+  assert.equal(ledger.get(account).balanceUnits, '3500');
+  stub = { dns: (url) => url.origin === 'https://cloudflare-dns.com'
+    ? Response.json({ Status: 2 }) : Response.json({ Status: 0 }) };
+  const next = await post();
+  assert.equal(next.status, 200);
+  const partial = await next.json();
+  assert.equal(partial.snapshot_date, '2026-12-06');
+  assert.equal(partial.age_days, 2);
+  assert.deepEqual(partial.nameservers, ['old.example.net']);
+  assert.deepEqual([partial.mx, partial.mail_provider, partial.spf, partial.dmarc], [[], null, [], []]);
+  assert.equal(partial.sources[2].name, 'Google Public DNS');
   assert.equal(ledger.get(account).balanceUnits, '2000');
 });
 
