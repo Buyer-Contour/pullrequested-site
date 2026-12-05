@@ -439,6 +439,7 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   assert.ok(llms.includes('(' + siteUrl + 'receipts/)'));
   assert.ok(asset('sitemap.xml').includes('<loc>' + siteUrl + 'receipts/</loc>'));
   assert.ok(asset('lab-notes/index.html').includes('href="/quote/"'));
+  assert.ok(asset('listing/index.html').includes('href="https://phantompipe.com/api/mpp/uk-company"'));
   assert.ok(asset('robots.txt').includes('Sitemap: ' + siteUrl + 'sitemap.xml'));
   assert.equal(asset('.well-known/x402.json'), read('public/.well-known/x402.json'));
   assert.equal(asset('.surgeignore'), '!/.well-known/\n');
