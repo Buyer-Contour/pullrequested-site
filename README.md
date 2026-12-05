@@ -62,6 +62,8 @@ For [SEC EDGAR filings](https://phantompipe.com/docs/#sec-filings), run `npx wra
 
 For [URL-to-markdown web read](https://phantompipe.com/docs/#web-read), run `npx wrangler@4 deploy --config wrangler.site.toml` only. It reuses the existing site Worker payment, rate-limit and ledger bindings; no new secret, Durable Object migration, or payments Worker deploy is required. After deployment, check bare GET and POST at `https://phantompipe.com/api/mpp/web-read` for a discovery-only 402, and `?url=https%3A%2F%2Fexample.com%2F` for a payable 402.
 
+For [ECB FX conversions](https://phantompipe.com/docs/#fx-rate), deploy only the site Worker: `npx wrangler@4 deploy --config wrangler.site.toml`. The ECB charges nothing for the underlying data; the 0.0015 price covers the conversion service. No new secret, migration or payments Worker deploy is required. After deployment, confirm bare GET and POST at `https://phantompipe.com/api/mpp/fx-rate` return a discovery-only 402; `?base=EUR&quote=USD&amount=100&date=` should return a payable 402.
+
 ### Prepaid refunds
 
 Use `POST /api/prepaid/keys?amount=5.00` to request a 5 USDC top-up in one Base transfer, or `POST /api/prepaid/top-up?amount=5.00` with the existing Bearer key. Send the exact quoted amount, which may differ slightly. Each transfer is capped at 5 USDC.

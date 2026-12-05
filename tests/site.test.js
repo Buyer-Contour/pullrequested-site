@@ -321,6 +321,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { secFilingsPath, secFilingsPrice } = await import('../workers/sec-filings.mjs');
   const { sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } = await import('../workers/sanctions-check.mjs');
   const { webReadPath, webReadPrice } = await import('../workers/web-read.mjs');
+  const { fxRatePath, fxRatePrice } = await import('../workers/fx-rate.mjs');
 
   assert.equal(manifest.x402Version, 2);
   assert.equal(manifest.name, offer.name);
@@ -335,6 +336,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', ukCompanyPath],
     ['GET', usBusinessesPath],
     ['GET', secFilingsPath],
+    ['GET', fxRatePath],
     ['GET', '/api/mpp/rival-changes'],
     ['GET', buyerMapPath],
     ['GET', walletCheckPath],
@@ -390,6 +392,11 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.ok(listing.includes('href="/docs/#web-read"'));
   assert.deepEqual(manifest.resources.find(({ path }) => path === webReadPath).payment,
     { ...paid.payment, amount: usdUnits(webReadPrice), amount_usdc: webReadPrice });
+  const fxExample = new URL(offer.pay_per_call.find(({ id }) => id === 'fx-rate').example_url);
+  assert.ok(listing.includes('href="' + (fxExample.pathname + fxExample.search).replaceAll('&', '&amp;') + '"'));
+  assert.ok(listing.includes('href="/docs/#fx-rate"'));
+  assert.deepEqual(manifest.resources.find(({ path }) => path === fxRatePath).payment,
+    { ...paid.payment, amount: usdUnits(fxRatePrice), amount_usdc: fxRatePrice });
   const tokenExample = new URL(offer.pay_per_call.find(({ id }) => id === 'token-check').example_url);
   assert.ok(listing.includes(`href="${tokenExample.pathname}${tokenExample.search}"`));
   assert.ok(listing.includes('href="/docs/#token-check"'));
@@ -511,6 +518,7 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   assert.ok(asset('sitemap.xml').includes('<loc>' + siteUrl + 'receipts/</loc>'));
   assert.ok(asset('lab-notes/index.html').includes('href="/quote/"'));
   assert.ok(asset('listing/index.html').includes('href="https://phantompipe.com/api/mpp/uk-company"'));
+  assert.ok(asset('listing/index.html').includes('href="https://phantompipe.com/api/mpp/fx-rate?base=EUR&amp;quote=USD&amp;amount=100&amp;date=2025-01-05"'));
   assert.ok(asset('robots.txt').includes('Sitemap: ' + siteUrl + 'sitemap.xml'));
   assert.equal(asset('.well-known/x402.json'), read('public/.well-known/x402.json'));
   assert.equal(asset('.surgeignore'), '!/.well-known/\n');
