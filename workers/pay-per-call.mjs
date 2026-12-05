@@ -5,6 +5,7 @@ import { formatUnits } from 'viem';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
 import { followOnStatsPath, legacyFollowOnPath, listFollowOns, recordFollowOn } from './follow-on-stats.mjs';
 import { paidNext, paidRouteId } from './next-routes.mjs';
+import { expireOutsidePayers, listOutsidePayers, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
 import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
@@ -49,15 +50,15 @@ export async function readLedgerExport(request, env) {
   }
 }
 
-export async function readFollowOnStats(request, env) {
+export async function readPaidRouteStats(request, env) {
   const denied = ledgerReadError(request, env);
   if (denied) return denied;
-  const url = new URL('https://results.internal' + followOnStatsPath);
-  url.search = new URL(request.url).search;
+  const { pathname, search } = new URL(request.url);
+  const url = new URL(pathname + search, 'https://results.internal');
   try {
     return await env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName).fetch(url.toString());
   } catch {
-    return json({ error: 'follow_on_stats_unavailable' }, 503);
+    return json({ error: pathname === followOnStatsPath ? 'follow_on_stats_unavailable' : 'outside_payer_stats_unavailable' }, 503);
   }
 }
 
@@ -432,6 +433,20 @@ export class PayPerCallLedger {
     return next;
   }
 
+  recordPaidCall(event) {
+    if (recordFollowOn(this.storage, event) === 'duplicate') return;
+    const failed = () => console.warn('Outside payer counter unavailable');
+    try {
+      const expiresAt = recordOutsidePurchase(this.storage, this.env, { ...event, time: Date.now() });
+      if (expiresAt && this.ctx.waitUntil) {
+        this.ctx.waitUntil(this.storage.getAlarm()
+          .then((alarm) => alarm === null && this.storage.setAlarm(expiresAt)).catch(failed));
+      }
+    } catch {
+      failed();
+    }
+  }
+
   async recoverExpiredTempoOrder(key, scope, saved) {
     if (saved.version || saved.expires + 30 > Math.floor(Date.now() / 1000)) return saved;
     const config = mppConfig(this.env);
@@ -443,7 +458,7 @@ export class PayPerCallLedger {
     }
     const paid = { paid: true, hash: saved.hash, receipt, result: saved.result };
     this.storage.kv.put(key, paid);
-    recordFollowOn(this.storage, { scope, payer: saved.payer });
+    this.recordPaidCall({ scope, payer: saved.payer });
     notifyPayment(this.ctx, this.env, () => ({
       rail: 'mpp', scope, funders: [saved.payer], units: saved.challenge.request.amount, transaction: saved.hash,
     }));
@@ -455,8 +470,9 @@ export class PayPerCallLedger {
     const path = url.pathname;
     if (path === ledgerExportPath) return exportLedgerPage(request, this.storage);
     if (path === followOnStatsPath) return listFollowOns(request, this.storage);
+    if (path === outsidePayerStatsPath) return listOutsidePayers(request, this.storage);
     if (path === legacyFollowOnPath && request.method === 'POST') {
-      recordFollowOn(this.storage, await request.json());
+      this.recordPaidCall(await request.json());
       return new Response(null, { status: 204 });
     }
     if (request.method === 'GET' && path === '/paid-order') {
@@ -478,7 +494,7 @@ export class PayPerCallLedger {
       const input = await request.json();
       const purchase = (key) => handlePrepaidLedger(this.storage, path, input, (...args) => verifyBaseDeposit(this.env, ...args),
         (event) => notifyPayment(this.ctx, this.env, () => event), key,
-        (payer) => recordFollowOn(this.storage, { scope: input.scope, payer, kind: 'prepaid' }));
+        (payer, funders) => this.recordPaidCall({ scope: input.scope, payer, funders, kind: 'prepaid' }));
       if (path === '/prepaid/purchase' && input.oncePerOrder) {
         return this.queuePayment(async () => {
           const key = orderKey(input.scope);
@@ -607,7 +623,7 @@ export class PayPerCallLedger {
       ? x402Response(paid.hash, proof.payer, version ?? paid.version) : { 'Payment-Receipt': paid.receipt });
     const paymentPayer = oncePerOrder ? { payer: proof.payer } : {};
     const alertPurchase = (paid, { scope: paidScope = scope, payer = proof.payer, units, query = filter } = {}) => {
-      recordFollowOn(this.storage, { scope: paidScope, payer });
+      this.recordPaidCall({ scope: paidScope, payer });
       notifyPayment(this.ctx, this.env, () => ({
         rail: paid.version ? 'x402' : 'mpp', scope: paidScope, funders: [payer],
         transaction: paid.hash ?? Receipt.deserialize(paid.receipt).reference,
@@ -840,5 +856,7 @@ export class PayPerCallLedger {
 
   async alarm() {
     this.storage.kv.delete('result');
+    const nextCleanup = expireOutsidePayers(this.storage);
+    if (nextCleanup) await this.storage.setAlarm(nextCleanup);
   }
 }
