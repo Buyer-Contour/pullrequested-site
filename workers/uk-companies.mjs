@@ -12,7 +12,7 @@ export async function handleUkCompanies(request, env) {
   const params = new URL(request.url).searchParams;
   if (!params.size) {
     return chargeForResult(request, env, {
-      amount: companiesPrice, scope: companiesPath + ':discovery', description: 'UK new companies lookup',
+      amount: companiesPrice, scope: companiesPath + ':discovery', description: 'Recent UK company incorporations from Companies House by SIC code and town',
       source: companiesSource, docsUrl: 'https://phantompipe.com/docs/#uk-new-companies', supportsSample: true,
       discovery: companiesDiscovery,
       discoveryOnly: {
@@ -33,7 +33,7 @@ export async function handleUkCompanies(request, env) {
   const scope = companiesPath + ':' + JSON.stringify(query);
   const wantsHtml = acceptsBrowserHtml(request);
   const response = await chargeForResult(request, env, {
-    amount: companiesPrice, scope, description: 'UK new companies lookup',
+    amount: companiesPrice, scope, description: 'Recent UK company incorporations from Companies House by SIC code and town',
     source: companiesSource, filter: query, free: (result) => result.companies.length === 0, sample, legacyTempoFallback: true,
     docsUrl: 'https://phantompipe.com/docs/#uk-new-companies', supportsSample: true, discovery: companiesDiscovery,
     browserPaywall: wantsHtml ? renderCompanyPaywall : (response) => response,

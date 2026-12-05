@@ -168,7 +168,7 @@ const attribution = [blocklist, heuristics];
 const fail = (error, status, headers, details) => failure({
   message: error, details: { source_date: null, sources: attribution, ...details },
 }, status, null, headers, source);
-const terms = { amount: emailCheckPrice, description: 'DNS-only email check', docsUrl: emailCheckDocs,
+const terms = { amount: emailCheckPrice, description: 'Email syntax, domain MX and disposable or role-account check', docsUrl: emailCheckDocs,
   source, discovery: emailCheckDiscovery };
 
 async function charge(request, env, options) {
