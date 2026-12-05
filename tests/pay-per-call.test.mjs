@@ -1151,6 +1151,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
     'listing-check': [{ url: 'https://example.com/api/pay' }, [['domain-check', 'domain', 'example.com'], ['buyer-map', 'domain', 'example.com']]],
     'web-read': [{ final_url: 'https://example.com/article' }, [['domain-check', 'domain', 'example.com'], ['buyer-map', 'domain', 'example.com']]],
     'wallet-check': [{ address }, [['name-lookup', 'address', address], ['token-check', 'address', address], ['sanctions-check', 'address', address]]],
+    'wallet-watch': [{ address }, [['wallet-check', 'address', address]]],
     'token-check': [{ address }, [['wallet-check', 'address', address], ['name-lookup', 'address', address], ['sanctions-check', 'address', address]]],
     'name-lookup': [{ address }, [['wallet-check', 'address', address], ['token-check', 'address', address], ['sanctions-check', 'address', address]]],
     'sanctions-check': [{ query: { address } }, [['wallet-check', 'address', address], ['name-lookup', 'address', address]]],
@@ -3069,6 +3070,8 @@ test('a prepaid wallet watch activation retry after midnight uses only the origi
   const order = await recovered.json();
   assert.equal(order.watch_id, original.watch_id);
   assert.equal(order.watch_token, original.watch_token);
+  assert.deepEqual(order.next, original.next);
+  assert.equal(order.next[0].route, 'wallet-check');
   assert.equal(ledger.get(accountKey).balanceUnits, '40052');
   assert.equal(rpc.mock.callCount(), 5);
 });

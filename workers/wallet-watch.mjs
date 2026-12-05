@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { nextLinksSchema, paidNext } from './next-routes.mjs';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { baseNetwork } from './pay-per-call-x402.mjs';
 import { prepaidKeyHash, prepaidRequest } from './prepaid.mjs';
@@ -49,8 +50,10 @@ function purchase(address, baseline, id, token) {
 export const walletWatchDiscovery = {
   queryParams: { address: walletCheckExample },
   querySchema: walletCheckDiscovery.querySchema,
-  outputSchema: { type: 'object', required: Object.keys(output).filter((field) => field !== 'watch_token'), properties: output },
-  outputExample: purchase(walletCheckExample, sample, '00000000-0000-4000-8000-000000000000', 'A'.repeat(43)),
+  outputSchema: { type: 'object', required: Object.keys(output).filter((field) => field !== 'watch_token'),
+    properties: { ...output, next: nextLinksSchema } },
+  outputExample: { ...purchase(walletCheckExample, sample, '00000000-0000-4000-8000-000000000000', 'A'.repeat(43)),
+    next: paidNext('wallet-watch', { address: walletCheckExample }) },
 };
 
 const terms = { amount: walletWatchPrice, description: 'Seven-day Base wallet and ERC-8004 watch',
@@ -134,9 +137,10 @@ export async function handleWalletWatch(request, env, ctx) {
 }
 
 async function activatePurchase(payment, env, ctx, x402Token) {
-  const saved = await payment.json();
+  const { next, ...saved } = await payment.json();
   const { watch_token, ...redacted } = saved;
-  const exposed = x402Token !== undefined && watch_token !== x402Token ? redacted : saved;
+  const exposed = { ...(x402Token !== undefined && watch_token !== x402Token ? redacted : saved),
+    next: next ?? paidNext('wallet-watch', saved) };
   if (Date.now() >= Date.parse(saved.retain_until)) return fail('wallet_watch_expired', 410);
   const headers = new Headers(payment.headers);
   headers.delete('Content-Length');
