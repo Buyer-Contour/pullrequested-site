@@ -374,6 +374,13 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
   const account = id && kv.get(accountKey);
   if (!account) return error('invalid_prepaid_key', 401);
   if (path === '/prepaid/balance') return json(balance(account));
+  if (path === '/prepaid/paid-purchase') {
+    const { scope, snapshot } = input;
+    const purchase = kv.get('prepaid:purchase:' + id + ':' + snapshot + ':' + scope);
+    return purchase?.scope === scope
+      ? json(purchase.result, 200, { 'Prepaid-Receipt': purchase.receipt })
+      : error('prepaid_purchase_not_found', 404);
+  }
   if (path === '/prepaid/refund-status') {
     const refund = kv.get(prepaidRefundPrefix + input.requestId);
     return refund?.buyer_id === id ? json(refund) : error('refund_request_not_found', 404);

@@ -49,6 +49,10 @@ class_name = "SecEdgar"
 name = "SANCTIONS_SNAPSHOTS"
 class_name = "SanctionsSnapshots"
 
+[[durable_objects.bindings]]
+name = "WALLET_WATCHES"
+class_name = "WalletWatches"
+
 [[ratelimits]]
 name = "UK_COMPANY_LOOKUPS"
 namespace_id = "1001"
@@ -73,3 +77,7 @@ new_sqlite_classes = ["SecEdgar"]
 [[migrations]]
 tag = "v5"
 new_sqlite_classes = ["SanctionsSnapshots"]
+
+[[migrations]]
+tag = "wallet-watch-v1"
+new_sqlite_classes = ["WalletWatches"]

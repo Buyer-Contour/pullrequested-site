@@ -14,6 +14,7 @@ import { webReadDiscovery, webReadExample, webReadPath, webReadPrice } from '../
 import { domainCheckDiscovery, domainCheckPath, domainCheckPrice } from '../workers/domain-check.mjs';
 import { ukCompanyDiscovery, ukCompanyPath, ukCompanyPrice } from '../workers/uk-company-profile.mjs';
 import { walletCheckDiscovery, walletCheckPath } from '../workers/wallet-check.mjs';
+import { walletWatchDiscovery, walletWatchPath, walletWatchPrice } from '../workers/wallet-watch.mjs';
 
 const origin = 'https://phantompipe.com';
 const stubStats = { getByName: () => ({ async incrementVariant() {} }) };
@@ -202,6 +203,16 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.includes(walletCheck.example_url));
   assert.match(docsHtml, /id="wallet-check"/);
   assert.match(docsHtml, /get_wallet_check_link/);
+  const walletWatch = offer.pay_per_call.find(({ id }) => id === 'wallet-watch');
+  for (const method of walletWatch.methods) {
+    const operation = spec.paths[walletWatchPath][method.toLowerCase()];
+    assert.equal(operation['x-payment-info'].price.amount, walletWatchPrice);
+    assert.deepEqual(operation['x-payment-info'].prepaid, walletWatch.prepaid);
+    assert.deepEqual(operation['x-payment-info'].charge_once_per, walletWatch.charge_once_per);
+  }
+  assert.deepEqual(walletWatch.example_json_body, walletWatchDiscovery.queryParams);
+  assert.deepEqual(spec.paths[walletWatchPath + '/{watch_id}'].get.security, [{ WalletWatchToken: [] }]);
+  assert.ok(docsHtml.includes(walletWatch.example_url));
   const tokenCheck = offer.pay_per_call.find(({ id }) => id === 'token-check');
   assert.deepEqual(tokenCheck.methods, ['GET', 'POST']);
   for (const method of tokenCheck.methods) {
@@ -596,6 +607,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes?rivals=milo%2Cbotto%2Cinfinite-objects',
     origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
+    origin + walletWatchPath,
     origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
     origin + baseGasPath + '?' + new URLSearchParams(baseGasDiscovery.queryParams),
     origin + emailCheckPath + '?' + new URLSearchParams(emailCheckDiscovery.queryParams),

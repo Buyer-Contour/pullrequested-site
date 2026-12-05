@@ -24,6 +24,7 @@ import { usBusinessesPath } from './us-business-query.mjs';
 import { handleUsBusinesses } from './us-businesses.mjs';
 import { readVariants, recordVariant } from './variant-stats.mjs';
 import { handleWalletCheck, walletCheckExample, walletCheckPath } from './wallet-check.mjs';
+import { handleWalletWatch, pollWalletWatch, walletWatchPath } from './wallet-watch.mjs';
 import { handleWebRead, webReadExample, webReadPath } from './web-read.mjs';
 import { handleNameLookup, nameLookupExample, nameLookupPath } from './name-lookup.mjs';
 import { handleX402Check, x402CheckPath } from './x402-check.mjs';
@@ -31,6 +32,7 @@ export { QuoteReceipts } from './quote-intake.mjs';
 export { RivalSnapshots } from './rival-changes.mjs';
 export { SecEdgar } from './sec-filings.mjs';
 export { SanctionsSnapshots } from './sanctions-sources.mjs';
+export { WalletWatches } from './wallet-watch.mjs';
 export { PayPerCallLedger as UkCompanyResults } from './pay-per-call.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult });
@@ -44,6 +46,7 @@ function x402Discovery(request, url) {
     url.origin + rivalsPath + '?' + new URLSearchParams(rivalsExample),
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
+    url.origin + walletWatchPath,
     url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
     url.origin + baseGasPath + '?' + new URLSearchParams(baseGasExample),
     url.origin + emailCheckPath + '?' + new URLSearchParams({ email: emailCheckExample }),
@@ -138,7 +141,7 @@ async function taggedDiscovery(response, headers, url) {
 }
 
 const site = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.hostname === 'www.phantompipe.com') {
       url.protocol = 'https:';
@@ -171,6 +174,8 @@ const site = {
     if (pathname === listingOrderPath) return handleListingOrder(request, env);
     if (pathname === rivalsPath) return handleRivalChanges(request, env);
     if (pathname === walletCheckPath) return handleWalletCheck(request, env);
+    if (pathname === walletWatchPath) return handleWalletWatch(request, env, ctx);
+    if (pathname.startsWith(walletWatchPath + '/')) return pollWalletWatch(request, env, pathname.slice(walletWatchPath.length + 1));
     if (pathname === tokenCheckPath) return handleTokenCheck(request, env);
     if (pathname === baseGasPath) return handleBaseGas(request, env);
     if (pathname === emailCheckPath) return handleEmailCheck(request, env);

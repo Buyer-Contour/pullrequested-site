@@ -62,6 +62,10 @@ export async function readFollowOnStats(request, env) {
 }
 
 function exportRecord(key, value) {
+  if (value?.result?.watch_token) {
+    const { watch_token, ...result } = value.result;
+    value = { ...value, result };
+  }
   if (!key.startsWith('purchase:') || (!value?.serializedTransaction && !value?.proof)) return { key, value };
   const { serializedTransaction, proof, ...metadata } = value;
   return { key, value: { ...metadata, ...(proof && { proof: { payer: proof.payer, units: proof.units } }) } };
@@ -194,6 +198,7 @@ export async function chargeForResult(request, env, options) {
 async function charge(request, env, {
   amount, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
   sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, oncePerOrder = false, perPayment = false,
+  recoverX402 = false,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -317,11 +322,11 @@ async function charge(request, env, {
     }
 
     let proof;
-    if (perPayment && baseProof && x402Enabled) {
+    if ((perPayment || recoverX402) && baseProof && x402Enabled) {
       proof = await parseX402(legacyX402 ?? modernX402, version);
       if (!proof || proof.units !== usdUnits(amount)) return fail('invalid_x402_credential', 400);
       const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'base:' + proof.nonce,
-        baseAttempt: { amount, proof, version, perPayment } });
+        baseAttempt: { amount, proof, version, perPayment, recoverX402 } });
       if (existing.status !== 404) return existing;
     }
     if (discoveryOnly) result = {};
@@ -579,7 +584,7 @@ export class PayPerCallLedger {
 
   async settlePayment(input) {
     const { scope, amount, description, result, proof, cdpRequest, version, authorization, url, recordedReceipt, previouslyRecorded,
-      legacy, free: isFree, filter, oncePerOrder, perPayment } = input;
+      legacy, free: isFree, filter, oncePerOrder, perPayment, recoverX402 } = input;
     const sourceAt = result.source_retrieved_at ?? null;
     const fail = (error, status, date = sourceAt) => failure(error, status, date, undefined, result.data_source, filter);
     const identity = version ? 'base:' + proof.nonce : 'tempo:' + proof.hash;
@@ -611,7 +616,7 @@ export class PayPerCallLedger {
     };
     const cdp = version ? this.cdpRail() : null;
     const rail = version ? this.baseRail() : null;
-    const knownAttempt = (oncePerOrder || perPayment) && mapped && saved;
+    const knownAttempt = (oncePerOrder || perPayment || recoverX402) && mapped && saved;
     if (version && !historicalBase && !knownAttempt && (saved || !isFree)) {
       if (!rail && !cdp) return fail('base_settlement_unavailable', 503, sourceAt);
       if (!saved?.cdpPending && !cdp && await rail.authorizationUsed(proof)) {

@@ -4,7 +4,7 @@
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
     "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.0015 per non-empty result with a refundable prepaid Base USDC key, or via x402 (Base USDC) or Tempo MPP; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
-    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For clean markdown from any public URL use GET /api/mpp/web-read?url=https%3A%2F%2Fexample.com%2F. For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas?snapshot=latest. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. For domain registration and email DNS use GET /api/mpp/domain-check?domain=example.com. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call",
+    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For clean markdown from any public URL use GET /api/mpp/web-read?url=https%3A%2F%2Fexample.com%2F. For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas?snapshot=latest. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. For domain registration and email DNS use GET /api/mpp/domain-check?domain=example.com. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call For seven days of hourly ETH, Base USDC and ERC-8004 alerts, buy a watch at /api/mpp/wallet-watch with a nonzero address, then poll the returned URL for free using its watch token.",
     "contact": {"email":"dane@phantompipe.com"}
   },
   "servers": [{"url":"https://phantompipe.com"}],
@@ -1274,6 +1274,61 @@
         }
       }
     },
+    "/api/mpp/wallet-watch": {
+      "get": {
+        "operationId": "getWalletWatch",
+        "summary": "Buy a seven-day Base wallet watch",
+        "description": "Track finalized ETH, native Base USDC and ERC-8004 IdentityRegistry NFT balances hourly. Add a nonzero address to get a payable challenge. Bare requests are discovery only. Pay 0.009948 USDC prepaid (recommended), 0.009948 USDC via Base x402, or 0.009948 OUSD via Tempo MPP; then poll for free.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
+        "x-payment-info": {"prepaid":{"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.009948","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>","instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},"offers":[{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be","amount":"9948","description":"Seven-day Base wallet and ERC-8004 watch"}],"price":{"mode":"fixed","currency":"USD","amount":"0.009948"},"protocols":[{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},{"x402":{}}],"charge_once_per":["payer","normalized_address","utc_source_snapshot_date"]},
+        "parameters": [
+          {"name":"address","in":"query","schema":{"$ref":"#/components/schemas/WalletAddress"},"example":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"},
+          {"$ref":"#/components/parameters/WalletWatchClientToken"},
+          {"$ref":"#/components/parameters/WalletWatchBaselineDate"}
+        ],
+        "responses": {
+          "200": {"$ref":"#/components/responses/WalletWatchPurchase"},
+          "400": {"description":"Malformed input or payment credential; no charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/WalletCheckPaymentRequired"},
+          "429": {"description":"Rate limited; honor Retry-After."},
+          "503": {"description":"A Base source failure is uncharged. Other failures may reflect payment or watch setup; retry the same credential, not a new payment.", "headers":{"Retry-After":{"schema":{"type":"string"}}}}
+        }
+      },
+      "post": {
+        "operationId": "postWalletWatch",
+        "summary": "Buy a seven-day Base wallet watch using JSON",
+        "description": "Send one nonzero Base address in JSON, not the query. An empty POST returns a discovery-only 402. Payment and polling are identical to GET.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
+        "x-payment-info": {"prepaid":{"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.009948","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>","instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},"offers":[{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be","amount":"9948","description":"Seven-day Base wallet and ERC-8004 watch"}],"price":{"mode":"fixed","currency":"USD","amount":"0.009948"},"protocols":[{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}},{"x402":{}}],"charge_once_per":["payer","normalized_address","utc_source_snapshot_date"]},
+        "parameters": [{"$ref":"#/components/parameters/WalletWatchClientToken"},{"$ref":"#/components/parameters/WalletWatchBaselineDate"}],
+        "requestBody": {"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["address"],"properties":{"address":{"$ref":"#/components/schemas/WalletAddress"}}},"example":{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}}}},
+        "responses": {
+          "200": {"$ref":"#/components/responses/WalletWatchPurchase"},
+          "400": {"description":"Malformed input or payment credential; no charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/WalletCheckPaymentRequired"},
+          "429": {"description":"Rate limited; honor Retry-After."},
+          "503": {"description":"A Base source failure is uncharged. Other failures may reflect payment or watch setup; retry the same credential, not a new payment.", "headers":{"Retry-After":{"schema":{"type":"string"}}}}
+        }
+      }
+    },
+    "/api/mpp/wallet-watch/{watch_id}": {
+      "get": {
+        "operationId": "pollWalletWatch",
+        "summary": "Poll a purchased Base wallet watch for free",
+        "description": "Use the returned watch token, not a payment credential. Includes all retained changes and the most recent successful sample. Events are retained for seven days after expiry.",
+        "security": [{"WalletWatchToken":[]}],
+        "parameters": [{"name":"watch_id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Watch status, latest successful snapshot and retained events.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/WalletWatchPoll"}}}},
+          "400": {"description":"Query parameters are not accepted."},
+          "404": {"description":"Watch not found, token missing or invalid, or the retention period has ended."},
+          "429": {"description":"Poll rate limited; honor Retry-After."},
+          "503": {"description":"Watch temporarily unavailable; honor Retry-After."}
+        }
+      }
+    },
     "/api/mpp/token-check": {
       "get": {
         "operationId": "getTokenCheck",
@@ -1763,6 +1818,7 @@
   },
   "components": {
     "securitySchemes": {
+      "WalletWatchToken": {"type":"http","scheme":"bearer","description":"Watch-specific token returned by a paid wallet watch purchase. Never send the token as a query parameter."},
       "PrepaidKey": {"type":"http","scheme":"bearer","description":"Prepaid key returned only by POST /api/prepaid/keys."},
       "X402Credential": {"type":"apiKey","in":"header","name":"Payment-Signature","description":"Base64-encoded x402 v2 payment payload."},
       "X402LegacyCredential": {"type":"apiKey","in":"header","name":"X-Payment","description":"Base64-encoded x402 v1 payment payload."},
@@ -1774,6 +1830,8 @@
       }
     },
     "parameters": {
+      "WalletWatchClientToken": {"name":"Wallet-Watch-Token","in":"header","description":"Optional for x402 purchases. Supply 32 cryptographically random bytes encoded as unpadded base64url, or use the token in the first settlement-pending response's retry_header. Keep it private and use the same token on all retries.","schema":{"type":"string","pattern":"^[A-Za-z0-9_-]{43}$"}},
+      "WalletWatchBaselineDate": {"name":"Wallet-Watch-Baseline-Date","in":"header","description":"Prepaid setup retry only. With the original address and prepaid key, use the value in the activation-pending response's retry_header to recover the original purchase without a new debit.","schema":{"type":"string","format":"date"}},
       "Variant": {
         "name": "v",
         "in": "query",
@@ -1846,6 +1904,11 @@
         "description":"A Companies House outage or throttle returns charged:false with Retry-After. Other 503s may reflect settlement status.",
         "headers":{"Retry-After":{"schema":{"type":"string"}}},
         "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "WalletWatchPurchase": {
+        "description":"Activated or previously purchased watch. A replayable x402 credential alone does not reveal the watch_token of an already purchased watch.",
+        "headers":{"Payment-Receipt":{"schema":{"type":"string"}}, "Payment-Response":{"schema":{"type":"string"}}, "X-Payment-Response":{"schema":{"type":"string"}}, "Prepaid-Receipt":{"schema":{"type":"string"}}},
+        "content":{"application/json":{"schema":{"$ref":"#/components/schemas/WalletWatch"}}}
       },
       "WalletCheckResult": {
         "description":"Paid or previously purchased wallet snapshot.",
@@ -2102,6 +2165,10 @@
       },
       "NameLookupQuery": {"type":"object","additionalProperties":false,"minProperties":1,"maxProperties":1,"required":[],"properties":{"name":{"type":"string","minLength":3,"maxLength":255,"pattern":"^[^.\\s/?#]+(\\.[^.\\s/?#]+)+$","description":"A Basename (name.base.eth) or ENS name to resolve to an address. Send name or address, not both."},"address":{"type":"string","pattern":"^0x[0-9a-fA-F]{40}$","not":{"const":"0x0000000000000000000000000000000000000000"},"description":"A nonzero EVM address to reverse-resolve to its verified ENS and Basename primary names."}}},
       "NameLookup": {"type":"object","required":["gaps","query_type","query","resolved","unresolved_reason","address","name_type","resolver","ens_primary_name","basename_primary_name","chains","source_date","source_retrieved_at","snapshot_date","data_source","amount_usd"],"properties":{"next":{"type":"array","description":"Present on paid answers; empty if no related route can be prefilled.","items":{"type":"object","required":["route","url","price","why"],"additionalProperties":false,"properties":{"route":{"type":"string"},"url":{"type":"string","format":"uri"},"price":{"type":"string","description":"Advertised decimal USD price."},"why":{"type":"string"}}}},"gaps":{"type":"array","items":{"type":"string"}},"query_type":{"type":"string","enum":["name","address"]},"query":{"type":"string","description":"The normalized name or checksummed address that was looked up."},"resolved":{"type":"boolean","description":"False results are free."},"unresolved_reason":{"anyOf":[{"type":"string","enum":["not_found","offchain_resolver","no_verified_primary_name"]},{"type":"null"}]},"address":{"anyOf":[{"type":"string","pattern":"^0x[0-9a-fA-F]{40}$","not":{"const":"0x0000000000000000000000000000000000000000"}},{"type":"null"}]},"name_type":{"anyOf":[{"type":"string","enum":["basename","ens"]},{"type":"null"}]},"resolver":{"anyOf":[{"type":"string","pattern":"^0x[0-9a-fA-F]{40}$"},{"type":"null"}]},"ens_primary_name":{"anyOf":[{"type":"string"},{"type":"null"}]},"basename_primary_name":{"anyOf":[{"type":"string"},{"type":"null"}]},"chains":{"type":"array","items":{"type":"object","required":["chain","block_number","source_date"],"properties":{"chain":{"type":"string","enum":["eip155:1","eip155:8453"]},"block_number":{"type":"integer","minimum":0},"source_date":{"type":"string","format":"date-time"}}}},"source_date":{"type":"string","format":"date-time"},"source_retrieved_at":{"type":"string","format":"date-time"},"snapshot_date":{"type":"string","format":"date"},"data_source":{"const":"Ethereum and Base mainnet public ENS and Basename contract state"},"amount_usd":{"type":"string","enum":["0.000","0.0015"],"description":"Price at purchase (0.000 for a free unresolved result); a saved result may reflect a previous price."}}},
+      "WalletWatchSample": {"type":"object","required":["eth_balance","usdc_balance","erc8004_registered","erc8004_registration_count","block_number","source_date","source_retrieved_at"],"properties":{"eth_balance":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"},"usdc_balance":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"},"erc8004_registered":{"type":"boolean"},"erc8004_registration_count":{"type":"string","pattern":"^[0-9]+$"},"block_number":{"type":"integer","minimum":0},"source_date":{"type":"string","format":"date-time"},"source_retrieved_at":{"type":"string","format":"date-time"}}},
+      "WalletWatchEvent": {"type":"object","required":["id","changes","data_source","data_license","source_date","source_retrieved_at"],"properties":{"id":{"type":"string","pattern":"^[0-9]+$"},"changes":{"type":"object","minProperties":1,"additionalProperties":false,"properties":{"eth_balance":{"type":"object","required":["before","after"],"properties":{"before":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"},"after":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"}}},"usdc_balance":{"type":"object","required":["before","after"],"properties":{"before":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"},"after":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"}}},"erc8004_registered":{"type":"object","required":["before","after"],"properties":{"before":{"type":"boolean"},"after":{"type":"boolean"}}},"erc8004_registration_count":{"type":"object","required":["before","after"],"properties":{"before":{"type":"string","pattern":"^[0-9]+$"},"after":{"type":"string","pattern":"^[0-9]+$"}}}}},"data_source":{"const":"Base mainnet public chain state (native ETH, Base USDC, ERC-8004 IdentityRegistry)"},"data_license":{"const":"Public on-chain facts; no third-party licensed datasets or contract source code."},"source_date":{"type":"string","format":"date-time"},"source_retrieved_at":{"type":"string","format":"date-time"}}},
+      "WalletWatchPoll": {"type":"object","required":["watch_id","address","chain","expires_at","retain_until","data_source","data_license","source_date","source_retrieved_at","status","last_check_at","last_check_status","current","events"],"properties":{"watch_id":{"type":"string","pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},"address":{"$ref":"#/components/schemas/WalletAddress"},"chain":{"const":"eip155:8453"},"expires_at":{"type":"string","format":"date-time"},"retain_until":{"type":"string","format":"date-time"},"data_source":{"const":"Base mainnet public chain state (native ETH, Base USDC, ERC-8004 IdentityRegistry)"},"data_license":{"const":"Public on-chain facts; no third-party licensed datasets or contract source code."},"source_date":{"type":"string","format":"date-time"},"source_retrieved_at":{"type":"string","format":"date-time"},"status":{"enum":["active","expired"]},"last_check_at":{"type":"string","format":"date-time"},"last_check_status":{"enum":["ok","source_unavailable"]},"current":{"$ref":"#/components/schemas/WalletWatchSample"},"events":{"type":"array","items":{"$ref":"#/components/schemas/WalletWatchEvent"}}}},
+      "WalletWatch": {"type":"object","required":["watch_id","address","chain","expires_at","retain_until","data_source","data_license","source_date","source_retrieved_at","poll_url","baseline","check_interval_seconds","snapshot_date","amount_usd"],"properties":{"next":{"$ref":"#/components/schemas/PaidNextLinks"},"watch_id":{"type":"string","pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},"address":{"$ref":"#/components/schemas/WalletAddress"},"chain":{"const":"eip155:8453"},"expires_at":{"type":"string","format":"date-time"},"retain_until":{"type":"string","format":"date-time"},"data_source":{"const":"Base mainnet public chain state (native ETH, Base USDC, ERC-8004 IdentityRegistry)"},"data_license":{"const":"Public on-chain facts; no third-party licensed datasets or contract source code."},"source_date":{"type":"string","format":"date-time"},"source_retrieved_at":{"type":"string","format":"date-time"},"watch_token":{"type":"string","pattern":"^[A-Za-z0-9_-]{43}$"},"poll_url":{"type":"string","format":"uri"},"baseline":{"$ref":"#/components/schemas/WalletWatchSample"},"check_interval_seconds":{"const":3600},"snapshot_date":{"type":"string","format":"date"},"amount_usd":{"const":"0.009948"}}},
       "WalletCheck": {
         "type":"object",
         "required":["gaps","address","chain","is_contract","nonce","eth_balance","usdc_balance","erc8004_registered","block_number","source_date","source_retrieved_at","snapshot_date","basescan_url","data_source","amount_usd"],

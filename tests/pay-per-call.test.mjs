@@ -31,6 +31,7 @@ import { webReadDiscovery, webReadExample, webReadPath } from '../workers/web-re
 import { ukCompanyDiscovery, ukCompanyExample, ukCompanyPath } from '../workers/uk-company-profile.mjs';
 import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../workers/wallet-check.mjs';
+import { WalletWatches, walletWatchDiscovery, walletWatchPath, walletWatchPrice } from '../workers/wallet-watch.mjs';
 import { nameLookupDiscovery, nameLookupExample, nameLookupPath } from '../workers/name-lookup.mjs';
 import { sanctionsCheckDiscovery, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from '../workers/sanctions-check.mjs';
 import { SanctionsSnapshots, sanctionsSources } from '../workers/sanctions-sources.mjs';
@@ -1150,6 +1151,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
     'listing-check': [{ url: 'https://example.com/api/pay' }, [['domain-check', 'domain', 'example.com'], ['buyer-map', 'domain', 'example.com']]],
     'web-read': [{ final_url: 'https://example.com/article' }, [['domain-check', 'domain', 'example.com'], ['buyer-map', 'domain', 'example.com']]],
     'wallet-check': [{ address }, [['name-lookup', 'address', address], ['token-check', 'address', address], ['sanctions-check', 'address', address]]],
+    'wallet-watch': [{ address }, [['wallet-check', 'address', address]]],
     'token-check': [{ address }, [['wallet-check', 'address', address], ['name-lookup', 'address', address], ['sanctions-check', 'address', address]]],
     'name-lookup': [{ address }, [['wallet-check', 'address', address], ['token-check', 'address', address], ['sanctions-check', 'address', address]]],
     'sanctions-check': [{ query: { address } }, [['wallet-check', 'address', address], ['name-lookup', 'address', address]]],
@@ -2871,6 +2873,341 @@ test('Base gas computes precise transfers and charges one prepaid purchase per U
   assert.equal(fresh.block_number, 67);
   assert.equal(fresh.snapshot_date, '2026-12-06');
   assert.equal(ledger.get(accountKey).balanceUnits, '2000');
+});
+
+test('bare wallet watches pass Bazaar validation with two payment headers and never read or charge', async (t) => {
+  const { request, dbs } = fixture();
+  const rpc = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected outbound request'));
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(walletWatchPath, init);
+    assert.equal(response.status, 402);
+    const { amount, recipient } = Challenge.fromResponse(response).request;
+    assert.equal(amount, '9948');
+    assert.equal(recipient, basePayTo);
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.discovery_only, true);
+    assert.equal(body.source_date, null);
+    assert.match(body.data_license, /Public on-chain facts/);
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(offer.accepts[0].payTo, basePayTo);
+    assert.equal(offer.accepts[0].amount, '9948');
+    const extension = offer.extensions.bazaar;
+    assertValidBazaar(extension);
+    const key = init.method === 'GET' ? 'queryParams' : 'body';
+    assert.deepEqual(extension.schema.properties.input.properties[key], walletWatchDiscovery.querySchema);
+    assert.deepEqual(extension.schema.properties.output.properties.example, walletWatchDiscovery.outputSchema);
+    extension.info.input[key].address = zeroAddress;
+    assert.equal(validateDiscoveryExtension(extension).valid, false);
+    assert.equal((await request(walletWatchPath, { ...init, headers: { Authorization: 'Bearer invalid' } })).status, 400);
+  }
+  for (const [suffix, init] of [
+    ['?address=' + zeroAddress], ['?address=example.eth'], ['?address=' + walletCheckExample + '&webhook_url=https://hooks.example'],
+    ['', { method: 'POST', body: '{"address":"bad"}' }], ['', { method: 'POST', body: 'not JSON' }],
+  ]) {
+    const response = await request(walletWatchPath + suffix, init);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('Payment-Required'), null);
+  }
+  assert.equal(rpc.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+test('an x402 authorization exposed by direct fallback cannot disclose the watch token on replay', async (t) => {
+  let transfers = 0;
+  const { env, request } = fixture({
+    authorizationUsed: async () => transfers > 0,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+  });
+  env.CDP_API_KEY_ID = 'test-only';
+  env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
+  env.WALLET_WATCHES = { getByName: () => ({ fetch: async () => new Response(null, { status: 204 }) }) };
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(globalThis, 'fetch', (url, init) => url === env.BASE_RPC_URL ? walletRpc(init)
+    : new Response(null, { status: 503 }));
+  const query = walletWatchPath + '?address=' + walletCheckExample;
+  const quote = await request(query);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const authorization = await signX402V2(payer, offer, 'a', '9948');
+  const token = 'A'.repeat(43);
+  const paid = await request(query, { headers: { ...authorization, 'Wallet-Watch-Token': token } });
+  assert.equal(paid.status, 200);
+  const purchase = await paid.json();
+  assert.equal(purchase.watch_token, token);
+  for (const headers of [authorization, { ...authorization, 'Wallet-Watch-Token': 'B'.repeat(43) }]) {
+    const replay = await request(query, { headers });
+    assert.equal(replay.status, 200);
+    const redacted = await replay.json();
+    assert.equal(redacted.watch_id, purchase.watch_id);
+    assert.equal(Object.hasOwn(redacted, 'watch_token'), false);
+  }
+  const owner = await request(query, { headers: { ...authorization, 'Wallet-Watch-Token': token } });
+  assert.equal((await owner.json()).watch_token, token);
+  assert.equal(transfers, 1);
+});
+
+test('a settled direct x402 watch is recoverable after the authorization is used and expired', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T12:00:00Z') });
+  let transfers = 0;
+  const { env, request } = fixture({
+    authorizationUsed: async () => transfers > 0,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+  });
+  env.WALLET_WATCHES = { getByName: () => ({ fetch: async () => new Response(null, { status: 204 }) }) };
+  t.mock.method(globalThis, 'fetch', (url, init) => walletRpc(init));
+  const query = walletWatchPath + '?address=' + walletCheckExample;
+  const quote = await request(query);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const headers = await signX402V2(payer, offer, 'a', '9948');
+  const paid = await request(query, { headers });
+  assert.equal(paid.status, 200);
+  const { watch_id } = await paid.json();
+  t.mock.timers.tick(10 * 60_000);
+  const retry = await request(query, { headers });
+  assert.equal(retry.status, 200);
+  assert.equal(retry.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
+  const recovered = await retry.json();
+  assert.equal(recovered.watch_id, watch_id);
+  assert.equal(Object.hasOwn(recovered, 'watch_token'), false);
+  assert.equal(transfers, 1);
+});
+
+test('pending direct x402 settlement lets the initial buyer recover polling without exposing its token', async (t) => {
+  let ready = false;
+  let preparations = 0;
+  const { env, request } = fixture({
+    authorizationUsed: async () => false,
+    canPay: async () => true,
+    prepare: async () => { preparations++; return { serializedTransaction: '0x02', hash: tx, fromBlock: '1' }; },
+    confirm: async () => ready ? { status: 'paid', hash: tx } : { status: 'pending' },
+  });
+  let activeToken;
+  env.WALLET_WATCHES = { getByName: () => ({ fetch: async (url, init) => {
+    activeToken = JSON.parse(init.body).watch_token;
+    return new Response(null, { status: 204 });
+  } }) };
+  t.mock.method(globalThis, 'fetch', (url, init) => walletRpc(init));
+  const query = walletWatchPath + '?address=' + walletCheckExample;
+  const quote = await request(query);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const headers = await signX402V2(payer, offer, 'a', '9948');
+  const first = await request(query, { headers });
+  assert.equal(first.status, 503);
+  const pending = await first.json();
+  assert.equal(pending.error, 'company_receipt_pending');
+  const retryToken = pending.retry_header['Wallet-Watch-Token'];
+  assert.match(retryToken, /^[A-Za-z0-9_-]{43}$/);
+  const replayWhilePending = await request(query, { headers });
+  assert.equal(replayWhilePending.status, 503);
+  assert.notEqual((await replayWhilePending.json()).retry_header['Wallet-Watch-Token'], retryToken);
+  ready = true;
+  const replay = await request(query, { headers });
+  assert.equal(replay.status, 200);
+  assert.equal(Object.hasOwn(await replay.json(), 'watch_token'), false);
+  const recovered = await request(query, { headers: { ...headers, ...pending.retry_header } });
+  assert.equal(recovered.status, 200);
+  assert.equal((await recovered.json()).watch_token, retryToken);
+  assert.equal(activeToken, retryToken);
+  assert.equal(preparations, 1);
+});
+
+test('wallet watch source outage returns a free 503 before settlement on any rail', async (t) => {
+  const { request, env, dbs } = fixture();
+  env.WALLET_WATCHES = { getByName: () => assert.fail('should not activate') };
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    assert.equal(url, env.BASE_RPC_URL);
+    assert.equal(init.redirect, 'manual');
+    return new Response(null, { status: 303, headers: { Location: 'https://elsewhere.example' } });
+  });
+  for (const headers of [{}, { Authorization: 'Bearer invalid' }, { Authorization: 'Payment invalid' }, { 'Payment-Signature': 'invalid' }]) {
+    const response = await request(walletWatchPath + '?address=' + walletCheckExample, { headers });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Retry-After'), '30');
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal(response.headers.get('Payment-Receipt'), null);
+    const body = await response.json();
+    assert.equal(body.error, 'source_unavailable');
+    assert.equal(body.charged, false);
+    assert.equal(body.source_date, null);
+    assert.match(body.data_source, /Base mainnet public chain state/);
+  }
+  assert.equal(dbs.size, 0);
+});
+
+test('a prepaid wallet watch activation retry after midnight uses only the original debit', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:59:59Z') });
+  const { request, env, dbs } = fixture();
+  let active = false;
+  env.WALLET_WATCHES = { getByName: () => ({ fetch: async () => new Response(null, { status: active ? 204 : 503 }) }) };
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '50000' });
+  const rpc = t.mock.method(globalThis, 'fetch', (url, init) => walletRpc(init));
+  const headers = { Authorization: 'Bearer ' + key };
+  const query = walletWatchPath + '?address=' + walletCheckExample;
+  const pending = await request(query, { headers });
+  assert.equal(pending.status, 503);
+  const original = await pending.json();
+  assert.equal(original.error, 'wallet_watch_activation_pending');
+  assert.deepEqual(original.retry_header, { 'Wallet-Watch-Baseline-Date': '2026-12-05' });
+  assert.equal(ledger.get(accountKey).balanceUnits, '40052');
+  assert.equal(rpc.mock.callCount(), 5);
+  t.mock.timers.tick(2_000);
+  active = true;
+  const missing = await request(query, { headers: { ...headers, 'Wallet-Watch-Baseline-Date': '2026-12-06' } });
+  assert.equal(missing.status, 404);
+  const recovered = await request(query, { headers: { ...headers, ...original.retry_header } });
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.headers.get('Prepaid-Receipt'), pending.headers.get('Prepaid-Receipt'));
+  const order = await recovered.json();
+  assert.equal(order.watch_id, original.watch_id);
+  assert.equal(order.watch_token, original.watch_token);
+  assert.deepEqual(order.next, original.next);
+  assert.equal(order.next[0].route, 'wallet-check');
+  assert.equal(ledger.get(accountKey).balanceUnits, '40052');
+  assert.equal(rpc.mock.callCount(), 5);
+});
+
+test('a prepaid wallet watch activates once per payer, address and UTC day and retains only real changes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T09:00:00Z') });
+  const { request, env, dbs } = fixture();
+  const objects = new Map();
+  const hour = 3_600_000;
+  const week = 168 * hour;
+  env.WALLET_WATCHES = { getByName(id) {
+    if (!objects.has(id)) {
+      const db = storage();
+      const txn = { get: db.kv.get, put: db.kv.put, setAlarm: async (at) => { db.alarmAt = at; } };
+      Object.assign(db, txn, { transaction: async (fn) => fn(txn), deleteAll: async () => db.values.clear() });
+      const watch = new WalletWatches({ storage: db }, env);
+      objects.set(id, { db, watch, fetch: (url, init) => watch.fetch(new Request(url, init)) });
+    }
+    return objects.get(id);
+  } };
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '50000' });
+  let block = '0x42';
+  let registryCount = 1;
+  let healthy = true;
+  let eth = null;
+  const outbound = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, env.BASE_RPC_URL);
+    assert.equal(init.redirect, 'manual');
+    const { jsonrpc, id, method, params } = JSON.parse(init.body);
+    assert.ok(!['eth_getCode', 'eth_getTransactionCount'].includes(method));
+    if (method === 'eth_call' && params[0].to !== baseUsdc && healthy) {
+      return Response.json({ jsonrpc, id, result: numberToHex(registryCount, { size: 32 }) });
+    }
+    if (method === 'eth_getBalance' && eth) return Response.json({ jsonrpc, id, result: eth });
+    return walletRpc(init, block, !healthy);
+  });
+  const headers = { Authorization: 'Bearer ' + key };
+  const query = walletWatchPath + '?address=' + walletCheckExample;
+  const first = await request(query, { headers });
+  assert.equal(first.status, 200);
+  const order = await first.json();
+  assert.equal(order.amount_usd, walletWatchPrice);
+  assert.equal(order.baseline.erc8004_registration_count, '1');
+  assert.equal(order.source_date, order.baseline.source_date);
+  assert.equal(Date.parse(order.expires_at) - Date.now(), week);
+  assert.equal(outbound.mock.callCount(), 5);
+  assert.equal(ledger.get(accountKey).balanceUnits, '40052');
+  assert.equal(objects.size, 1);
+  const { db, watch } = objects.get(order.watch_id);
+  assert.equal(db.alarmAt, Date.now() + hour);
+  const repeat = await request(walletWatchPath, { method: 'POST', headers,
+    body: JSON.stringify({ address: walletCheckExample.toLowerCase() }) });
+  assert.equal(repeat.status, 200);
+  assert.equal(repeat.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(await repeat.json(), order);
+  assert.equal(ledger.get(accountKey).balanceUnits, '40052');
+  assert.equal(objects.size, 1);
+  assert.equal(db.alarmAt, Date.now() + hour);
+  const poll = new URL(order.poll_url).pathname;
+  const tokenHeaders = { Authorization: 'Bearer ' + order.watch_token };
+  assert.equal((await request(poll)).status, 404);
+  assert.equal((await request(poll, { headers })).status, 404);
+  assert.equal((await request(poll, { headers: { Authorization: 'Bearer ' + 'B'.repeat(43) } })).status, 404);
+  assert.equal((await request(poll + '?extra=1', { headers: tokenHeaders })).status, 400);
+  const empty = await request(poll, { headers: tokenHeaders });
+  assert.equal(empty.headers.get('Prepaid-Receipt'), null);
+  assert.deepEqual((await empty.json()).events, []);
+  assert.notEqual(db.kv.get('watch').tokenHash, order.watch_token);
+
+  t.mock.timers.tick(hour);
+  block = '0x43';
+  registryCount = 2;
+  eth = '0x0';
+  await watch.alarm();
+  const changed = await request(poll, { headers: tokenHeaders });
+  assert.equal(changed.status, 200);
+  const state = await changed.json();
+  assert.equal(state.last_check_status, 'ok');
+  assert.equal(state.status, 'active');
+  assert.deepEqual(state.events, [{
+    id: '67', changes: { eth_balance: { before: order.baseline.eth_balance, after: '0' },
+      erc8004_registration_count: { before: '1', after: '2' } },
+    source_date: state.current.source_date, source_retrieved_at: state.current.source_retrieved_at,
+    data_source: order.data_source, data_license: order.data_license,
+  }]);
+  assert.equal(Object.hasOwn(state, 'watch_token'), false);
+  assert.equal(db.alarmAt, Date.now() + hour);
+  t.mock.timers.tick(hour);
+  block = '0x44';
+  await watch.alarm();
+  const unchanged = await (await request(poll, { headers: tokenHeaders })).json();
+  assert.deepEqual(unchanged.events, state.events);
+  assert.equal(unchanged.current.block_number, 68);
+  t.mock.timers.tick(hour);
+  healthy = false;
+  await watch.alarm();
+  const degraded = await (await request(poll, { headers: tokenHeaders })).json();
+  assert.equal(degraded.last_check_status, 'source_unavailable');
+  assert.deepEqual(degraded.current, unchanged.current);
+  assert.deepEqual(degraded.events, state.events);
+  assert.equal(degraded.last_check_at, new Date().toISOString());
+
+  env.LEDGER_EXPORT_TOKEN = 'test-only';
+  const exported = await request('/api/internal/ledger-export?prefix=prepaid:purchase:', { headers: { Authorization: 'Bearer test-only' } });
+  assert.equal(exported.status, 200);
+  const { entries } = await exported.json();
+  assert.equal(entries[0].value.result.watch_id, order.watch_id);
+  assert.equal(Object.hasOwn(entries[0].value.result, 'watch_token'), false);
+  t.mock.timers.tick(21 * hour);
+  healthy = true;
+  const nextDay = await request(query, { headers });
+  assert.equal(nextDay.status, 200);
+  assert.notEqual((await nextDay.json()).watch_id, order.watch_id);
+  assert.equal(ledger.get(accountKey).balanceUnits, '30104');
+  t.mock.timers.tick(week - 25 * hour);
+  const calls = outbound.mock.callCount();
+  await watch.alarm();
+  assert.equal(outbound.mock.callCount(), calls + 5);
+  assert.equal(db.alarmAt, Date.parse(order.expires_at));
+  t.mock.timers.tick(hour + 1);
+  block = '0x45';
+  eth = '0x1';
+  await watch.alarm();
+  assert.equal(outbound.mock.callCount(), calls + 10);
+  assert.equal(db.alarmAt, Date.parse(order.retain_until));
+  const expired = await (await request(poll, { headers: tokenHeaders })).json();
+  assert.equal(expired.status, 'expired');
+  assert.equal(expired.events.at(-1).id, '69');
+  assert.deepEqual(expired.events.at(-1).changes.eth_balance, { before: '0', after: '0.000000000000000001' });
+  t.mock.timers.tick(week);
+  await watch.alarm();
+  assert.equal(db.values.size, 0);
+  assert.equal((await request(poll, { headers: tokenHeaders })).status, 404);
 });
 
 const tokenQuery = '?address=' + tokenCheckExample;
