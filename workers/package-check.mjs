@@ -31,10 +31,7 @@ const ecosystems = {
       '(?:-' + prerelease + '(?:\\.' + prerelease + ')*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$') },
   pypi: { osv: 'PyPI', url: 'https://pypi.org/pypi/', latest: '/json', suffix: '/json',
     name: /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/,
-    version: new RegExp('^[vV]?(?:[0-9]+!)?[0-9]+(?:\\.[0-9]+)*' +
-      '(?:[-_.]?' + alternatives('a|b|c|rc|alpha|beta|pre|preview') + '[-_.]?[0-9]*)?' +
-      '(?:-[0-9]+|[-_.]?' + alternatives('post|rev|r') + '[-_.]?[0-9]*)?' +
-      '(?:[-_.]?' + caseFold('dev') + '[-_.]?[0-9]*)?(?:\\+[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*)?$') },
+    version: /^[A-Za-z0-9][A-Za-z0-9._+!-]*$/ },
 };
 const params = {
   ecosystem: { type: 'string', pattern: '^' + alternatives('npm|pypi') + '$', not: { pattern: '\\s' }, description: 'npm or PyPI.' },
@@ -101,7 +98,7 @@ export function parsePackageCheck(input) {
   }
   if (!validVersion(ecosystem, input.version)) throw new Error('invalid_version');
   return { ecosystem, name: normalizeName(ecosystem, name),
-    version: (ecosystem === 'pypi' ? input.version.toLowerCase() : input.version).replace(/^v/i, '') };
+    version: (ecosystem === 'pypi' ? input.version.toLowerCase() : input.version).replace(/^v([0-9])/i, '$1') };
 }
 
 async function readQuery(request) {

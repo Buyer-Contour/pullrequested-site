@@ -3972,6 +3972,8 @@ test('package-check bare GET and POST offer discovery without source fetches or 
     assert.deepEqual(bazaar.schema.properties.output.properties.example, packageCheckDiscovery.outputSchema);
     bazaar.info.input[key].version = '^4.17.20';
     assert.equal(validateDiscoveryExtension(bazaar).valid, false);
+    bazaar.info.input[key] = { ecosystem: 'pypi', name: 'pytz', version: '2013d' };
+    assertValidBazaar(bazaar);
   }
   for (const [query, init] of [
     [''], ['?ecosystem=npm&name=lodash'], ['?ecosystem=go&name=lodash&version=4.17.20'],
@@ -4121,6 +4123,36 @@ test('package-check preserves case-sensitive npm package names in fetches and pu
   assert.equal((await legacy.json()).name, 'JSONStream');
   assert.equal((await lowercase.json()).name, 'jsonstream');
   assert.equal(ledger.get(account).balanceUnits, '1500');
+});
+
+test('package-check accepts published legacy PyPI versions and leaves release existence to the registry', async (t) => {
+  const { request } = fixture();
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    urls.push(url);
+    if (url === 'https://pypi.org/pypi/pytz/json') return Response.json({ info: { name: 'pytz', version: '2026.2' } });
+    if (url === 'https://pypi.org/pypi/pytz/2013d/json') return Response.json({ info: { name: 'pytz', version: '2013d' } });
+    if (url === 'https://pypi.org/pypi/pytz/2099d/json') return Response.json({ message: 'Not Found' }, { status: 404 });
+    assert.equal(url, osvEndpoint);
+    assert.deepEqual(JSON.parse(init.body), { package: { ecosystem: 'PyPI', name: 'pytz' }, version: '2013d' });
+    return Response.json({});
+  });
+  const path = (version) => packageCheckPath + '?' + new URLSearchParams({ ecosystem: 'pypi', name: 'PyTZ', version });
+  const existing = await request(path('2013d'));
+  assert.equal(existing.status, 402);
+  assert.equal((await existing.json()).discovery_only, undefined);
+  const headers = { 'Payment-Signature': 'invalid' };
+  const absent = await request(path('2099d'), { headers });
+  assert.equal(absent.status, 404);
+  assert.equal(absent.headers.get('Payment-Required'), null);
+  const before = urls.length;
+  for (const version of ['../2013d', '2013d 2', '1'.repeat(129)]) {
+    const invalid = await request(path(version), { headers });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.headers.get('Payment-Required'), null);
+  }
+  assert.equal(urls.length, before);
+  assert.equal(urls.filter((url) => url === osvEndpoint).length, 1);
 });
 
 const nameAbi = parseAbi([
