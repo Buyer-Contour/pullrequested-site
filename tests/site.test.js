@@ -316,6 +316,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { nameLookupPath, nameLookupPrice } = await import('../workers/name-lookup.mjs');
   const { secFilingsPath, secFilingsPrice } = await import('../workers/sec-filings.mjs');
   const { sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } = await import('../workers/sanctions-check.mjs');
+  const { webReadPath, webReadPrice } = await import('../workers/web-read.mjs');
 
   assert.equal(manifest.x402Version, 2);
   assert.equal(manifest.name, offer.name);
@@ -338,6 +339,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', emailCheckPath],
     ['GET', sanctionsCheckPath],
     ['GET', nameLookupPath],
+    ['GET', webReadPath],
     ['GET', '/api/mpp/listing-check'],
     ['GET', '/offer.json'],
     ['GET', '/quote/'],
@@ -373,6 +375,12 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.ok(listing.includes('href="/docs/#sec-filings"'));
   assert.deepEqual(manifest.resources.find(({ path }) => path === secFilingsPath).payment,
     { ...paid.payment, amount: usdUnits(secFilingsPrice), amount_usdc: secFilingsPrice });
+  const webRead = offer.pay_per_call.find(({ id }) => id === 'web-read');
+  const webReadExample = new URL(webRead.example_url);
+  assert.ok(listing.includes('href="' + webReadExample.pathname + webReadExample.search + '"'));
+  assert.ok(listing.includes('href="/docs/#web-read"'));
+  assert.deepEqual(manifest.resources.find(({ path }) => path === webReadPath).payment,
+    { ...paid.payment, amount: usdUnits(webReadPrice), amount_usdc: webReadPrice });
   const tokenExample = new URL(offer.pay_per_call.find(({ id }) => id === 'token-check').example_url);
   assert.ok(listing.includes(`href="${tokenExample.pathname}${tokenExample.search}"`));
   assert.ok(listing.includes('href="/docs/#token-check"'));
@@ -444,6 +452,8 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   for (const url of [secFilings.url, secFilings.example_url, secFilings.docs_url]) assert.ok(listing.includes('href="' + url + '"'));
   const gas = offer.pay_per_call.find(({ id }) => id === 'base-gas');
   for (const url of [gas.url, gas.example_url, gas.docs_url]) assert.ok(listing.includes('href="' + url + '"'));
+  const webRead = offer.pay_per_call.find(({ id }) => id === 'web-read');
+  for (const url of [webRead.url, webRead.example_url, webRead.docs_url]) assert.ok(listing.includes('href="' + url + '"'));
   assert.equal(offer.contact.url, siteUrl + 'quote/');
   assert.equal(offer.quote_request.url, 'https://formsubmit.co/ajax/quotes@example.com');
   assert.equal(offer.quote_request.content_type, 'application/json');

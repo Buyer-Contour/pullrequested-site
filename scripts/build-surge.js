@@ -42,7 +42,7 @@ function buildSurge({ siteUrl, recipient, output }) {
     .replace('name="bot-field"', 'name="_honey"');
   write('quote/index.html', quote);
   write('listing/index.html', read('listing/index.html').replace(
-    /href="(\/api\/mpp\/(?:token-check|sec-filings|base-gas|sanctions-check)(?:\?[^"]*)?|\/docs\/#(?:token-check|sec-filings|base-gas|sanctions-check))"/g,
+    /href="(\/api\/mpp\/(?:token-check|sec-filings|base-gas|sanctions-check|web-read)(?:\?[^"]*)?|\/docs\/#(?:token-check|sec-filings|base-gas|sanctions-check|web-read))"/g,
     (_, path) => 'href="' + new URL(path, offer.url).href + '"',
   ));
 

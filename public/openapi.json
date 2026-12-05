@@ -4,7 +4,7 @@
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
     "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.0015 per non-empty result with a refundable prepaid Base USDC key, or via x402 (Base USDC) or Tempo MPP; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
-    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas?snapshot=latest. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call",
+    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For clean markdown from any public URL use GET /api/mpp/web-read?url=https%3A%2F%2Fexample.com%2F. For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas?snapshot=latest. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call",
     "contact": {"email":"dane@phantompipe.com"}
   },
   "servers": [{"url":"https://phantompipe.com"}],
@@ -1171,6 +1171,57 @@
         }
       }
     },
+    "/api/mpp/web-read": {
+      "get": {
+        "operationId": "getWebRead",
+        "summary": "Fetch a public URL as clean markdown",
+        "description": "Fetch a caller-specified public http(s) URL and return clean markdown, title, final URL after redirects, fetch time and normalized content type. Blocks private, loopback, link-local, metadata and non-http(s) addresses, follows up to 5 redirects manually with the same checks, caps download size and time, and never charges for unreachable URLs or detected block pages. A bare request returns a discovery-only 402. Repeat for the same payer, normalized URL and UTC day without another charge.",
+        "security": [{},{"PrepaidKey":[]},{"X402Credential":[]},{"X402LegacyCredential":[]},{"MppCredential":[]}],
+        "x-payment-info": {
+          "prepaid": {"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.0015","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>","instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be","amount":"1500","description":"Fetch a public web URL and return clean markdown, title, final URL, fetch time and content type"}],
+          "price": {"mode":"fixed","currency":"USD","amount":"0.0015"},
+          "protocols": [{"x402":{}},{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}],
+          "charge_once_per": ["payer","normalized_url","utc_source_snapshot_date"]
+        },
+        "parameters": [{"name":"url","in":"query","schema":{"$ref":"#/components/schemas/WebReadQuery/properties/url"},"example":"https://example.com/"}],
+        "responses": {
+          "200": {"$ref":"#/components/responses/WebReadResult"},
+          "400": {"description":"Invalid query, body, credential, or blocked URL/redirect target; no charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/WebReadPaymentRequired"},
+          "415": {"description":"Unsupported binary or non-text content type; no charge."},
+          "429": {"description":"Lookup rate limited; no charge."},
+          "503": {"$ref":"#/components/responses/WebReadUnavailable"}
+        }
+      },
+      "post": {
+        "operationId": "postWebRead",
+        "summary": "Fetch a public URL as clean markdown using POST",
+        "description": "Same fields and pricing as GET. Put url in the query or JSON body, not both. An empty POST without credentials returns a discovery-only 402.",
+        "security": [{},{"PrepaidKey":[]},{"X402Credential":[]},{"X402LegacyCredential":[]},{"MppCredential":[]}],
+        "x-payment-info": {
+          "prepaid": {"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.0015","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>","instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be","amount":"1500","description":"Fetch a public web URL and return clean markdown, title, final URL, fetch time and content type"}],
+          "price": {"mode":"fixed","currency":"USD","amount":"0.0015"},
+          "protocols": [{"x402":{}},{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}],
+          "charge_once_per": ["payer","normalized_url","utc_source_snapshot_date"]
+        },
+        "parameters": [{"name":"url","in":"query","schema":{"$ref":"#/components/schemas/WebReadQuery/properties/url"},"example":"https://example.com/"}],
+        "requestBody": {
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/WebReadQuery"},"example":{"url":"https://example.com/"}}}
+        },
+        "responses": {
+          "200": {"$ref":"#/components/responses/WebReadResult"},
+          "400": {"description":"Invalid query, body, credential, or blocked URL/redirect target; no charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/WebReadPaymentRequired"},
+          "415": {"description":"Unsupported binary or non-text content type; no charge."},
+          "429": {"description":"Lookup rate limited; no charge."},
+          "503": {"$ref":"#/components/responses/WebReadUnavailable"}
+        }
+      }
+    },
     "/api/mpp/wallet-check": {
       "get": {
         "operationId": "getWalletCheck",
@@ -1679,6 +1730,19 @@
         "description": "SEC EDGAR temporarily unavailable; no charge. Honor Retry-After.",
         "headers": {"Retry-After":{"schema":{"type":"integer","minimum":1}}}
       },
+      "WebReadResult": {
+        "description": "Clean markdown extracted from the caller's public URL.",
+        "headers":{"Payment-Receipt":{"schema":{"type":"string"}}, "Payment-Response":{"schema":{"type":"string"}}, "X-Payment-Response":{"schema":{"type":"string"}}, "Prepaid-Receipt":{"schema":{"type":"string"}}},
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/WebRead"},"example":{"url":"https://example.com/","final_url":"https://example.com/","title":"Example Domain","markdown":"# Example Domain\n\nThis domain is for use in documentation examples without needing permission.","content_type":"text/html","truncated":false,"fetch_ms":142,"fetched_at":"2026-12-05T12:00:00.000Z","source_retrieved_at":"2026-12-05T12:00:00.000Z","snapshot_date":"2026-12-05","data_source":"Caller-specified public web URL","amount_usd":"0.0015"}}}
+      },
+      "WebReadPaymentRequired": {
+        "description": "Use prepaid first, or pay per call with Base USDC x402 or Tempo OUSD MPP. A bare probe is discovery only; do not pay it.",
+        "headers": {"Payment-Required":{"schema":{"type":"string"}},"WWW-Authenticate":{"schema":{"type":"string"}}}
+      },
+      "WebReadUnavailable": {
+        "description": "Target URL unreachable, returned a non-2xx error, or served a detected block page; no charge. Honor Retry-After.",
+        "headers": {"Retry-After":{"schema":{"type":"integer","minimum":1}}}
+      },
       "NameLookupResult": {
         "description":"Paid or previously purchased name lookup, or a free unresolved result (resolved:false).",
         "headers":{"Payment-Receipt":{"schema":{"type":"string"}}, "Payment-Response":{"schema":{"type":"string"}}, "X-Payment-Response":{"schema":{"type":"string"}}, "Prepaid-Receipt":{"schema":{"type":"string"}}},
@@ -1922,6 +1986,30 @@
           "data_license": {"const":"US public domain (federal EDGAR metadata only)"},
           "source_url": {"type":"string","format":"uri"},
           "amount_usd": {"type":"string","enum":["0.000","0.0015"]}
+        }
+      },
+      "WebReadQuery": {
+        "type": "object",
+        "required": ["url"],
+        "additionalProperties": false,
+        "properties": {"url":{"type":"string","format":"uri","maxLength":2048,"pattern":"^https?://[^\\s/?#@]+(?::[0-9]{1,5})?(?:[/?#][^\\s]*)?$","description":"Public http(s) URL to fetch and convert to clean markdown, without credentials."}}
+      },
+      "WebRead": {
+        "type": "object",
+        "required": ["url","final_url","title","markdown","content_type","truncated","fetch_ms","fetched_at","source_retrieved_at","snapshot_date","data_source","amount_usd"],
+        "properties": {
+          "url": {"type":"string","format":"uri","description":"Normalized requested URL."},
+          "final_url": {"type":"string","format":"uri","description":"Final URL after following redirects."},
+          "title": {"type":["string","null"],"description":"Extracted page title, or null if none found."},
+          "markdown": {"type":"string","description":"Clean markdown extracted from the page."},
+          "content_type": {"type":"string","description":"Normalized media type returned by the final URL."},
+          "truncated": {"type":"boolean","description":"True if the raw response or markdown output hit the size cap."},
+          "fetch_ms": {"type":"integer","minimum":0,"description":"Elapsed fetch time in milliseconds."},
+          "fetched_at": {"type":"string","format":"date-time","description":"UTC timestamp when the page was fetched."},
+          "source_retrieved_at": {"type":"string","format":"date-time"},
+          "snapshot_date": {"type":"string","format":"date"},
+          "data_source": {"const":"Caller-specified public web URL"},
+          "amount_usd": {"const":"0.0015"}
         }
       },
       "NameLookupQuery": {"type":"object","additionalProperties":false,"minProperties":1,"maxProperties":1,"required":[],"properties":{"name":{"type":"string","minLength":3,"maxLength":255,"pattern":"^[^.\\s/?#]+(\\.[^.\\s/?#]+)+$","description":"A Basename (name.base.eth) or ENS name to resolve to an address. Send name or address, not both."},"address":{"type":"string","pattern":"^0x[0-9a-fA-F]{40}$","not":{"const":"0x0000000000000000000000000000000000000000"},"description":"A nonzero EVM address to reverse-resolve to its verified ENS and Basename primary names."}}},

@@ -15,6 +15,7 @@ import { nameLookupDiscovery, nameLookupDocs, nameLookupPath, nameLookupPrice, p
 import { parseSecFilings, secFilingsDiscovery, secFilingsDocs, secFilingsPath, secFilingsPrice } from './sec-filings.mjs';
 import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } from './sanctions-check.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
+import { parseWebRead, webReadDiscovery, webReadDocs, webReadPath, webReadPrice } from './web-read.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const defaultProtocolVersion = '2025-03-26';
@@ -163,6 +164,12 @@ const tools = [
     annotations: readOnly,
     inputSchema: sanctionsCheckDiscovery.querySchema,
   },
+  {
+    name: 'get_web_read_link',
+    description: 'Build a URL to fetch a public web page and return clean markdown, title, final URL, fetch time and content type. The HTTP API costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. Unreachable URLs and block pages are never charged. This tool does not fetch the page or pay.',
+    annotations: readOnly,
+    inputSchema: webReadDiscovery.querySchema,
+  },
 ];
 
 function rpcFailure(id, code, message) {
@@ -275,6 +282,18 @@ async function callTool(name, args, siteRequest) {
       prepaid: { ...prepaidOffer, amount: secFilingsPrice },
       alternative_payment: 'Base USDC x402', amount_usdc: secFilingsPrice, payment: 'Tempo MPP', amount_ousd: secFilingsPrice,
       charge_once_per: ['payer', 'normalized_query', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_web_read_link') {
+    let query;
+    try { query = parseWebRead(args); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    if (!query) return toolResult({ error: 'url_required' }, true);
+    const url = new URL(webReadPath, 'https://phantompipe.com');
+    url.searchParams.set('url', query.url);
+    return toolResult({ url: url.href, method: 'GET', docs_url: webReadDocs,
+      prepaid: { ...prepaidOffer, amount: webReadPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: webReadPrice, payment: 'Tempo MPP', amount_ousd: webReadPrice,
+      charge_once_per: ['payer', 'normalized_url', 'utc_source_snapshot_date'] });
   }
   if (name === 'get_us_new_businesses_link') {
     let query;

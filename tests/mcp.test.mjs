@@ -51,7 +51,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
     'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
-    'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_name_lookup_link', 'get_sec_filings_link', 'get_sanctions_check_link',
+    'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_name_lookup_link', 'get_sec_filings_link', 'get_sanctions_check_link', 'get_web_read_link',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
   assert.match(tools.find(({ name }) => name === 'get_uk_new_companies_link').description, /Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town/);
@@ -216,6 +216,14 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const namedSanctions = await call('get_sanctions_check_link', { name: 'Example Party' });
   assert.equal(new URL(namedSanctions.structuredContent.url).searchParams.get('name'), 'example party');
   assert.equal((await call('get_sanctions_check_link', { ...sanctions.example_json_body, name: 'Example Party' })).isError, true);
+  const webRead = offer.pay_per_call.find(({ id }) => id === 'web-read');
+  assert.deepEqual((await call('get_offer', { id: 'web-read' })).structuredContent, webRead);
+  const webReadLink = (await call('get_web_read_link', { url: 'https://example.com' })).structuredContent;
+  assert.equal(webReadLink.url, webRead.example_url);
+  assert.equal(webReadLink.prepaid.amount, webRead.prepaid.amount);
+  assert.deepEqual(webReadLink.charge_once_per, webRead.charge_once_per);
+  assert.equal((await call('get_web_read_link', { url: 'http://127.0.0.1/secret' })).isError, true);
+  assert.equal((await call('get_web_read_link', { url: 'file:///etc/passwd' })).isError, true);
   const links = (await call('get_quote_payment_links', { signed_quote_token: 'token+/=' })).structuredContent;
   assert.equal(links.card_url, origin + '/q/token%2B%2F%3D');
   assert.equal(new URL(links.mpp_url).searchParams.get('quote'), 'token+/=');
