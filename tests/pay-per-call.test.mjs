@@ -3322,6 +3322,20 @@ test('weather normalizes coordinate searches and GeoNames aliases and never char
   assert.equal(dbs.size, 0);
 });
 
+test('weather rate limits fresh lookups per client before reserving shared upstream capacity', async () => {
+  const { env, request, dbs } = fixture();
+  env.UK_COMPANY_LOOKUPS.limit = async ({ key }) => {
+    assert.equal(key, 'weather:192.0.2.10');
+    return { success: false };
+  };
+  env.MET_WEATHER = { getByName: () => assert.fail('unexpected source read') };
+  const response = await request(weatherPath + '?city=Oslo', { headers: { 'CF-Connecting-IP': '192.0.2.10' } });
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get('Retry-After'), '60');
+  assert.equal(response.headers.get('Payment-Required'), null);
+  assert.equal(dbs.size, 0);
+});
+
 test('weather caches and revalidates MET forecasts, and a normalized prepaid query charges once per UTC day', async (t) => {
   const { env, request, dbs } = fixture();
   const db = storage();

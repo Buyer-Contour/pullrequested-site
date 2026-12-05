@@ -185,6 +185,10 @@ export async function handleWeather(request, env) {
   const coords = new URLSearchParams({ lat, lon });
   let result;
   try {
+    const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+    if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'weather:' + ip })).success) {
+      return fail('weather_rate_limited', 429, { 'Retry-After': '60' });
+    }
     const source = await env.MET_WEATHER.getByName('met-weather').fetch('https://weather.internal/?' + coords);
     if (!source.ok) return unavailable(Number(source.headers.get('Retry-After')) || retryAfter);
     const { elevation_m, ...data } = await source.json();
