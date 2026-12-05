@@ -820,6 +820,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
   const byId = new Map(offers.map((offer) => [offer.id, offer]));
   const address = walletCheckExample;
   const cases = {
+    'base-gas': [baseGasDiscovery.outputExample, []],
     'uk-new-companies': [{ companies: [{ company_number: '00445790', name: 'Tesco' }] }, [['uk-company', 'number', '00445790']]],
     'uk-company': [{ company: { name: 'Tesco', sic_codes: ['47110'] } }, [
       ['sanctions-check', 'name', 'Tesco'], ['uk-new-companies', 'sic', '47110'],
@@ -2528,7 +2529,7 @@ test('Base gas computes precise transfers and charges one prepaid purchase per U
   assert.equal(first.status, 200);
   assert.ok(first.headers.get('Prepaid-Receipt'));
   const result = await first.json();
-  assert.deepEqual(result, { ...baseGasDiscovery.outputExample, block_number: 66,
+  assert.deepEqual(result, { ...baseGasDiscovery.outputExample, block_number: 66, next: [],
     block_timestamp: new Date(1796511360 * 1000).toISOString(), source_date: new Date(1796511300 * 1000).toISOString(),
     source_retrieved_at: '2026-12-05T23:55:00.000Z', snapshot_date: '2026-12-05',
     bands: {

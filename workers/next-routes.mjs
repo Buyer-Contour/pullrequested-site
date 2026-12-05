@@ -50,6 +50,7 @@ const checkDomain = (value) => spec('domain-check', 'domain', registrationDomain
 const buyerMap = (value) => spec('buyer-map', 'domain', value, 'Get source-backed account context and buyer-role hypotheses for this domain.');
 
 export const nextRouteMap = {
+  'base-gas': () => [],
   'wallet-check': (result) => [
     spec('name-lookup', 'address', wallet(result), 'Find the wallet’s verified Basename or ENS primary name.'),
     spec('token-check', 'address', wallet(result), 'If this is a token contract, inspect its ERC-20 metadata.'),

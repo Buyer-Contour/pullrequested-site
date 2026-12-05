@@ -218,7 +218,10 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   const baseGas = offer.pay_per_call.find(({ id }) => id === 'base-gas');
   assert.deepEqual(baseGas.example_json_body, baseGasDiscovery.queryParams);
   assert.deepEqual(spec.components.schemas.BaseGasQuery, baseGasDiscovery.querySchema);
-  assert.deepEqual(spec.components.schemas.BaseGas, baseGasDiscovery.outputSchema);
+  const { BaseGas, PaidNextLinks } = spec.components.schemas;
+  assert.deepEqual(BaseGas.properties.next, { $ref: '#/components/schemas/PaidNextLinks' });
+  assert.deepEqual({ ...BaseGas, properties: { ...BaseGas.properties, next: PaidNextLinks } },
+    baseGasDiscovery.outputSchema);
   assert.deepEqual(spec.components.responses.BaseGasResult.content['application/json'].example, baseGasDiscovery.outputExample);
   for (const method of baseGas.methods) {
     const operation = spec.paths[baseGasPath][method.toLowerCase()];
