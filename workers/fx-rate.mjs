@@ -126,13 +126,16 @@ async function readRate({ base, quote, amount, date }, today) {
     const [key, freq, code, denom, type, suffix, day, value, ...extra] = row.split(',');
     if (!codes.includes(code) || key !== `EXR.D.${code}.EUR.SP00.A` || freq !== 'D' || denom !== 'EUR' ||
         type !== 'SP00' || suffix !== 'A' || !isDate(day) || day < earliestDate || day > end ||
-        !amountPattern.test(value) || !Number.isFinite(Number(value)) || Number(value) <= 0 || extra.length) {
+        value === undefined || extra.length) {
       throw new Error('invalid_ecb_observation');
     }
+    if (!amountPattern.test(value)) continue;
+    const rate = Number(value);
+    if (!Number.isFinite(rate) || rate <= 0) throw new Error('invalid_ecb_observation');
     if (!observations.has(day)) observations.set(day, new Map());
     const rates = observations.get(day);
     if (rates.has(code)) throw new Error('duplicate_ecb_observation');
-    rates.set(code, Number(value));
+    rates.set(code, rate);
   }
   const rateDate = [...observations.keys()].sort().reverse().find((day) => observations.get(day).size === codes.length);
   if (!rateDate) throw new Error('ecb_rate_unavailable');

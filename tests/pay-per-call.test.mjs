@@ -390,7 +390,8 @@ test('FX computes cross rates on the latest common date and charges a normalized
     assert.equal(init.redirect, 'manual');
     if (url.pathname.endsWith('D.GBP+USD.EUR.SP00.A')) {
       assert.equal(url.searchParams.get('endPeriod'), '2025-01-05');
-      return fxCsv(['USD', '2025-01-02', 1.2], ['GBP', '2025-01-03', 0.8], ['USD', '2025-01-03', 1.04]);
+      return fxCsv(['USD', '2025-01-02', 1.2], ['GBP', '2025-01-03', 0.8], ['USD', '2025-01-03', 1.04],
+        ['GBP', '2025-01-05', ''], ['USD', '2025-01-05', 'NaN']);
     }
     assert.match(url.pathname, /D\.USD\.EUR\.SP00\.A$/);
     assert.equal(url.searchParams.get('endPeriod'), '2025-01-06');
