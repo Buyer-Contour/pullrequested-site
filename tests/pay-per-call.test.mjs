@@ -2006,6 +2006,23 @@ test('token RPC redirects and upstream JSON-RPC errors are free failures, not mi
   assert.equal(dbs.size, 0);
 });
 
+test('an ERC-20 invalid opcode leaves other finalized token fields readable', async (t) => {
+  const { request, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+  t.mock.method(globalThis, 'fetch', async (_input, init) => tokenRpc(init, {
+    methods: { ...tokenMethods, '0x06fdde03': { code: -32000, message: 'invalid opcode: INVALID' } },
+  }));
+  const response = await request(tokenCheckPath + tokenQuery, { headers: { Authorization: 'Bearer ' + key } });
+  assert.equal(response.status, 200);
+  const { name, symbol, decimals, total_supply } = await response.json();
+  assert.deepEqual({ name, symbol, decimals, total_supply }, {
+    name: null, symbol: 'USDC', decimals: 6, total_supply: '123456789012345.678901',
+  });
+});
+
 test('token check reads one finalized block and charges prepaid once across GET and both POST inputs per UTC day', async (t) => {
   const { env, request, dbs } = fixture();
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:55:00Z') });

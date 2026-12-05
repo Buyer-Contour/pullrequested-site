@@ -72,6 +72,7 @@ function decodeUint(value) {
 }
 
 const hexData = /^0x(?:[0-9a-f]{2})*$/i;
+const executionFault = /^(?:vm exception while processing transaction:\s*)?(?:execution reverted|invalid opcode|invalid jump(?: destination)?|out of gas|stack underflow|stack overflow|vm execution error|write protection|return data out of bounds)\b/i;
 async function readSnapshot(url, address) {
   const signal = AbortSignal.timeout(2500);
   let id = 0;
@@ -85,7 +86,7 @@ async function readSnapshot(url, address) {
     const data = await response.json();
     if (data?.jsonrpc !== '2.0' || data.id !== requestId) throw new Error('invalid_rpc_response');
     if (method === 'eth_call' && data.error && !Object.hasOwn(data, 'result') &&
-        (data.error.code === 3 || /^execution reverted\b/i.test(data.error.message ?? ''))) return '0x';
+        (data.error.code === 3 || executionFault.test(data.error.message ?? ''))) return '0x';
     if (data.error || !Object.hasOwn(data, 'result')) throw new Error('invalid_rpc_response');
     return data.result;
   }
