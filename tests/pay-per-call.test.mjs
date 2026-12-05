@@ -1294,8 +1294,8 @@ test('wallets sharing a prepaid key get only their tracked share or a legacy rev
 
 test('legacy authorization-based credit is reserved only for manual review', async () => {
   const db = storage();
-  const ledger = (operation, input) => handlePrepaidLedger(db, '/prepaid/' + operation, input, async () => ({
-    logs: [{ index: 3, from, units: 100_000, authorized: true }],
+  const ledger = (operation, input) => handlePrepaidLedger(db, '/prepaid/' + operation, input, async (_, find) => ({
+    logs: [{ index: 3, from, units: 20_000, start: find(20_000).start }],
   }));
   const { buyer_id, key } = await (await ledger('create', {})).json();
   const keyHash = await prepaidKeyHash('Bearer ' + key);
@@ -1305,13 +1305,21 @@ test('legacy authorization-based credit is reserved only for manual review', asy
   db.kv.put(accountKey, { ...account, balanceUnits: '100000', fundingWallets: [from] });
   db.kv.put('prepaid:credit:eip155:8453:' + tx + ':3', buyer_id);
   db.kv.put('prepaid:top-up:' + buyer_id + ':' + tx, { log_indices: [3], credited_usdc: '0.100000' });
+  await ledger('create', { keyHash, requestedUnits: 20_000 });
+  assert.equal((await ledger('top-up', { keyHash, hash: '0x' + '0'.repeat(64) })).status, 200);
+  const spend = (scope, units) => ledger('purchase', { keyHash, scope, units, result: {} });
+  assert.equal((await spend('/spend-legacy-only', '99000')).status, 200);
+  assert.equal(db.kv.get(accountKey).funderBalances[from], '20000');
+  assert.equal((await spend('/spend-legacy-then-direct', '1500')).status, 200);
+  assert.equal(db.kv.get(accountKey).funderBalances[from], '19500');
   const response = await ledger('refund', { keyHash, refundAddress: from });
   assert.equal(response.status, 202);
   const queued = await response.json();
   assert.equal(queued.manual_review_required, true);
-  assert.equal(queued.amount_usdc, '0.100000');
+  assert.equal(queued.amount_usdc, '0.019500');
   assert.deepEqual(await (await ledger('refund-status', { keyHash, requestId: queued.request_id })).json(), queued);
   assert.equal((await (await ledger('balance', { keyHash })).json()).balance, '0.000000');
+  assert.deepEqual(db.kv.get(accountKey).funderBalances, {});
 });
 
 test('new samples wait for historical credits and reject a sender that sampled before wallet tracking', async () => {

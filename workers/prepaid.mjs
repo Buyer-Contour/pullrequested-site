@@ -249,8 +249,10 @@ function addFunding(balances, logs) {
   for (const { from, units } of logs) balances[from] = String(BigInt(balances[from] ?? 0) + BigInt(units));
 }
 
-function debitFunding(balances, units) {
-  let remaining = BigInt(units);
+function debitFunding(balances, balanceUnits, units) {
+  const trackedUnits = Object.values(balances).reduce((sum, amount) => sum + BigInt(amount), 0n);
+  let remaining = BigInt(units) - (BigInt(balanceUnits) - trackedUnits);
+  if (remaining <= 0n) return;
   for (const [wallet, balance] of Object.entries(balances)) {
     const amount = BigInt(balance);
     const used = amount < remaining ? amount : remaining;
@@ -379,7 +381,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     let event;
     const response = storage.transactionSync(() => {
       const current = kv.get(accountKey);
-      const manualReview = !current.funderBalances;
+      const manualReview = !current.funderBalances || current.legacyRefundReview === true;
       const balanceUnits = BigInt(current.balanceUnits);
       const units = manualReview ? balanceUnits : BigInt(current.funderBalances[refundAddress] ?? 0);
       if (units === 0n) {
@@ -398,6 +400,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       };
       kv.put(prepaidRefundPrefix + requestId, refund);
       if (!manualReview) current.funderBalances[refundAddress] = '0';
+      else if (current.funderBalances) current.funderBalances = {};
       current.balanceUnits = String(balanceUnits - units);
       current.latestRefunds = { ...current.latestRefunds, [refundAddress]: requestId };
       kv.put(accountKey, current);
@@ -446,9 +449,11 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       }
       const units = logs.reduce((sum, log) => sum + BigInt(log.units), 0n);
       current.balanceUnits = String(BigInt(current.balanceUnits) + units);
-      if (current.funderBalances) {
-        addFunding(current.funderBalances, logs);
+      if (!current.funderBalances) {
+        current.funderBalances = {};
+        current.legacyRefundReview = true;
       }
+      addFunding(current.funderBalances, logs);
       const topUp = { tx_hash: input.hash, credited_usdc: usdc(units), log_indices: logs.map(({ index }) => index) };
       for (const key of keys) kv.put(key, id);
       kv.put(accountKey, current);
@@ -490,8 +495,8 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     if (purchased) return error('sample_already_used', 409);
     if (!sample && BigInt(account.balanceUnits) < BigInt(units)) return error('insufficient_prepaid_balance', 402);
     if (!sample) {
+      if (account.funderBalances) debitFunding(account.funderBalances, account.balanceUnits, units);
       account.balanceUnits = String(BigInt(account.balanceUnits) - BigInt(units));
-      if (account.funderBalances) debitFunding(account.funderBalances, units);
       kv.put(accountKey, account);
     }
     const receipt = crypto.randomUUID();
