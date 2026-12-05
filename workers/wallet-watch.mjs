@@ -229,7 +229,7 @@ export class WalletWatches {
           !tokenHash.equals(Buffer.from(watch.tokenHash, 'hex'))) return fail('watch_not_found', 404);
       const { current, order, last_check_at, last_check_status } = watch;
       const { watch_id, address, chain, expires_at, retain_until } = order;
-      const events = [...this.storage.kv.list({ prefix: 'event:' }).values()];
+      const events = Array.from(this.storage.kv.list({ prefix: 'event:' }), ([, event]) => event);
       return json({ watch_id, address, chain, expires_at, retain_until, last_check_at, last_check_status,
         status: now < Date.parse(expires_at) ? 'active' : 'expired',
         source_date: current.source_date, source_retrieved_at: current.source_retrieved_at, ...attribution, current, events });
