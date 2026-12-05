@@ -51,7 +51,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
     'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
-    'get_wallet_watch_link', 'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_domain_check_link', 'get_name_lookup_link', 'get_sec_filings_link', 'get_sanctions_check_link', 'get_web_read_link',
+    'get_wallet_watch_link', 'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_domain_check_link', 'get_name_lookup_link', 'get_sec_filings_link', 'get_sanctions_check_link', 'get_counterparty_check_link', 'get_web_read_link',
     'get_fx_rate_link',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
@@ -236,6 +236,17 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const namedSanctions = await call('get_sanctions_check_link', { name: 'Example Party' });
   assert.equal(new URL(namedSanctions.structuredContent.url).searchParams.get('name'), 'example party');
   assert.equal((await call('get_sanctions_check_link', { ...sanctions.example_json_body, name: 'Example Party' })).isError, true);
+  const counterparty = offer.pay_per_call.find(({ id }) => id === 'counterparty-check');
+  assert.deepEqual((await call('get_offer', { id: counterparty.id })).structuredContent, counterparty);
+  const counterpartyLink = (await call('get_counterparty_check_link', counterparty.example_json_body)).structuredContent;
+  assert.equal(counterpartyLink.url, counterparty.example_url);
+  assert.equal(counterpartyLink.prepaid.amount, counterparty.prepaid.amount);
+  assert.equal(counterpartyLink.amount_usdc, counterparty.alternative_payment.amount);
+  assert.equal(counterpartyLink.amount_ousd, counterparty.payment.amount);
+  assert.deepEqual(counterpartyLink.charge_once_per, counterparty.charge_once_per);
+  assert.match(counterpartyLink.notice, /publication date, not a compliance determination/);
+  assert.equal((await call('get_counterparty_check_link', { address: 'not-an-address' })).isError, true);
+  assert.equal((await call('get_counterparty_check_link', { address: '0x0000000000000000000000000000000000000000' })).isError, true);
   const webRead = offer.pay_per_call.find(({ id }) => id === 'web-read');
   assert.deepEqual((await call('get_offer', { id: 'web-read' })).structuredContent, webRead);
   const webReadLink = (await call('get_web_read_link', { url: 'https://example.com' })).structuredContent;

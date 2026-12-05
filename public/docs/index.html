@@ -197,6 +197,17 @@ curl -i 'https://phantompipe.com/api/mpp/sanctions-check' -H 'Content-Type: appl
         <p>Match and no-match answers cost <strong>0.0015 USDC</strong> with a <a href="#first-call">refundable prepaid Bearer key</a> or via Base x402, or <strong>0.0015 OUSD</strong> via Tempo MPP. Same payer and normalized query on the same UTC snapshot day returns the saved result without another charge. Invalid requests return a free 400. If a list is unavailable, the route returns a free 503; honor <code>Retry-After</code>.</p>
       </section>
 
+      <section class="notes-section notes-prose" aria-labelledby="counterparty-check">
+        <h2 id="counterparty-check">Run a Base counterparty check bundle in one call.</h2>
+        <p><strong>Informational list match with each list’s publication date, not a compliance determination or screening of record.</strong> A no-match result does not clear a person, entity, vessel or wallet.</p>
+        <p><code>GET|POST /api/mpp/counterparty-check</code> takes one nonzero Base address and runs <a href="#wallet-check">wallet-check</a>, <a href="#name-lookup">name-lookup</a> (reverse ENS and Basename primary names), and <a href="#sanctions-check">sanctions-check</a> (OFAC SDN and FCDO UK Sanctions List) together, returning all three sub-results alongside a single <code>summary</code>. Send <code>address</code> in query parameters with GET or POST, or in a JSON body with POST (not both). Bare GET and empty POST without credentials return a discovery-only HTTP 402; do not pay it.</p>
+        <pre><code>curl -i 'https://phantompipe.com/api/mpp/counterparty-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
+curl -i 'https://phantompipe.com/api/mpp/counterparty-check' -H 'Content-Type: application/json' \
+  -d '{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}'</code></pre>
+        <p>The response includes <code>summary</code> (account type, contract flag, activity flag, ETH/USDC balances, ERC-8004 registration, verified primary name, sanctions list match count, list publication dates and notice), full <code>wallet_check</code>, <code>name_lookup</code> and <code>sanctions_check</code> objects, <code>source_date</code>, <code>list_dates</code>, <code>gaps</code>, and source attribution (Base and Ethereum public onchain state, US Treasury OFAC SDN public domain, and FCDO UK Sanctions List licensed under the <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/">Open Government Licence v3.0</a>).</p>
+        <p>Pay <strong>0.004 USDC</strong> with a <a href="#first-call">refundable prepaid Bearer key</a> or via Base x402 (service pays gas), or <strong>0.004 OUSD</strong> via Tempo MPP (network fees extra). The same payer and normalized address on the same UTC snapshot date are charged once. Invalid input returns a free 400; if any upstream RPC or sanctions feed is unavailable, the route returns a free 503 with <code>Retry-After</code> and never charges.</p>
+      </section>
+
       <section class="notes-section notes-prose" aria-labelledby="domain-check">
         <p class="eyebrow">Pay-per-call API</p>
         <h2 id="domain-check">Check domain registration and email DNS.</h2>

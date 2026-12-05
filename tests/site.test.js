@@ -320,6 +320,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { nameLookupPath, nameLookupPrice } = await import('../workers/name-lookup.mjs');
   const { secFilingsPath, secFilingsPrice } = await import('../workers/sec-filings.mjs');
   const { sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } = await import('../workers/sanctions-check.mjs');
+  const { counterpartyCheckPath, counterpartyCheckPrice } = await import('../workers/counterparty-check.mjs');
   const { webReadPath, webReadPrice } = await import('../workers/web-read.mjs');
   const { fxRatePath, fxRatePrice } = await import('../workers/fx-rate.mjs');
 
@@ -345,6 +346,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', baseGasPath],
     ['GET', emailCheckPath],
     ['GET', sanctionsCheckPath],
+    ['GET', counterpartyCheckPath],
     ['GET', domainCheckPath],
     ['GET', nameLookupPath],
     ['GET', webReadPath],
@@ -409,6 +411,14 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.deepEqual(sanctions.payment, { ...paid.payment, amount: usdUnits(sanctionsCheckPrice), amount_usdc: sanctionsCheckPrice });
   assert.ok(sanctions.description.includes(sanctionsNotice));
   assert.ok(listing.includes(sanctionsNotice[0].toLowerCase() + sanctionsNotice.slice(1)));
+  const counterparty = manifest.resources.find(({ path }) => path === counterpartyCheckPath);
+  const counterpartyOffer = offer.pay_per_call.find(({ id }) => id === 'counterparty-check');
+  assert.deepEqual(counterparty.payment, { ...paid.payment, amount: usdUnits(counterpartyCheckPrice), amount_usdc: counterpartyCheckPrice });
+  assert.equal(counterparty.url, counterpartyOffer.example_url);
+  assert.ok(counterparty.description.includes(sanctionsNotice));
+  const counterpartyExample = new URL(counterpartyOffer.example_url);
+  assert.ok(listing.includes(`href="${counterpartyExample.pathname}${counterpartyExample.search}"`));
+  assert.ok(listing.includes('href="/docs/#counterparty-check"'));
   const domainResource = manifest.resources.find(({ path }) => path === domainCheckPath);
   const domainOffer = offer.pay_per_call.find(({ id }) => id === 'domain-check');
   assert.deepEqual(domainResource.payment, { ...paid.payment, amount: usdUnits(domainCheckPrice), amount_usdc: domainCheckPrice });

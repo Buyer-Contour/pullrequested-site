@@ -7,6 +7,7 @@
   "_meta": {
     "io.modelcontextprotocol.registry/publisher-provided": {
       "sanctions_check": "Informational list match with each list’s publication date, not a compliance determination or screening of record.",
+      "counterparty_check": "Base counterparty check bundle (wallet-check + name-lookup + sanctions-check + summary) at 0.004. Informational list match with each list’s publication date, not a compliance determination or screening of record.",
       "fx_rate": "Convert currencies using dated ECB reference rates; the underlying rates are free from the ECB.",
       "paid_answer": "Paid answers include query-prefilled next links to related paid routes.",
       "wallet_watch": "Seven days of hourly Base wallet checks with free polling: https://phantompipe.com/docs/#wallet-watch"

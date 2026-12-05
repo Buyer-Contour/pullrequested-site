@@ -101,6 +101,20 @@ async function labelResponse(response, listDates) {
   });
 }
 
+export async function runSanctionsCheck(env, query) {
+  const snapshot = await env.SANCTIONS_SNAPSHOTS.getByName('sanctions-check').fetch('https://sanctions.internal/', {
+    method: 'POST', body: JSON.stringify(query),
+  });
+  if (snapshot.status === 503) {
+    const error = new Error('source_unavailable');
+    error.sourceError = (await snapshot.json()).source_error;
+    throw error;
+  }
+  if (!snapshot.ok) throw new Error('Unexpected sanctions snapshot HTTP status: ' + snapshot.status);
+  const result = await snapshot.json();
+  return { ...result, notice: sanctionsNotice, sources: sanctionsSources, data_source: source, amount_usd: sanctionsCheckPrice };
+}
+
 export async function handleSanctionsCheck(request, env) {
   let listDates = noListDates;
   async function prepare() {
@@ -120,20 +134,15 @@ export async function handleSanctionsCheck(request, env) {
         return fail('sanctions_check_rate_limited', 429, { 'Retry-After': '60' });
       }
       stage = 'snapshot_request';
-      const snapshot = await env.SANCTIONS_SNAPSHOTS.getByName('sanctions-check').fetch('https://sanctions.internal/', {
-        method: 'POST', body: JSON.stringify(query),
-      });
-      if (snapshot.status === 503) return unavailable((await snapshot.json()).source_error);
-      if (!snapshot.ok) throw new Error('Unexpected sanctions snapshot HTTP status: ' + snapshot.status);
-      result = await snapshot.json();
+      result = await runSanctionsCheck(env, query);
       listDates = result.list_dates;
     } catch (error) {
+      if (error?.sourceError !== undefined) return unavailable(error.sourceError);
       logSanctionsError('sanctions_' + stage + '_failed', error);
       const code = stage + '_failed:' + error?.name;
       return unavailable(safeSanctionsSourceError(code) === code ? code : stage + '_failed:Error');
     }
-    return chargeForResult(request, paymentEnv, { ...terms, scope: sanctionsCheckPath + ':' + JSON.stringify(query), free: false,
-      result: { ...result, notice: sanctionsNotice, sources: sanctionsSources, data_source: source, amount_usd: sanctionsCheckPrice } });
+    return chargeForResult(request, paymentEnv, { ...terms, scope: sanctionsCheckPath + ':' + JSON.stringify(query), free: false, result });
   }
   const response = await prepare();
   if (request.method === 'HEAD') {

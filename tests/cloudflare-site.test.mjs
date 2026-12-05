@@ -7,6 +7,7 @@ import { fxRateDiscovery, fxRatePath, fxRatePrice } from '../workers/fx-rate.mjs
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
 import { sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsNotice } from '../workers/sanctions-check.mjs';
+import { counterpartyCheckDiscovery, counterpartyCheckDocs, counterpartyCheckPath, counterpartyCheckPrice } from '../workers/counterparty-check.mjs';
 import { fieldPrice, trackedFields } from '../workers/rival-sources.mjs';
 import { tokenCheckDiscovery, tokenCheckPath, tokenCheckPrice } from '../workers/token-check.mjs';
 import { baseGasDiscovery, baseGasPath, baseGasPrice } from '../workers/base-gas.mjs';
@@ -632,9 +633,10 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + domainCheckPath + '?domain=' + domainCheckDiscovery.queryParams.domain,
     origin + '/api/mpp/name-lookup?name=jesse.base.eth',
     origin + sanctionsCheckPath + '?address=' + sanctionsCheckDiscovery.queryParams.address,
+    origin + counterpartyCheckPath + '?address=' + counterpartyCheckDiscovery.queryParams.address,
     origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
-  ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice } });
+  ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice } });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
 });
@@ -668,6 +670,39 @@ test('sanctions documentation, registry and OpenAPI publish the dated informatio
     assert.equal(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].sanctions_check, sanctionsNotice);
     assert.match(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].fx_rate, /ECB reference rates/);
     assert.match(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].paid_answer, /query-prefilled next links/);
+  }
+});
+
+test('counterparty-check documentation, registry and OpenAPI publish the bundle schema and dated informational match notice', async () => {
+  const offer = await (await get('/offer.json')).json();
+  const spec = await (await get('/openapi.json')).json();
+  const product = offer.pay_per_call.find(({ id }) => id === 'counterparty-check');
+  assert.equal(product.docs_url, counterpartyCheckDocs);
+  assert.equal(product.prepaid.amount, counterpartyCheckPrice);
+  assert.equal(product.alternative_payment.amount, counterpartyCheckPrice);
+  assert.equal(product.payment.amount, counterpartyCheckPrice);
+  assert.equal(product.payment.empty_results_free, false);
+  assert.ok(product.description.includes(sanctionsNotice));
+  const { CounterpartyCheck, PaidNextLinks } = spec.components.schemas;
+  assert.deepEqual(CounterpartyCheck.properties.next, { $ref: '#/components/schemas/PaidNextLinks' });
+  assert.deepEqual({ ...CounterpartyCheck, properties: { ...CounterpartyCheck.properties, next: PaidNextLinks } },
+    counterpartyCheckDiscovery.outputSchema);
+  assert.deepEqual(spec.components.schemas.CounterpartyCheckInput, counterpartyCheckDiscovery.querySchema);
+  for (const method of product.methods) {
+    const operation = spec.paths[counterpartyCheckPath][method.toLowerCase()];
+    assert.ok(operation.description.includes(sanctionsNotice));
+    assert.equal(operation['x-payment-info'].price.amount, counterpartyCheckPrice);
+    assert.deepEqual(operation['x-payment-info'].charge_once_per, product.charge_once_per);
+    assert.equal(operation['x-payment-info'].prepaid.recommended, true);
+  }
+  for (const path of ['/docs/', '/llms.txt']) {
+    const body = await (await get(path)).text();
+    assert.ok(body.includes(sanctionsNotice));
+    assert.ok(body.includes(product.example_url));
+  }
+  for (const path of ['/server.json', '/.well-known/mcp.json']) {
+    const manifest = await (await get(path)).json();
+    assert.ok(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].counterparty_check.includes(sanctionsNotice));
   }
 });
 
