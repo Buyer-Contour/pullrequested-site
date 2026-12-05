@@ -10,6 +10,7 @@ import { fieldPrice, trackedFields } from '../workers/rival-sources.mjs';
 import { tokenCheckDiscovery, tokenCheckPath, tokenCheckPrice } from '../workers/token-check.mjs';
 import { baseGasDiscovery, baseGasPath, baseGasPrice } from '../workers/base-gas.mjs';
 import { secFilingsDiscovery, secFilingsPath, secFilingsPrice } from '../workers/sec-filings.mjs';
+import { webReadDiscovery, webReadExample, webReadPath, webReadPrice } from '../workers/web-read.mjs';
 import { domainCheckDiscovery, domainCheckPath, domainCheckPrice } from '../workers/domain-check.mjs';
 import { ukCompanyDiscovery, ukCompanyPath, ukCompanyPrice } from '../workers/uk-company-profile.mjs';
 import { walletCheckDiscovery, walletCheckPath } from '../workers/wallet-check.mjs';
@@ -267,6 +268,22 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.includes(secFilings.example_url));
   assert.match(docsHtml, /id="sec-filings"/);
   assert.match(docsHtml, /get_sec_filings_link/);
+  const webRead = offer.pay_per_call.find(({ id }) => id === 'web-read');
+  assert.deepEqual(webRead.methods, ['GET', 'POST']);
+  assert.deepEqual(webRead.example_json_body, webReadDiscovery.queryParams);
+  for (const method of webRead.methods) {
+    const operation = spec.paths[webReadPath][method.toLowerCase()];
+    const payment = operation['x-payment-info'];
+    assert.deepEqual(payment.prepaid, webRead.prepaid);
+    assert.equal(payment.price.amount, webReadPrice);
+    assert.deepEqual(payment.charge_once_per, webRead.charge_once_per);
+  }
+  assert.deepEqual(spec.components.schemas.WebRead, webReadDiscovery.outputSchema);
+  assert.deepEqual(spec.components.schemas.WebReadQuery, webReadDiscovery.querySchema);
+  assert.ok(docsHtml.includes(webRead.example_url));
+  assert.match(docsHtml, /id="web-read"/);
+  assert.match(docsHtml, /get_web_read_link/);
+  assert.doesNotMatch(JSON.stringify(spec.paths[webReadPath]) + JSON.stringify(webReadDiscovery), /\(\?[=!<]/);
   const domainCheck = offer.pay_per_call.find(({ id }) => id === 'domain-check');
   assert.deepEqual(domainCheck.methods, ['GET', 'POST']);
   for (const method of domainCheck.methods) {
@@ -585,6 +602,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + domainCheckPath + '?domain=' + domainCheckDiscovery.queryParams.domain,
     origin + '/api/mpp/name-lookup?name=jesse.base.eth',
     origin + sanctionsCheckPath + '?address=' + sanctionsCheckDiscovery.queryParams.address,
+    origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
   ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice } });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');

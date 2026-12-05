@@ -27,6 +27,7 @@ import { cdpFacilitatorUrl, signCdpJwt } from '../workers/pay-per-call-cdp.mjs';
 import { handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../workers/prepaid.mjs';
 import { tokenCheckDiscovery, tokenCheckExample, tokenCheckPath } from '../workers/token-check.mjs';
 import { SecEdgar, secFilingsDiscovery, secFilingsPath } from '../workers/sec-filings.mjs';
+import { webReadDiscovery, webReadExample, webReadPath } from '../workers/web-read.mjs';
 import { ukCompanyDiscovery, ukCompanyExample, ukCompanyPath } from '../workers/uk-company-profile.mjs';
 import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../workers/wallet-check.mjs';
@@ -538,6 +539,237 @@ test('SEC filings spaces outgoing reads globally and honors SEC backoff before a
   assert.equal(dbs.size, 0);
 });
 
+test('web-read exposes discovery-only 402 on bare GET and POST and blocks unsafe URLs before fetching', async (t) => {
+  const { request, dbs } = fixture();
+  const outbound = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(webReadPath, init);
+    assert.equal(response.status, 402);
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.discovery_only, true);
+    assert.deepEqual(body.input_schema, webReadDiscovery.querySchema);
+    const challenge = Challenge.fromResponse(response).request;
+    assert.equal(challenge.recipient, basePayTo);
+    assert.equal(challenge.amount, '1500');
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(offer.accepts[0].payTo, basePayTo);
+    assert.equal(offer.accepts[0].amount, '1500');
+    const discovery = offer.extensions.bazaar;
+    assertValidBazaar(discovery);
+    assert.equal(discovery.info.input.method, init.method);
+    const key = init.method === 'GET' ? 'queryParams' : 'body';
+    assert.deepEqual(discovery.info.input[key], webReadDiscovery.queryParams);
+    assert.deepEqual(discovery.schema.properties.output.properties.example, webReadDiscovery.outputSchema);
+    for (const invalid of [{}, { url: 'ftp://example.com/' }, { url: 'https://user:pass@example.com/' }]) {
+      const extension = structuredClone(discovery);
+      extension.info.input[key] = invalid;
+      assert.equal(validateDiscoveryExtension(extension).valid, false);
+    }
+    assert.equal((await request(webReadPath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);
+  }
+  const blockedUrls = [
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+    'ftp://example.com/file',
+    'http://localhost/admin',
+    'http://localhost./admin',
+    'http://sub.localhost/admin',
+    'http://127.0.0.1/',
+    'http://127.1/',
+    'http://0x7f000001/',
+    'http://0.0.0.0/',
+    'http://10.0.0.1/',
+    'http://172.16.0.1/',
+    'http://192.168.1.1/',
+    'http://100.64.0.1/',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://metadata.google.internal/computeMetadata/v1/',
+    'http://[::1]/',
+    'http://[::]/',
+    'http://[::ffff:127.0.0.1]/',
+    'http://[::ffff:169.254.169.254]/',
+    'http://[fe80::1]/',
+    'http://[fd00:ec2::254]/',
+    'http://intranet/secret',
+    'https://service.internal/api',
+    'https://user:pass@example.com/',
+    'https://example.com:8443/page',
+    'not-a-url',
+  ];
+  for (const target of blockedUrls) {
+    const response = await request(webReadPath + '?' + new URLSearchParams({ url: target }), {
+      headers: { Authorization: 'Bearer invalid' },
+    });
+    assert.equal(response.status, 400, `expected 400 for ${target}`);
+    assert.equal(response.headers.get('Payment-Required'), null);
+  }
+  for (const [query, init] of [
+    ['?url=https%3A%2F%2Fexample.com%2F&extra=1'],
+    ['?url=https%3A%2F%2Fexample.com%2F&url=https%3A%2F%2Fexample.org%2F'],
+    ['', { method: 'POST', body: '{"url":123}' }],
+    ['', { method: 'POST', body: '{bad' }],
+    ['?url=https%3A%2F%2Fexample.com%2F', { method: 'POST', body: '{}' }],
+  ]) {
+    const response = await request(webReadPath + query, { ...init, headers: { Authorization: 'Bearer invalid' } });
+    assert.equal(response.status, 400);
+  }
+  assert.equal((await request(webReadPath, { method: 'HEAD' })).headers.get('Allow'), 'GET, POST');
+  assert.equal(outbound.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+test('web-read follows redirects manually, converts HTML to clean markdown, and charges once per UTC day', async (t) => {
+  const { request, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({ url, redirect: init.redirect });
+    assert.equal(init.redirect, 'manual');
+    if (url === 'https://example.com/old') {
+      return new Response(null, { status: 301, headers: { Location: '/article' } });
+    }
+    if (url === 'https://example.com/article') {
+      return new Response([
+        '<!doctype html><html><head><title>Pricing &amp; Plans</title>',
+        '<style>body { color: red; }</style><script>if (1 < 2) console.log("</main>");</script></head>',
+        '<body><nav><a href="/home">Home</a></nav>',
+        '<main><h1>Pricing &amp; Plans</h1>',
+        '<p>Read the <a href="/docs">API guide</a> and <strong>save</strong>.</p>',
+        '<ul><li>First item</li><li>Second item</li></ul>',
+        '<pre><code>const x = 1;</code></pre>',
+        '<table><tr><th>Plan</th><th>Price</th></tr><tr><td>Pro</td><td>$10</td></tr></table>',
+        '</main><footer>Copyright</footer></body></html>',
+      ].join(''), { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    }
+    throw new Error('unexpected url: ' + url);
+  });
+
+  // Unpaid request returns 402 with prepaid first
+  const unpaid = await request(webReadPath + '?' + new URLSearchParams({ url: 'https://example.com/old' }));
+  assert.equal(unpaid.status, 402);
+  assertPrepaidFirst(await unpaid.json());
+
+  // Paid GET charges 1500 units and returns clean markdown
+  const paid = await request(webReadPath + '?' + new URLSearchParams({ url: 'https://example.com/old' }), {
+    headers: { Authorization: 'Bearer ' + key },
+  });
+  assert.equal(paid.status, 200);
+  assert.ok(paid.headers.get('Prepaid-Receipt'));
+  const body = await paid.json();
+  assert.equal(body.url, 'https://example.com/old');
+  assert.equal(body.final_url, 'https://example.com/article');
+  assert.equal(body.title, 'Pricing & Plans');
+  assert.equal(body.content_type, 'text/html');
+  assert.equal(body.truncated, false);
+  assert.equal(typeof body.fetch_ms, 'number');
+  assert.equal(body.amount_usd, '0.0015');
+  assert.match(body.markdown, /# Pricing & Plans/);
+  assert.match(body.markdown, /\[API guide\]\(https:\/\/example\.com\/docs\)/);
+  assert.match(body.markdown, /\*\*save\*\*/);
+  assert.match(body.markdown, /- First item/);
+  assert.match(body.markdown, /const x = 1;/);
+  assert.match(body.markdown, /\| Plan \| Price \|/);
+  assert.doesNotMatch(body.markdown, /console\.log|color: red|Copyright|Home/);
+  assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+
+  // Repeat via POST JSON with #hash fragment on same UTC day does not charge again
+  const repeat = await request(webReadPath, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: 'https://example.com/old#section-2' }),
+  });
+  assert.equal(repeat.status, 200);
+  assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+});
+
+test('web-read blocks unsafe redirects, caps oversized responses, and never charges for unreachable URLs or block pages', async (t) => {
+  const { request, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+  const auth = { Authorization: 'Bearer ' + key };
+
+  const fetched = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    fetched.push(url);
+    if (url === 'https://example.com/redir-meta') {
+      return new Response(null, { status: 302, headers: { Location: 'http://169.254.169.254/latest/meta-data/' } });
+    }
+    if (url === 'https://example.com/loop') {
+      return new Response(null, { status: 302, headers: { Location: 'https://example.com/loop' } });
+    }
+    if (url === 'https://example.com/cf-block') {
+      return new Response('<html><head><title>Just a moment...</title></head><body>Enable JavaScript and cookies to continue</body></html>', {
+        status: 200, headers: { 'Content-Type': 'text/html', 'cf-mitigated': 'challenge' },
+      });
+    }
+    if (url === 'https://example.com/captcha') {
+      return new Response('<html><head><title>Verify you are human</title></head><body><div class="px-captcha">Please verify you are a human</div></body></html>', {
+        status: 200, headers: { 'Content-Type': 'text/html' },
+      });
+    }
+    if (url === 'https://example.com/forbidden') {
+      return new Response('Access denied', { status: 403, headers: { 'Content-Type': 'text/html', 'Retry-After': '45' } });
+    }
+    if (url === 'https://example.com/down') {
+      throw new TypeError('fetch failed');
+    }
+    if (url === 'https://example.com/image.png') {
+      return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { 'Content-Type': 'image/png' } });
+    }
+    if (url === 'https://example.com/huge') {
+      return new Response('# Big Doc\n\n' + 'a'.repeat(120_000), { status: 200, headers: { 'Content-Type': 'text/markdown' } });
+    }
+    throw new Error('unexpected url: ' + url);
+  });
+
+  // Redirect to metadata IP -> free 400, never fetches metadata IP
+  const redirMeta = await request(webReadPath + '?' + new URLSearchParams({ url: 'https://example.com/redir-meta' }), { headers: auth });
+  assert.equal(redirMeta.status, 400);
+  assert.equal((await redirMeta.json()).error, 'blocked_redirect_target');
+  assert.ok(!fetched.some((u) => u.includes('169.254.169.254')));
+
+  // Redirect loop, Cloudflare challenge, CAPTCHA page, 403, network failure -> all free 503 with Retry-After
+  for (const target of [
+    'https://example.com/loop',
+    'https://example.com/cf-block',
+    'https://example.com/captcha',
+    'https://example.com/forbidden',
+    'https://example.com/down',
+  ]) {
+    const res = await request(webReadPath + '?' + new URLSearchParams({ url: target }), { headers: auth });
+    assert.equal(res.status, 503, `expected 503 for ${target}`);
+    assert.ok(Number(res.headers.get('Retry-After')) > 0);
+    const body = await res.json();
+    assert.equal(body.error, 'source_unavailable');
+    assert.equal(body.charged, false);
+  }
+
+  // Binary image -> free 415
+  const binary = await request(webReadPath + '?' + new URLSearchParams({ url: 'https://example.com/image.png' }), { headers: auth });
+  assert.equal(binary.status, 415);
+  assert.equal((await binary.json()).charged, false);
+
+  // None of those failures touched the prepaid balance
+  assert.equal(ledger.get(accountKey).balanceUnits, '5000');
+
+  // Oversized markdown response is capped and marked truncated: true
+  const huge = await request(webReadPath + '?' + new URLSearchParams({ url: 'https://example.com/huge' }), { headers: auth });
+  assert.equal(huge.status, 200);
+  const hugeBody = await huge.json();
+  assert.equal(hugeBody.title, 'Big Doc');
+  assert.equal(hugeBody.content_type, 'text/markdown');
+  assert.equal(hugeBody.truncated, true);
+  assert.equal(hugeBody.markdown.length, 100_000);
+  assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+});
+
 function storage() {
   const values = new Map();
   return {
@@ -916,6 +1148,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
     'domain-check': [{ domain: 'example.net' }, [['buyer-map', 'domain', 'example.net']]],
     'email-check': [{ domain: 'example.net' }, [['domain-check', 'domain', 'example.net'], ['buyer-map', 'domain', 'example.net']]],
     'listing-check': [{ url: 'https://example.com/api/pay' }, [['domain-check', 'domain', 'example.com'], ['buyer-map', 'domain', 'example.com']]],
+    'web-read': [{ final_url: 'https://example.com/article' }, [['domain-check', 'domain', 'example.com'], ['buyer-map', 'domain', 'example.com']]],
     'wallet-check': [{ address }, [['name-lookup', 'address', address], ['token-check', 'address', address], ['sanctions-check', 'address', address]]],
     'token-check': [{ address }, [['wallet-check', 'address', address], ['name-lookup', 'address', address], ['sanctions-check', 'address', address]]],
     'name-lookup': [{ address }, [['wallet-check', 'address', address], ['token-check', 'address', address], ['sanctions-check', 'address', address]]],
@@ -3913,4 +4146,153 @@ test('CDP persists pending state before settle, aborts when currentBlock fails, 
   assert.equal(ok.status, 200);
   assert.equal(settleCalls, 1);
   assert.equal(pendingRecordedBeforeSettle, true);
+});
+
+test('web-read defers upstream fetch inside chargeForResult so Tempo checkout uses the saved snapshot when upstream disappears', async (t) => {
+  const { env } = fixture();
+  let upstreamDown = false;
+  let fetches = 0;
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = String(input);
+    if (url === 'https://example.com/ephemeral') {
+      fetches++;
+      if (upstreamDown) return new Response('Gone', { status: 500 });
+      return new Response('<html><head><title>Ephemeral</title></head><body><h1>Hello</h1><p>Saved copy.</p></body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    }
+    throw new Error('Unexpected fetch: ' + url);
+  });
+
+  const targetUrl = origin + webReadPath + '?url=' + encodeURIComponent('https://example.com/ephemeral');
+  const challengeRes = await site.fetch(new Request(targetUrl), env);
+  assert.equal(challengeRes.status, 402);
+  assert.equal(fetches, 1);
+  const wwwAuth = challengeRes.headers.get('WWW-Authenticate');
+  assert.ok(wwwAuth);
+
+  // Now upstream disappears; redeeming the Tempo challenge must NOT refetch upstream (it should reach Tempo verification, not 503).
+  upstreamDown = true;
+  const badCredRes = await site.fetch(new Request(targetUrl, {
+    headers: { Authorization: 'Payment invalid-token' },
+  }), env);
+  assert.equal(badCredRes.status, 400);
+  assert.equal(fetches, 1);
+});
+
+test('web-read bounds table expansion for pathological wide and tall HTML tables', async (t) => {
+  const { request, dbs } = fixture();
+  const wideRow = '<tr>' + '<td>x</td>'.repeat(400) + '</tr>';
+  const tallRows = '<tr><td>a</td></tr>'.repeat(400);
+  const html = `<html><head><title>Big Table</title></head><body><table>${wideRow}${tallRows}</table></body></html>`;
+  t.mock.method(globalThis, 'fetch', async () => new Response(html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  }));
+
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+
+  const res = await request(webReadPath + '?url=' + encodeURIComponent('https://example.com/big-table'), {
+    headers: { Authorization: 'Bearer ' + key },
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  const lines = body.markdown.split('\n').filter((l) => l.startsWith('|'));
+  assert.ok(lines.length <= 201);
+  assert.ok(lines[0].split('|').length - 2 <= 50);
+});
+
+test('web-read rejects untyped binary downloads with free 415 without charging', async (t) => {
+  const { request, dbs } = fixture();
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  t.mock.method(globalThis, 'fetch', async () => new Response(pngBytes, { status: 200 }));
+
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+
+  const res = await request(webReadPath + '?url=' + encodeURIComponent('https://example.com/download'), {
+    headers: { Authorization: 'Bearer ' + key },
+  });
+  assert.equal(res.status, 415);
+  assert.equal(ledger.get(accountKey).balanceUnits, '5000');
+});
+
+test('web-read decodes non-UTF-8 pages using Content-Type charset', async (t) => {
+  const { request, dbs } = fixture();
+  // "<html><head><title>Café</title></head><body><p>Price: £100 at Café</p></body></html>" in windows-1252 / iso-8859-1
+  const latin1 = '<html><head><title>Caf\xe9</title></head><body><p>Price: \xa3100 at Caf\xe9</p></body></html>';
+  const bytes = Uint8Array.from(latin1, (ch) => ch.charCodeAt(0));
+  t.mock.method(globalThis, 'fetch', async () => new Response(bytes, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=windows-1252' },
+  }));
+
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+
+  const res = await request(webReadPath + '?url=' + encodeURIComponent('https://example.com/latin1'), {
+    headers: { Authorization: 'Bearer ' + key },
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.title, 'Café');
+  assert.match(body.markdown, /Price: £100 at Café/);
+  assert.ok(!body.markdown.includes('\ufffd'));
+});
+
+test('web-read preserves table cells and list items when optional HTML closing tags are omitted', async (t) => {
+  const { request, dbs } = fixture();
+  const html = '<html><head><title>Optional Closings</title></head><body>' +
+    '<table><tr><th>Item<th>Price<tr><td>Widget<td>$10<tr><td>Gadget<td>$25</table>' +
+    '<ul><li>First<li>Second<li>Third</ul>' +
+    '</body></html>';
+  t.mock.method(globalThis, 'fetch', async () => new Response(html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  }));
+
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+
+  const res = await request(webReadPath + '?url=' + encodeURIComponent('https://example.com/optional-tags'), {
+    headers: { Authorization: 'Bearer ' + key },
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.match(body.markdown, /\| Item \| Price \|/);
+  assert.match(body.markdown, /\| Widget \| \$10 \|/);
+  assert.match(body.markdown, /\| Gadget \| \$25 \|/);
+  assert.match(body.markdown, /- First\n- Second\n- Third/);
+});
+
+test('web-read ignores closing main tags inside HTML comments and scripts', async (t) => {
+  const { request, dbs } = fixture();
+  const intro = 'This opening paragraph has plenty of characters so it exceeds the eighty character region threshold easily.';
+  const html = `<html><head><title>Full Main</title></head><body><main><p>${intro}</p><!-- </main> --><script>const s = "</main>";</script><p>Tail content must not be cropped.</p></main></body></html>`;
+  t.mock.method(globalThis, 'fetch', async () => new Response(html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  }));
+
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+
+  const res = await request(webReadPath + '?url=' + encodeURIComponent('https://example.com/comment-main'), {
+    headers: { Authorization: 'Bearer ' + key },
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.match(body.markdown, /Tail content must not be cropped\./);
 });

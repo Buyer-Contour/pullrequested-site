@@ -24,6 +24,7 @@ import { usBusinessesPath } from './us-business-query.mjs';
 import { handleUsBusinesses } from './us-businesses.mjs';
 import { readVariants, recordVariant } from './variant-stats.mjs';
 import { handleWalletCheck, walletCheckExample, walletCheckPath } from './wallet-check.mjs';
+import { handleWebRead, webReadExample, webReadPath } from './web-read.mjs';
 import { handleNameLookup, nameLookupExample, nameLookupPath } from './name-lookup.mjs';
 import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
@@ -49,6 +50,7 @@ function x402Discovery(request, url) {
     url.origin + domainCheckPath + '?domain=' + domainCheckExample,
     url.origin + nameLookupPath + '?name=' + nameLookupExample,
     url.origin + sanctionsCheckPath + '?address=' + sanctionsCheckExample,
+    url.origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
   ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
@@ -175,6 +177,7 @@ const site = {
     if (pathname === domainCheckPath) return handleDomainCheck(request, env);
     if (pathname === nameLookupPath) return handleNameLookup(request, env);
     if (pathname === sanctionsCheckPath) return handleSanctionsCheck(request, env);
+    if (pathname === webReadPath) return handleWebRead(request, env);
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);
       if (prepaid) return prepaid;
