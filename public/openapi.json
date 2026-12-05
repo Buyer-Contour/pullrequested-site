@@ -6085,10 +6085,7 @@
                 "example": {
                   "notice": "Informational list match with each list’s publication date, not a compliance determination or screening of record.",
                   "gaps": [
-                    "First funder, transaction history and wallet ownership verification are not included.",
-                    "ERC-8004 reports current agent NFT ownership, not agent reputation, safety or operating status.",
-                    "Only verified primary ENS and Basename reverse records are included; offchain (CCIP-Read) names are unresolved.",
-                    "Informational list match with each list’s publication date, not a compliance determination or screening of record."
+                    "First funder, transaction history and wallet ownership verification are not included."
                   ],
                   "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
                   "chain": "eip155:8453",
@@ -6106,114 +6103,43 @@
                     "sanctions_list_match": false,
                     "sanctions_match_count": 0,
                     "sanctions_list_dates": {
-                      "ofac_sdn": "2026-12-02",
-                      "uk_sanctions_list": "2026-12-02"
+                      "ofac_sdn": "2026-01-01",
+                      "uk_sanctions_list": "2026-01-01"
                     },
                     "sanctions_notice": "Informational list match with each list’s publication date, not a compliance determination or screening of record."
                   },
                   "wallet_check": {
-                    "gaps": [
-                      "First funder, transaction history and wallet ownership verification are not included.",
-                      "ERC-8004 reports current agent NFT ownership, not agent reputation, safety or operating status."
-                    ],
                     "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-                    "chain": "eip155:8453",
                     "is_contract": true,
-                    "nonce": 1,
                     "eth_balance": "0",
                     "usdc_balance": "0",
-                    "erc8004_registered": false,
-                    "block_number": 39000000,
-                    "source_date": "2026-01-01T12:00:00.000Z",
-                    "source_retrieved_at": "2026-01-01T12:03:00.000Z",
-                    "snapshot_date": "2026-01-01",
-                    "basescan_url": "https://basescan.org/address/0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-                    "data_source": "Base mainnet public chain state"
+                    "erc8004_registered": false
                   },
                   "name_lookup": {
-                    "gaps": [
-                      "Names that need an offchain (CCIP-Read) gateway, such as cb.id or many DNS names, are reported unresolved; Basenames are read directly on Base.",
-                      "Only the ETH-address record and verified primary names are read; text records, avatars, other coin types and ownership history are not included."
-                    ],
-                    "query_type": "address",
                     "query": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
                     "resolved": false,
-                    "unresolved_reason": "no_verified_primary_name",
-                    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-                    "name_type": null,
-                    "resolver": null,
                     "ens_primary_name": null,
-                    "basename_primary_name": null,
-                    "chains": [
-                      {
-                        "chain": "eip155:1",
-                        "block_number": 21000000,
-                        "source_date": "2026-01-01T12:00:00.000Z"
-                      },
-                      {
-                        "chain": "eip155:8453",
-                        "block_number": 39000000,
-                        "source_date": "2026-01-01T12:00:00.000Z"
-                      }
-                    ],
-                    "source_date": "2026-01-01T12:00:00.000Z",
-                    "source_retrieved_at": "2026-01-01T12:03:00.000Z",
-                    "snapshot_date": "2026-01-01",
-                    "data_source": "Ethereum and Base mainnet public ENS and Basename contract state"
+                    "basename_primary_name": null
                   },
                   "sanctions_check": {
                     "notice": "Informational list match with each list’s publication date, not a compliance determination or screening of record.",
-                    "match": false,
-                    "matches": [],
+                    "matched": false,
+                    "match_count": 0,
                     "list_dates": {
-                      "ofac_sdn": "2026-12-02",
-                      "uk_sanctions_list": "2026-12-02"
+                      "ofac_sdn": "2026-01-01",
+                      "uk_sanctions_list": "2026-01-01"
                     },
-                    "sources": {
-                      "ofac_sdn": {
-                        "name": "US Treasury Office of Foreign Assets Control (OFAC) Specially Designated Nationals List",
-                        "url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML",
-                        "listed_date_url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML",
-                        "license": "US government data (public domain)"
-                      },
-                      "uk_sanctions_list": {
-                        "name": "Foreign, Commonwealth & Development Office (FCDO), UK Sanctions List",
-                        "url": "https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml",
-                        "license": "Open Government Licence v3.0",
-                        "license_url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
-                        "attribution": "Contains public sector information licensed under the Open Government Licence v3.0."
-                      }
-                    },
-                    "data_source": "OFAC SDN and FCDO UK Sanctions List",
-                    "source_retrieved_at": "2026-12-03T01:00:00.000Z",
-                    "snapshot_date": "2026-12-03"
+                    "matches": []
                   },
                   "list_dates": {
-                    "ofac_sdn": "2026-12-02",
-                    "uk_sanctions_list": "2026-12-02"
+                    "ofac_sdn": "2026-01-01",
+                    "uk_sanctions_list": "2026-01-01"
                   },
                   "sources": {
-                    "base_chain": {
-                      "name": "Base mainnet public chain state",
-                      "license": "Public onchain state"
-                    },
-                    "ens_and_basenames": {
-                      "name": "Ethereum and Base mainnet public ENS and Basename contract state",
-                      "license": "Public onchain state"
-                    },
-                    "ofac_sdn": {
-                      "name": "US Treasury Office of Foreign Assets Control (OFAC) Specially Designated Nationals List",
-                      "url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML",
-                      "listed_date_url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML",
-                      "license": "US government data (public domain)"
-                    },
-                    "uk_sanctions_list": {
-                      "name": "Foreign, Commonwealth & Development Office (FCDO), UK Sanctions List",
-                      "url": "https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml",
-                      "license": "Open Government Licence v3.0",
-                      "license_url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
-                      "attribution": "Contains public sector information licensed under the Open Government Licence v3.0."
-                    }
+                    "base_chain": "Base mainnet public RPC",
+                    "ens_and_basenames": "Ethereum & Base ENS/Basename contracts",
+                    "ofac_sdn": "OFAC SDN (public domain)",
+                    "uk_sanctions_list": "FCDO UK Sanctions List (OGL v3.0)"
                   },
                   "data_source": "Base mainnet public chain state, Ethereum and Base ENS/Basename contract state, OFAC SDN and FCDO UK Sanctions List",
                   "source_date": "2026-01-01T12:00:00.000Z",
@@ -6403,10 +6329,7 @@
                 "example": {
                   "notice": "Informational list match with each list’s publication date, not a compliance determination or screening of record.",
                   "gaps": [
-                    "First funder, transaction history and wallet ownership verification are not included.",
-                    "ERC-8004 reports current agent NFT ownership, not agent reputation, safety or operating status.",
-                    "Only verified primary ENS and Basename reverse records are included; offchain (CCIP-Read) names are unresolved.",
-                    "Informational list match with each list’s publication date, not a compliance determination or screening of record."
+                    "First funder, transaction history and wallet ownership verification are not included."
                   ],
                   "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
                   "chain": "eip155:8453",
@@ -6424,114 +6347,43 @@
                     "sanctions_list_match": false,
                     "sanctions_match_count": 0,
                     "sanctions_list_dates": {
-                      "ofac_sdn": "2026-12-02",
-                      "uk_sanctions_list": "2026-12-02"
+                      "ofac_sdn": "2026-01-01",
+                      "uk_sanctions_list": "2026-01-01"
                     },
                     "sanctions_notice": "Informational list match with each list’s publication date, not a compliance determination or screening of record."
                   },
                   "wallet_check": {
-                    "gaps": [
-                      "First funder, transaction history and wallet ownership verification are not included.",
-                      "ERC-8004 reports current agent NFT ownership, not agent reputation, safety or operating status."
-                    ],
                     "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-                    "chain": "eip155:8453",
                     "is_contract": true,
-                    "nonce": 1,
                     "eth_balance": "0",
                     "usdc_balance": "0",
-                    "erc8004_registered": false,
-                    "block_number": 39000000,
-                    "source_date": "2026-01-01T12:00:00.000Z",
-                    "source_retrieved_at": "2026-01-01T12:03:00.000Z",
-                    "snapshot_date": "2026-01-01",
-                    "basescan_url": "https://basescan.org/address/0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-                    "data_source": "Base mainnet public chain state"
+                    "erc8004_registered": false
                   },
                   "name_lookup": {
-                    "gaps": [
-                      "Names that need an offchain (CCIP-Read) gateway, such as cb.id or many DNS names, are reported unresolved; Basenames are read directly on Base.",
-                      "Only the ETH-address record and verified primary names are read; text records, avatars, other coin types and ownership history are not included."
-                    ],
-                    "query_type": "address",
                     "query": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
                     "resolved": false,
-                    "unresolved_reason": "no_verified_primary_name",
-                    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-                    "name_type": null,
-                    "resolver": null,
                     "ens_primary_name": null,
-                    "basename_primary_name": null,
-                    "chains": [
-                      {
-                        "chain": "eip155:1",
-                        "block_number": 21000000,
-                        "source_date": "2026-01-01T12:00:00.000Z"
-                      },
-                      {
-                        "chain": "eip155:8453",
-                        "block_number": 39000000,
-                        "source_date": "2026-01-01T12:00:00.000Z"
-                      }
-                    ],
-                    "source_date": "2026-01-01T12:00:00.000Z",
-                    "source_retrieved_at": "2026-01-01T12:03:00.000Z",
-                    "snapshot_date": "2026-01-01",
-                    "data_source": "Ethereum and Base mainnet public ENS and Basename contract state"
+                    "basename_primary_name": null
                   },
                   "sanctions_check": {
                     "notice": "Informational list match with each list’s publication date, not a compliance determination or screening of record.",
-                    "match": false,
-                    "matches": [],
+                    "matched": false,
+                    "match_count": 0,
                     "list_dates": {
-                      "ofac_sdn": "2026-12-02",
-                      "uk_sanctions_list": "2026-12-02"
+                      "ofac_sdn": "2026-01-01",
+                      "uk_sanctions_list": "2026-01-01"
                     },
-                    "sources": {
-                      "ofac_sdn": {
-                        "name": "US Treasury Office of Foreign Assets Control (OFAC) Specially Designated Nationals List",
-                        "url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML",
-                        "listed_date_url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML",
-                        "license": "US government data (public domain)"
-                      },
-                      "uk_sanctions_list": {
-                        "name": "Foreign, Commonwealth & Development Office (FCDO), UK Sanctions List",
-                        "url": "https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml",
-                        "license": "Open Government Licence v3.0",
-                        "license_url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
-                        "attribution": "Contains public sector information licensed under the Open Government Licence v3.0."
-                      }
-                    },
-                    "data_source": "OFAC SDN and FCDO UK Sanctions List",
-                    "source_retrieved_at": "2026-12-03T01:00:00.000Z",
-                    "snapshot_date": "2026-12-03"
+                    "matches": []
                   },
                   "list_dates": {
-                    "ofac_sdn": "2026-12-02",
-                    "uk_sanctions_list": "2026-12-02"
+                    "ofac_sdn": "2026-01-01",
+                    "uk_sanctions_list": "2026-01-01"
                   },
                   "sources": {
-                    "base_chain": {
-                      "name": "Base mainnet public chain state",
-                      "license": "Public onchain state"
-                    },
-                    "ens_and_basenames": {
-                      "name": "Ethereum and Base mainnet public ENS and Basename contract state",
-                      "license": "Public onchain state"
-                    },
-                    "ofac_sdn": {
-                      "name": "US Treasury Office of Foreign Assets Control (OFAC) Specially Designated Nationals List",
-                      "url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML",
-                      "listed_date_url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML",
-                      "license": "US government data (public domain)"
-                    },
-                    "uk_sanctions_list": {
-                      "name": "Foreign, Commonwealth & Development Office (FCDO), UK Sanctions List",
-                      "url": "https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml",
-                      "license": "Open Government Licence v3.0",
-                      "license_url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
-                      "attribution": "Contains public sector information licensed under the Open Government Licence v3.0."
-                    }
+                    "base_chain": "Base mainnet public RPC",
+                    "ens_and_basenames": "Ethereum & Base ENS/Basename contracts",
+                    "ofac_sdn": "OFAC SDN (public domain)",
+                    "uk_sanctions_list": "FCDO UK Sanctions List (OGL v3.0)"
                   },
                   "data_source": "Base mainnet public chain state, Ethereum and Base ENS/Basename contract state, OFAC SDN and FCDO UK Sanctions List",
                   "source_date": "2026-01-01T12:00:00.000Z",
@@ -11154,12 +11006,7 @@
             }
           },
           "address": {
-            "type": "string",
-            "pattern": "^0x[0-9a-fA-F]{40}$",
-            "not": {
-              "const": "0x0000000000000000000000000000000000000000"
-            },
-            "description": "A nonzero Base wallet or contract address."
+            "type": "string"
           },
           "chain": {
             "const": "eip155:8453"
@@ -11181,455 +11028,36 @@
               "sanctions_match_count",
               "sanctions_list_dates",
               "sanctions_notice"
-            ],
-            "properties": {
-              "address": {
-                "type": "string",
-                "pattern": "^0x[0-9a-fA-F]{40}$",
-                "not": {
-                  "const": "0x0000000000000000000000000000000000000000"
-                },
-                "description": "A nonzero Base wallet or contract address."
-              },
-              "account_type": {
-                "type": "string",
-                "enum": [
-                  "contract",
-                  "eoa"
-                ]
-              },
-              "is_contract": {
-                "type": "boolean"
-              },
-              "has_activity": {
-                "type": "boolean"
-              },
-              "eth_balance": {
-                "type": "string",
-                "pattern": "^[0-9]+(\\.[0-9]+)?$"
-              },
-              "usdc_balance": {
-                "type": "string",
-                "pattern": "^[0-9]+(\\.[0-9]+)?$"
-              },
-              "erc8004_registered": {
-                "type": "boolean"
-              },
-              "primary_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "ens_primary_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "basename_primary_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "sanctions_list_match": {
-                "type": "boolean"
-              },
-              "sanctions_match_count": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "sanctions_list_dates": {
-                "type": "object",
-                "required": [
-                  "ofac_sdn",
-                  "uk_sanctions_list"
-                ],
-                "properties": {
-                  "ofac_sdn": {
-                    "type": "string",
-                    "format": "date"
-                  },
-                  "uk_sanctions_list": {
-                    "type": "string",
-                    "format": "date"
-                  }
-                }
-              },
-              "sanctions_notice": {
-                "const": "Informational list match with each list’s publication date, not a compliance determination or screening of record."
-              }
-            }
+            ]
           },
           "wallet_check": {
             "type": "object",
             "required": [
-              "gaps",
               "address",
-              "chain",
               "is_contract",
-              "nonce",
               "eth_balance",
               "usdc_balance",
-              "erc8004_registered",
-              "block_number",
-              "source_date",
-              "source_retrieved_at",
-              "snapshot_date",
-              "basescan_url",
-              "data_source"
-            ],
-            "properties": {
-              "gaps": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "address": {
-                "type": "string",
-                "pattern": "^0x[0-9a-fA-F]{40}$",
-                "not": {
-                  "const": "0x0000000000000000000000000000000000000000"
-                },
-                "description": "A nonzero Base wallet or contract address."
-              },
-              "chain": {
-                "const": "eip155:8453"
-              },
-              "is_contract": {
-                "type": "boolean"
-              },
-              "nonce": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "eth_balance": {
-                "type": "string",
-                "pattern": "^[0-9]+(\\.[0-9]+)?$"
-              },
-              "usdc_balance": {
-                "type": "string",
-                "pattern": "^[0-9]+(\\.[0-9]+)?$"
-              },
-              "erc8004_registered": {
-                "type": "boolean"
-              },
-              "block_number": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "source_date": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "source_retrieved_at": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "snapshot_date": {
-                "type": "string",
-                "format": "date"
-              },
-              "basescan_url": {
-                "type": "string",
-                "format": "uri"
-              },
-              "data_source": {
-                "const": "Base mainnet public chain state"
-              }
-            }
+              "erc8004_registered"
+            ]
           },
           "name_lookup": {
             "type": "object",
             "required": [
-              "gaps",
-              "query_type",
               "query",
               "resolved",
-              "unresolved_reason",
-              "address",
-              "name_type",
-              "resolver",
               "ens_primary_name",
-              "basename_primary_name",
-              "chains",
-              "source_date",
-              "source_retrieved_at",
-              "snapshot_date",
-              "data_source"
-            ],
-            "properties": {
-              "gaps": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "query_type": {
-                "type": "string",
-                "enum": [
-                  "name",
-                  "address"
-                ]
-              },
-              "query": {
-                "type": "string",
-                "description": "The normalized name or checksummed address that was looked up."
-              },
-              "resolved": {
-                "type": "boolean",
-                "description": "False results are free."
-              },
-              "unresolved_reason": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "not_found",
-                      "offchain_resolver",
-                      "no_verified_primary_name"
-                    ]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "address": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^0x[0-9a-fA-F]{40}$",
-                    "not": {
-                      "const": "0x0000000000000000000000000000000000000000"
-                    }
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "name_type": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "basename",
-                      "ens"
-                    ]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "resolver": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^0x[0-9a-fA-F]{40}$"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "ens_primary_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "basename_primary_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "chains": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "chain",
-                    "block_number",
-                    "source_date"
-                  ],
-                  "properties": {
-                    "chain": {
-                      "type": "string",
-                      "enum": [
-                        "eip155:1",
-                        "eip155:8453"
-                      ]
-                    },
-                    "block_number": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "source_date": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  }
-                }
-              },
-              "source_date": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "source_retrieved_at": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "snapshot_date": {
-                "type": "string",
-                "format": "date"
-              },
-              "data_source": {
-                "const": "Ethereum and Base mainnet public ENS and Basename contract state"
-              }
-            }
+              "basename_primary_name"
+            ]
           },
           "sanctions_check": {
             "type": "object",
             "required": [
               "notice",
-              "match",
-              "matches",
+              "matched",
+              "match_count",
               "list_dates",
-              "sources",
-              "data_source",
-              "source_retrieved_at",
-              "snapshot_date"
-            ],
-            "properties": {
-              "notice": {
-                "const": "Informational list match with each list’s publication date, not a compliance determination or screening of record."
-              },
-              "match": {
-                "type": "boolean"
-              },
-              "matches": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "list",
-                    "name",
-                    "program",
-                    "listed_date",
-                    "score"
-                  ],
-                  "properties": {
-                    "list": {
-                      "enum": [
-                        "ofac_sdn",
-                        "uk_sanctions_list"
-                      ]
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "program": {
-                      "type": "string"
-                    },
-                    "listed_date": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "format": "date"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "score": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 100
-                    }
-                  }
-                }
-              },
-              "list_dates": {
-                "type": "object",
-                "required": [
-                  "ofac_sdn",
-                  "uk_sanctions_list"
-                ],
-                "properties": {
-                  "ofac_sdn": {
-                    "type": "string",
-                    "format": "date"
-                  },
-                  "uk_sanctions_list": {
-                    "type": "string",
-                    "format": "date"
-                  }
-                }
-              },
-              "sources": {
-                "type": "object",
-                "required": [
-                  "ofac_sdn",
-                  "uk_sanctions_list"
-                ],
-                "properties": {
-                  "ofac_sdn": {
-                    "const": {
-                      "name": "US Treasury Office of Foreign Assets Control (OFAC) Specially Designated Nationals List",
-                      "url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML",
-                      "listed_date_url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML",
-                      "license": "US government data (public domain)"
-                    }
-                  },
-                  "uk_sanctions_list": {
-                    "const": {
-                      "name": "Foreign, Commonwealth & Development Office (FCDO), UK Sanctions List",
-                      "url": "https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml",
-                      "license": "Open Government Licence v3.0",
-                      "license_url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
-                      "attribution": "Contains public sector information licensed under the Open Government Licence v3.0."
-                    }
-                  }
-                }
-              },
-              "data_source": {
-                "const": "OFAC SDN and FCDO UK Sanctions List"
-              },
-              "source_retrieved_at": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "snapshot_date": {
-                "type": "string",
-                "format": "date"
-              }
-            }
+              "matches"
+            ]
           },
           "list_dates": {
             "type": "object",
@@ -11655,41 +11083,10 @@
               "ens_and_basenames",
               "ofac_sdn",
               "uk_sanctions_list"
-            ],
-            "properties": {
-              "base_chain": {
-                "const": {
-                  "name": "Base mainnet public chain state",
-                  "license": "Public onchain state"
-                }
-              },
-              "ens_and_basenames": {
-                "const": {
-                  "name": "Ethereum and Base mainnet public ENS and Basename contract state",
-                  "license": "Public onchain state"
-                }
-              },
-              "ofac_sdn": {
-                "const": {
-                  "name": "US Treasury Office of Foreign Assets Control (OFAC) Specially Designated Nationals List",
-                  "url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML",
-                  "listed_date_url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML",
-                  "license": "US government data (public domain)"
-                }
-              },
-              "uk_sanctions_list": {
-                "const": {
-                  "name": "Foreign, Commonwealth & Development Office (FCDO), UK Sanctions List",
-                  "url": "https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml",
-                  "license": "Open Government Licence v3.0",
-                  "license_url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
-                  "attribution": "Contains public sector information licensed under the Open Government Licence v3.0."
-                }
-              }
-            }
+            ]
           },
           "data_source": {
-            "const": "Base mainnet public chain state, Ethereum and Base ENS/Basename contract state, OFAC SDN and FCDO UK Sanctions List"
+            "type": "string"
           },
           "source_date": {
             "type": "string",

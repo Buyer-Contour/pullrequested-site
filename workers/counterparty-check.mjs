@@ -1,11 +1,11 @@
 import { zeroAddress } from 'viem';
-import { nameLookupDiscovery, runNameLookup } from './name-lookup.mjs';
+import { runNameLookup } from './name-lookup.mjs';
 import { nextLinksSchema } from './next-routes.mjs';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { baseNetwork, basePayTo, baseUsdc } from './pay-per-call-x402.mjs';
-import { runSanctionsCheck, sanctionsCheckDiscovery, sanctionsNotice } from './sanctions-check.mjs';
+import { runSanctionsCheck, sanctionsNotice } from './sanctions-check.mjs';
 import { logSanctionsError, safeSanctionsSourceError, sanctionsSources } from './sanctions-sources.mjs';
-import { readAddress, runWalletCheck, walletCheckDiscovery } from './wallet-check.mjs';
+import { readAddress, runWalletCheck } from './wallet-check.mjs';
 
 export const counterpartyCheckPath = '/api/mpp/counterparty-check';
 export const counterpartyCheckDocs = 'https://phantompipe.com/docs/#counterparty-check';
@@ -38,91 +38,49 @@ const inputSchema = {
   type: 'object', required: ['address'], additionalProperties: false,
   properties: { address: addressSchema },
 };
-const decimal = { type: 'string', pattern: '^[0-9]+(\\.[0-9]+)?$' };
-const nullable = (schema) => ({ anyOf: [schema, { type: 'null' }] });
 const date = { type: 'string', format: 'date' };
-
-function subResultSchema(discovery) {
-  const { amount_usd: _amount, next: _next, ...subProps } = discovery.outputSchema.properties;
-  return {
-    type: 'object',
-    required: Object.keys(subProps),
-    properties: subProps,
-  };
-}
 
 function stripAmount({ amount_usd: _amount, ...rest }) {
   return rest;
 }
 
-const summaryProperties = {
-  address: addressSchema,
-  account_type: { type: 'string', enum: ['contract', 'eoa'] },
-  is_contract: { type: 'boolean' },
-  has_activity: { type: 'boolean' },
-  eth_balance: decimal,
-  usdc_balance: decimal,
-  erc8004_registered: { type: 'boolean' },
-  primary_name: nullable({ type: 'string' }),
-  ens_primary_name: nullable({ type: 'string' }),
-  basename_primary_name: nullable({ type: 'string' }),
-  sanctions_list_match: { type: 'boolean' },
-  sanctions_match_count: { type: 'integer', minimum: 0 },
-  sanctions_list_dates: { type: 'object', required: Object.keys(sanctionsSources),
-    properties: { ofac_sdn: date, uk_sanctions_list: date } },
-  sanctions_notice: { const: sanctionsNotice },
+const listDatesSchema = {
+  type: 'object',
+  required: Object.keys(sanctionsSources),
+  properties: { ofac_sdn: date, uk_sanctions_list: date },
 };
+
+const summaryRequired = [
+  'address', 'account_type', 'is_contract', 'has_activity', 'eth_balance', 'usdc_balance',
+  'erc8004_registered', 'primary_name', 'ens_primary_name', 'basename_primary_name',
+  'sanctions_list_match', 'sanctions_match_count', 'sanctions_list_dates', 'sanctions_notice',
+];
 
 const properties = {
   notice: { const: sanctionsNotice },
   gaps: { type: 'array', items: { type: 'string' } },
-  address: addressSchema,
+  address: { type: 'string' },
   chain: { const: baseNetwork },
-  summary: { type: 'object', required: Object.keys(summaryProperties), properties: summaryProperties },
-  wallet_check: subResultSchema(walletCheckDiscovery),
-  name_lookup: subResultSchema(nameLookupDiscovery),
-  sanctions_check: subResultSchema(sanctionsCheckDiscovery),
-  list_dates: { type: 'object', required: Object.keys(sanctionsSources),
-    properties: { ofac_sdn: date, uk_sanctions_list: date } },
-  sources: {
-    type: 'object',
-    required: Object.keys(counterpartySources),
-    properties: {
-      base_chain: { const: counterpartySources.base_chain },
-      ens_and_basenames: { const: counterpartySources.ens_and_basenames },
-      ofac_sdn: { const: counterpartySources.ofac_sdn },
-      uk_sanctions_list: { const: counterpartySources.uk_sanctions_list },
-    },
-  },
-  data_source: { const: source },
+  summary: { type: 'object', required: summaryRequired },
+  wallet_check: { type: 'object', required: ['address', 'is_contract', 'eth_balance', 'usdc_balance', 'erc8004_registered'] },
+  name_lookup: { type: 'object', required: ['query', 'resolved', 'ens_primary_name', 'basename_primary_name'] },
+  sanctions_check: { type: 'object', required: ['notice', 'matched', 'match_count', 'list_dates', 'matches'] },
+  list_dates: listDatesSchema,
+  sources: { type: 'object', required: Object.keys(counterpartySources) },
+  data_source: { type: 'string' },
   source_date: { type: 'string', format: 'date-time' },
   source_retrieved_at: { type: 'string', format: 'date-time' },
   snapshot_date: date,
   amount_usd: { const: counterpartyCheckPrice },
 };
 
-const exampleWallet = stripAmount(walletCheckDiscovery.outputExample);
-const exampleName = {
-  gaps: nameLookupDiscovery.outputExample.gaps,
-  query_type: 'address',
-  query: counterpartyCheckExample,
-  resolved: false,
-  unresolved_reason: 'no_verified_primary_name',
-  address: counterpartyCheckExample,
-  name_type: null,
-  resolver: null,
-  ens_primary_name: null,
-  basename_primary_name: null,
-  chains: [
-    { chain: 'eip155:1', block_number: 21_000_000, source_date: '2026-01-01T12:00:00.000Z' },
-    { chain: baseNetwork, block_number: 39_000_000, source_date: '2026-01-01T12:00:00.000Z' },
-  ],
-  source_date: '2026-01-01T12:00:00.000Z',
-  source_retrieved_at: '2026-01-01T12:03:00.000Z',
-  snapshot_date: '2026-01-01',
-  data_source: nameLookupDiscovery.outputExample.data_source,
+const exampleListDates = { ofac_sdn: '2026-01-01', uk_sanctions_list: '2026-01-01' };
+const exampleSources = {
+  base_chain: 'Base mainnet public RPC',
+  ens_and_basenames: 'Ethereum & Base ENS/Basename contracts',
+  ofac_sdn: 'OFAC SDN (public domain)',
+  uk_sanctions_list: 'FCDO UK Sanctions List (OGL v3.0)',
 };
-const exampleSanctions = stripAmount(sanctionsCheckDiscovery.outputExample);
 
 export const counterpartyCheckDiscovery = {
   queryParams: { address: counterpartyCheckExample },
@@ -130,7 +88,7 @@ export const counterpartyCheckDiscovery = {
   outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
   outputExample: {
     notice: sanctionsNotice,
-    gaps,
+    gaps: [gaps[0]],
     address: counterpartyCheckExample,
     chain: baseNetwork,
     summary: {
@@ -146,14 +104,31 @@ export const counterpartyCheckDiscovery = {
       basename_primary_name: null,
       sanctions_list_match: false,
       sanctions_match_count: 0,
-      sanctions_list_dates: exampleSanctions.list_dates,
+      sanctions_list_dates: exampleListDates,
       sanctions_notice: sanctionsNotice,
     },
-    wallet_check: exampleWallet,
-    name_lookup: exampleName,
-    sanctions_check: exampleSanctions,
-    list_dates: exampleSanctions.list_dates,
-    sources: counterpartySources,
+    wallet_check: {
+      address: counterpartyCheckExample,
+      is_contract: true,
+      eth_balance: '0',
+      usdc_balance: '0',
+      erc8004_registered: false,
+    },
+    name_lookup: {
+      query: counterpartyCheckExample,
+      resolved: false,
+      ens_primary_name: null,
+      basename_primary_name: null,
+    },
+    sanctions_check: {
+      notice: sanctionsNotice,
+      matched: false,
+      match_count: 0,
+      list_dates: exampleListDates,
+      matches: [],
+    },
+    list_dates: exampleListDates,
+    sources: exampleSources,
     data_source: source,
     source_date: '2026-01-01T12:00:00.000Z',
     source_retrieved_at: '2026-01-01T12:03:00.000Z',

@@ -4657,7 +4657,9 @@ test('bare counterparty-check returns discovery-only 402 with 0.004 price, valid
     assert.deepEqual(body.input_schema, counterpartyCheckDiscovery.querySchema);
     assert.equal(body.accepts[0].payTo, basePayTo);
     assert.equal(body.accepts[0].maxAmountRequired, '4000');
-    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    const paymentRequired = response.headers.get('Payment-Required');
+    assert.ok(paymentRequired.length <= 7500, `Payment-Required header too large: ${paymentRequired.length}`);
+    const offer = JSON.parse(Buffer.from(paymentRequired, 'base64'));
     assert.equal(offer.accepts[0].amount, '4000');
     assert.equal(offer.accepts[0].payTo, basePayTo);
     const extension = offer.extensions.bazaar;
