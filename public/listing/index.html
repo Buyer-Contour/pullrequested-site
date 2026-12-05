@@ -32,6 +32,7 @@
         <p>Using prepaid? <a href="/docs/#first-call">Top up with 5 USDC in one Base transfer</a> and keep any unused balance for future calls or request a refund.</p>
         <p>See the <a href="/docs/#token-check">Base ERC-20 token check</a> for a paid API example: 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD via Tempo MPP. Its <a href="/api/mpp/token-check">bare endpoint</a> returns a discovery-only HTTP 402; <a href="/api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913">supply an address</a> for a payable lookup.</p>
         <p>On Dec. 5, 2026, independent tester Settled paid 0.0015 USDC on Base for wallet-check and received 687 bytes of JSON. Its delivery check reported <code>as_advertised</code> (15 of 15 schema fields present). <a href="https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check">View Settled’s receipt</a>.</p>
+        <p>Our own <a href="/docs/#name-lookup">Basename and ENS lookup</a> follows the same checks: a bare-path discovery 402, Bazaar schemas without regex lookaheads, and free unresolved results.</p>
       </div>
       <div class="notes">
         <article class="note">

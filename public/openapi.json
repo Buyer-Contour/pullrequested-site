@@ -1172,6 +1172,60 @@
         }
       }
     },
+    "/api/mpp/name-lookup": {
+      "get": {
+        "operationId": "getNameLookup",
+        "summary": "Resolve a Basename or ENS name, or an address to its primary names",
+        "description": "Send exactly one of name or address. A name returns its ETH address record (Basenames read on Base, ENS names on Ethereum mainnet through the ENS Universal Resolver); an address returns its verified ENS and Basename primary names. Costs 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. Unresolved lookups return HTTP 200 free. A repeat for the same payer, normalized query and UTC snapshot date returns the saved result without another charge.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
+        "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"5.000000", "deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"Basename and ENS name or address lookup"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
+          "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
+          "charge_once_per": ["payer", "normalized_query", "utc_source_snapshot_date"],
+          "empty_results_free": true
+        },
+        "parameters": [
+          {"name":"name", "in":"query", "description":"A Basename or ENS name. Send name or address, not both. A bare request without credentials returns a discovery-only 402.", "schema":{"type":"string","minLength":3,"maxLength":255,"pattern":"^[^.\\s/?#]+(\\.[^.\\s/?#]+)+$","description":"A Basename (name.base.eth) or ENS name to resolve to an address. Send name or address, not both."}, "example":"jesse.base.eth"},
+          {"name":"address", "in":"query", "description":"A nonzero address to reverse-resolve. Send name or address, not both.", "schema":{"$ref":"#/components/schemas/WalletAddress"}, "example":"0x2211d1D0020DAEA8039E46Cf1367962070d77DA9"}
+        ],
+        "responses": {
+          "200": {"$ref":"#/components/responses/NameLookupResult"},
+          "400": {"description":"Invalid name, address, query or payment credential. No charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/NameLookupPaymentRequired"},
+          "429": {"description":"Lookup rate limited; no charge."},
+          "503": {"$ref":"#/components/responses/NameLookupUnavailable"}
+        }
+      },
+      "post": {
+        "operationId": "postNameLookup",
+        "summary": "Resolve a Basename, ENS name or address using a JSON request body",
+        "description": "Same fields and pricing as GET, with name or address in JSON, not in the query. An empty body or object without credentials returns a discovery-only 402.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
+        "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"5.000000", "deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"Basename and ENS name or address lookup"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
+          "protocols": [{"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}, {"x402":{}}],
+          "charge_once_per": ["payer", "normalized_query", "utc_source_snapshot_date"],
+          "empty_results_free": true
+        },
+        "requestBody": {
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/NameLookupQuery"},
+            "example":{"name":"jesse.base.eth"}}}
+        },
+        "responses": {
+          "200": {"$ref":"#/components/responses/NameLookupResult"},
+          "400": {"description":"Invalid name, address, body, query or payment credential. No charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/NameLookupPaymentRequired"},
+          "429": {"description":"Lookup rate limited; no charge."},
+          "503": {"$ref":"#/components/responses/NameLookupUnavailable"}
+        }
+      }
+    },
     "/api/mpp/rival-changes": {
       "get": {
         "operationId": "getRivalChanges",
@@ -1353,6 +1407,23 @@
       }
     },
     "responses": {
+      "NameLookupResult": {
+        "description":"Paid or previously purchased name lookup, or a free unresolved result (resolved:false).",
+        "headers":{"Payment-Receipt":{"schema":{"type":"string"}}, "Payment-Response":{"schema":{"type":"string"}}, "X-Payment-Response":{"schema":{"type":"string"}}, "Prepaid-Receipt":{"schema":{"type":"string"}}},
+        "content":{"application/json":{"schema":{"$ref":"#/components/schemas/NameLookup"}}}
+      },
+      "NameLookupPaymentRequired": {
+        "description":"Discovery-only challenge for a bare request, or payment required after a successful chain read that resolved. Do not pay a response marked discovery_only.",
+        "headers":{
+          "WWW-Authenticate":{"description":"Tempo MPP challenge.","schema":{"type":"string"}},
+          "Payment-Required":{"description":"Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.","schema":{"type":"string"}}
+        }
+      },
+      "NameLookupUnavailable": {
+        "description":"An unavailable Ethereum or Base RPC returns source_unavailable and charged:false with Retry-After; the service does not attempt payment. Other 503s may reflect settlement status.",
+        "headers":{"Retry-After":{"schema":{"type":"string"}}},
+        "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
       "WalletCheckResult": {
         "description":"Paid or previously purchased wallet snapshot.",
         "headers":{"Payment-Receipt":{"schema":{"type":"string"}}, "Payment-Response":{"schema":{"type":"string"}}, "X-Payment-Response":{"schema":{"type":"string"}}, "Prepaid-Receipt":{"schema":{"type":"string"}}},
@@ -1413,6 +1484,8 @@
         "properties":{"buyer_id":{"type":"string","format":"uuid"},"currency":{"const":"USDC"},"balance":{"type":"string","example":"0.003501"}}
       },
       "WalletAddress": {"type":"string", "pattern":"^0x[0-9a-fA-F]{40}$", "not":{"const":"0x0000000000000000000000000000000000000000"}, "description":"A nonzero Base wallet or contract address."},
+      "NameLookupQuery": {"type":"object","additionalProperties":false,"minProperties":1,"maxProperties":1,"required":[],"properties":{"name":{"type":"string","minLength":3,"maxLength":255,"pattern":"^[^.\\s/?#]+(\\.[^.\\s/?#]+)+$","description":"A Basename (name.base.eth) or ENS name to resolve to an address. Send name or address, not both."},"address":{"type":"string","pattern":"^0x[0-9a-fA-F]{40}$","not":{"const":"0x0000000000000000000000000000000000000000"},"description":"A nonzero EVM address to reverse-resolve to its verified ENS and Basename primary names."}}},
+      "NameLookup": {"type":"object","required":["gaps","query_type","query","resolved","unresolved_reason","address","name_type","resolver","ens_primary_name","basename_primary_name","chains","source_date","source_retrieved_at","snapshot_date","data_source","amount_usd"],"properties":{"gaps":{"type":"array","items":{"type":"string"}},"query_type":{"type":"string","enum":["name","address"]},"query":{"type":"string","description":"The normalized name or checksummed address that was looked up."},"resolved":{"type":"boolean","description":"False results are free."},"unresolved_reason":{"anyOf":[{"type":"string","enum":["not_found","offchain_resolver","no_verified_primary_name"]},{"type":"null"}]},"address":{"anyOf":[{"type":"string","pattern":"^0x[0-9a-fA-F]{40}$","not":{"const":"0x0000000000000000000000000000000000000000"}},{"type":"null"}]},"name_type":{"anyOf":[{"type":"string","enum":["basename","ens"]},{"type":"null"}]},"resolver":{"anyOf":[{"type":"string","pattern":"^0x[0-9a-fA-F]{40}$"},{"type":"null"}]},"ens_primary_name":{"anyOf":[{"type":"string"},{"type":"null"}]},"basename_primary_name":{"anyOf":[{"type":"string"},{"type":"null"}]},"chains":{"type":"array","items":{"type":"object","required":["chain","block_number","source_date"],"properties":{"chain":{"type":"string","enum":["eip155:1","eip155:8453"]},"block_number":{"type":"integer","minimum":0},"source_date":{"type":"string","format":"date-time"}}}},"source_date":{"type":"string","format":"date-time"},"source_retrieved_at":{"type":"string","format":"date-time"},"snapshot_date":{"type":"string","format":"date"},"data_source":{"const":"Ethereum and Base mainnet public ENS and Basename contract state"},"amount_usd":{"type":"string","enum":["0.000","0.0015"],"description":"Price at purchase (0.000 for a free unresolved result); a saved result may reflect a previous price."}}},
       "WalletCheck": {
         "type":"object",
         "required":["gaps","address","chain","is_contract","nonce","eth_balance","usdc_balance","erc8004_registered","block_number","source_date","source_retrieved_at","snapshot_date","basescan_url","data_source","amount_usd"],
