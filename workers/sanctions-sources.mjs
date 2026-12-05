@@ -1,3 +1,5 @@
+import { fetchSanctionsTls } from './sanctions-transport.mjs';
+
 const ofacXml = 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML';
 const ofacAdvanced = 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML';
 const ofacFileHost = 'https://wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com';
@@ -32,11 +34,13 @@ export const normalizedWords = (value) => value.normalize('NFKD').toLowerCase().
 
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 function decode(text) {
-  return text.replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);/g, (entity) => {
+  const decoded = text.replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);/g, (entity) => {
     const value = entity.slice(1, -1);
     if (!value.startsWith('#')) return entities[value];
     return String.fromCodePoint(value[1] === 'x' ? parseInt(value.slice(2), 16) : Number(value.slice(1)));
   }).trim();
+  // Copy indexed fields so a short string cannot retain its entire XML stream chunk.
+  return (' ' + decoded).slice(1);
 }
 
 function tags(xml, tag) {
@@ -62,12 +66,55 @@ function sourceDate(raw, uk = false) {
   return iso(year ?? '', uk ? b ?? '' : a ?? '', uk ? a ?? '' : b ?? '');
 }
 
-async function readXml(url, root, tag, consume) {
+class SanctionsSourceError extends Error {
+  constructor(code, stage, cause) {
+    super(stage, { cause });
+    this.code = code;
+  }
+}
+
+export function safeSanctionsSourceError(code) {
+  return typeof code === 'string' && /^(?:(?:ofac|uk)_http_[1-5]\d{2}|(?:snapshot_build|snapshot_request|rate_limit)_failed:(?:Error|TypeError|RangeError|AbortError|TimeoutError|DOMException))$/.test(code)
+    ? code : 'snapshot_build_failed:Error';
+}
+
+function errorName(error) {
+  return /^(?:TypeError|RangeError|AbortError|TimeoutError|DOMException)$/.test(error?.name) ? error.name : 'Error';
+}
+
+export function logSanctionsError(event, error) {
+  const detail = (item) => String(item?.stack ?? item).replace(/(https?:\/\/[^?\s"'<>]+)\?[^\s"'<>]*/gi, '$1?[redacted]');
+  console.error(event, detail(error), ...(error?.cause ? [detail(error.cause)] : []));
+}
+
+async function feedRequest(url, options, source, stage, tlsFetch) {
+  let response;
+  try { response = await fetch(url, options); }
+  catch (error) { throw new SanctionsSourceError('snapshot_build_failed:' + errorName(error), stage + ' fetch failed', error); }
+  if (source === 'ofac' && response.status === 525) {
+    await response.body?.cancel();
+    try {
+      response = await tlsFetch(url, options);
+      console.log('sanctions_ofac_tls_fallback', stage, response.status);
+    } catch (error) {
+      throw new SanctionsSourceError('ofac_http_525', stage + ' TLS socket fallback failed', error);
+    }
+  }
+  if (response.status >= 400) {
+    await response.body?.cancel();
+    throw new SanctionsSourceError(source + '_http_' + response.status, stage + ' HTTP ' + response.status);
+  }
+  return response;
+}
+
+async function readXml(url, root, tag, consume, tlsFetch) {
   const options = { redirect: 'manual', signal: AbortSignal.timeout(60_000),
     headers: { 'User-Agent': 'PhantomPipe/1.0 (+https://phantompipe.com/docs/#sanctions-check)' } };
-  let response = await fetch(url, options);
-  if ((url === ofacXml || url === ofacAdvanced) && response.status === 302) {
+  const source = url === ukXml ? 'uk' : 'ofac';
+  let response = await feedRequest(url, options, source, tag + ' export', tlsFetch);
+  if (source === 'ofac' && response.status === 302) {
     const location = response.headers.get('Location');
+    await response.body?.cancel();
     if (!location) throw new Error('ofac_redirect_missing');
     const target = new URL(location);
     const filename = new URL(url).pathname.split('/').at(-1).toLowerCase();
@@ -75,10 +122,12 @@ async function readXml(url, root, tag, consume) {
         !target.pathname.startsWith('/Published/') || !target.pathname.toLowerCase().endsWith('/' + filename)) {
       throw new Error('ofac_redirect_unexpected');
     }
-    await response.body?.cancel();
-    response = await fetch(target.href, options);
+    response = await feedRequest(target.href, options, source, tag + ' S3 download', tlsFetch);
   }
-  if (!response.ok || !response.body) throw new Error(tag + '_feed_http_' + response.status);
+  if (response.status !== 200 || !response.body) {
+    await response.body?.cancel();
+    throw new SanctionsSourceError(source + '_http_' + response.status, tag + ' unexpected feed response');
+  }
   const reader = response.body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const start = new RegExp('<' + tag + '(?=[\\s>])');
@@ -130,7 +179,7 @@ function indexAddresses(addresses) {
   return [...new Set(addresses.map((address) => normalizeSanctionsAddress(address)))];
 }
 
-async function ofacDates() {
+async function ofacDates(tlsFetch) {
   const dates = new Map();
   const { header } = await readXml(ofacAdvanced, 'Sanctions', 'SanctionsEntry', (xml) => {
     const entry = xml.slice(0, xml.indexOf('>'));
@@ -141,32 +190,31 @@ async function ofacDates() {
     const part = event && tags(event, 'Date')[0];
     if (!profileId) throw new Error('invalid_ofac_profile');
     dates.set(profileId, part ? iso(value(part, 'Year'), value(part, 'Month'), value(part, 'Day')) : null);
-  });
+  }, tlsFetch);
   const part = tags(header, 'DateOfIssue')[0];
   const date = part && iso(value(part, 'Year'), value(part, 'Month'), value(part, 'Day'));
   if (!date) throw new Error('invalid_ofac_date');
   return { date, dates };
 }
 
-async function ofacSnapshot() {
+async function ofacSnapshot(tlsFetch) {
   const records = [];
   const display = (xml) => [value(xml, 'firstName'), value(xml, 'lastName')].filter(Boolean).join(' ');
-  const [{ header, count }, dates] = await Promise.all([
-    readXml(ofacXml, 'sdnList', 'sdnEntry', (xml) => {
-      const name = display(xml.split('<sdnType>', 1)[0]);
-      const uid = value(xml, 'uid');
-      if (!name || !uid) throw new Error('invalid_ofac_entry');
-      records.push({ uid, name, names: indexNames([name, ...tags(xml, 'aka').map(display)]),
-        program: tags(xml, 'program').map(decode).join('; '),
-        addresses: indexAddresses(tags(xml, 'id').filter((part) => value(part, 'idType').startsWith('Digital Currency Address - '))
-          .map((part) => value(part, 'idNumber'))) });
-    }),
-    ofacDates(),
-  ]);
+  const { date: datesPublished, dates } = await ofacDates(tlsFetch);
+  const { header, count } = await readXml(ofacXml, 'sdnList', 'sdnEntry', (xml) => {
+    const name = display(xml.split('<sdnType>', 1)[0]);
+    const uid = value(xml, 'uid');
+    if (!name || !uid) throw new Error('invalid_ofac_entry');
+    if (!dates.has(uid)) throw new Error('inconsistent_ofac_feeds');
+    records.push({ list: 'ofac_sdn', name, names: indexNames([name, ...tags(xml, 'aka').map(display)]),
+      listed_date: dates.get(uid),
+      program: tags(xml, 'program').map(decode).join('; '),
+      addresses: indexAddresses(tags(xml, 'id').filter((part) => value(part, 'idType').startsWith('Digital Currency Address - '))
+        .map((part) => value(part, 'idNumber'))) });
+  }, tlsFetch);
   const date = sourceDate(value(header, 'Publish_Date'));
-  if (!date || date !== dates.date || count !== Number(value(header, 'Record_Count')) ||
-      records.some(({ uid }) => !dates.dates.has(uid))) throw new Error('inconsistent_ofac_feeds');
-  return { date, records: records.map(({ uid, ...record }) => ({ ...record, listed_date: dates.dates.get(uid) })) };
+  if (!date || date !== datesPublished || count !== Number(value(header, 'Record_Count'))) throw new Error('inconsistent_ofac_feeds');
+  return { date, records };
 }
 
 async function ukSnapshot() {
@@ -179,7 +227,7 @@ async function ukSnapshot() {
     const note = value(xml, 'OtherInformation');
     const addresses = /\b(?:crypto(?:currency)?|wallets?)\b/i.test(note) ? note.match(
       /\b(?:0[xX][0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33}|[13][1-9A-HJ-NP-Za-km-z]{25,34}|bc1[023456789acdefghjklmnpqrstuvwxyz]{23,71}|BC1[023456789ACDEFGHJKLMNPQRSTUVWXYZ]{23,71})\b/g) ?? [] : [];
-    records.push({ name, names: indexNames([...parts.map(display), ...tags(xml, 'NameNonLatinScript').map(decode)]),
+    records.push({ list: 'uk_sanctions_list', name, names: indexNames([...parts.map(display), ...tags(xml, 'NameNonLatinScript').map(decode)]),
       program: value(xml, 'RegimeName'), listed_date: sourceDate(value(xml, 'DateDesignated'), true),
       addresses: indexAddresses(addresses.filter((address) => !invalidAddress.test(address))) });
   });
@@ -221,19 +269,18 @@ function nameScore(a, b, limit, first, second) {
 }
 
 export class SanctionsSnapshots {
-  constructor(ctx) {
+  constructor(ctx, _env, tlsFetch = fetchSanctionsTls) {
     this.storage = ctx.storage;
     this.sql = ctx.storage.sql;
+    this.tlsFetch = tlsFetch;
     this.sql.exec('CREATE TABLE IF NOT EXISTS snapshots (position INTEGER PRIMARY KEY, payload TEXT NOT NULL)');
   }
 
   async refresh(day) {
-    const [ofac, uk] = await Promise.all([ofacSnapshot(), ukSnapshot()]);
+    const ofac = await ofacSnapshot(this.tlsFetch);
+    const uk = await ukSnapshot();
     const dates = { ofac_sdn: ofac.date, uk_sanctions_list: uk.date };
-    const records = [
-      ...ofac.records.map((record) => ({ ...record, list: 'ofac_sdn' })),
-      ...uk.records.map((record) => ({ ...record, list: 'uk_sanctions_list' })),
-    ];
+    const records = ofac.records.concat(uk.records);
     const metadata = { day, list_dates: dates, source_retrieved_at: new Date().toISOString() };
     this.storage.transactionSync(() => {
       this.sql.exec('DELETE FROM snapshots');
@@ -256,7 +303,7 @@ export class SanctionsSnapshots {
       }
       return this.snapshot = { ...metadata, records };
     }
-    if (Date.now() < this.retryAt) throw new Error('sanctions_feed_unavailable');
+    if (Date.now() < this.retryAt) throw this.refreshError;
     if (this.refreshing) {
       const snapshot = await this.refreshing;
       if (snapshot.day === day) return snapshot;
@@ -266,8 +313,10 @@ export class SanctionsSnapshots {
     try { return this.snapshot = await this.refreshing; }
     catch (error) {
       this.retryAt = Date.now() + 60_000;
-      console.error('sanctions_refresh_failed', error.message);
-      throw error;
+      logSanctionsError('sanctions_refresh_failed', error);
+      this.refreshError = error instanceof SanctionsSourceError ? error : new SanctionsSourceError(
+        'snapshot_build_failed:' + errorName(error), 'Snapshot build failed', error);
+      throw this.refreshError;
     }
     finally { this.refreshing = undefined; }
   }
@@ -292,8 +341,9 @@ export class SanctionsSnapshots {
       matches.sort((a, b) => b.score - a.score || a.list.localeCompare(b.list) || a.name.localeCompare(b.name));
       return Response.json({ match: matches.length > 0, matches, list_dates: snapshot.list_dates,
         source_retrieved_at: snapshot.source_retrieved_at, snapshot_date: snapshot.day });
-    } catch {
-      return new Response(null, { status: 503 });
+    } catch (error) {
+      if (!(error instanceof SanctionsSourceError)) logSanctionsError('sanctions_snapshot_failed', error);
+      return Response.json({ source_error: safeSanctionsSourceError(error?.code ?? 'snapshot_build_failed:' + errorName(error)) }, { status: 503 });
     }
   }
 }

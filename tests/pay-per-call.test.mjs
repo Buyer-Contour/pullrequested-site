@@ -33,6 +33,7 @@ import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../wo
 import { nameLookupDiscovery, nameLookupExample, nameLookupPath } from '../workers/name-lookup.mjs';
 import { sanctionsCheckDiscovery, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from '../workers/sanctions-check.mjs';
 import { SanctionsSnapshots, sanctionsSources } from '../workers/sanctions-sources.mjs';
+import { fetchSanctionsTls } from '../workers/sanctions-transport.mjs';
 
 const origin = 'https://phantompipe.com';
 const tempoRecipient = /^MPP_PAY_TO = "([^"]+)"$/m.exec(readFileSync(new URL('../wrangler.site.toml', import.meta.url), 'utf8'))[1];
@@ -220,7 +221,10 @@ test('sanctions check uses both official feeds and charges match and no-match on
 test('malformed sanctions requests and list failures are free before any payment processing', async () => {
   const { env, request, dbs } = fixture();
   let reads = 0;
-  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: () => { reads++; return new Response(null, { status: 503 }); } }) };
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: () => {
+    reads++;
+    return Response.json({ source_error: 'uk_http_503' }, { status: 503 });
+  } }) };
   for (const [query, init] of [
     ['?address=0xZZ'], ['?address=' + zeroAddress], ['?address=' + sanctionsAddress + '&name=Party'],
     ['?name=one&name=two'], ['?name='], ['?name=!!'], ['?invalid=true'],
@@ -241,10 +245,77 @@ test('malformed sanctions requests and list failures are free before any payment
     assert.equal(response.headers.get('WWW-Authenticate'), null);
     const result = await response.json();
     assert.equal(result.error, 'source_unavailable');
+    assert.equal(result.source_error, 'uk_http_503');
     assert.equal(result.charged, false);
     assert.equal(result.notice, sanctionsNotice);
   }
   assert.equal(reads, 4);
+  assert.equal(dbs.size, 0);
+});
+
+test('sanctions recovers OFAC 525s at the export and S3 hops over direct TLS', async (t) => {
+  const { env, request } = fixture();
+  const advanced = sanctionsSources.ofac_sdn.listed_date_url;
+  const classic = sanctionsSources.ofac_sdn.url;
+  const download = 'https://wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com/Published/example/SDN.XML?sig=test';
+  const payloads = new Map([[advanced, { status: '200 OK', body: sanctionsFeeds.get(advanced) }],
+    [download, { status: '200 OK', body: sanctionsFeeds.get(classic) }]]);
+  const sockets = [];
+  const encode = (text) => new TextEncoder().encode(text);
+  const tls = (url, options) => fetchSanctionsTls(url, options, (address, socketOptions) => {
+    const { status, body } = payloads.get(url);
+    const bytes = encode(body);
+    const header = 'HTTP/1.1 ' + status + '\r\nContent-Length: ' + bytes.length + '\r\n\r\n';
+    const target = new URL(url);
+    assert.deepEqual(address, { hostname: target.hostname, port: 443 });
+    assert.deepEqual(socketOptions, { secureTransport: 'on' });
+    return {
+      opened: Promise.resolve(), closed: Promise.resolve(),
+      close: async () => sockets.push(url),
+      writable: new WritableStream({ write(buffer) {
+        assert.ok(new TextDecoder().decode(buffer).startsWith(`GET ${target.pathname}${target.search} HTTP/1.1\r\n`));
+      } }),
+      readable: new ReadableStream({ start(controller) {
+        controller.enqueue(encode(header.slice(0, -1)));
+        controller.enqueue(encode(header.slice(-1) + body));
+        controller.close();
+      } }),
+    };
+  });
+  const snapshots = new SanctionsSnapshots({ storage: { sql: { exec: () => ({ toArray: () => [] }) },
+    transactionSync: (callback) => callback() } }, undefined, tls);
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url === advanced || url === download) return new Response(null, { status: 525 });
+    if (url === classic) return Response.redirect(download, 302);
+    assert.equal(url, sanctionsSources.uk_sanctions_list.url);
+    return new Response(sanctionsFeeds.get(url));
+  });
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: (url, init) => snapshots.fetch(new Request(url, init)) }) };
+  const response = await request(sanctionsCheckPath + '?address=' + sanctionsAddress);
+  assert.equal(response.status, 402);
+  assert.deepEqual(sockets, [advanced, download]);
+});
+
+test('sanctions source errors identify the failed hop without exposing signed URLs or charging', async (t) => {
+  const { env, request, dbs } = fixture();
+  const logs = t.mock.method(console, 'error', () => {});
+  const snapshots = new SanctionsSnapshots({ storage: { sql: { exec: () => ({ toArray: () => [] }) } } },
+    undefined, async () => { throw new TypeError('TLS refused https://example.org/official.xml?signature=private'); });
+  const upstream = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 525 }));
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: (url, init) => snapshots.fetch(new Request(url, init)) }) };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await request(sanctionsCheckPath + '?name=Party');
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Retry-After'), '60');
+    const result = await response.json();
+    assert.equal(result.source_error, 'ofac_http_525');
+    assert.equal(result.charged, false);
+  }
+  assert.equal(upstream.mock.callCount(), 1);
+  const detail = JSON.stringify(logs.mock.calls[0].arguments);
+  assert.match(detail, /SanctionsEntry export TLS socket fallback failed/);
+  assert.match(detail, /TLS refused/);
+  assert.doesNotMatch(detail, /signature=private/);
   assert.equal(dbs.size, 0);
 });
 
