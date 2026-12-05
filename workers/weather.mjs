@@ -168,12 +168,13 @@ async function isEmptyProbe(request) {
 }
 
 export async function handleWeather(request, env) {
-  const params = new URL(request.url).searchParams;
+  const { search, searchParams: params } = new URL(request.url);
   if (request.method !== 'GET' && !(request.method === 'POST' && !params.size && await isEmptyProbe(request))) {
     const response = fail('method_not_allowed', 405, { Allow: 'GET' });
     return request.method === 'HEAD' ? new Response(null, response) : response;
   }
-  if (params.size !== new Set(params.keys()).size) return fail('invalid_query', 400);
+  // x402 clients may echo both the resource URL and full Bazaar extension in their credential.
+  if (search.length > 256 || params.size !== new Set(params.keys()).size) return fail('invalid_query', 400);
   let query;
   try { query = parseWeather(Object.fromEntries(params)); }
   catch (error) { return fail(error.message, 400); }

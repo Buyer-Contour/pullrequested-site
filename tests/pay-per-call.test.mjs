@@ -3314,7 +3314,7 @@ test('weather normalizes coordinate searches and GeoNames aliases and never char
   assert.deepEqual(parseWeather({ city: '  Zürich, ch  ' }), parseWeather({ city: 'zurich', country: 'CH' }));
   for (const suffix of ['?city=', '?city=UnknownCity', '?city=Paris&lat=1', '?lat=1', '?lat=90.00001&lon=0',
     '?lat=0&lon=-181', '?lat=0x2&lon=0', '?lat=1&lon=0&lat=1', '?city=Paris,FR&country=US',
-    '?country=NO', '?lat=0&lon=2&other=x']) {
+    '?country=NO', '?lat=0&lon=2&other=x', '?city=Oslo' + '%20'.repeat(196)]) {
     const response = await request(weatherPath + suffix, { headers: { Authorization: 'Bearer invalid' } });
     assert.equal(response.status, 400, suffix);
     assert.equal(response.headers.get('Payment-Required'), null);
@@ -3359,7 +3359,7 @@ test('weather caches and revalidates MET forecasts, and a normalized prepaid que
   ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
   const headers = { Authorization: 'Bearer ' + key };
   const query = weatherPath + '?city=Oslo&country=NO';
-  const unpaid = await request(query);
+  const unpaid = await request(query + '%20'.repeat(78));
   assert.equal(unpaid.status, 402);
   assert.equal((await unpaid.json()).discovery_only, undefined);
   const offer = JSON.parse(Buffer.from(unpaid.headers.get('Payment-Required'), 'base64'));
