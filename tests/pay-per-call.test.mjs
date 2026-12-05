@@ -3337,14 +3337,25 @@ test('weather rate limits fresh lookups per client before reserving shared upstr
 });
 
 test('weather caches and revalidates MET forecasts, and a normalized prepaid query charges once per UTC day', async (t) => {
-  const { env, request, dbs } = fixture();
+  let transfers = 0;
+  const { env, request, dbs } = fixture({
+    authorizationUsed: async () => transfers > 0,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+  });
   const db = storage();
   const start = Date.parse('2026-12-05T23:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now: start + 55 * 60_000 });
   let met = new MetWeather({ storage: db });
+  let sourceDown = false;
+  let sourceLookups = 0;
   env.MET_WEATHER = { getByName(name) {
     assert.equal(name, 'met-weather');
-    return { fetch: (url) => met.fetch(new Request(url)) };
+    return { fetch: (url) => {
+      sourceLookups++;
+      return sourceDown ? new Response(null, { status: 503 }) : met.fetch(new Request(url));
+    } };
   } };
   const lastModified = 'Sat, 05 Dec 2026 22:30:00 GMT';
   const reads = t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -3380,6 +3391,10 @@ test('weather caches and revalidates MET forecasts, and a normalized prepaid que
   const payer = privateKeyToAccount('0x' + '3'.repeat(64));
   const proof = await signX402V2(payer, offer, 'a', '1500', { includeExtensions: true });
   assert.equal((await parseX402(proof['Payment-Signature'], 2))?.units, '1500');
+  const basePaid = await request(query, { headers: proof });
+  assert.equal(basePaid.status, 200);
+  const baseReceipt = basePaid.headers.get('Payment-Response');
+  assert.ok(baseReceipt);
   met = new MetWeather({ storage: db });
   const paid = await request(query, { headers });
   assert.equal(paid.status, 200);
@@ -3397,11 +3412,22 @@ test('weather caches and revalidates MET forecasts, and a normalized prepaid que
     [['MET Norway', ['NLOD 2.0', 'CC BY 4.0']], ['GeoNames', ['CC BY 4.0']]]);
   assert.equal(result.amount_usd, '0.0015');
   assert.deepEqual(result.next, []);
+  sourceDown = true;
+  const lookupsBeforeReplay = sourceLookups;
   const repeat = await request(weatherPath + '?city=%20oslo%2C%20no%20', { headers });
   assert.equal(repeat.headers.get('Prepaid-Receipt'), paid.headers.get('Prepaid-Receipt'));
   assert.deepEqual(await repeat.json(), result);
+  const baseReplay = await request(query, { headers: proof });
+  assert.equal(baseReplay.headers.get('Payment-Response'), baseReceipt);
+  assert.deepEqual(await baseReplay.json(), await basePaid.json());
+  const challenge = Challenge.fromResponse(unpaid);
+  const invalidTempoProof = Credential.serialize({ challenge, payload: { signature: '0x01' } });
+  assert.equal((await request(query, { headers: { Authorization: invalidTempoProof } })).status, 400);
+  assert.equal(sourceLookups, lookupsBeforeReplay);
+  assert.equal(transfers, 1);
   assert.equal(reads.mock.callCount(), 1);
   assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+  sourceDown = false;
   t.mock.timers.tick(10 * 60_000);
   const next = await request(query, { headers });
   assert.equal(next.status, 200);
@@ -3424,7 +3450,7 @@ test('weather source failure is free and Retry-After suppresses further upstream
     status: 429, headers: { 'Retry-After': '50' },
   }));
   for (const query of ['?lat=1&lon=2', '?city=Paris']) {
-    const response = await request(weatherPath + query, { headers: { 'Payment-Signature': 'invalid' } });
+    const response = await request(weatherPath + query);
     assert.equal(response.status, 503);
     assert.equal(response.headers.get('Retry-After'), '50');
     assert.equal(response.headers.get('Payment-Required'), null);

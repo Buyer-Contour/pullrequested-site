@@ -1,4 +1,5 @@
 import { chargeForResult, failure } from './pay-per-call.mjs';
+import { prepaidKeyHash, prepaidRequest } from './prepaid.mjs';
 import cities from './weather-cities.mjs';
 import { cityKey } from './weather-city-key.mjs';
 
@@ -181,22 +182,32 @@ export async function handleWeather(request, env) {
   if (!query) return chargeForResult(request, env, { ...terms, scope: weatherPath + ':discovery',
     discoveryOnly: { error: 'location_required', hint: 'Discovery only. GET with lat and lon, or city with optional country.' },
   });
-  const { lat, lon } = query.location;
-  const coords = new URLSearchParams({ lat, lon });
-  let result;
-  try {
-    const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-    if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'weather:' + ip })).success) {
-      return fail('weather_rate_limited', 429, { 'Retry-After': '60' });
-    }
-    const source = await env.MET_WEATHER.getByName('met-weather').fetch('https://weather.internal/?' + coords);
-    if (!source.ok) return unavailable(Number(source.headers.get('Retry-After')) || retryAfter);
-    const { elevation_m, ...data } = await source.json();
-    result = { location: { ...query.location, ...(Number.isFinite(elevation_m) && { elevation_m }) },
-      ...data, attribution: query.location.name ? attribution : attribution.slice(0, 1),
-      source_url: endpoint + '?' + coords, snapshot_date: new Date().toISOString().slice(0, 10), amount_usd: weatherPrice };
-  } catch { return unavailable(); }
-  return chargeForResult(request, env, { ...terms, scope: weatherPath + ':' + query.key, result, free: false });
+  const scope = weatherPath + ':' + query.key;
+  const snapshot = new Date().toISOString().slice(0, 10);
+  return chargeForResult(request, env, {
+    ...terms, scope, free: false, recoverX402: true,
+    result: async () => {
+      const keyHash = await prepaidKeyHash(request.headers.get('Authorization'));
+      if (keyHash) {
+        const paid = await prepaidRequest(env, '/prepaid/paid-purchase', { keyHash, scope, snapshot });
+        if (paid.status !== 404) return paid;
+      }
+      try {
+        const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+        if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'weather:' + ip })).success) {
+          return fail('weather_rate_limited', 429, { 'Retry-After': '60' });
+        }
+        const { lat, lon } = query.location;
+        const coords = new URLSearchParams({ lat, lon });
+        const source = await env.MET_WEATHER.getByName('met-weather').fetch('https://weather.internal/?' + coords);
+        if (!source.ok) return unavailable(Number(source.headers.get('Retry-After')) || retryAfter);
+        const { elevation_m, ...data } = await source.json();
+        return { location: { ...query.location, ...(Number.isFinite(elevation_m) && { elevation_m }) },
+          ...data, attribution: query.location.name ? attribution : attribution.slice(0, 1),
+          source_url: endpoint + '?' + coords, snapshot_date: snapshot, amount_usd: weatherPrice };
+      } catch { return unavailable(); }
+    },
+  });
 }
 
 function backoffSeconds(value, now) {

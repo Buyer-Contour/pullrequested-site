@@ -4692,6 +4692,17 @@
           "402": {
             "$ref": "#/components/responses/WeatherPaymentRequired"
           },
+          "429": {
+            "description": "Fresh weather lookups are rate limited; no charge. Saved payments can still be replayed.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
           "503": {
             "$ref": "#/components/responses/WeatherUnavailable"
           }
