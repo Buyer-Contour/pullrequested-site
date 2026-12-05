@@ -244,7 +244,7 @@ export async function handleBuyerMap(request, env) {
   } catch (error) {
     return fail(error.message, 400);
   }
-  const terms = { amount: buyerMapPrice, description: 'Account research buyer map', source, discovery,
+  const terms = { amount: buyerMapPrice, description: 'Company buyer-role map and account research from a domain', source, discovery,
     docsUrl: 'https://phantompipe.com/docs/#buyer-map' };
   if (!query) {
     return chargeForResult(request, env, { ...terms, scope: buyerMapPath + ':discovery', discoveryOnly: true });
