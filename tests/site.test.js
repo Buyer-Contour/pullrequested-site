@@ -302,7 +302,9 @@ test('quote request link keeps a contrasting label on hover', () => {
 });
 
 test('x402 manifest lists paid lookups with live Base terms and the free resources', async () => {
-  const manifest = JSON.parse(read('public/.well-known/x402.json'));
+  const manifestSource = read('public/.well-known/x402.json');
+  const manifest = JSON.parse(manifestSource);
+  assert.equal((manifestSource.match(/"method"\s*:/g) ?? []).length, manifest.resources.length);
   const offer = JSON.parse(read('public/offer.json'));
   const { basePayTo, baseUsdc, baseNetwork, usdUnits } = await import('../workers/pay-per-call-x402.mjs');
   const { companiesPath, companiesPrice } = await import('../workers/uk-company-query.mjs');

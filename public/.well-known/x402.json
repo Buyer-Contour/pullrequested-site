@@ -174,7 +174,6 @@
     },
     {
       "method": "GET",
-      "method": "GET",
       "path": "/api/mpp/domain-check",
       "url": "https://phantompipe.com/api/mpp/domain-check?domain=example.com",
       "description": "Read .com and .net registration and email DNS facts from public RDAP and DNS over HTTPS. Bare GET and POST return discovery-only 402s; source failures are not charged.",
