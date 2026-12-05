@@ -38,6 +38,8 @@ For the [Base wallet check](https://phantompipe.com/docs/#wallet-check), run `np
 
 After deployment, check `curl -i https://phantompipe.com/api/mpp/wallet-check` and `curl -i -X POST https://phantompipe.com/api/mpp/wallet-check` with no credentials. Both should return 402 with `discovery_only: true`, `WWW-Authenticate` and `Payment-Required` when the site payment rails are configured; do not submit payment against these probes.
 
+DANE: for the [Base token check](https://phantompipe.com/docs/#token-check), deploy only the site Worker with `npx wrangler@4 deploy --config wrangler.site.toml`. It reuses the site Worker's `BASE_RPC_URL` and existing payment, rate-limit and ledger bindings. After deploying, run `curl -i https://phantompipe.com/api/mpp/token-check` without credentials and verify the discovery-only 402. Do not pay the discovery probe.
+
 ### Prepaid refunds
 
 Use `POST /api/prepaid/keys?amount=5.00` to request a 5 USDC top-up in one Base transfer, or `POST /api/prepaid/top-up?amount=5.00` with the existing Bearer key. Send the exact quoted amount, which may differ slightly. Each transfer is capped at 5 USDC.

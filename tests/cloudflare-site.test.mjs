@@ -5,6 +5,7 @@ import { recoverMessageAddress } from 'viem';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
 import { fieldPrice, trackedFields } from '../workers/rival-sources.mjs';
+import { tokenCheckDiscovery, tokenCheckPath, tokenCheckPrice } from '../workers/token-check.mjs';
 import { walletCheckDiscovery, walletCheckPath } from '../workers/wallet-check.mjs';
 
 const origin = 'https://phantompipe.com';
@@ -194,6 +195,23 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.includes(walletCheck.example_url));
   assert.match(docsHtml, /id="wallet-check"/);
   assert.match(docsHtml, /get_wallet_check_link/);
+  const tokenCheck = offer.pay_per_call.find(({ id }) => id === 'token-check');
+  assert.deepEqual(tokenCheck.methods, ['GET', 'POST']);
+  for (const method of tokenCheck.methods) {
+    const { parameters, responses, 'x-payment-info': paymentInfo } = spec.paths[tokenCheckPath][method.toLowerCase()];
+    assert.equal(parameters[0].schema.$ref, '#/components/schemas/TokenAddress');
+    assert.equal(responses[200].$ref, '#/components/responses/TokenCheckResult');
+    assert.deepEqual(paymentInfo.prepaid, tokenCheck.prepaid);
+    assert.equal(paymentInfo.price.amount, tokenCheckPrice);
+    assert.deepEqual(paymentInfo.charge_once_per, tokenCheck.charge_once_per);
+  }
+  assert.deepEqual(tokenCheck.example_json_body, tokenCheckDiscovery.queryParams);
+  assert.deepEqual(spec.components.schemas.TokenCheck.required, tokenCheckDiscovery.outputSchema.required);
+  assert.deepEqual({ ...spec.components.schemas.TokenCheck.properties, address: spec.components.schemas.TokenAddress },
+    tokenCheckDiscovery.outputSchema.properties);
+  assert.ok(docsHtml.includes(tokenCheck.example_url));
+  assert.match(docsHtml, /id="token-check"/);
+  assert.match(docsHtml, /get_token_check_link/);
   const lookup = spec.paths[new URL(companies.url).pathname].get;
   assert.equal(lookup.summary, 'Find recently incorporated UK companies from Companies House by SIC code and registered-office town');
   assert.match(lookup.description, /lead lists of recent UK incorporations from Companies House.*SIC codes.*1–90 day incorporation window.*registered-office towns/);
@@ -268,6 +286,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(cardData.description, /Companies House lead lists by SIC and town/);
   assert.equal(cardData.description, (await (await get('/server.json')).json()).description);
   assert.match(cardData.description, /US filings/);
+  assert.match(cardData.description, /token/);
   assert.deepEqual(cardData.remotes, [{ type: mcp.transport, url: mcp.url }]);
   assert.equal(cardData.version, '1.0.3');
   assert.equal(cardData.version, mcp.version);
@@ -280,6 +299,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(guide, /lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town/);
   assert.ok(guide.includes(companies.example_url));
   assert.ok(guide.includes(walletCheck.example_url));
+  assert.ok(guide.includes(tokenCheck.example_url));
   assert.ok(guide.indexOf(rival.example_url) < guide.indexOf('## Integrate'));
   assert.match(guide, /Use `amount` to request a deposit large enough to cover the report/);
   for (const asset of [docsHtml, guide, JSON.stringify(offer)]) {
@@ -453,6 +473,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.deepEqual(await discovery.json(), { version: 1, resources: [
     origin + '/api/mpp/uk-new-companies?sic=62012', origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
+    origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
   ] });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');

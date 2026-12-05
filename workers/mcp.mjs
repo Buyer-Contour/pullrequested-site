@@ -6,6 +6,7 @@ import { usBusinessesDiscovery, usBusinessesDocs, usBusinessesPath, usBusinesses
 import { prepaidOffer } from './prepaid.mjs';
 import { fieldPrice, rivals, rivalsPath } from './rival-sources.mjs';
 import { validRivalWeek } from './rival-changes.mjs';
+import { tokenCheckDiscovery, tokenCheckDocs, tokenCheckPath, tokenCheckPrice } from './token-check.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -113,6 +114,12 @@ const tools = [
     annotations: readOnly,
     inputSchema: walletCheckDiscovery.querySchema,
   },
+  {
+    name: 'get_token_check_link',
+    description: 'Build a Base ERC-20 token check URL. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP. This tool does not read the chain or pay.',
+    annotations: readOnly,
+    inputSchema: tokenCheckDiscovery.querySchema,
+  },
 ];
 
 function rpcFailure(id, code, message) {
@@ -136,6 +143,16 @@ function toolResult(data, isError = false) {
 }
 
 async function callTool(name, args, siteRequest) {
+  if (name === 'get_token_check_link') {
+    let address;
+    try { address = normalizeWalletAddress(args.address); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    const url = new URL(tokenCheckPath, 'https://phantompipe.com');
+    url.searchParams.set('address', address);
+    return toolResult({ url: url.href, method: 'GET', docs_url: tokenCheckDocs, prepaid: prepaidOffer,
+      alternative_payment: 'Base USDC x402', amount_usdc: tokenCheckPrice, payment: 'Tempo MPP', amount_ousd: tokenCheckPrice,
+      charge_once_per: ['payer', 'normalized_address', 'utc_source_snapshot_date'] });
+  }
   if (name === 'get_wallet_check_link') {
     let address;
     try { address = normalizeWalletAddress(args.address); }
@@ -377,7 +394,7 @@ async function dispatch(message, siteRequest) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: 'For Companies House lead lists of recent UK incorporations, buyer maps, rival reports, or Base wallet checks, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
+      instructions: 'For Companies House lead lists of recent UK incorporations, buyer maps, rival reports, or Base wallet and token checks, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
     };
   } else if (method === 'ping') {
     result = {};
