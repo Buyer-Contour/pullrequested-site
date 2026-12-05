@@ -4,6 +4,7 @@ import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs
 import { emailCheckDiscovery, emailCheckDocs, emailCheckPath, emailCheckPrice, normalizeEmail } from './email-check.mjs';
 import { nextRouteDescription, paidRouteId } from './next-routes.mjs';
 import { domainCheckDiscovery, domainCheckDocs, domainCheckPath, domainCheckPrice, normalizeDomainCheckInput } from './domain-check.mjs';
+import { fxRateDiscovery, fxRateDocs, fxRatePath, fxRatePrice, parseFxRate } from './fx-rate.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
 import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
@@ -184,6 +185,12 @@ const tools = [
     annotations: readOnly,
     inputSchema: webReadDiscovery.querySchema,
   },
+  {
+    name: 'get_fx_rate_link',
+    description: 'Build an ECB reference-rate conversion URL. Supply base, quote, amount and optionally a date. HTTP costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. The underlying rates are free from the ECB. This tool does not fetch rates or pay.',
+    annotations: readOnly,
+    inputSchema: fxRateDiscovery.querySchema,
+  },
 ];
 
 function rpcFailure(id, code, message) {
@@ -331,6 +338,18 @@ async function callTool(name, args, siteRequest) {
       prepaid: { ...prepaidOffer, amount: webReadPrice },
       alternative_payment: 'Base USDC x402', amount_usdc: webReadPrice, payment: 'Tempo MPP', amount_ousd: webReadPrice,
       charge_once_per: ['payer', 'normalized_url', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_fx_rate_link') {
+    let query;
+    try { query = parseFxRate(args); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    if (!query) return toolResult({ error: 'conversion_required' }, true);
+    const url = new URL(fxRatePath, 'https://phantompipe.com');
+    url.search = new URLSearchParams(query).toString();
+    return toolResult({ url: url.href, method: 'GET', docs_url: fxRateDocs,
+      prepaid: { ...prepaidOffer, amount: fxRatePrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: fxRatePrice, payment: 'Tempo MPP', amount_ousd: fxRatePrice,
+      charge_once_per: ['payer', 'normalized_query', 'utc_source_snapshot_date'] });
   }
   if (name === 'get_us_new_businesses_link') {
     let query;

@@ -1,0 +1,181 @@
+import { nextLinksSchema } from './next-routes.mjs';
+import { chargeForResult, failure } from './pay-per-call.mjs';
+
+export const fxRatePath = '/api/mpp/fx-rate';
+export const fxRateDocs = 'https://phantompipe.com/docs/#fx-rate';
+export const fxRatePrice = '0.0015';
+const dataSource = 'European Central Bank (ECB) euro foreign exchange reference rates';
+const dataLicense = 'ECB copyright terms: free reuse with attribution and disclosure of calculations';
+const licenseUrl = 'https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html#c';
+const freeData = 'The underlying reference rates are available free of charge from the ECB.';
+const sourceEndpoint = 'https://data-api.ecb.europa.eu/service/data/EXR/';
+const earliestDate = '1999-01-04';
+const retryAfter = '30';
+const currencies = new Set('AUD BRL CAD CHF CNY CZK DKK EUR GBP HKD HUF IDR ILS INR ISK JPY KRW MXN MYR NOK NZD PHP PLN RON SEK SGD THB TRY USD ZAR'.split(' '));
+const currencyPattern = /^[A-Za-z]{3}$/;
+const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+const amountPattern = /^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
+const params = {
+  base: { type: 'string', pattern: currencyPattern.source, description: 'Base currency code in the ECB reference-rate set, or EUR.' },
+  quote: { type: 'string', pattern: currencyPattern.source, description: 'Quote currency code in the ECB reference-rate set, or EUR.' },
+  amount: { type: 'string', pattern: amountPattern.source, maxLength: 64, not: { pattern: '^0+(\\.0+)?([eE][+-]?[0-9]+)?$' },
+    description: 'Positive finite decimal amount in the base currency, supplied as a string.' },
+  date: { type: 'string', pattern: '^(\\d{4}-\\d{2}-\\d{2})?$',
+    description: 'YYYY-MM-DD from 1999-01-04 through today (UTC). Omit or leave blank for the latest rate.' },
+};
+const properties = {
+  base: { type: 'string', enum: [...currencies] },
+  quote: { type: 'string', enum: [...currencies] },
+  amount: { type: 'number', exclusiveMinimum: 0 },
+  rate: { type: 'number', exclusiveMinimum: 0, description: 'Quote currency units per one base unit, calculated via EUR.' },
+  converted_amount: { type: 'number', exclusiveMinimum: 0 },
+  requested_date: { type: ['string', 'null'], format: 'date' },
+  rate_date: { type: 'string', format: 'date', description: 'Latest common ECB observation date on or before the requested date.' },
+  source_date: { type: 'string', format: 'date' },
+  source_retrieved_at: { type: 'string', format: 'date-time' },
+  snapshot_date: { type: 'string', format: 'date' },
+  source_url: { type: 'string', format: 'uri' },
+  data_source: { const: dataSource },
+  data_license: { const: dataLicense },
+  data_license_url: { const: licenseUrl },
+  data_note: { const: freeData + ' The conversion is calculated by Phantom Pipe; it is not a transaction rate.' },
+  amount_usd: { const: fxRatePrice },
+};
+const example = { base: 'EUR', quote: 'USD', amount: '100', date: '2025-01-05' };
+export const fxRateDiscovery = {
+  queryParams: example,
+  querySchema: { type: 'object', required: ['base', 'quote', 'amount'], additionalProperties: false, properties: params },
+  outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
+  outputExample: {
+    base: 'EUR', quote: 'USD', amount: 100, rate: 1.0299, converted_amount: 102.99,
+    requested_date: example.date, rate_date: '2025-01-03', source_date: '2025-01-03',
+    source_retrieved_at: '2025-01-05T12:00:00.000Z', snapshot_date: '2025-01-05', source_url: ecbUrl(['USD'], example.date),
+    data_source: dataSource, data_license: dataLicense, data_license_url: licenseUrl, data_note: properties.data_note.const,
+    amount_usd: fxRatePrice,
+  },
+};
+
+function isDate(value) {
+  const ms = Date.parse(value);
+  return datePattern.test(value) && Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value;
+}
+
+export function parseFxRate(input, today = new Date().toISOString().slice(0, 10)) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      Object.entries(input).some(([key, value]) => !Object.hasOwn(params, key) || typeof value !== 'string')) {
+    throw new Error('invalid_query');
+  }
+  if (!Object.keys(input).length) return null;
+  const base = input.base?.toUpperCase();
+  const quote = input.quote?.toUpperCase();
+  if (!currencyPattern.test(input.base) || !currencyPattern.test(input.quote) || !currencies.has(base) || !currencies.has(quote)) {
+    throw new Error('invalid_currency');
+  }
+  const amount = Number(input.amount);
+  if (!amountPattern.test(input.amount) || input.amount.length > params.amount.maxLength || !Number.isFinite(amount) || amount <= 0) {
+    throw new Error('invalid_amount');
+  }
+  const date = input.date || undefined;
+  if (date && (!isDate(date) || date < earliestDate || date > today)) throw new Error('invalid_date');
+  return { base, quote, amount: String(amount), ...(date && { date }) };
+}
+
+function ecbUrl(codes, date) {
+  const url = new URL(sourceEndpoint + 'D.' + codes.join('+') + '.EUR.SP00.A');
+  url.search = new URLSearchParams({ endPeriod: date, lastNObservations: '10', format: 'csvdata', detail: 'dataonly' });
+  return url.href;
+}
+
+async function readInput(request) {
+  const params = new URL(request.url).searchParams;
+  if (params.size !== new Set(params.keys()).size || (params.size && request.body)) throw new Error('invalid_query');
+  if (!request.body) return Object.fromEntries(params);
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(2048);
+  let length = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (length + value.byteLength > bytes.length) throw new Error();
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length));
+    return text.trim() ? JSON.parse(text) : {};
+  } catch {
+    throw new Error('invalid_body');
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
+async function readRate({ base, quote, amount, date }, today) {
+  const codes = [...new Set([base, quote])].filter((code) => code !== 'EUR').sort();
+  if (!codes.length) codes.push('USD');
+  const end = date ?? today;
+  const sourceUrl = ecbUrl(codes, end);
+  const response = await fetch(sourceUrl, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+  if (!response.ok) throw new Error('ecb_unavailable');
+  const [header, ...rows] = (await response.text()).trim().split(/\r?\n/);
+  if (header !== 'KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE') {
+    throw new Error('invalid_ecb_csv');
+  }
+  const observations = new Map();
+  for (const row of rows) {
+    const [key, freq, code, denom, type, suffix, day, value, ...extra] = row.split(',');
+    if (!codes.includes(code) || key !== `EXR.D.${code}.EUR.SP00.A` || freq !== 'D' || denom !== 'EUR' ||
+        type !== 'SP00' || suffix !== 'A' || !isDate(day) || day < earliestDate || day > end ||
+        !amountPattern.test(value) || !Number.isFinite(Number(value)) || Number(value) <= 0 || extra.length) {
+      throw new Error('invalid_ecb_observation');
+    }
+    if (!observations.has(day)) observations.set(day, new Map());
+    const rates = observations.get(day);
+    if (rates.has(code)) throw new Error('duplicate_ecb_observation');
+    rates.set(code, Number(value));
+  }
+  const rateDate = [...observations.keys()].sort().reverse().find((day) => observations.get(day).size === codes.length);
+  if (!rateDate) throw new Error('ecb_rate_unavailable');
+  const rates = observations.get(rateDate);
+  const rate = (quote === 'EUR' ? 1 : rates.get(quote)) / (base === 'EUR' ? 1 : rates.get(base));
+  if (!Number.isFinite(rate) || rate <= 0) throw new Error('invalid_ecb_rate');
+  const converted = Number(amount) * rate;
+  if (!Number.isFinite(converted) || converted <= 0) return fail('conversion_out_of_range', 400);
+  return {
+    base, quote, amount: Number(amount), rate, converted_amount: converted, requested_date: date ?? null,
+    rate_date: rateDate, source_date: rateDate, source_retrieved_at: new Date().toISOString(), snapshot_date: today,
+    source_url: sourceUrl, data_source: dataSource, data_license: dataLicense, data_license_url: licenseUrl,
+    data_note: properties.data_note.const, amount_usd: fxRatePrice,
+  };
+}
+
+const fail = (error, status, headers) => failure(error, status, null, headers, dataSource);
+const terms = { amount: fxRatePrice, description: 'ECB reference-rate currency conversion. ' + freeData,
+  docsUrl: fxRateDocs, source: dataSource, discovery: fxRateDiscovery };
+
+export async function handleFxRate(request, env) {
+  if (request.method !== 'GET' && request.method !== 'POST') {
+    const response = fail('method_not_allowed', 405, { Allow: 'GET, POST' });
+    return request.method === 'HEAD' ? new Response(null, response) : response;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  let query;
+  try { query = parseFxRate(await readInput(request), today); }
+  catch (error) { return fail(error.message, 400); }
+  if (!query) return chargeForResult(request, env, { ...terms, scope: fxRatePath + ':discovery',
+    discoveryOnly: { error: 'conversion_required', hint: 'Discovery only. Supply base, quote and amount to get a payable challenge. ' + freeData },
+  });
+  let result;
+  try {
+    const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+    if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'fx-rate:' + ip })).success) {
+      return fail('fx_rate_rate_limited', 429, { 'Retry-After': '60' });
+    }
+    result = await readRate(query, today);
+  } catch {
+    return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
+      503, { 'Retry-After': retryAfter });
+  }
+  if (result instanceof Response) return result;
+  return chargeForResult(request, env, { ...terms, scope: fxRatePath + ':' + new URLSearchParams(query), result, free: false });
+}

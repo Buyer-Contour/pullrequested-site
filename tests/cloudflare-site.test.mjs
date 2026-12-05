@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { recoverMessageAddress } from 'viem';
 import { emailCheckDiscovery, emailCheckPath, emailCheckPrice } from '../workers/email-check.mjs';
+import { fxRateDiscovery, fxRatePath, fxRatePrice } from '../workers/fx-rate.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
 import { sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsNotice } from '../workers/sanctions-check.mjs';
@@ -314,6 +315,21 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.includes(domainCheck.example_url));
   assert.match(docsHtml, /id="domain-check"/);
   assert.match(docsHtml, /get_domain_check_link/);
+  const fxRate = offer.pay_per_call.find(({ id }) => id === 'fx-rate');
+  assert.deepEqual(fxRate.methods, ['GET', 'POST']);
+  assert.deepEqual(fxRate.example_json_body, fxRateDiscovery.queryParams);
+  for (const method of fxRate.methods) {
+    const payment = spec.paths[fxRatePath][method.toLowerCase()]['x-payment-info'];
+    assert.deepEqual(payment.prepaid, fxRate.prepaid);
+    assert.equal(payment.price.amount, fxRatePrice);
+    assert.deepEqual(payment.charge_once_per, fxRate.charge_once_per);
+  }
+  const { FxRate, PaidNextLinks: fxNext } = spec.components.schemas;
+  assert.deepEqual({ ...FxRate, properties: { ...FxRate.properties, next: fxNext } }, fxRateDiscovery.outputSchema);
+  assert.deepEqual(spec.components.schemas.FxRateQuery, fxRateDiscovery.querySchema);
+  assert.ok(docsHtml.includes(fxRate.example_url.replaceAll('&', '&amp;')));
+  assert.match(docsHtml, /id="fx-rate"/);
+  assert.match(docsHtml, /get_fx_rate_link/);
   const nameLookup = offer.pay_per_call.find(({ id }) => id === 'name-lookup');
   for (const method of nameLookup.methods) {
     const operation = spec.paths['/api/mpp/name-lookup'][method.toLowerCase()];
@@ -416,6 +432,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.equal(cardData.description, (await (await get('/server.json')).json()).description);
   assert.match(cardData.description, /US filings/);
   assert.match(cardData.description, /SEC EDGAR/);
+  assert.match(cardData._meta['io.modelcontextprotocol.registry/publisher-provided'].fx_rate, /ECB reference rates/);
   assert.match(cardData.description, /token/);
   assert.deepEqual(cardData.remotes, [{ type: mcp.transport, url: mcp.url }]);
   assert.equal(cardData.version, '1.0.3');
@@ -605,6 +622,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.deepEqual(resourcesResponse, { version: 1, resources: [
     origin + '/api/mpp/uk-new-companies?sic=62012', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,
     origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes?rivals=milo%2Cbotto%2Cinfinite-objects',
+    origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
     origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + walletWatchPath,
@@ -648,6 +666,7 @@ test('sanctions documentation, registry and OpenAPI publish the dated informatio
     const manifest = await (await get(path)).json();
     assert.match(manifest.description, /sanctions ≠ compliance/);
     assert.equal(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].sanctions_check, sanctionsNotice);
+    assert.match(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].fx_rate, /ECB reference rates/);
     assert.match(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].paid_answer, /query-prefilled next links/);
   }
 });
