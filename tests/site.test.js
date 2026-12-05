@@ -312,6 +312,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { buyerMapPath, buyerMapPrice } = await import('../workers/buyer-map.mjs');
   const { usBusinessesPath, usBusinessesPrice } = await import('../workers/us-business-query.mjs');
   const { walletCheckPath, walletCheckPrice } = await import('../workers/wallet-check.mjs');
+  const { walletWatchPath, walletWatchPrice } = await import('../workers/wallet-watch.mjs');
   const { tokenCheckPath, tokenCheckPrice } = await import('../workers/token-check.mjs');
   const { baseGasPath, baseGasPrice } = await import('../workers/base-gas.mjs');
   const { emailCheckPath, emailCheckPrice } = await import('../workers/email-check.mjs');
@@ -337,6 +338,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', '/api/mpp/rival-changes'],
     ['GET', buyerMapPath],
     ['GET', walletCheckPath],
+    ['GET', walletWatchPath],
     ['GET', tokenCheckPath],
     ['GET', baseGasPath],
     ['GET', emailCheckPath],
@@ -362,6 +364,9 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.deepEqual(map.payment, { ...paid.payment, amount: usdUnits(buyerMapPrice), amount_usdc: buyerMapPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === walletCheckPath).payment,
     { ...paid.payment, amount: usdUnits(walletCheckPrice), amount_usdc: walletCheckPrice });
+  const watch = manifest.resources.find(({ path }) => path === walletWatchPath);
+  assert.equal(watch.url, offer.pay_per_call.find(({ id }) => id === 'wallet-watch').example_url);
+  assert.deepEqual(watch.payment, { ...paid.payment, amount: usdUnits(walletWatchPrice), amount_usdc: walletWatchPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === tokenCheckPath).payment,
     { ...paid.payment, amount: usdUnits(tokenCheckPrice), amount_usdc: tokenCheckPrice });
   const listing = read('public/listing/index.html');
@@ -462,6 +467,10 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
     assert.ok(listing.includes(`href="${url}"`));
     const { pathname, search, hash } = new URL(url);
     assert.ok(!listing.includes(`href="${pathname}${search}${hash}"`));
+  }
+  const walletWatch = offer.pay_per_call.find(({ id }) => id === 'wallet-watch');
+  for (const url of [walletWatch.url, walletWatch.example_url, walletWatch.docs_url]) {
+    assert.ok(listing.includes(`href="${url}"`));
   }
   assert.equal(offer.url, 'https://phantompipe.com/');
   assert.equal(offer.site_url, siteUrl);

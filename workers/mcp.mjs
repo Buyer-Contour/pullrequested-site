@@ -16,6 +16,7 @@ import { nameLookupDiscovery, nameLookupDocs, nameLookupPath, nameLookupPrice, p
 import { parseSecFilings, secFilingsDiscovery, secFilingsDocs, secFilingsPath, secFilingsPrice } from './sec-filings.mjs';
 import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } from './sanctions-check.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
+import { walletWatchDiscovery, walletWatchDocs, walletWatchPath, walletWatchPrice } from './wallet-watch.mjs';
 import { parseWebRead, webReadDiscovery, webReadDocs, webReadPath, webReadPrice } from './web-read.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -130,6 +131,12 @@ const tools = [
     inputSchema: walletCheckDiscovery.querySchema,
   },
   {
+    name: 'get_wallet_watch_link',
+    description: 'Build a seven-day Base wallet watch URL. Pay over HTTP with a prepaid key, Base USDC x402, or Tempo MPP, then poll for changes. This tool does not create a watch or pay.',
+    annotations: readOnly,
+    inputSchema: walletWatchDiscovery.querySchema,
+  },
+  {
     name: 'get_token_check_link',
     description: 'Build a Base ERC-20 token check URL. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP. This tool does not read the chain or pay.',
     annotations: readOnly,
@@ -210,6 +217,19 @@ async function callTool(name, args, siteRequest) {
     return toolResult({ url: url.href, method: 'GET', docs_url: baseGasDocs, prepaid: { ...prepaidOffer, amount: baseGasPrice },
       alternative_payment: 'Base USDC x402', amount_usdc: baseGasPrice, payment: 'Tempo MPP', amount_ousd: baseGasPrice,
       charge_once_per: ['payer', 'normalized_query', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_wallet_watch_link') {
+    let address;
+    try { address = normalizeWalletAddress(args.address); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    const url = new URL(walletWatchPath, 'https://phantompipe.com');
+    url.searchParams.set('address', address);
+    return toolResult({ url: url.href, method: 'GET', docs_url: walletWatchDocs,
+      prepaid: { ...prepaidOffer, amount: walletWatchPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: walletWatchPrice,
+      payment: 'Tempo MPP', amount_ousd: walletWatchPrice,
+      check_interval_seconds: 3600, period_seconds: 604800, delivery: 'poll',
+      charge_once_per: ['payer', 'normalized_address', 'utc_source_snapshot_date'] });
   }
   if (name === 'get_email_check_link') {
     let email;

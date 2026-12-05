@@ -107,7 +107,7 @@ function safeInteger(value) {
   return number;
 }
 
-async function readSnapshot(url, address) {
+async function readSnapshot(url, address, watchOnly = false) {
   const signal = AbortSignal.timeout(2500);
   let id = 0;
   async function rpc(method, params) {
@@ -135,19 +135,29 @@ async function readSnapshot(url, address) {
     if (typeof result !== 'string' || !/^0x[0-9a-f]{64}$/i.test(result)) throw new Error('invalid_rpc_balance');
     return BigInt(result);
   }
-  const [code, nonce, eth, usdc, registrations] = await Promise.all([
-    rpc('eth_getCode', [address, block.number]), rpc('eth_getTransactionCount', [address, block.number]),
+  const [eth, usdc, registrations, code, nonce] = await Promise.all([
     rpc('eth_getBalance', [address, block.number]), balanceOf(baseUsdc), balanceOf(identityRegistry),
+    ...(!watchOnly ? [
+      rpc('eth_getCode', [address, block.number]), rpc('eth_getTransactionCount', [address, block.number]),
+    ] : []),
   ]);
-  if (typeof code !== 'string' || !/^0x(?:[0-9a-f]{2})*$/i.test(code)) throw new Error('invalid_rpc_code');
   const retrievedAt = new Date().toISOString();
-  return {
-    gaps, address, chain: baseNetwork, is_contract: code !== '0x', nonce: safeInteger(nonce),
+  const balances = {
     eth_balance: formatEther(quantity(eth)), usdc_balance: formatUnits(usdc, 6),
     erc8004_registered: registrations > 0n, block_number: blockNumber, source_date: sourceDate,
-    source_retrieved_at: retrievedAt, snapshot_date: retrievedAt.slice(0, 10),
+    source_retrieved_at: retrievedAt,
+  };
+  if (watchOnly) return { ...balances, erc8004_registration_count: registrations.toString() };
+  if (typeof code !== 'string' || !/^0x(?:[0-9a-f]{2})*$/i.test(code)) throw new Error('invalid_rpc_code');
+  return {
+    gaps, address, chain: baseNetwork, is_contract: code !== '0x', nonce: safeInteger(nonce),
+    ...balances, snapshot_date: retrievedAt.slice(0, 10),
     basescan_url: 'https://basescan.org/address/' + address, data_source: source, amount_usd: walletCheckPrice,
   };
+}
+
+export function readWalletWatchSnapshot(env, address) {
+  return readSnapshot(env.BASE_RPC_URL?.trim() || 'https://base.drpc.org', address, true);
 }
 
 const fail = (error, status, headers) => failure(error, status, null, headers, source);

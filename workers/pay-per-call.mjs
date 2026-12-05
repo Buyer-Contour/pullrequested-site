@@ -62,6 +62,10 @@ export async function readFollowOnStats(request, env) {
 }
 
 function exportRecord(key, value) {
+  if (value?.result?.watch_token) {
+    const { watch_token, ...result } = value.result;
+    value = { ...value, result };
+  }
   if (!key.startsWith('purchase:') || (!value?.serializedTransaction && !value?.proof)) return { key, value };
   const { serializedTransaction, proof, ...metadata } = value;
   return { key, value: { ...metadata, ...(proof && { proof: { payer: proof.payer, units: proof.units } }) } };

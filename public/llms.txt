@@ -1,6 +1,6 @@
 # Phantom Pipe
 
-> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes, Base wallet and token checks, Base gas estimates, DNS-only email checks, domain checks, or Basename and ENS lookups. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
+> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes, Base wallet watches and wallet/token checks, Base gas estimates, DNS-only email checks, domain checks, or Basename and ENS lookups. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
 
 ## First call
 
@@ -121,6 +121,12 @@ GET [the latest Base gas snapshot](https://phantompipe.com/api/mpp/base-gas?snap
 Returns the Base block and timestamp, base fee in wei, observed priority fee bands (10th/50th/90th percentiles), and Chainlink ETH/USD with its round timestamp. Estimates for a simple ETH transfer (21,000 gas) and a typical USDC transfer (65,000 gas) are in ETH and USD; they cover L2 execution only and exclude L1 data and any operator fees. The result cites both public onchain sources.
 
 Pay 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. The same payer and query on the same UTC snapshot day gets the saved result without another charge. Invalid input is a free 400; source outages are a free 503 with `Retry-After`. Use MCP's `get_base_gas_link` for the URL. [Guide](https://phantompipe.com/docs/#base-gas).
+
+## Seven-day Base wallet watch (pay once)
+
+GET [a wallet watch](https://phantompipe.com/api/mpp/wallet-watch?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913) or POST JSON `{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}` to /api/mpp/wallet-watch. Bare GET and POST are discovery-only 402s; do not pay them. Pay 0.009948 USDC with a prepaid Bearer key (recommended), or via Base x402, or 0.009948 OUSD via Tempo MPP. A repeat by the same payer for the same normalized address on the same UTC snapshot date returns the same watch without charge. Invalid input is a free 400 and a failed baseline read is a free 503 with `Retry-After`.
+
+After purchase, GET the returned `poll_url` with `Authorization: Bearer <watch_token>` to poll for free. Hourly checks compare finalized ETH, Base USDC and ERC-8004 IdentityRegistry NFT ownership/count for seven days from the baseline; other tokens and interim changes are not tracked. Events remain available for seven days after expiry. Each result includes source dates and attribution to public Base chain data; no private datasets are used. Use MCP's `get_wallet_watch_link` to build the buy URL. [Guide and cost basis](https://phantompipe.com/docs/#wallet-watch).
 
 ## Base ERC-20 token check (pay per call)
 
