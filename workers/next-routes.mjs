@@ -51,6 +51,7 @@ const buyerMap = (value) => spec('buyer-map', 'domain', value, 'Get source-backe
 
 export const nextRouteMap = {
   'base-gas': () => [],
+  'package-check': () => [],
   'wallet-watch': (result) => [
     spec('wallet-check', 'address', wallet(result), 'Inspect current Base contract status and balances at the watched address.'),
   ],

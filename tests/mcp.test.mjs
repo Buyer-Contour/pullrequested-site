@@ -51,7 +51,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
     'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
-    'get_wallet_watch_link', 'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_domain_check_link', 'get_name_lookup_link', 'get_sec_filings_link', 'get_sanctions_check_link', 'get_counterparty_check_link', 'get_web_read_link',
+    'get_wallet_watch_link', 'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_domain_check_link', 'get_name_lookup_link', 'get_package_check_link', 'get_sec_filings_link', 'get_sanctions_check_link', 'get_counterparty_check_link', 'get_web_read_link',
     'get_fx_rate_link',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
@@ -208,6 +208,14 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(domainLink.prepaid.recommended, true);
   assert.deepEqual(domainLink.charge_once_per, domainCheck.charge_once_per);
   assert.equal((await call('get_domain_check_link', { domain: 'https://example.com' })).isError, true);
+  const packageCheck = offer.pay_per_call.find(({ id }) => id === 'package-check');
+  assert.deepEqual((await call('get_offer', { id: 'package-check' })).structuredContent, packageCheck);
+  const packageLink = (await call('get_package_check_link', { ecosystem: 'NPM', name: 'LODASH', version: 'v4.17.20' })).structuredContent;
+  assert.equal(packageLink.url, packageCheck.example_url);
+  assert.equal(packageLink.amount_usdc, packageCheck.alternative_payment.amount);
+  assert.equal(packageLink.amount_ousd, packageCheck.payment.amount);
+  assert.deepEqual(packageLink.charge_once_per, packageCheck.charge_once_per);
+  assert.equal((await call('get_package_check_link', { ecosystem: 'npm', name: 'lodash', version: '^4.17.20' })).isError, true);
   const nameLookup = offer.pay_per_call.find(({ id }) => id === 'name-lookup');
   assert.deepEqual((await call('get_offer', { id: 'name-lookup' })).structuredContent, nameLookup);
   const nameLink = (await call('get_name_lookup_link', { name: 'Jesse.Base.eth' })).structuredContent;

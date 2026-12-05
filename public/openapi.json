@@ -4,7 +4,7 @@
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
     "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.0015 per non-empty result with a refundable prepaid Base USDC key, or via x402 (Base USDC) or Tempo MPP; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers ECB FX conversions, buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
-    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For clean markdown from any public URL use GET /api/mpp/web-read?url=https%3A%2F%2Fexample.com%2F. For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas?snapshot=latest. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. For domain registration and email DNS use GET /api/mpp/domain-check?domain=example.com. For ECB FX conversions use GET /api/mpp/fx-rate?base=EUR&quote=USD&amount=100&date=. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call For seven days of hourly ETH, Base USDC and ERC-8004 alerts, buy a watch at /api/mpp/wallet-watch with a nonzero address, then poll the returned URL for free using its watch token.",
+    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For clean markdown from any public URL use GET /api/mpp/web-read?url=https%3A%2F%2Fexample.com%2F. For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas?snapshot=latest. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. For domain registration and email DNS use GET /api/mpp/domain-check?domain=example.com. For npm and PyPI vulnerability checks use GET /api/mpp/package-check?ecosystem=npm&name=lodash&version=4.17.20. For ECB FX conversions use GET /api/mpp/fx-rate?base=EUR&quote=USD&amount=100&date=. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call For seven days of hourly ETH, Base USDC and ERC-8004 alerts, buy a watch at /api/mpp/wallet-watch with a nonzero address, then poll the returned URL for free using its watch token.",
     "contact": {
       "email": "dane@phantompipe.com"
     }
@@ -6971,6 +6971,410 @@
         }
       }
     },
+    "/api/mpp/package-check": {
+      "get": {
+        "operationId": "getPackageCheck",
+        "summary": "Package vulnerability check",
+        "description": "Check one exact npm or PyPI release for known vulnerabilities in approved OSV.dev sources and get the registry’s latest version and deprecation or yanked status. A no-match result is not proof that the release is safe. A bare GET or empty POST returns a discovery-only 402. Supply ecosystem, name and version without credentials to get a payable challenge. Costs 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD via Tempo MPP. The same payer and normalized query are charged once per UTC day.",
+        "security": [
+          {},
+          {
+            "PrepaidKey": []
+          },
+          {
+            "X402Credential": []
+          },
+          {
+            "X402LegacyCredential": []
+          },
+          {
+            "MppCredential": []
+          }
+        ],
+        "x-payment-info": {
+          "prepaid": {
+            "recommended": true,
+            "scheme": "Bearer",
+            "network": "eip155:8453",
+            "currency": "USDC",
+            "amount": "0.0015",
+            "create_key": "/api/prepaid/keys",
+            "claim_top_up": "/api/prepaid/top-up",
+            "balance": "/api/prepaid/balance",
+            "min_deposit_usdc": "0.005001",
+            "max_deposit_usdc": "5.000000",
+            "deposit_quote": "For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.",
+            "balance_policy": "Unused balance never expires and is refunded on request to the wallet that paid.",
+            "refund": {
+              "request": "POST /api/prepaid/refund",
+              "status": "GET /api/prepaid/refund?request_id=<request_id>",
+              "instructions": "Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."
+            }
+          },
+          "offers": [
+            {
+              "method": "tempo",
+              "intent": "charge",
+              "currency": "0x20c0000000000000000000006a37da5c996874be",
+              "amount": "1500",
+              "description": "Package vulnerability check"
+            }
+          ],
+          "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": "0.0015"
+          },
+          "protocols": [
+            {
+              "mpp": {
+                "method": "tempo",
+                "intent": "charge",
+                "currency": "0x20c0000000000000000000006a37da5c996874be"
+              }
+            },
+            {
+              "x402": {}
+            }
+          ],
+          "charge_once_per": [
+            "payer",
+            "normalized_query",
+            "utc_source_snapshot_date"
+          ]
+        },
+        "parameters": [
+          {
+            "name": "ecosystem",
+            "in": "query",
+            "description": "Required for a lookup. npm or PyPI.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:[nN][pP][mM]|[pP][yY][pP][iI])$",
+              "not": {
+                "pattern": "\\s"
+              },
+              "description": "npm or PyPI."
+            },
+            "example": "npm"
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Required for a lookup. Registry package name, including @scope/ for scoped npm packages.",
+            "schema": {
+              "type": "string",
+              "maxLength": 214,
+              "description": "Registry package name, including @scope/ for scoped npm packages."
+            },
+            "example": "lodash"
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Required for a lookup. Exact published package version, not a range or dist-tag.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "Exact published package version, not a range or dist-tag."
+            },
+            "example": "4.17.20"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Package vulnerability result. A result without known matches is also billable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageCheck"
+                },
+                "example": {
+                  "ecosystem": "npm",
+                  "name": "lodash",
+                  "version": "4.17.20",
+                  "latest_version": "4.17.21",
+                  "deprecated": false,
+                  "vulnerable": true,
+                  "advisories": [
+                    {
+                      "id": "GHSA-35jh-r3h4-6jhm",
+                      "aliases": [
+                        "CVE-2021-23337"
+                      ],
+                      "severity": "HIGH",
+                      "summary": "Command Injection in lodash",
+                      "fixed_in": [
+                        "4.17.21"
+                      ]
+                    }
+                  ],
+                  "attribution": [
+                    {
+                      "name": "GitHub Advisory Database",
+                      "url": "https://github.com/advisories",
+                      "license": "CC BY 4.0",
+                      "license_url": "https://creativecommons.org/licenses/by/4.0/"
+                    }
+                  ],
+                  "source_date": "2026-12-06T12:00:00.000Z",
+                  "source_retrieved_at": "2026-12-06T12:00:00.000Z",
+                  "snapshot_date": "2026-12-06",
+                  "data_source": "OSV.dev and the npm or PyPI package registry",
+                  "amount_usd": "0.0015",
+                  "next": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or unsupported package query. No charge."
+          },
+          "401": {
+            "description": "Invalid prepaid key."
+          },
+          "402": {
+            "description": "Discovery-only for an empty request, otherwise payment required. Supports prepaid Bearer, Base x402, and Tempo MPP.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Tempo MPP challenge.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Payment-Required": {
+                "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Package or version not found in the registry. No charge."
+          },
+          "503": {
+            "description": "Source unavailable. No charge.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds before retrying."
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postPackageCheck",
+        "summary": "Package vulnerability check using POST",
+        "description": "Same fields and price as GET. Send a query or JSON body, not both. An empty request is discovery-only.",
+        "security": [
+          {},
+          {
+            "PrepaidKey": []
+          },
+          {
+            "X402Credential": []
+          },
+          {
+            "X402LegacyCredential": []
+          },
+          {
+            "MppCredential": []
+          }
+        ],
+        "x-payment-info": {
+          "prepaid": {
+            "recommended": true,
+            "scheme": "Bearer",
+            "network": "eip155:8453",
+            "currency": "USDC",
+            "amount": "0.0015",
+            "create_key": "/api/prepaid/keys",
+            "claim_top_up": "/api/prepaid/top-up",
+            "balance": "/api/prepaid/balance",
+            "min_deposit_usdc": "0.005001",
+            "max_deposit_usdc": "5.000000",
+            "deposit_quote": "For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.",
+            "balance_policy": "Unused balance never expires and is refunded on request to the wallet that paid.",
+            "refund": {
+              "request": "POST /api/prepaid/refund",
+              "status": "GET /api/prepaid/refund?request_id=<request_id>",
+              "instructions": "Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."
+            }
+          },
+          "offers": [
+            {
+              "method": "tempo",
+              "intent": "charge",
+              "currency": "0x20c0000000000000000000006a37da5c996874be",
+              "amount": "1500",
+              "description": "Package vulnerability check"
+            }
+          ],
+          "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": "0.0015"
+          },
+          "protocols": [
+            {
+              "mpp": {
+                "method": "tempo",
+                "intent": "charge",
+                "currency": "0x20c0000000000000000000006a37da5c996874be"
+              }
+            },
+            {
+              "x402": {}
+            }
+          ],
+          "charge_once_per": [
+            "payer",
+            "normalized_query",
+            "utc_source_snapshot_date"
+          ]
+        },
+        "parameters": [
+          {
+            "name": "ecosystem",
+            "in": "query",
+            "description": "Required for a lookup. npm or PyPI.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:[nN][pP][mM]|[pP][yY][pP][iI])$",
+              "not": {
+                "pattern": "\\s"
+              },
+              "description": "npm or PyPI."
+            },
+            "example": "npm"
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Required for a lookup. Registry package name, including @scope/ for scoped npm packages.",
+            "schema": {
+              "type": "string",
+              "maxLength": 214,
+              "description": "Registry package name, including @scope/ for scoped npm packages."
+            },
+            "example": "lodash"
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Required for a lookup. Exact published package version, not a range or dist-tag.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "Exact published package version, not a range or dist-tag."
+            },
+            "example": "4.17.20"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PackageCheckQuery"
+              },
+              "example": {
+                "ecosystem": "npm",
+                "name": "lodash",
+                "version": "4.17.20"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Package vulnerability result. A result without known matches is also billable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageCheck"
+                },
+                "example": {
+                  "ecosystem": "npm",
+                  "name": "lodash",
+                  "version": "4.17.20",
+                  "latest_version": "4.17.21",
+                  "deprecated": false,
+                  "vulnerable": true,
+                  "advisories": [
+                    {
+                      "id": "GHSA-35jh-r3h4-6jhm",
+                      "aliases": [
+                        "CVE-2021-23337"
+                      ],
+                      "severity": "HIGH",
+                      "summary": "Command Injection in lodash",
+                      "fixed_in": [
+                        "4.17.21"
+                      ]
+                    }
+                  ],
+                  "attribution": [
+                    {
+                      "name": "GitHub Advisory Database",
+                      "url": "https://github.com/advisories",
+                      "license": "CC BY 4.0",
+                      "license_url": "https://creativecommons.org/licenses/by/4.0/"
+                    }
+                  ],
+                  "source_date": "2026-12-06T12:00:00.000Z",
+                  "source_retrieved_at": "2026-12-06T12:00:00.000Z",
+                  "snapshot_date": "2026-12-06",
+                  "data_source": "OSV.dev and the npm or PyPI package registry",
+                  "amount_usd": "0.0015",
+                  "next": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or unsupported package query. No charge."
+          },
+          "401": {
+            "description": "Invalid prepaid key."
+          },
+          "402": {
+            "description": "Discovery-only for an empty request, otherwise payment required. Supports prepaid Bearer, Base x402, and Tempo MPP.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Tempo MPP challenge.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Payment-Required": {
+                "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Package or version not found in the registry. No charge."
+          },
+          "503": {
+            "description": "Source unavailable. No charge.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds before retrying."
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/mpp/name-lookup": {
       "get": {
         "operationId": "getNameLookup",
@@ -10432,6 +10836,241 @@
           "const": "0x0000000000000000000000000000000000000000"
         },
         "description": "A nonzero Base token contract address."
+      },
+      "PackageCheckQuery": {
+        "type": "object",
+        "required": [
+          "ecosystem",
+          "name",
+          "version"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ecosystem": {
+            "type": "string",
+            "pattern": "^(?:[nN][pP][mM]|[pP][yY][pP][iI])$",
+            "not": {
+              "pattern": "\\s"
+            },
+            "description": "npm or PyPI."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 214,
+            "description": "Registry package name, including @scope/ for scoped npm packages."
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Exact published package version, not a range or dist-tag."
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "ecosystem": {
+                "pattern": "^[nN][pP][mM]$"
+              },
+              "name": {
+                "pattern": "^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\\/)?[A-Za-z0-9][A-Za-z0-9._-]*$",
+                "not": {
+                  "pattern": "\\s"
+                }
+              },
+              "version": {
+                "pattern": "^[vV]?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:(?:0|[1-9][0-9]*)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:(?:0|[1-9][0-9]*)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+                "not": {
+                  "pattern": "\\s"
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "ecosystem": {
+                "pattern": "^[pP][yY][pP][iI]$"
+              },
+              "name": {
+                "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+                "not": {
+                  "pattern": "\\s"
+                }
+              },
+              "version": {
+                "pattern": "^[vV]?(?:[0-9]+!)?[0-9]+(?:\\.[0-9]+)*(?:[-_.]?(?:[aA]|[bB]|[cC]|[rR][cC]|[aA][lL][pP][hH][aA]|[bB][eE][tT][aA]|[pP][rR][eE]|[pP][rR][eE][vV][iI][eE][wW])[-_.]?[0-9]*)?(?:-[0-9]+|[-_.]?(?:[pP][oO][sS][tT]|[rR][eE][vV]|[rR])[-_.]?[0-9]*)?(?:[-_.]?[dD][eE][vV][-_.]?[0-9]*)?(?:\\+[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*)?$",
+                "not": {
+                  "pattern": "\\s"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "PackageCheck": {
+        "type": "object",
+        "required": [
+          "ecosystem",
+          "name",
+          "version",
+          "latest_version",
+          "deprecated",
+          "vulnerable",
+          "advisories",
+          "attribution",
+          "source_date",
+          "source_retrieved_at",
+          "snapshot_date",
+          "data_source",
+          "amount_usd"
+        ],
+        "properties": {
+          "ecosystem": {
+            "type": "string",
+            "enum": [
+              "npm",
+              "pypi"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 214,
+            "description": "Registry package name, including @scope/ for scoped npm packages."
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Exact published package version, not a range or dist-tag."
+          },
+          "latest_version": {
+            "type": "string"
+          },
+          "deprecated": {
+            "type": "boolean"
+          },
+          "vulnerable": {
+            "type": "boolean"
+          },
+          "advisories": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "aliases",
+                "severity",
+                "summary",
+                "fixed_in"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "aliases": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "severity": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Source severity label or CVSS vector, if supplied."
+                },
+                "summary": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "fixed_in": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Published fixed versions for this package; may include fixes on other branches."
+                }
+              }
+            }
+          },
+          "attribution": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "url",
+                "license",
+                "license_url"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "license": {
+                  "type": "string"
+                },
+                "license_url": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              }
+            }
+          },
+          "source_date": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source_retrieved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "snapshot_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "data_source": {
+            "const": "OSV.dev and the npm or PyPI package registry"
+          },
+          "amount_usd": {
+            "const": "0.0015"
+          },
+          "next": {
+            "type": "array",
+            "description": "Present on paid answers; empty if no related route can be prefilled.",
+            "items": {
+              "type": "object",
+              "required": [
+                "route",
+                "url",
+                "price",
+                "why"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "route": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "price": {
+                  "type": "string",
+                  "description": "Advertised decimal USD price."
+                },
+                "why": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "DomainCheckInput": {
         "type": "string",
