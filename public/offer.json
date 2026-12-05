@@ -108,7 +108,7 @@
     {
       "id": "sec-filings",
       "name": "SEC EDGAR company filings",
-      "description": "Look up issuer CIK, name, SIC and up to 20 latest SEC filings by ticker or CIK, optionally filtered by form. Includes accession numbers, EDGAR links, 8-K items, source date and public-domain EDGAR metadata attribution.",
+      "description": "Look up issuer CIK, name, SIC and up to 20 latest SEC filings by ticker or CIK, optionally filtered by form. Includes accession numbers, EDGAR links, 8-K items, source date and public-domain EDGAR metadata attribution. Archive scans are bounded and may return partial results; zero matches are free.",
       "method": "GET",
       "methods": ["GET","POST"],
       "url": "https://phantompipe.com/api/mpp/sec-filings",

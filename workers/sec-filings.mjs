@@ -10,6 +10,7 @@ const tickerIndex = 'https://www.sec.gov/files/company_tickers.json';
 const submissions = 'https://data.sec.gov/submissions/';
 const userAgent = 'Phantom Pipe dane@phantompipe.com';
 const limit = 20;
+const maxArchiveFiles = 5;
 const retryAfter = 30;
 const tickerPattern = /^[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*$/;
 const cikPattern = /^[0-9]{1,10}$/;
@@ -33,13 +34,14 @@ const properties = {
   sic: { type: ['string', 'null'] },
   forms: { type: 'array', items: { type: 'string' } },
   filings: { type: 'array', maxItems: limit, items: { type: 'object', required: Object.keys(filingProperties), properties: filingProperties } },
+  older_filings_not_scanned: { type: 'boolean', description: 'True if older submission files could contain more matches but the lookup reached its scan limit.' },
   source_date: { type: 'string', format: 'date' },
   source_retrieved_at: { type: 'string', format: 'date-time' },
   snapshot_date: { type: 'string', format: 'date' },
   data_source: { const: dataSource },
   data_license: { const: dataLicense },
   source_url: { type: 'string', format: 'uri' },
-  amount_usd: { const: secFilingsPrice },
+  amount_usd: { type: 'string', enum: ['0.000', secFilingsPrice] },
 };
 export const secFilingsDiscovery = {
   queryParams: { ticker: secFilingsExample },
@@ -50,7 +52,7 @@ export const secFilingsDiscovery = {
     cik: '0000320193', name: 'Apple Inc.', sic: '3571', forms: [],
     filings: [{ form: '8-K', filed_date: '2024-05-02', accession: '0000320193-24-000068',
       url: 'https://www.sec.gov/Archives/edgar/data/320193/000032019324000068/0000320193-24-000068-index.html', items: ['2.02', '9.01'] }],
-    source_date: '2024-05-02', source_retrieved_at: '2024-05-03T12:00:00.000Z', snapshot_date: '2024-05-03',
+    older_filings_not_scanned: false, source_date: '2024-05-02', source_retrieved_at: '2024-05-03T12:00:00.000Z', snapshot_date: '2024-05-03',
     data_source: dataSource, data_license: dataLicense, source_url: submissions + 'CIK0000320193.json', amount_usd: secFilingsPrice,
   },
 };
@@ -136,7 +138,7 @@ export async function handleSecFilings(request, env) {
     result = await source.json();
   } catch { return unavailable(); }
   return chargeForResult(request, env, { ...terms,
-    scope: secFilingsPath + ':' + result.cik + ':' + result.forms.join(','), result, free: false,
+    scope: secFilingsPath + ':' + result.cik + ':' + result.forms.join(','), result, free: result.filings.length === 0,
   });
 }
 
@@ -239,17 +241,26 @@ export class SecEdgar {
       if (archives.some((file) => !file || !archivePattern.test(file.name) || !datePattern.test(file.filingTo))) {
         throw new Error('invalid_edgar_archive');
       }
-      for (const file of [...archives].sort((a, b) => b.filingTo.localeCompare(a.filingTo))) {
+      const ordered = [...archives].sort((a, b) => b.filingTo.localeCompare(a.filingTo));
+      const cachedArchives = ordered.slice(0, maxArchiveFiles).map((file) => this.cache.get(submissions + file.name))
+        .map((entry) => entry?.until > Date.now() ? entry : undefined);
+      let olderFilingsNotScanned = false;
+      for (const [index, file] of ordered.entries()) {
         if (latest.length === limit && file.filingTo < latest.at(-1).filed_date) break;
-        const archive = await this.fetchJson(submissions + file.name, 86_400_000);
+        if (index === maxArchiveFiles) {
+          olderFilingsNotScanned = true;
+          break;
+        }
+        const archive = cachedArchives[index] ?? await this.fetchJson(submissions + file.name, 86_400_000);
         const candidates = new Map(collectFilings(archive.data, cik, forms).concat(latest).map((row) => [row.accession, row]));
         latest = [...candidates.values()].sort(compareFiling).slice(0, limit);
       }
       return Response.json({ cik, name: data.name, sic: data.sic || null, forms,
         filings: latest.map(({ accepted, ...filing }) => filing),
+        older_filings_not_scanned: olderFilingsNotScanned,
         source_date: recent[0]?.filed_date ?? retrievedAt.slice(0, 10), source_retrieved_at: retrievedAt,
         snapshot_date: new Date().toISOString().slice(0, 10), data_source: dataSource, data_license: dataLicense,
-        source_url: sourceUrl, amount_usd: secFilingsPrice,
+        source_url: sourceUrl, amount_usd: latest.length ? secFilingsPrice : '0.000',
       });
     } catch {
       const blockedFor = Math.ceil(((this.storage.kv.get('blocked-until') ?? 0) - Date.now()) / 1000);

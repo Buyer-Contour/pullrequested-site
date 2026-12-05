@@ -1122,7 +1122,7 @@
       "get": {
         "operationId": "getSecFilings",
         "summary": "Look up SEC EDGAR filings",
-        "description": "Look up issuer CIK, name, SIC and up to 20 latest SEC filings by ticker or CIK, optionally filtered by form. Includes accession numbers, EDGAR links, 8-K items, source date and public-domain EDGAR metadata attribution. Supply exactly one of ticker or CIK. A bare request returns a discovery-only 402. Repeat for the same payer, normalized issuer and forms on the same UTC day without another charge.",
+        "description": "Look up issuer CIK, name, SIC and up to 20 latest SEC filings by ticker or CIK, optionally filtered by form. Includes accession numbers, EDGAR links, 8-K items, source date and public-domain EDGAR metadata attribution. A bounded archive scan may return fewer than 20 results with older_filings_not_scanned set. Empty results are free. Supply exactly one of ticker or CIK. A bare request returns a discovery-only 402. Repeat for the same payer, normalized issuer and forms on the same UTC day without another charge.",
         "security": [{},{"PrepaidKey":[]},{"X402Credential":[]},{"X402LegacyCredential":[]},{"MppCredential":[]}],
         "x-payment-info": {
           "prepaid": {"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.0015","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>","instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
@@ -1569,8 +1569,8 @@
     },
     "responses": {
       "SecFilingsResult": {
-        "description": "Dated SEC EDGAR issuer and filings snapshot.",
-        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/SecFilings"},"example":{"cik":"0000320193","name":"Apple Inc.","sic":"3571","forms":[],"filings":[{"form":"8-K","filed_date":"2024-05-02","accession":"0000320193-24-000068","url":"https://www.sec.gov/Archives/edgar/data/320193/000032019324000068/0000320193-24-000068-index.html","items":["2.02","9.01"]}],"source_date":"2024-05-02","source_retrieved_at":"2024-05-03T12:00:00.000Z","snapshot_date":"2024-05-03","data_source":"SEC EDGAR","data_license":"US public domain (federal EDGAR metadata only)","source_url":"https://data.sec.gov/submissions/CIK0000320193.json","amount_usd":"0.0015"}}}
+        "description": "Dated SEC EDGAR snapshot. A partial result with filings is paid; zero matches are free.",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/SecFilings"},"example":{"cik":"0000320193","name":"Apple Inc.","sic":"3571","forms":[],"filings":[{"form":"8-K","filed_date":"2024-05-02","accession":"0000320193-24-000068","url":"https://www.sec.gov/Archives/edgar/data/320193/000032019324000068/0000320193-24-000068-index.html","items":["2.02","9.01"]}],"older_filings_not_scanned":false,"source_date":"2024-05-02","source_retrieved_at":"2024-05-03T12:00:00.000Z","snapshot_date":"2024-05-03","data_source":"SEC EDGAR","data_license":"US public domain (federal EDGAR metadata only)","source_url":"https://data.sec.gov/submissions/CIK0000320193.json","amount_usd":"0.0015"}}}
       },
       "SecFilingsPaymentRequired": {
         "description": "Use prepaid first, or pay per call with Base USDC x402 or Tempo OUSD MPP. A bare probe is discovery only; do not pay it.",
@@ -1729,7 +1729,7 @@
       },
       "SecFilings": {
         "type": "object",
-        "required": ["cik","name","sic","forms","filings","source_date","source_retrieved_at","snapshot_date","data_source","data_license","source_url","amount_usd"],
+        "required": ["cik","name","sic","forms","filings","older_filings_not_scanned","source_date","source_retrieved_at","snapshot_date","data_source","data_license","source_url","amount_usd"],
         "properties": {
           "cik": {"type":"string","pattern":"^[0-9]{10}$"},
           "name": {"type":"string"},
@@ -1737,12 +1737,13 @@
           "forms": {"type":"array","items":{"type":"string"}},
           "filings": {"type":"array","maxItems":20,"items":{"type":"object","required":["form","filed_date","accession","url","items"],"properties":{"form":{"type":"string"},"filed_date":{"type":"string","format":"date"},"accession":{"type":"string"},"url":{"type":"string","format":"uri"},"items":{"type":"array","items":{"type":"string"},"description":"Item codes for Form 8-K and 8-K/A; empty for other forms."}}}},
           "source_date": {"type":"string","format":"date"},
+          "older_filings_not_scanned": {"type":"boolean","description":"True if older submission files could contain more matches but the lookup reached its scan limit."},
           "source_retrieved_at": {"type":"string","format":"date-time"},
           "snapshot_date": {"type":"string","format":"date"},
           "data_source": {"const":"SEC EDGAR"},
           "data_license": {"const":"US public domain (federal EDGAR metadata only)"},
           "source_url": {"type":"string","format":"uri"},
-          "amount_usd": {"const":"0.0015"}
+          "amount_usd": {"type":"string","enum":["0.000","0.0015"]}
         }
       },
       "NameLookupQuery": {"type":"object","additionalProperties":false,"minProperties":1,"maxProperties":1,"required":[],"properties":{"name":{"type":"string","minLength":3,"maxLength":255,"pattern":"^[^.\\s/?#]+(\\.[^.\\s/?#]+)+$","description":"A Basename (name.base.eth) or ENS name to resolve to an address. Send name or address, not both."},"address":{"type":"string","pattern":"^0x[0-9a-fA-F]{40}$","not":{"const":"0x0000000000000000000000000000000000000000"},"description":"A nonzero EVM address to reverse-resolve to its verified ENS and Basename primary names."}}},

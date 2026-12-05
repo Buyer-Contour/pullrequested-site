@@ -172,6 +172,7 @@ test('SEC filings reads a cached ticker index, recent submissions and needed arc
   assert.deepEqual({ cik: result.cik, name: result.name, sic: result.sic }, edgarIssuer);
   assert.deepEqual(result.forms, ['10-K', '8-K']);
   assert.equal(result.filings.length, 20);
+  assert.equal(result.older_filings_not_scanned, false);
   assert.deepEqual(result.filings[0], secFilingsDiscovery.outputExample.filings[0]);
   assert.deepEqual(result.filings.slice(1).map(({ form, filed_date }) => [form, filed_date]),
     Array.from({ length: 19 }, (_, i) => ['10-K', '2024-04-' + String(23 - i).padStart(2, '0')]));
@@ -196,6 +197,49 @@ test('SEC filings reads a cached ticker index, recent submissions and needed arc
   assert.equal(next.source_retrieved_at, result.source_retrieved_at);
   assert.equal(ledger.get(accountKey).balanceUnits, '2000');
   assert.deepEqual(calls, [edgarSubmissions, edgarArchive, edgarIndex]);
+});
+
+test('SEC filings caps older submissions, charges partial matches and serves empty results free', async (t) => {
+  const { env, request, dbs } = fixture();
+  bindEdgar(env);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T17:00:00Z') });
+  const files = Array.from({ length: 7 }, (_, i) => ({
+    name: 'CIK0000320193-submissions-00' + (i + 1) + '.json', filingTo: '2024-04-0' + (7 - i),
+  }));
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(url);
+    t.mock.timers.tick(125);
+    if (url === edgarSubmissions) return Response.json({
+      ...edgarIssuer, filings: { recent: edgarTable([['8-K', '2024-05-02', 68]]), files },
+    });
+    const index = files.findIndex(({ name }) => url.endsWith('/' + name));
+    assert.ok(index >= 0 && index < 5, 'do not fetch beyond the archive limit');
+    return Response.json(edgarTable([['10-K', files[index].filingTo, index + 1]]));
+  });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '5000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  const partial = await request(secFilingsPath + '?cik=320193&forms=10-K', { headers });
+  assert.equal(partial.status, 200);
+  assert.ok(partial.headers.get('Prepaid-Receipt'));
+  const result = await partial.json();
+  assert.equal(result.amount_usd, '0.0015');
+  assert.equal(result.older_filings_not_scanned, true);
+  assert.deepEqual(result.filings.map(({ filed_date }) => filed_date), files.slice(0, 5).map(({ filingTo }) => filingTo));
+
+  const empty = await request(secFilingsPath + '?cik=320193&forms=10-Q', { headers });
+  assert.equal(empty.status, 200);
+  assert.equal(empty.headers.get('Payment-Required'), null);
+  assert.equal(empty.headers.get('Prepaid-Receipt'), null);
+  const noMatches = await empty.json();
+  assert.deepEqual(noMatches.filings, []);
+  assert.equal(noMatches.older_filings_not_scanned, true);
+  assert.equal(noMatches.amount_usd, '0.000');
+  assert.equal(ledger.get(account).balanceUnits, '3500');
+  assert.deepEqual(calls, [edgarSubmissions, ...files.slice(0, 5).map(({ name }) => new URL(name, edgarSubmissions).href)]);
 });
 
 test('SEC filings spaces outgoing reads globally and honors SEC backoff before any payment', async (t) => {
