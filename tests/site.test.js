@@ -447,6 +447,12 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
     const { pathname, search, hash } = new URL(url);
     assert.ok(!listing.includes(`href="${pathname}${search}${hash}"`));
   }
+  const domainCheck = offer.pay_per_call.find(({ id }) => id === 'domain-check');
+  for (const url of [domainCheck.url, domainCheck.example_url, domainCheck.docs_url]) {
+    assert.ok(listing.includes(`href="${url}"`));
+    const { pathname, search, hash } = new URL(url);
+    assert.ok(!listing.includes(`href="${pathname}${search}${hash}"`));
+  }
   assert.equal(offer.url, 'https://phantompipe.com/');
   assert.equal(offer.site_url, siteUrl);
   const secFilings = offer.pay_per_call.find(({ id }) => id === 'sec-filings');
