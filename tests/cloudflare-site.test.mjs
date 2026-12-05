@@ -550,7 +550,8 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(discovery.headers.get('Access-Control-Allow-Origin'), '*');
   assert.deepEqual(await discovery.json(), { version: 1, resources: [
     origin + '/api/mpp/uk-new-companies?sic=62012', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,
-    origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
+    origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes?rivals=milo%2Cbotto%2Cinfinite-objects',
+    origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
     origin + baseGasPath + '?' + new URLSearchParams(baseGasDiscovery.queryParams),

@@ -143,7 +143,8 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(rivalLink.url, 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&rivals=botto%2Cinfinite-objects');
   assert.equal(rivalLink.amount_per_changed_field, '0.01');
   assert.equal(rivalLink.prepaid.amount_per_changed_field, '0.01');
-  assert.equal((await call('get_rival_changes_link', {})).structuredContent.url, 'https://phantompipe.com/api/mpp/rival-changes');
+  assert.equal((await call('get_rival_changes_link', {})).structuredContent.url,
+    'https://phantompipe.com/api/mpp/rival-changes?rivals=milo%2Cbotto%2Cinfinite-objects');
   assert.equal((await call('get_rival_changes_link', { rivals: 'acme' })).isError, true);
   assert.equal((await call('get_rival_changes_link', { week: '49' })).isError, true);
   const buyerMap = offer.pay_per_call.find(({ id }) => id === 'buyer-map');

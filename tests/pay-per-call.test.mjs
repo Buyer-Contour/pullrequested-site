@@ -13,6 +13,8 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
+import { rivalsDiscovery, rivalsExample } from '../workers/rival-changes.mjs';
+import { rivalsPath } from '../workers/rival-sources.mjs';
 import { emailCheckDiscovery, emailCheckExample, emailCheckPath } from '../workers/email-check.mjs';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
@@ -2481,6 +2483,36 @@ test('bare email checks advertise prepaid first, x402 Bazaar and Tempo without D
       assert.equal(validateDiscoveryExtension(invalid).valid, false);
     }
     assert.equal((await request(emailCheckPath, { ...init, headers: { 'Payment-Signature': 'not-a-credential' } })).status, 400);
+  }
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+test('bare rival-changes GET and POST return a Bazaar discovery 402 with a real report example and no settlement', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(rivalsPath, init);
+    assert.equal(response.status, 402);
+    assert.equal(Challenge.fromResponse(response).request.amount, '10000');
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.discovery_only, true);
+    assert.match(body.hint, /Discovery only/);
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.deepEqual([offer.accepts[0].amount, offer.accepts[0].payTo], ['10000', basePayTo]);
+    assert.equal(offer.resource.url, origin + rivalsPath);
+    const { bazaar } = offer.extensions;
+    assertValidBazaar(bazaar);
+    assert.equal(bazaar.info.input.method, init.method);
+    assert.deepEqual(bazaar.info.input[init.method === 'GET' ? 'queryParams' : 'body'], rivalsExample);
+    assert.deepEqual(bazaar.info.output.example, rivalsDiscovery.outputExample);
+    assert.equal(bazaar.info.output.example.changed_fields, 2);
+    const invalid = structuredClone(bazaar);
+    invalid.info.output.example.rows[0].status = 'moved';
+    assert.equal(validateDiscoveryExtension(invalid).valid, false);
+    const credentialed = await request(rivalsPath, { ...init, headers: { 'Payment-Signature': 'e30=' } });
+    assert.deepEqual([credentialed.status, (await credentialed.json()).error], [400, 'rivals_required']);
   }
   assert.equal(fetchMock.mock.callCount(), 0);
   assert.equal(dbs.size, 0);
