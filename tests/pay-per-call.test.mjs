@@ -103,6 +103,8 @@ test('bare sanctions checks publish both rail challenges and a valid Bazaar sche
 
 const sanctionsAddress = '0x' + 'ab'.repeat(20);
 const ukSanctionsAddress = '0x' + 'cd'.repeat(20);
+const ukTronAddress = 'TDpwBeBt6KPz2HJRzNNXy62gT1yU1MFLTS';
+const ukBitcoinAddress = '3Q8H2ZWMtc4R1M3mkmhnTjCoYKTeCFigDP';
 const sanctionsListDates = { ofac_sdn: '2026-11-21', uk_sanctions_list: '2026-11-25' };
 const sanctionsFeeds = new Map([
   [sanctionsSources.ofac_sdn.url, `<?xml version="1.0"?><sdnList>
@@ -120,7 +122,13 @@ const sanctionsFeeds = new Map([
     <Name><NameType>Primary Name</NameType></Name>
     <Name><Name1>Éxample</Name1><Name6>Person</Name6><NameType>Primary name</NameType></Name></Names>
     <NonLatinNames><NonLatinName><NameNonLatinScript>مثال</NameNonLatinScript></NonLatinName></NonLatinNames>
-    <RegimeName>Counter-Terrorism</RegimeName><OtherInformation>Published crypto wallets include ETH: ${ukSanctionsAddress}
+    <RegimeName>Counter-Terrorism</RegimeName><OtherInformation>Associated with the following Ethereum crypto addresses:
+
+    ${ukSanctionsAddress}
+
+    Associated with the following Tron and Bitcoin crypto addresses:
+
+    ${ukTronAddress}; ${ukBitcoinAddress}
     </OtherInformation></Designation></Designations>`],
 ]);
 
@@ -177,6 +185,12 @@ test('sanctions check uses both official feeds and charges match and no-match on
   assert.equal(await buy({}, [ofacMatch], 'POST', JSON.stringify({ address: sanctionsAddress.toUpperCase() })), receipt);
   await buy({ address: ukSanctionsAddress }, [
     { list: 'uk_sanctions_list', name: 'Éxample Person', program: 'Counter-Terrorism', listed_date: '2019-07-30', score: 100 }], 'POST', '');
+  for (const address of [ukTronAddress, ukBitcoinAddress]) {
+    const snapshot = await snapshots.fetch(new Request('https://sanctions.internal', { method: 'POST', body: JSON.stringify({ address }) }));
+    assert.equal(snapshot.status, 200);
+    assert.deepEqual((await snapshot.json()).matches, [
+      { list: 'uk_sanctions_list', name: 'Éxample Person', program: 'Counter-Terrorism', listed_date: '2019-07-30', score: 100 }]);
+  }
   const aliasReceipt = await buy({ name: 'SAMPLE ALIS' }, [{ ...ofacMatch, score: 92 }]);
   assert.equal(await buy({ name: '  Sámple   Alis ' }, [{ ...ofacMatch, score: 92 }]), aliasReceipt);
   const noMatchReceipt = await buy({ name: 'No such designated party' }, []);

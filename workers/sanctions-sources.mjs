@@ -172,12 +172,12 @@ async function ukSnapshot() {
     const display = (part) => [1, 2, 3, 4, 5, 6].map((n) => value(part, 'Name' + n)).filter(Boolean).join(' ');
     const name = parts.filter((part) => value(part, 'NameType').toLowerCase() === 'primary name').map(display).find(Boolean);
     if (!name || !value(xml, 'UniqueID')) throw new Error('invalid_uk_designation');
-    const wallets = value(xml, 'OtherInformation').split(/\n\s*\n/).filter((part) => /crypto wallets?\b/i.test(part));
-    const addresses = wallets.flatMap((part) => Array.from(
-      part.matchAll(/\b(?:ETH|BNB|USDT|BTC):\s*([A-Za-z0-9]+)\b/g), ([, address]) => address));
+    const note = value(xml, 'OtherInformation');
+    const addresses = /\b(?:crypto(?:currency)?|wallets?)\b/i.test(note) ? note.match(
+      /\b(?:0[xX][0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33}|[13][1-9A-HJ-NP-Za-km-z]{25,34}|bc1[023456789acdefghjklmnpqrstuvwxyz]{23,71}|BC1[023456789ACDEFGHJKLMNPQRSTUVWXYZ]{23,71})\b/g) ?? [] : [];
     records.push({ name, names: indexNames([...parts.map(display), ...tags(xml, 'NameNonLatinScript').map(decode)]),
       program: value(xml, 'RegimeName'), listed_date: sourceDate(value(xml, 'DateDesignated'), true),
-      addresses: indexAddresses(addresses) });
+      addresses: indexAddresses(addresses.filter((address) => !invalidAddress.test(address))) });
   });
   const date = sourceDate(value(header, 'DateGenerated'), true);
   if (!date) throw new Error('invalid_uk_date');
