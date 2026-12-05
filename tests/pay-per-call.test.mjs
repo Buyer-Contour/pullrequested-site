@@ -4926,6 +4926,10 @@ test('counterparty-check bundles wallet-check, name-lookup and sanctions-check w
   assert.equal(body.sanctions_check.match, false);
   assert.equal(body.sanctions_check.notice, sanctionsNotice);
   assert.deepEqual(body.next.map(({ route }) => route), ['token-check']);
+  const bareOffer = JSON.parse(Buffer.from((await request(counterpartyCheckPath)).headers.get('Payment-Required'), 'base64'));
+  const liveExt = structuredClone(bareOffer.extensions.bazaar);
+  liveExt.info.output.example = body;
+  assert.deepEqual(validateDiscoveryExtension(liveExt), { valid: true });
   assert.equal(ledger.get(accountKey).balanceUnits, '6000');
 
   // Repeat same payer + normalized address (lowercase via POST JSON) same UTC day is free (deduped)

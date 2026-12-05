@@ -64,7 +64,7 @@ const properties = {
   summary: { type: 'object', required: summaryRequired },
   wallet_check: { type: 'object', required: ['address', 'is_contract', 'eth_balance', 'usdc_balance', 'erc8004_registered'] },
   name_lookup: { type: 'object', required: ['query', 'resolved', 'ens_primary_name', 'basename_primary_name'] },
-  sanctions_check: { type: 'object', required: ['notice', 'matched', 'match_count', 'list_dates', 'matches'] },
+  sanctions_check: { type: 'object', required: ['notice', 'match', 'list_dates', 'matches'] },
   list_dates: listDatesSchema,
   sources: { type: 'object', required: Object.keys(counterpartySources) },
   data_source: { type: 'string' },
@@ -122,8 +122,7 @@ export const counterpartyCheckDiscovery = {
     },
     sanctions_check: {
       notice: sanctionsNotice,
-      matched: false,
-      match_count: 0,
+      match: false,
       list_dates: exampleListDates,
       matches: [],
     },

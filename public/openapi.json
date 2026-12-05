@@ -6392,8 +6392,7 @@
                   },
                   "sanctions_check": {
                     "notice": "Informational list match with each list’s publication date, not a compliance determination or screening of record.",
-                    "matched": false,
-                    "match_count": 0,
+                    "match": false,
                     "list_dates": {
                       "ofac_sdn": "2026-01-01",
                       "uk_sanctions_list": "2026-01-01"
@@ -6636,8 +6635,7 @@
                   },
                   "sanctions_check": {
                     "notice": "Informational list match with each list’s publication date, not a compliance determination or screening of record.",
-                    "matched": false,
-                    "match_count": 0,
+                    "match": false,
                     "list_dates": {
                       "ofac_sdn": "2026-01-01",
                       "uk_sanctions_list": "2026-01-01"
@@ -11563,8 +11561,7 @@
             "type": "object",
             "required": [
               "notice",
-              "matched",
-              "match_count",
+              "match",
               "list_dates",
               "matches"
             ]
