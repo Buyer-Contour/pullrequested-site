@@ -48,7 +48,7 @@ function purchase(address, baseline, id, token) {
 export const walletWatchDiscovery = {
   queryParams: { address: walletCheckExample },
   querySchema: walletCheckDiscovery.querySchema,
-  outputSchema: { type: 'object', required: Object.keys(output), properties: output },
+  outputSchema: { type: 'object', required: Object.keys(output).filter((field) => field !== 'watch_token'), properties: output },
   outputExample: purchase(walletCheckExample, sample, '00000000-0000-4000-8000-000000000000', 'A'.repeat(43)),
 };
 
@@ -81,6 +81,9 @@ export async function handleWalletWatch(request, env, ctx) {
   let address;
   try { address = await readAddress(request); }
   catch (error) { return fail(error.message, 400); }
+  const x402 = request.headers.has('Payment-Signature') || request.headers.has('X-Payment');
+  const clientToken = request.headers.get('Wallet-Watch-Token');
+  if (clientToken !== null && !tokenPattern.test(clientToken)) return fail('invalid_watch_token', 400);
   if (!address) {
     const discovery = await chargeForResult(request, env, { ...terms, scope: walletWatchPath + ':discovery',
       discoveryOnly: { error: 'address_required', hint: 'Discovery only. Supply a Base address to get a payable challenge.' } });
@@ -97,12 +100,17 @@ export async function handleWalletWatch(request, env, ctx) {
     return failure({ message: 'source_unavailable', details: { charged: false, data_license: dataLicense, source_date: null } },
       503, null, retryHeaders, dataSource);
   }
-  const order = purchase(address, baseline, crypto.randomUUID(), Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url'));
+  const token = (x402 && clientToken) || Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+  const order = purchase(address, baseline, crypto.randomUUID(), token);
   const payment = await chargeForResult(request, env, { ...terms, scope: walletWatchPath + ':' + address, result: order, free: false });
   if (!payment.ok) return attributedError(payment, baseline);
 
+  const saved = await payment.json();
+  const { watch_token, ...redacted } = saved;
+  const exposed = x402 && watch_token !== token ? redacted : saved;
+  const headers = new Headers(payment.headers);
+  headers.delete('Content-Length');
   const activation = (async () => {
-    const saved = await payment.clone().json();
     const watch = env.WALLET_WATCHES.getByName(saved.watch_id);
     const activated = await watch.fetch('https://watch.internal/activate', { method: 'POST', body: JSON.stringify(saved) });
     if (!activated.ok) throw new Error('wallet_watch_activation_failed');
@@ -110,15 +118,12 @@ export async function handleWalletWatch(request, env, ctx) {
   ctx?.waitUntil(activation.catch(() => {}));
   try { await activation; }
   catch {
-    const saved = await payment.json();
-    const headers = new Headers(payment.headers);
-    headers.delete('Content-Length');
     headers.set('Retry-After', retryHeaders['Retry-After']);
-    return Response.json({ ...saved, error: 'wallet_watch_activation_pending', charged: true,
+    return Response.json({ ...exposed, error: 'wallet_watch_activation_pending', charged: true,
       next_step: 'Retry the original purchase with the same payment credential; do not send a new payment.' },
     { status: 503, headers });
   }
-  return payment;
+  return json(exposed, headers);
 }
 
 function pollToken(request) {

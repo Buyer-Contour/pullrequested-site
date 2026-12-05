@@ -2912,6 +2912,42 @@ test('bare wallet watches pass Bazaar validation with two payment headers and ne
   assert.equal(dbs.size, 0);
 });
 
+test('an x402 authorization exposed by direct fallback cannot disclose the watch token on replay', async (t) => {
+  let transfers = 0;
+  const { env, request } = fixture({
+    authorizationUsed: async () => transfers > 0,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+  });
+  env.CDP_API_KEY_ID = 'test-only';
+  env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
+  env.WALLET_WATCHES = { getByName: () => ({ fetch: async () => new Response(null, { status: 204 }) }) };
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(globalThis, 'fetch', (url, init) => url === env.BASE_RPC_URL ? walletRpc(init)
+    : new Response(null, { status: 503 }));
+  const query = walletWatchPath + '?address=' + walletCheckExample;
+  const quote = await request(query);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const authorization = await signX402V2(payer, offer, 'a', '9948');
+  const token = 'A'.repeat(43);
+  const paid = await request(query, { headers: { ...authorization, 'Wallet-Watch-Token': token } });
+  assert.equal(paid.status, 200);
+  const purchase = await paid.json();
+  assert.equal(purchase.watch_token, token);
+  for (const headers of [authorization, { ...authorization, 'Wallet-Watch-Token': 'B'.repeat(43) }]) {
+    const replay = await request(query, { headers });
+    assert.equal(replay.status, 200);
+    const redacted = await replay.json();
+    assert.equal(redacted.watch_id, purchase.watch_id);
+    assert.equal(Object.hasOwn(redacted, 'watch_token'), false);
+  }
+  const owner = await request(query, { headers: { ...authorization, 'Wallet-Watch-Token': token } });
+  assert.equal((await owner.json()).watch_token, token);
+  assert.equal(transfers, 1);
+});
+
 test('wallet watch source outage returns a free 503 before settlement on any rail', async (t) => {
   const { request, env, dbs } = fixture();
   env.WALLET_WATCHES = { getByName: () => assert.fail('should not activate') };
