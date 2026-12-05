@@ -384,6 +384,7 @@ function fxCsv(...observations) {
 test('FX computes cross rates on the latest common date and charges a normalized query once per UTC day', async (t) => {
   const { request, dbs } = fixture();
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2025-01-05T23:59:30Z') });
+  let published = false;
   t.mock.method(globalThis, 'fetch', async (target, init) => {
     const url = new URL(target);
     assert.equal(url.origin, 'https://data-api.ecb.europa.eu');
@@ -395,7 +396,7 @@ test('FX computes cross rates on the latest common date and charges a normalized
     }
     assert.match(url.pathname, /D\.USD\.EUR\.SP00\.A$/);
     assert.equal(url.searchParams.get('endPeriod'), '2025-01-06');
-    return fxCsv(['USD', '2025-01-06', 1.05]);
+    return fxCsv(published ? ['USD', '2025-01-06', 1.05] : ['USD', '2025-01-03', 1.04]);
   });
   const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
   const ledger = dbs.get('company-payment-ledger').kv;
@@ -426,9 +427,11 @@ test('FX computes cross rates on the latest common date and charges a normalized
   const latest = await request(fxRatePath + '?base=EUR&quote=USD&amount=100&date=', { headers });
   assert.equal(latest.status, 200);
   const latestResult = await latest.json();
-  assert.deepEqual([latestResult.requested_date, latestResult.rate_date, latestResult.converted_amount], [null, '2025-01-06', 105]);
+  assert.deepEqual([latestResult.requested_date, latestResult.rate_date, latestResult.converted_amount], [null, '2025-01-03', 104]);
+  published = true;
   const omitted = await request(fxRatePath + '?base=EUR&quote=USD&amount=100', { headers });
   assert.equal(omitted.headers.get('Prepaid-Receipt'), latest.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(await omitted.json(), latestResult);
   assert.equal(ledger.get(account).balanceUnits, '1500');
 });
 
