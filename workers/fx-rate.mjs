@@ -80,9 +80,9 @@ export function parseFxRate(input, today = new Date().toISOString().slice(0, 10)
   return { base, quote, amount: String(amount), ...(date && { date }) };
 }
 
-function ecbUrl(codes, date) {
+function ecbUrl(codes, date, recent = true) {
   const url = new URL(sourceEndpoint + 'D.' + codes.join('+') + '.EUR.SP00.A');
-  url.search = new URLSearchParams({ endPeriod: date, lastNObservations: '10', format: 'csvdata', detail: 'dataonly' });
+  url.search = new URLSearchParams({ endPeriod: date, ...(recent && { lastNObservations: '10' }), format: 'csvdata', detail: 'dataonly' });
   return url.href;
 }
 
@@ -110,11 +110,7 @@ async function readInput(request) {
   }
 }
 
-async function readRate({ base, quote, amount, date }, today) {
-  const codes = [...new Set([base, quote])].filter((code) => code !== 'EUR').sort();
-  if (!codes.length) codes.push('USD');
-  const end = date ?? today;
-  const sourceUrl = ecbUrl(codes, end);
+async function readObservations(sourceUrl, codes, end) {
   const response = await fetch(sourceUrl, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error('ecb_unavailable');
   const [header, ...rows] = (await response.text()).trim().split(/\r?\n/);
@@ -137,9 +133,24 @@ async function readRate({ base, quote, amount, date }, today) {
     if (rates.has(code)) throw new Error('duplicate_ecb_observation');
     rates.set(code, rate);
   }
-  const rateDate = [...observations.keys()].sort().reverse().find((day) => observations.get(day).size === codes.length);
+  let rateDate;
+  for (const [day, rates] of observations) {
+    if (rates.size === codes.length && (!rateDate || day > rateDate)) rateDate = day;
+  }
+  return { rateDate, rates: observations.get(rateDate) };
+}
+
+async function readRate({ base, quote, amount, date }, today) {
+  const codes = [...new Set([base, quote])].filter((code) => code !== 'EUR').sort();
+  if (!codes.length) codes.push('USD');
+  const end = date ?? today;
+  let sourceUrl = ecbUrl(codes, end);
+  let { rateDate, rates } = await readObservations(sourceUrl, codes, end);
+  if (!rateDate) {
+    sourceUrl = ecbUrl(codes, end, false);
+    ({ rateDate, rates } = await readObservations(sourceUrl, codes, end));
+  }
   if (!rateDate) throw new Error('ecb_rate_unavailable');
-  const rates = observations.get(rateDate);
   const rate = (quote === 'EUR' ? 1 : rates.get(quote)) / (base === 'EUR' ? 1 : rates.get(base));
   if (!Number.isFinite(rate) || rate <= 0) throw new Error('invalid_ecb_rate');
   const converted = Number(amount) * rate;

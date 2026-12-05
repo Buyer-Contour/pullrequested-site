@@ -432,6 +432,28 @@ test('FX computes cross rates on the latest common date and charges a normalized
   assert.equal(ledger.get(account).balanceUnits, '1500');
 });
 
+test('FX searches earlier ECB observations if the recent currency series do not overlap', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchRates = t.mock.method(globalThis, 'fetch', async (target) => {
+    const url = new URL(target);
+    assert.equal(url.pathname, '/service/data/EXR/D.ISK+USD.EUR.SP00.A');
+    assert.equal(url.searchParams.get('endPeriod'), '2010-01-01');
+    const isk = ['ISK', '2008-12-03', 290];
+    if (url.searchParams.has('lastNObservations')) return fxCsv(isk, ['USD', '2010-01-01', 1.4]);
+    return fxCsv(isk, ['USD', '2010-01-01', 1.4], ['USD', '2008-12-03', 1.2623]);
+  });
+  const query = fxRatePath + '?base=ISK&quote=USD&amount=290&date=2010-01-01';
+  const response = await request(query);
+  assert.equal(response.status, 402);
+  assert.deepEqual(fetchRates.mock.calls.map(({ arguments: [url] }) =>
+    new URL(url).searchParams.get('lastNObservations')), ['10', null]);
+  const { id } = Challenge.fromResponse(response);
+  const result = dbs.get(id).kv.get('result').result;
+  assert.equal(result.rate_date, '2008-12-03');
+  assert.equal(result.rate, 1.2623 / 290);
+  assert.equal(result.source_url, fetchRates.mock.calls[1].arguments[0]);
+});
+
 test('FX never settles x402 when ECB fails or returns no valid common observation', async (t) => {
   const settle = t.mock.fn(async () => assert.fail('unexpected payment'));
   const { request } = fixture({ authorizationUsed: settle, canPay: settle, prepare: settle, confirm: settle });
@@ -439,6 +461,7 @@ test('FX never settles x402 when ECB fails or returns no valid common observatio
     () => fxCsv(['USD', '2025-01-03', 1.0299]),
     () => { throw new Error('ECB offline'); },
     () => new Response(null, { status: 429 }),
+    () => fxCsv(),
     () => fxCsv(),
     () => fxCsv(['USD', '2025-01-03', 0]),
   ];
