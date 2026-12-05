@@ -4013,3 +4013,25 @@ test('web-read preserves table cells and list items when optional HTML closing t
   assert.match(body.markdown, /\| Gadget \| \$25 \|/);
   assert.match(body.markdown, /- First\n- Second\n- Third/);
 });
+
+test('web-read ignores closing main tags inside HTML comments and scripts', async (t) => {
+  const { request, dbs } = fixture();
+  const intro = 'This opening paragraph has plenty of characters so it exceeds the eighty character region threshold easily.';
+  const html = `<html><head><title>Full Main</title></head><body><main><p>${intro}</p><!-- </main> --><script>const s = "</main>";</script><p>Tail content must not be cropped.</p></main></body></html>`;
+  t.mock.method(globalThis, 'fetch', async () => new Response(html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  }));
+
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+
+  const res = await request(webReadPath + '?url=' + encodeURIComponent('https://example.com/comment-main'), {
+    headers: { Authorization: 'Bearer ' + key },
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.match(body.markdown, /Tail content must not be cropped\./);
+});

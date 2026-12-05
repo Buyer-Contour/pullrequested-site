@@ -617,13 +617,20 @@ function normalizeMarkdown(raw) {
   return cleaned.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-export function htmlToMarkdown(html, baseUrl) {
-  const title = extractHtmlTitle(html);
-  const mains = extractRegion(html, 'main');
-  const articles = extractRegion(html, 'article');
-  const bodies = extractRegion(html, 'body');
+function stripCommentsAndScripts(html) {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+}
 
-  let candidate = bodies[0] ?? html;
+export function htmlToMarkdown(html, baseUrl) {
+  const cleaned = stripCommentsAndScripts(html);
+  const title = extractHtmlTitle(cleaned);
+  const mains = extractRegion(cleaned, 'main');
+  const articles = extractRegion(cleaned, 'article');
+  const bodies = extractRegion(cleaned, 'body');
+
+  let candidate = bodies[0] ?? cleaned;
   if (mains.length === 1) {
     const mainMd = convertHtmlFragment(mains[0], baseUrl);
     if (mainMd.length >= 80) return { title, markdown: mainMd };
