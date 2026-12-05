@@ -2058,6 +2058,7 @@
           "snapshot_date":{"type":"string","format":"date"},
           "data_source":{"const":"IANA RDAP bootstrap, Verisign registry RDAP and public DNS over HTTPS"},
           "sources":{"type":"array","items":{"type":"object","required":["name","url","terms_url"],"properties":{"name":{"type":"string"},"url":{"type":"string","format":"uri"},"terms_url":{"type":"string","format":"uri"}}}},
+          "next":{"$ref":"#/components/schemas/PaidNextLinks"},
           "amount_usd":{"const":"0.0015"}
         }
       },

@@ -280,8 +280,9 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.deepEqual(domainCheck.example_json_body, domainCheckDiscovery.queryParams);
   assert.deepEqual(spec.components.schemas.DomainCheckInput, domainCheckDiscovery.querySchema.properties.domain);
   const { DomainCheck: domainSchema } = spec.components.schemas;
-  assert.deepEqual({ ...domainSchema, properties: { ...domainSchema.properties, domain: spec.components.schemas.DomainCheckInput } },
-    domainCheckDiscovery.outputSchema);
+  assert.deepEqual(domainSchema.properties.next, { $ref: '#/components/schemas/PaidNextLinks' });
+  assert.deepEqual({ ...domainSchema, properties: { ...domainSchema.properties, domain: spec.components.schemas.DomainCheckInput,
+    next: PaidNextLinks } }, domainCheckDiscovery.outputSchema);
   assert.ok(docsHtml.includes(domainCheck.example_url));
   assert.match(docsHtml, /id="domain-check"/);
   assert.match(docsHtml, /get_domain_check_link/);

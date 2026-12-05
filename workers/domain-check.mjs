@@ -1,3 +1,4 @@
+import { nextLinksSchema } from './next-routes.mjs';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { basePayTo } from './pay-per-call-x402.mjs';
 
@@ -44,7 +45,7 @@ const ianaSource = { name: 'IANA RDAP bootstrap (CC0 1.0)', url: bootstrap,
 
 export const domainCheckDiscovery = {
   queryParams: { domain: domainCheckExample }, querySchema,
-  outputSchema: { type: 'object', required: Object.keys(properties), properties },
+  outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
   outputExample: {
     gaps: [], domain: domainCheckExample, registrar: 'RESERVED-Internet Assigned Numbers Authority',
     created: '1995-08-14T04:00:00.000Z', expires: '2027-08-13T04:00:00.000Z', age_days: 11437,

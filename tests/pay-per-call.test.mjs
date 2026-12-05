@@ -3110,6 +3110,8 @@ test('domain check charges prepaid once per normalized domain and UTC day after 
     mx: [{ priority: 10, host: 'aspmx.l.google.com' }, { priority: 20, host: 'mx.example.net' }],
     mail_provider: 'Google Workspace', spf: ['v=spf1 include:_spf.google.com -all'], dmarc: ['v=DMARC1; p=reject'],
     source_date: '2026-12-05T23:55:00.000Z', source_retrieved_at: '2026-12-05T23:55:00.000Z', snapshot_date: '2026-12-05',
+    next: [{ route: 'buyer-map', url: 'https://phantompipe.com/api/mpp/buyer-map?domain=example.com',
+      price: '0.0015', why: 'Get source-backed account context and buyer-role hypotheses for this domain.' }],
   });
   assert.equal(mock.mock.callCount(), 6);
   const post = () => request(domainCheckPath, { method: 'POST', headers, body: '{"domain":"EXAMPLE.COM."}' });
