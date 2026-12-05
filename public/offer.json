@@ -146,6 +146,25 @@
       "charge_once_per": ["payer","normalized_url","utc_source_snapshot_date"]
     },
     {
+      "id": "fx-rate",
+      "name": "Convert currencies at ECB reference rates",
+      "description": "Convert currencies via EUR using ECB reference rates, with the rate, converted amount, actual observation date and source attribution. For weekends or holidays, use the latest common rate on or before the requested date. The underlying rates are available free of charge from the ECB.",
+      "method": "GET",
+      "methods": ["GET","POST"],
+      "url": "https://phantompipe.com/api/mpp/fx-rate",
+      "docs_url": "https://phantompipe.com/docs/#fx-rate",
+      "example_url": "https://phantompipe.com/api/mpp/fx-rate?base=EUR&quote=USD&amount=100&date=2025-01-05",
+      "example_json_body": {"base":"EUR","quote":"USD","amount":"100","date":"2025-01-05"},
+      "discovery": "A bare GET or empty POST returns a discovery-only 402. Supply base, quote and amount to get a payable challenge.",
+      "data_source": "European Central Bank (ECB) euro foreign exchange reference rates",
+      "data_license": "ECB copyright terms: free reuse with attribution and disclosure of calculations",
+      "data_license_url": "https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html#c",
+      "prepaid": {"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.0015","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>","instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+      "alternative_payment": {"protocol":"x402","scheme":"exact","network":"eip155:8453","currency":"USDC","amount":"0.0015"},
+      "payment": {"protocol":"MPP","network":"Tempo","currency":"OUSD","amount":"0.0015"},
+      "charge_once_per": ["payer","normalized_query","utc_source_snapshot_date"]
+    },
+    {
       "id": "wallet-check",
       "name": "Base wallet and ERC-8004 agent check",
       "description": "Check contract status, nonce, ETH and USDC balances, and ERC-8004 IdentityRegistry NFT ownership at one finalized Base block. Includes block time, a BaseScan link and gaps. Invalid input and source outages are not charged. On Dec. 5, 2026, independent tester Settled paid 0.0015 USDC on Base for wallet-check and received 687 bytes of JSON. Its delivery check reported as_advertised (15 of 15 schema fields present). Settled receipt: https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check",
