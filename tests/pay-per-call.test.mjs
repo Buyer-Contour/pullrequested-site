@@ -3944,3 +3944,20 @@ test('web-read bounds table expansion for pathological wide and tall HTML tables
   assert.ok(lines.length <= 201);
   assert.ok(lines[0].split('|').length - 2 <= 50);
 });
+
+test('web-read rejects untyped binary downloads with free 415 without charging', async (t) => {
+  const { request, dbs } = fixture();
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  t.mock.method(globalThis, 'fetch', async () => new Response(pngBytes, { status: 200 }));
+
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+
+  const res = await request(webReadPath + '?url=' + encodeURIComponent('https://example.com/download'), {
+    headers: { Authorization: 'Bearer ' + key },
+  });
+  assert.equal(res.status, 415);
+  assert.equal(ledger.get(accountKey).balanceUnits, '5000');
+});

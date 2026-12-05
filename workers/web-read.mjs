@@ -657,37 +657,67 @@ const allowedMediaTypes = new Set([
 ]);
 
 function normalizeContentType(header) {
-  if (!header) return 'text/html';
-  return header.split(';', 1)[0].trim().toLowerCase() || 'text/html';
+  if (!header) return null;
+  const media = header.split(';', 1)[0].trim().toLowerCase();
+  return media || null;
 }
 
-async function readBoundedText(body, limit) {
-  if (!body) return { text: '', truncated: false };
+function looksBinary(bytes) {
+  const sampleLen = Math.min(bytes.byteLength, 8192);
+  if (sampleLen === 0) return false;
+  // Common binary signatures (PDF, PNG, JPEG, GIF, ZIP, GZIP, ELF, WASM)
+  if (sampleLen >= 4) {
+    const b0 = bytes[0], b1 = bytes[1], b2 = bytes[2], b3 = bytes[3];
+    if (b0 === 0x25 && b1 === 0x50 && b2 === 0x44 && b3 === 0x46) return true; // %PDF
+    if (b0 === 0x89 && b1 === 0x50 && b2 === 0x4e && b3 === 0x47) return true; // PNG
+    if (b0 === 0xff && b1 === 0xd8 && b2 === 0xff) return true; // JPEG
+    if (b0 === 0x47 && b1 === 0x49 && b2 === 0x46 && b3 === 0x38) return true; // GIF8
+    if (b0 === 0x50 && b1 === 0x4b && (b2 === 0x03 || b2 === 0x05 || b2 === 0x07)) return true; // ZIP
+    if (b0 === 0x1f && b1 === 0x8b) return true; // GZIP
+    if (b0 === 0x7f && b1 === 0x45 && b2 === 0x4c && b3 === 0x46) return true; // ELF
+    if (b0 === 0x00 && b1 === 0x61 && b2 === 0x73 && b3 === 0x6d) return true; // WASM
+  }
+  let suspicious = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    const b = bytes[i];
+    if (b === 0x00) return true;
+    if (b < 0x09 || (b > 0x0d && b < 0x20) || b === 0x7f) suspicious++;
+  }
+  return suspicious / sampleLen > 0.1;
+}
+
+async function readBoundedBytes(body, limit) {
+  if (!body) return { bytes: new Uint8Array(0), truncated: false };
   const reader = body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: false });
+  const chunks = [];
   let size = 0;
-  let text = '';
   let truncated = false;
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) {
-        text += decoder.decode();
-        break;
-      }
+      if (done) break;
       if (size + value.byteLength > limit) {
         const remaining = limit - size;
-        if (remaining > 0) text += decoder.decode(value.subarray(0, remaining), { stream: false });
+        if (remaining > 0) {
+          chunks.push(value.subarray(0, remaining));
+          size += remaining;
+        }
         truncated = true;
         break;
       }
+      chunks.push(value);
       size += value.byteLength;
-      text += decoder.decode(value, { stream: true });
     }
   } finally {
     void reader.cancel().catch(() => {});
   }
-  return { text, truncated };
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes, truncated };
 }
 
 function retrySeconds(value) {
@@ -759,18 +789,25 @@ async function fetchPublicPage(startUrl) {
       return unavailable('upstream_http_error', retrySeconds(response.headers.get('Retry-After')), { upstream_status: response.status });
     }
 
-    const contentType = normalizeContentType(response.headers.get('Content-Type'));
-    if (!allowedMediaTypes.has(contentType)) {
+    const declaredType = normalizeContentType(response.headers.get('Content-Type'));
+    if (declaredType && !allowedMediaTypes.has(declaredType)) {
       void response.body?.cancel().catch(() => {});
-      return fail({ message: 'unsupported_content_type', details: { charged: false, content_type: contentType } }, 415);
+      return fail({ message: 'unsupported_content_type', details: { charged: false, content_type: declaredType } }, 415);
     }
 
-    let raw;
+    let rawBytes;
     try {
-      raw = await readBoundedText(response.body, maxResponseBytes);
+      rawBytes = await readBoundedBytes(response.body, maxResponseBytes);
     } catch {
       return unavailable('unreachable');
     }
+
+    if (!declaredType && looksBinary(rawBytes.bytes)) {
+      return fail({ message: 'unsupported_content_type', details: { charged: false, content_type: 'application/octet-stream' } }, 415);
+    }
+
+    const raw = { text: new TextDecoder('utf-8', { fatal: false }).decode(rawBytes.bytes), truncated: rawBytes.truncated };
+    const contentType = declaredType ?? (/^\s*<(?:!doctype|html|head|body|main|article|h1|p|div)\b/i.test(raw.text) ? 'text/html' : 'text/plain');
 
     const fetchMs = Math.max(0, Date.now() - startedAt);
     let title = null;
