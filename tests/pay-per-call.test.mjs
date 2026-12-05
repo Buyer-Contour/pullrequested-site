@@ -35,12 +35,22 @@ function assertValidBazaar(extension) {
   assert.deepEqual(validateDiscoveryExtension(extension), { valid: true });
 }
 
+function assertPrepaidFirst(body) {
+  assert.equal(Object.keys(body)[0], 'prepaid');
+  assert.deepEqual(Object.keys(body.payment_options), ['prepaid', 'x402', 'mpp']);
+  assert.equal(body.prepaid.recommended, true);
+  assert.equal(body.prepaid.refund.request, 'POST /api/prepaid/refund');
+  assert.equal(body.prepaid.create_key, '/api/prepaid/keys');
+  assert.equal(body.prepaid.claim_top_up, '/api/prepaid/top-up');
+}
+
 test('the UK companies discovery-only 402 passes the x402 SDK validators', async () => {
   const { request } = fixture();
   const response = await request(path);
   assert.equal(response.status, 402);
   const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
   assertValidBazaar(offer.extensions.bazaar);
+  assertPrepaidFirst(await response.json());
 });
 
 function storage() {
@@ -236,6 +246,7 @@ test('a funded prepaid key can pay for a listing order after an unpaid Tempo att
   const path = order.pathname + order.search;
   const quote = await request(path);
   const challenge = Challenge.fromResponse(quote);
+  assertPrepaidFirst(await quote.json());
   const buyer = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
   const accountKey = 'prepaid:account:' + buyer.buyer_id;
   const db = [...dbs.values()].find(({ kv }) => kv.get(accountKey));
@@ -459,6 +470,7 @@ test('bare buyer-map probes advertise the rails and input schema without enablin
     assert.equal(challenge.request.amount, '1500');
     const body = await response.json();
     assert.equal(body.discovery_only, true);
+    assertPrepaidFirst(body);
     assert.equal(body.source_retrieved_at, null);
     assert.deepEqual(body.input_schema.required, ['domain']);
     const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64').toString());
@@ -652,6 +664,7 @@ test('bare US filing lookup advertises all payment rails and source terms withou
   assert.equal(body.pay_in_browser, origin + usBusinessesPath);
   assert.deepEqual(body.filter, { state: null, days: 7, entity_type: null, keyword: null });
   assert.equal(body.payment_options.prepaid.scheme, 'Bearer');
+  assertPrepaidFirst(body);
   assert.equal(body.payment_options.mpp.amount, '0.0015');
   assert.equal(body.payment_options.x402.amount, '0.0015');
   assert.equal(body.businesses, undefined);
@@ -1162,6 +1175,70 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   }]);
 });
 
+test('refund requests reserve only unused USDC, are private to the buyer, and alert the operator once', async (t) => {
+  const { env, dbs, request, alertJobs } = fixture();
+  env.AGENTMAIL_API_KEY = 'test-only AgentMail key';
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const alert = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, alertUrl);
+    return new Response(null, { status: 200 });
+  });
+  const create = () => request('/api/prepaid/keys?amount=0.10', { method: 'POST' }).then((response) => response.json());
+  const { key, buyer_id, deposit } = await create();
+  const other = await create();
+  const headers = { Authorization: 'Bearer ' + key };
+  const keyHash = await prepaidKeyHash(headers.Authorization);
+  const db = dbs.get('company-payment-ledger');
+  const units = depositUnits({ deposit });
+  const credit = await handlePrepaidLedger(db, '/prepaid/top-up', { keyHash, hash: tx }, async (_, find) =>
+    ({ logs: [{ index: 0, from, units, start: find(units).start }] }));
+  assert.equal(credit.status, 200);
+  const spend = (scope) => chargeForResult(new Request(origin + scope, { headers }), env, {
+    scope, amount: '0.0015', description: 'Test purchase', result: {},
+  });
+  assert.equal((await spend('/first')).status, 200);
+
+  const route = '/api/prepaid/refund';
+  const refund = (refund_address, auth = headers) => request(route, {
+    method: 'POST', headers: auth, body: JSON.stringify({ refund_address, note: 'do not send this to the operator' }),
+  });
+  assert.equal((await refund(from, {})).status, 401);
+  assert.equal((await refund(from + '\n')).status, 400);
+  const wrongWallet = await refund('0x' + 'a'.repeat(40));
+  assert.equal(wrongWallet.status, 400);
+  assert.equal((await wrongWallet.json()).error, 'refund_address_not_funder');
+  assert.equal((await refund(from, { Authorization: 'Bearer ' + other.key })).status, 409);
+
+  const responses = await Promise.all([refund(from), refund(from)]);
+  assert.ok(responses.every((response) => response.status === 202));
+  const [queued, retry] = await Promise.all(responses.map((response) => response.json()));
+  assert.deepEqual(queued, retry);
+  assert.deepEqual(queued, {
+    request_id: queued.request_id, status: 'queued', buyer_id, network: 'eip155:8453', currency: 'USDC',
+    refund_address: from, amount_usdc: '0.098500', requested_at: queued.requested_at,
+  });
+  const statusUrl = route + '?request_id=' + queued.request_id;
+  assert.deepEqual(await (await request(statusUrl, { headers })).json(), queued);
+  assert.equal((await request(statusUrl, { headers: { Authorization: 'Bearer ' + other.key } })).status, 404);
+  assert.equal((await request(route, { headers })).status, 400);
+  assert.equal((await request(route, { method: 'PUT' })).headers.get('Allow'), 'GET, POST');
+  assert.equal((await (await request('/api/prepaid/balance', { headers })).json()).balance, '0.000000');
+  const blocked = await spend('/second');
+  assert.equal(blocked.status, 402);
+  assert.equal((await blocked.json()).error, 'insufficient_prepaid_balance');
+  assert.equal((await spend('/first')).status, 200);
+  const exportUrl = '/api/internal/ledger-export?prefix=prepaid:refund:';
+  assert.equal((await request(exportUrl, { headers })).status, 401);
+  const exported = await request(exportUrl, { headers: { Authorization: 'Bearer test-export-token' } });
+  assert.deepEqual((await exported.json()).entries, [{ key: 'prepaid:refund:' + queued.request_id, value: queued }]);
+  await Promise.all(alertJobs);
+  assert.equal(alert.mock.callCount(), 1);
+  const mail = JSON.parse(alert.mock.calls[0].arguments[1].body);
+  assert.equal(mail.subject, 'Phantom Pipe prepaid refund queued: 0.0985 USDC');
+  assert.match(mail.text, new RegExp(queued.request_id));
+  assert.ok(!mail.text.includes(key) && !mail.text.includes('do not send this to the operator'));
+});
+
 test('new samples wait for historical credits and reject a sender that sampled before wallet tracking', async () => {
   const db = storage();
   const legacyId = '0-legacy';
@@ -1525,7 +1602,9 @@ test('bare wallet checks advertise both rails and Bazaar schemas without queryin
     const challenge = Challenge.fromResponse(response);
     assert.equal(challenge.request.amount, '1500');
     assert.equal(challenge.request.recipient, basePayTo);
-    const { accepts, discovery_only, input_schema } = await response.json();
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    const { accepts, discovery_only, input_schema } = body;
     assert.equal(discovery_only, true);
     assert.equal(accepts[0].payTo, basePayTo);
     assert.deepEqual(input_schema, walletCheckDiscovery.querySchema);

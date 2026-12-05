@@ -19,7 +19,7 @@ const readOnly = { readOnlyHint: true, openWorldHint: false };
 const tools = [
   {
     name: 'list_offers',
-    description: 'List Phantom Pipe services, published prices, samples, and free tools. Scoped work may need a quote. The quote_request details are for direct HTTP intake; use the submit_brief tool schema for MCP inquiries.',
+    description: 'List Phantom Pipe services, published prices, samples, and free tools. Paid API offers list refundable prepaid first; use POST /api/prepaid/refund over HTTP, not MCP. Scoped work may need a quote. The quote_request details are for direct HTTP intake; use the submit_brief tool schema for MCP inquiries.',
     annotations: readOnly,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
@@ -61,7 +61,7 @@ const tools = [
   },
   {
     name: 'get_uk_new_companies_link',
-    description: `Build a Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town. Use Tempo MPP, Base USDC x402, or a prepaid Bearer key over HTTP; this tool does not retrieve results or pay. ${prepaidOffer.deposit_quote} ${prepaidOffer.balance_policy}`,
+    description: `Build a Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town. Use a refundable prepaid Bearer key, Base USDC x402, or Tempo MPP over HTTP; this tool does not retrieve results or pay. ${prepaidOffer.deposit_quote} ${prepaidOffer.balance_policy}`,
     annotations: readOnly,
     inputSchema: {
       type: 'object',
@@ -76,13 +76,13 @@ const tools = [
   },
   {
     name: 'get_us_new_businesses_link',
-    description: 'Build a URL for recent US business filings from Colorado and New York. Pay 0.0015 per non-empty call via Tempo MPP, Base USDC x402, or a prepaid Bearer key over HTTP. This tool does not fetch results or pay. If the HTTP endpoint returns 503 source_unavailable, you were not charged; honor Retry-After.',
+    description: 'Build a URL for recent US business filings from Colorado and New York. Pay 0.0015 per non-empty call with a refundable prepaid Bearer key, Base USDC x402, or Tempo MPP over HTTP. This tool does not fetch results or pay. If the HTTP endpoint returns 503 source_unavailable, you were not charged; honor Retry-After.',
     annotations: readOnly,
     inputSchema: usBusinessesDiscovery.querySchema,
   },
   {
     name: 'get_rival_changes_link',
-    description: `Build the weekly rival report URL for Milo (Plazmi), Botto and Infinite Objects. Changed fields cost 0.01 each via Tempo MPP, Base USDC x402, or prepaid. A report with no changes is free. This tool does not fetch the report or pay. ${prepaidOffer.deposit_quote} ${prepaidOffer.balance_policy}`,
+    description: `Build the weekly rival report URL for Milo (Plazmi), Botto and Infinite Objects. Changed fields cost 0.01 each with a refundable prepaid key, Base USDC x402, or Tempo MPP. A report with no changes is free. This tool does not fetch the report or pay. ${prepaidOffer.deposit_quote} ${prepaidOffer.balance_policy}`,
     annotations: readOnly,
     inputSchema: {
       type: 'object',
@@ -95,7 +95,7 @@ const tools = [
   },
   {
     name: 'get_buyer_map_link',
-    description: 'Build a buyer-map GET URL for a company domain. The HTTP API also accepts a JSON POST; this tool does not fetch the map or pay.',
+    description: 'Build a buyer-map GET URL for a company domain. The HTTP API also accepts a JSON POST. Pay with a refundable prepaid key, Base USDC x402, or Tempo MPP over HTTP; this tool does not fetch the map or pay.',
     annotations: readOnly,
     inputSchema: {
       type: 'object',
@@ -109,7 +109,7 @@ const tools = [
   },
   {
     name: 'get_wallet_check_link',
-    description: 'Build a Base wallet and ERC-8004 agent check URL. The HTTP API costs 0.0015 via Tempo MPP, Base USDC x402 or prepaid. This tool does not read the chain or pay.',
+    description: 'Build a Base wallet and ERC-8004 agent check URL. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP. This tool does not read the chain or pay.',
     annotations: readOnly,
     inputSchema: walletCheckDiscovery.querySchema,
   },
