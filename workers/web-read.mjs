@@ -369,7 +369,19 @@ function convertHtmlFragment(html, baseUrl) {
     else push(prefix);
   };
 
+  const flushCell = () => {
+    if (currentRow && currentCell !== null) currentRow.push(collapseSpaces(currentCell.join('')));
+    currentCell = null;
+  };
+
+  const flushRow = () => {
+    flushCell();
+    if (currentRow?.length) tableRows.push(currentRow);
+    currentRow = null;
+  };
+
   const flushTable = () => {
+    flushRow();
     if (!tableRows.length) return;
     const rows = tableRows.slice(0, maxTableRows);
     const colCount = Math.min(maxTableCols, Math.max(...rows.map((row) => row.length)));
@@ -513,14 +525,17 @@ function convertHtmlFragment(html, baseUrl) {
         listStack.pop();
         newline(listStack.length ? 1 : 2);
       } else {
-        listStack.push({ type: tag, count: 0 });
+        listStack.push({ type: tag, count: 0, inItem: false });
         newline(listStack.length === 1 ? 2 : 1);
       }
     } else if (tag === 'li') {
+      const top = listStack.at(-1);
       if (isClose) {
+        if (top) top.inItem = false;
         newline(1);
       } else {
-        const top = listStack.at(-1);
+        if (top?.inItem) newline(1);
+        if (top) top.inItem = true;
         const indent = '  '.repeat(Math.max(0, listStack.length - 1));
         if (top && top.type === 'ol') {
           top.count++;
@@ -549,19 +564,24 @@ function convertHtmlFragment(html, baseUrl) {
       if (alt && src) push('![' + alt + '](' + src + ')');
     } else if (tag === 'table') {
       if (isClose) flushTable();
-      else { inTable = true; tableRows = []; }
+      else {
+        if (inTable) flushTable();
+        inTable = true;
+        tableRows = [];
+      }
     } else if (tag === 'tr' && inTable) {
       if (isClose) {
-        if (currentRow?.length) tableRows.push(currentRow);
-        currentRow = null;
+        flushRow();
       } else {
+        flushRow();
         currentRow = [];
       }
     } else if ((tag === 'th' || tag === 'td') && inTable) {
       if (isClose) {
-        if (currentRow && currentCell !== null) currentRow.push(collapseSpaces(currentCell.join('')));
-        currentCell = null;
+        flushCell();
       } else {
+        flushCell();
+        if (!currentRow) currentRow = [];
         currentCell = [];
       }
     }

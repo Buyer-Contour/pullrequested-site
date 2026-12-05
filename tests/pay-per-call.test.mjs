@@ -3986,3 +3986,30 @@ test('web-read decodes non-UTF-8 pages using Content-Type charset', async (t) =>
   assert.match(body.markdown, /Price: £100 at Café/);
   assert.ok(!body.markdown.includes('\ufffd'));
 });
+
+test('web-read preserves table cells and list items when optional HTML closing tags are omitted', async (t) => {
+  const { request, dbs } = fixture();
+  const html = '<html><head><title>Optional Closings</title></head><body>' +
+    '<table><tr><th>Item<th>Price<tr><td>Widget<td>$10<tr><td>Gadget<td>$25</table>' +
+    '<ul><li>First<li>Second<li>Third</ul>' +
+    '</body></html>';
+  t.mock.method(globalThis, 'fetch', async () => new Response(html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  }));
+
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+
+  const res = await request(webReadPath + '?url=' + encodeURIComponent('https://example.com/optional-tags'), {
+    headers: { Authorization: 'Bearer ' + key },
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.match(body.markdown, /\| Item \| Price \|/);
+  assert.match(body.markdown, /\| Widget \| \$10 \|/);
+  assert.match(body.markdown, /\| Gadget \| \$25 \|/);
+  assert.match(body.markdown, /- First\n- Second\n- Third/);
+});
