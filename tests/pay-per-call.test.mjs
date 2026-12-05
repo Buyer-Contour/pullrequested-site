@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from '@x402/extensions/bazaar';
 import { Challenge, Credential, Receipt } from 'mppx';
 import { Attribution } from 'mppx/tempo';
-import { encodeAbiParameters, encodeEventTopics, numberToHex, parseAbi, zeroAddress } from 'viem';
+import { encodeAbiParameters, encodeEventTopics, numberToHex, parseAbi, stringToHex, zeroAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import site from '../workers/site.mjs';
@@ -13,6 +13,7 @@ import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
 import { cdpFacilitatorUrl, signCdpJwt } from '../workers/pay-per-call-cdp.mjs';
 import { handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../workers/prepaid.mjs';
+import { tokenCheckDiscovery, tokenCheckExample, tokenCheckPath } from '../workers/token-check.mjs';
 import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../workers/wallet-check.mjs';
 
@@ -1885,6 +1886,182 @@ test('wallet checks debit a funded prepaid key only once for the normalized addr
   assert.equal(second.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
   assert.deepEqual(await second.json(), await first.json());
   assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+});
+
+const tokenQuery = '?address=' + tokenCheckExample;
+const tokenSupply = 123456789012345678901n;
+const tokenMethods = {
+  '0x06fdde03': encodeAbiParameters([{ type: 'string' }], ['USD Coin']),
+  '0x95d89b41': stringToHex('USDC', { size: 32 }),
+  '0x313ce567': numberToHex(6, { size: 32 }),
+  '0x18160ddd': numberToHex(tokenSupply, { size: 32 }),
+};
+
+function tokenRpc(init, { block = '0x42', code = '0x6080', methods = tokenMethods } = {}) {
+  const { jsonrpc, id, method, params } = JSON.parse(init.body);
+  assert.equal(jsonrpc, '2.0');
+  assert.equal(init.method, 'POST');
+  assert.equal(init.redirect, 'manual');
+  assert.ok(init.signal instanceof AbortSignal);
+  let result;
+  if (method === 'eth_chainId') {
+    assert.deepEqual(params, []);
+    result = '0x2105';
+  } else if (method === 'eth_getBlockByNumber') {
+    assert.deepEqual(params, ['finalized', false]);
+    result = { number: block, timestamp: '0x6955b900' };
+  } else if (method === 'eth_getCode') {
+    assert.deepEqual(params, [tokenCheckExample, block]);
+    result = code;
+  } else {
+    assert.equal(method, 'eth_call');
+    assert.equal(params[1], block);
+    assert.equal(params[0].to, tokenCheckExample);
+    assert.ok(Object.hasOwn(methods, params[0].data));
+    result = methods[params[0].data];
+    if (typeof result === 'object') return Response.json({ jsonrpc, id, error: result });
+  }
+  return Response.json({ jsonrpc, id, result });
+}
+
+test('bare token checks advertise prepaid, x402 Bazaar and MPP without reading or charging', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(tokenCheckPath, init);
+    assert.equal(response.status, 402);
+    const { request: challenge } = Challenge.fromResponse(response);
+    assert.equal(challenge.amount, '1500');
+    assert.equal(challenge.recipient, basePayTo);
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.discovery_only, true);
+    assert.deepEqual(body.input_schema, tokenCheckDiscovery.querySchema);
+    assert.equal(body.accepts[0].payTo, basePayTo);
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(offer.accepts[0].amount, '1500');
+    assert.equal(offer.accepts[0].payTo, basePayTo);
+    const bazaar = offer.extensions.bazaar;
+    assertValidBazaar(bazaar);
+    const key = init.method === 'GET' ? 'queryParams' : 'body';
+    assert.equal(bazaar.info.input.method, init.method);
+    assert.deepEqual(bazaar.info.input[key], { address: tokenCheckExample });
+    const input = bazaar.schema.properties.input.properties[key];
+    assert.deepEqual(input.properties.address, { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$',
+      not: { const: zeroAddress }, description: 'A nonzero Base token contract address.' });
+    assert.deepEqual(bazaar.schema.properties.output.properties.example, tokenCheckDiscovery.outputSchema);
+    const absent = structuredClone(bazaar);
+    Object.assign(absent.info.output.example, { is_contract: false, name: null, symbol: null, decimals: null,
+      total_supply: null, total_supply_raw: null });
+    assertValidBazaar(absent);
+    absent.info.input[key].address = zeroAddress;
+    assert.equal(validateDiscoveryExtension(absent).valid, false);
+    assert.equal((await request(tokenCheckPath, { ...init, headers: { 'Payment-Signature': 'not-a-credential' } })).status, 400);
+  }
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+test('token check rejects invalid input before payment or RPC and exposes no challenge', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+  for (const [query, init] of [
+    ['?address=bad'], ['?address=' + zeroAddress], [tokenQuery + '&address=bad'],
+    ['?address=' + zeroAddress, { method: 'POST' }],
+    [tokenQuery, { method: 'POST', body: '{}' }],
+    ['', { method: 'POST', body: 'not-json' }],
+    ['', { method: 'POST', body: JSON.stringify({ address: zeroAddress }) }],
+  ]) {
+    const response = await request(tokenCheckPath + query, { ...init, headers: { 'Payment-Signature': 'invalid' } });
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+  }
+  assert.equal((await request(tokenCheckPath, { method: 'HEAD' })).headers.get('Allow'), 'GET, POST');
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+test('token RPC redirects and upstream JSON-RPC errors are free failures, not missing metadata', async (t) => {
+  const { env, request, dbs } = fixture();
+  const reads = new Set();
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input).origin;
+    reads.add(url);
+    assert.equal(init.redirect, 'manual');
+    if (url === env.BASE_RPC_URL) return Response.redirect('https://redirect.example', 307);
+    return tokenRpc(init, { methods: { ...tokenMethods,
+      '0x18160ddd': { code: -32005, message: 'rate limited' },
+    } });
+  });
+  const response = await request(tokenCheckPath + tokenQuery, { headers: { 'Payment-Signature': 'not-a-credential' } });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Retry-After'), '30');
+  assert.equal(response.headers.get('WWW-Authenticate'), null);
+  assert.equal(response.headers.get('Payment-Required'), null);
+  const { error, charged } = await response.json();
+  assert.equal(error, 'source_unavailable');
+  assert.equal(charged, false);
+  assert.deepEqual([...reads], [env.BASE_RPC_URL, 'https://mainnet.base.org', 'https://base-rpc.publicnode.com']);
+  assert.equal(dbs.size, 0);
+});
+
+test('token check reads one finalized block and charges prepaid once across GET and both POST inputs per UTC day', async (t) => {
+  const { env, request, dbs } = fixture();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:55:00Z') });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  let snapshot = {};
+  const mock = t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.equal(new URL(input).origin, env.BASE_RPC_URL);
+    return tokenRpc(init, snapshot);
+  });
+  const first = await request(tokenCheckPath + tokenQuery, { headers });
+  assert.equal(first.status, 200);
+  assert.ok(first.headers.get('Prepaid-Receipt'));
+  const result = await first.json();
+  assert.deepEqual(result, {
+    ...tokenCheckDiscovery.outputExample,
+    block_number: 66, source_date: new Date(0x6955b900 * 1000).toISOString(),
+    source_retrieved_at: '2026-12-05T23:55:00.000Z', snapshot_date: '2026-12-05',
+    total_supply_raw: tokenSupply.toString(), total_supply: '123456789012345.678901',
+  });
+  assert.deepEqual(mock.mock.calls.map(({ arguments: [, init] }) => JSON.parse(init.body).method), [
+    'eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_call', 'eth_call', 'eth_call', 'eth_call',
+  ]);
+  snapshot = { block: '0x43', methods: { ...tokenMethods,
+    '0x06fdde03': { code: 3, message: 'execution reverted' },
+    '0x95d89b41': '0x', '0x313ce567': numberToHex(256, { size: 32 }),
+  } };
+  const address = tokenCheckExample.toLowerCase();
+  const postJson = () => request(tokenCheckPath, { method: 'POST', headers, body: JSON.stringify({ address }) });
+  for (const repeat of [await postJson(), await request(tokenCheckPath + '?address=' + address, { method: 'POST', headers })]) {
+    assert.equal(repeat.status, 200);
+    assert.equal(repeat.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
+    assert.deepEqual(await repeat.json(), result);
+  }
+  assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+  t.mock.timers.tick(10 * 60_000);
+  const nextDay = await postJson();
+  assert.equal(nextDay.status, 200);
+  const partial = await nextDay.json();
+  assert.deepEqual([partial.is_contract, partial.name, partial.symbol, partial.decimals, partial.total_supply, partial.total_supply_raw],
+    [true, null, null, null, null, tokenSupply.toString()]);
+  assert.equal(partial.snapshot_date, '2026-12-06');
+  assert.equal(ledger.get(accountKey).balanceUnits, '2000');
+
+  t.mock.timers.tick(24 * 60 * 60_000);
+  snapshot = { code: '0x' };
+  const before = mock.mock.callCount();
+  const noCode = await postJson();
+  assert.equal(noCode.status, 200);
+  const absent = await noCode.json();
+  assert.deepEqual([absent.is_contract, absent.name, absent.symbol, absent.decimals, absent.total_supply, absent.total_supply_raw],
+    [false, null, null, null, null, null]);
+  assert.equal(mock.mock.callCount() - before, 3, 'skip ERC-20 calls when code is absent');
 });
 
 test('signCdpJwt signs valid EdDSA and ES256 JWTs with CDP claims', async () => {

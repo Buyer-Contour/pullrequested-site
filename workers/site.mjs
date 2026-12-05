@@ -9,6 +9,7 @@ import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { createRivalChanges } from './rival-changes.mjs';
 import { rivalsPath } from './rival-sources.mjs';
+import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
 import { companiesPath } from './uk-company-query.mjs';
 import { usBusinessesPath } from './us-business-query.mjs';
@@ -28,6 +29,7 @@ function x402Discovery(request, url) {
     url.origin + usBusinessesPath,
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
+    url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
   ] }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
@@ -145,6 +147,7 @@ const site = {
     if (pathname === listingOrderPath) return handleListingOrder(request, env);
     if (pathname === rivalsPath) return handleRivalChanges(request, env);
     if (pathname === walletCheckPath) return handleWalletCheck(request, env);
+    if (pathname === tokenCheckPath) return handleTokenCheck(request, env);
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);
       if (prepaid) return prepaid;

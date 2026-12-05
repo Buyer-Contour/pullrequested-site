@@ -59,9 +59,9 @@ export function normalizeWalletAddress(address) {
   return getAddress(address);
 }
 
-async function readAddress(request) {
+export async function readAddress(request, { allowPostQuery = false } = {}) {
   const params = new URL(request.url).searchParams;
-  if (request.method === 'GET') {
+  if (request.method === 'GET' || (allowPostQuery && params.size && !request.body)) {
     if (!params.size) return null;
     if (params.size !== 1 || !params.has('address')) throw new Error('invalid_query');
     return normalizeWalletAddress(params.get('address'));

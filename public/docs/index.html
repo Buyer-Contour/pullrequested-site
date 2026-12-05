@@ -22,7 +22,7 @@
         <p class="eyebrow"><span class="registration" aria-hidden="true">✳</span> Integration guide</p>
         <h1 id="headline">API &amp; <em>MCP docs.</em></h1>
         <p class="lede">Start with a UK company lookup for 0.0015 USDC or OUSD, or a weekly rival report for 0.01 per changed field. No signup is needed for wallet payments; empty lookups and reports with no changes are free.</p>
-        <nav aria-label="On this page" class="notes-actions"><a class="text-link" href="#first-call">First paid call</a><a class="text-link" href="#uk-new-companies">UK companies</a><a class="text-link" href="#us-new-businesses">US filings</a><a class="text-link" href="#buyer-map">Buyer map</a><a class="text-link" href="#rival-changes">Rival changes</a><a class="text-link" href="#wallet-check">Base wallet check</a><a class="text-link" href="/openapi.json">OpenAPI 3.1 <span aria-hidden="true">↗</span></a><a class="text-link" href="#mcp">MCP</a><a class="text-link" href="#errors">Limits and errors</a><a class="text-link" href="#quotes">Quotes</a></nav>
+        <nav aria-label="On this page" class="notes-actions"><a class="text-link" href="#first-call">First paid call</a><a class="text-link" href="#uk-new-companies">UK companies</a><a class="text-link" href="#us-new-businesses">US filings</a><a class="text-link" href="#buyer-map">Buyer map</a><a class="text-link" href="#rival-changes">Rival changes</a><a class="text-link" href="#wallet-check">Base wallet check</a><a class="text-link" href="#token-check">Base token check</a><a class="text-link" href="/openapi.json">OpenAPI 3.1 <span aria-hidden="true">↗</span></a><a class="text-link" href="#mcp">MCP</a><a class="text-link" href="#errors">Limits and errors</a><a class="text-link" href="#quotes">Quotes</a></nav>
       </header>
 
       <section class="notes-section notes-prose" aria-labelledby="first-call">
@@ -99,7 +99,7 @@ curl -i 'https://phantompipe.com/quote/status/REQUEST_ID'</code></pre>
 curl -i 'https://phantompipe.com/api/mpp/pay?quote=SIGNED_QUOTE_TOKEN' \
   -H 'Authorization: Payment MPP_CREDENTIAL'</code></pre>
         <p>If the published MPP link has <code>?product=</code> (for example <code>?product=agent-bill-audit</code> or <code>?product=scraper-parser</code>), the first request redirects to a freshly signed URL. Save that URL and use it for the challenge, retry, or resume. Do not reopen the listing to resume, and do not send a credential to the listing URL.</p>
-        <p><strong>x402:</strong> Available for the <a href="#uk-new-companies">UK new-companies lookup</a>, <a href="#us-new-businesses">US business filings</a>, <a href="#rival-changes">rival changes</a>, <a href="#buyer-map">buyer maps</a>, and <a href="#wallet-check">Base wallet checks</a>, not for quotes. Quote tokens and payment credentials authorize payment operations; treat them as private. There is no standalone payment-status endpoint. Use the receipt from the payment rail, not the intake receipt.</p>
+        <p><strong>x402:</strong> Available for the <a href="#uk-new-companies">UK new-companies lookup</a>, <a href="#us-new-businesses">US business filings</a>, <a href="#rival-changes">rival changes</a>, <a href="#buyer-map">buyer maps</a>, <a href="#wallet-check">Base wallet checks</a>, and <a href="#token-check">Base token checks</a>, not for quotes. Quote tokens and payment credentials authorize payment operations; treat them as private. There is no standalone payment-status endpoint. Use the receipt from the payment rail, not the intake receipt.</p>
       </section>
 
       <section class="notes-section notes-prose" aria-labelledby="uk-new-companies">
@@ -150,6 +150,17 @@ curl -i 'https://phantompipe.com/api/mpp/wallet-check' -H 'Content-Type: applica
   -d '{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}'</code></pre>
         <p>The gap-first result gives the checksummed address, code presence, account nonce, ETH and native USDC balances as decimal strings, and whether the address holds an <a href="https://basescan.org/address/0x8004A169FB4a3325136EB29fA0ceB6D2e539a432">ERC-8004 IdentityRegistry</a> NFT. All fields come from public Base mainnet state at one finalized block. The result includes that block number and timestamp (<code>source_date</code>), retrieval time, and a BaseScan address link. It does not establish first funder, wallet control, safety, reputation or agent activity.</p>
         <p>Pay <strong>0.0015 USDC</strong> with a prepaid Bearer key, or pay per call via Base x402 (0.0015 USDC; service pays gas) or Tempo MPP (0.0015 OUSD plus network fees). Retry the same payer and normalized address within the same UTC snapshot date for the saved result without another charge. Invalid addresses return a free HTTP 400; if the RPC read fails, HTTP 503 <code>source_unavailable</code> includes <code>Retry-After</code> and no payment is attempted.</p>
+      </section>
+
+      <section class="notes-section notes-prose" aria-labelledby="token-check">
+        <p class="eyebrow">Pay-per-call API</p>
+        <h2 id="token-check">Check a Base ERC-20 token contract.</h2>
+        <p>Send one nonzero Base contract address in the GET or POST query, or in the POST JSON body instead. A bare GET or empty POST returns a discovery-only HTTP 402 with schemas; do not pay it. Send an address without credentials to get a payable challenge.</p>
+        <pre><code>curl -i 'https://phantompipe.com/api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
+curl -i 'https://phantompipe.com/api/mpp/token-check' -H 'Content-Type: application/json' \
+  -d '{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}'</code></pre>
+        <p>The result reports code presence, name, symbol, decimals, raw and decimal-adjusted total supply, the finalized block number and timestamp, and a BaseScan token link. Supply values are strings to preserve precision. No code or missing, reverted or unreadable methods yield null metadata. Contract code and these fields do not establish ERC-20 compliance, legitimacy or safety.</p>
+        <p>Pay <strong>0.0015 USDC</strong> with a prepaid Bearer key or via Base x402 (service pays gas), or 0.0015 OUSD via Tempo MPP (network fees extra). The same payer and normalized address on the same UTC snapshot date receive the saved result without a second charge. Invalid addresses get a free 400; Base RPC outages get a free 503 <code>source_unavailable</code> with <code>Retry-After</code>.</p>
       </section>
 
       <section class="notes-section notes-prose" aria-labelledby="rival-changes">
@@ -237,6 +248,7 @@ mcp_post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_ri
           <li><code>get_us_new_businesses_link</code>: build a <a href="#us-new-businesses">US filings URL</a> with optional <code>state</code>, <code>days</code>, <code>entity_type</code> and <code>keyword</code> strings. This tool does not fetch filings or collect payment.</li>
           <li><code>get_buyer_map_link</code>: supply a company <code>domain</code> and optionally <code>sample</code> as the string <code>true</code> to build a <a href="#buyer-map">buyer-map URL</a>. Fetch the report or pay over HTTP, outside MCP.</li>
           <li><code>get_wallet_check_link</code>: supply a Base <code>address</code> to build a <a href="#wallet-check">wallet-check URL</a>. Fetch the snapshot or pay over HTTP, outside MCP.</li>
+          <li><code>get_token_check_link</code>: supply a Base token <code>address</code> to build a <a href="#token-check">token-check URL</a>. Fetch the snapshot or pay over HTTP, outside MCP.</li>
           <li><code>get_rival_changes_link</code>: supply an optional ISO <code>week</code> and comma-separated <code>rivals</code> to build a <a href="#rival-changes">rival report URL</a>. Send the returned URL to an HTTP client; the tool does not collect payment.</li>
         </ul>
       </section>

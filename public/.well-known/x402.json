@@ -1,7 +1,7 @@
 {
   "x402Version": 2,
   "name": "Phantom Pipe",
-  "description": "Pay for UK and US business filings, buyer maps, weekly rival reports and Base wallet checks with Base USDC. Empty business lookups and reports with no changes are free.",
+  "description": "Pay for UK and US business filings, buyer maps, weekly rival reports and Base wallet and token checks with Base USDC. Empty business lookups and reports with no changes are free.",
   "url": "https://phantompipe.com/",
   "discovery_url": "https://phantompipe.com/.well-known/x402",
   "openapi_url": "https://phantompipe.com/openapi.json",
@@ -63,6 +63,21 @@
       "path": "/api/mpp/wallet-check",
       "url": "https://phantompipe.com/api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
       "description": "Check one Base address for contract status, nonce, ETH and USDC balances and ERC-8004 agent NFT ownership at a finalized block. A bare 402 includes Bazaar schemas; RPC outages are not charged.",
+      "mimeType": "application/json",
+      "payment": {
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "payTo": "0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765",
+        "amount": "1500",
+        "amount_usdc": "0.0015"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/mpp/token-check",
+      "url": "https://phantompipe.com/api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "description": "Read Base token contract code presence, name, symbol, decimals and supply at a finalized block. A bare 402 includes Bazaar schemas; RPC outages are not charged.",
       "mimeType": "application/json",
       "payment": {
         "scheme": "exact",
