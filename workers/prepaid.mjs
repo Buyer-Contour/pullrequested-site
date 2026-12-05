@@ -197,15 +197,17 @@ export async function verifyBaseDeposit(env, hash, findReservation, creditedIndi
   const block = await rpc.getBlock({ blockNumber: receipt.blockNumber });
   if (block.hash !== receipt.blockHash) return { pending: true };
   const usdcLogs = receipt.logs.filter(({ address }) => isAddressEqual(address, baseUsdc));
-  const authorizers = new Set(parseEventLogs({ abi: usdcEvents, eventName: 'AuthorizationUsed', logs: usdcLogs })
-    .filter(({ removed }) => !removed).map(({ args }) => args.authorizer.toLowerCase()));
+  // USDC emits AuthorizationUsed immediately before its corresponding Transfer.
+  const authorizers = new Map(parseEventLogs({ abi: usdcEvents, eventName: 'AuthorizationUsed', logs: usdcLogs })
+    .filter(({ removed, logIndex }) => !removed && Number.isSafeInteger(logIndex) && logIndex >= 0)
+    .map(({ args, logIndex }) => [logIndex + 1, args.authorizer.toLowerCase()]));
   const logs = new Map();
   for (const { args, removed, logIndex } of parseEventLogs({ abi: usdcEvents, eventName: 'Transfer', logs: usdcLogs })) {
     if (removed || !Number.isSafeInteger(logIndex) || logIndex < 0 ||
         isAddressEqual(args.from, zeroAddress) || !isAddressEqual(args.to, basePayTo)) continue;
     const from = args.from.toLowerCase();
     const units = Number(args.value);
-    const authorized = authorizers.has(from);
+    const authorized = authorizers.get(logIndex) === from;
     if (creditedIndices) {
       if (creditedIndices.includes(logIndex)) logs.set(logIndex, { index: logIndex, from, units, authorized });
     } else {

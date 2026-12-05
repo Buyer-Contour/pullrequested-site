@@ -12,7 +12,7 @@ import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
 import { cdpFacilitatorUrl, signCdpJwt } from '../workers/pay-per-call-cdp.mjs';
-import { handlePrepaidLedger, prepaidKeyHash } from '../workers/prepaid.mjs';
+import { handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../workers/prepaid.mjs';
 import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../workers/wallet-check.mjs';
 
@@ -1115,14 +1115,22 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   depositAsset = baseUsdc;
   assert.equal((await claim(second.key)).status, 400);
   const updated = await (await request('/api/prepaid/top-up?amount=0.20', { method: 'POST', headers })).json();
-  additionalAmount = BigInt(depositUnits(updated));
-  assert.equal(additionalAmount, 200_000n);
   authorized = true;
   at = expires + 24 * 60 * 60 - 1;
   const authorizedTransfer = await claim();
   assert.equal(authorizedTransfer.status, 400);
   assert.equal((await authorizedTransfer.json()).error, 'no_matching_deposit');
   assert.equal(await balance(), '0.000000');
+  additionalAmount = BigInt(depositUnits(updated));
+  assert.equal(additionalAmount, 200_000n);
+  const reservation = { start: expires - 24 * 60 * 60, expires };
+  const mixed = await verifyBaseDeposit(env, tx, () => reservation);
+  assert.deepEqual(mixed.logs, [{ index: 4, from, units: 200_000, start: reservation.start }]);
+  const historical = await verifyBaseDeposit(env, tx, undefined, [3, 4]);
+  assert.deepEqual(historical.logs, [
+    { index: 3, from, units: 100_000, authorized: true },
+    { index: 4, from, units: 200_000, authorized: false },
+  ]);
   authorized = false;
   for (const credited of await Promise.all([claim(), claim()])) {
     assert.equal(credited.status, 200);
