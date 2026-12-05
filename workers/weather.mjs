@@ -186,12 +186,12 @@ export async function handleWeather(request, env) {
     });
   }
   const scope = weatherPath + ':' + query.key;
-  const snapshot = new Date().toISOString().slice(0, 10);
   return chargeForResult(request, env, {
     ...terms, scope, free: false, recoverX402: true,
     result: async () => {
       const keyHash = await prepaidKeyHash(request.headers.get('Authorization'));
       if (keyHash) {
+        const snapshot = new Date().toISOString().slice(0, 10);
         const paid = await prepaidRequest(env, '/prepaid/paid-purchase', { keyHash, scope, snapshot });
         if (paid.status !== 404) return paid;
       }
@@ -207,7 +207,7 @@ export async function handleWeather(request, env) {
         const { elevation_m, ...data } = await source.json();
         return { location: { ...query.location, ...(Number.isFinite(elevation_m) && { elevation_m }) },
           ...data, attribution: query.location.name ? attribution : attribution.slice(0, 1),
-          source_url: endpoint + '?' + coords, snapshot_date: snapshot, amount_usd: weatherPrice };
+          source_url: endpoint + '?' + coords, snapshot_date: new Date().toISOString().slice(0, 10), amount_usd: weatherPrice };
       } catch { return unavailable(); }
     },
   });

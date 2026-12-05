@@ -3444,6 +3444,34 @@ test('weather caches and revalidates MET forecasts, and a normalized prepaid que
   assert.equal(reads.mock.callCount(), 2);
 });
 
+test('a weather lookup finishing after midnight is billed and replayed on the new UTC day', async (t) => {
+  const { env, request, dbs } = fixture();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:59:59Z') });
+  let lookups = 0;
+  env.MET_WEATHER = { getByName: () => ({ fetch: async () => {
+    lookups++;
+    t.mock.timers.tick(2000);
+    const { current, hourly, source_date, source_updated_at, source_retrieved_at } = weatherDiscovery.outputExample;
+    return Response.json({ current, hourly, source_date, source_updated_at, source_retrieved_at });
+  } }) };
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '5000' });
+  const query = weatherPath + '?city=Oslo';
+  const options = { headers: { Authorization: 'Bearer ' + key } };
+  const first = await request(query, options);
+  assert.equal(first.status, 200);
+  const result = await first.json();
+  assert.equal(result.snapshot_date, '2026-12-06');
+  const again = await request(query, options);
+  assert.equal(again.status, 200);
+  assert.equal(again.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(await again.json(), result);
+  assert.equal(ledger.get(account).balanceUnits, '3500');
+  assert.equal(lookups, 1);
+});
+
 test('weather source failure is free and Retry-After suppresses further upstream traffic across locations', async (t) => {
   const { env, request, dbs } = fixture();
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:00:00Z') });
