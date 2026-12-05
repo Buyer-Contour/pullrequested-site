@@ -154,12 +154,11 @@ function safeInteger(value) {
 }
 
 async function connect(url, chainId, chain) {
-  const signal = AbortSignal.timeout(2500);
   let id = 0;
   async function rpc(method, params) {
     const requestId = ++id;
     const response = await fetch(url, {
-      method: 'POST', redirect: 'manual', signal, headers: { 'Content-Type': 'application/json' },
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(2500), headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }),
     });
     if (!response.ok) throw new Error('rpc_unavailable');
