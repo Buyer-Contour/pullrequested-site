@@ -210,11 +210,13 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal((await call('get_domain_check_link', { domain: 'https://example.com' })).isError, true);
   const packageCheck = offer.pay_per_call.find(({ id }) => id === 'package-check');
   assert.deepEqual((await call('get_offer', { id: 'package-check' })).structuredContent, packageCheck);
-  const packageLink = (await call('get_package_check_link', { ecosystem: 'NPM', name: 'LODASH', version: 'v4.17.20' })).structuredContent;
+  const packageLink = (await call('get_package_check_link', { ecosystem: 'NPM', name: ' lodash ', version: 'v4.17.20' })).structuredContent;
   assert.equal(packageLink.url, packageCheck.example_url);
   assert.equal(packageLink.amount_usdc, packageCheck.alternative_payment.amount);
   assert.equal(packageLink.amount_ousd, packageCheck.payment.amount);
   assert.deepEqual(packageLink.charge_once_per, packageCheck.charge_once_per);
+  const legacyLink = (await call('get_package_check_link', { ecosystem: 'npm', name: ' JSONStream ', version: '1.3.5' })).structuredContent;
+  assert.equal(new URL(legacyLink.url).searchParams.get('name'), 'JSONStream');
   assert.equal((await call('get_package_check_link', { ecosystem: 'npm', name: 'lodash', version: '^4.17.20' })).isError, true);
   const nameLookup = offer.pay_per_call.find(({ id }) => id === 'name-lookup');
   assert.deepEqual((await call('get_offer', { id: 'name-lookup' })).structuredContent, nameLookup);

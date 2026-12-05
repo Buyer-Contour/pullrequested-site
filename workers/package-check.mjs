@@ -45,7 +45,8 @@ const querySchema = {
   type: 'object', required: Object.keys(params), additionalProperties: false, properties: params,
   oneOf: Object.entries(ecosystems).map(([key, { name, version }]) => ({ properties: {
     ecosystem: { pattern: '^' + caseFold(key) + '$' },
-    name: { pattern: name.source, not: { pattern: '\\s' } },
+    name: key === 'npm' ? { pattern: '^\\s*' + name.source.slice(1, -1) + '\\s*$' } :
+      { pattern: name.source, not: { pattern: '\\s' } },
     version: { pattern: version.source, not: { pattern: '\\s' } },
   } })),
 };
@@ -78,8 +79,7 @@ export const packageCheckDiscovery = {
 };
 
 function normalizeName(ecosystem, name) {
-  const lower = name.toLowerCase();
-  return ecosystem === 'pypi' ? lower.replace(/[-_.]+/g, '-') : lower;
+  return ecosystem === 'pypi' ? name.toLowerCase().replace(/[-_.]+/g, '-') : name.trim();
 }
 
 function validVersion(ecosystem, version) {
@@ -95,11 +95,12 @@ export function parsePackageCheck(input) {
   if (!Object.keys(input).length) return null;
   const ecosystem = input.ecosystem?.toLowerCase();
   if (!Object.hasOwn(ecosystems, ecosystem)) throw new Error('invalid_ecosystem');
-  if (!input.name || input.name.length > params.name.maxLength || /\s/.test(input.name) || !ecosystems[ecosystem].name.test(input.name)) {
+  const name = ecosystem === 'npm' ? input.name?.trim() : input.name;
+  if (!name || input.name.length > params.name.maxLength || /\s/.test(name) || !ecosystems[ecosystem].name.test(name)) {
     throw new Error('invalid_name');
   }
   if (!validVersion(ecosystem, input.version)) throw new Error('invalid_version');
-  return { ecosystem, name: normalizeName(ecosystem, input.name),
+  return { ecosystem, name: normalizeName(ecosystem, name),
     version: (ecosystem === 'pypi' ? input.version.toLowerCase() : input.version).replace(/^v/i, '') };
 }
 

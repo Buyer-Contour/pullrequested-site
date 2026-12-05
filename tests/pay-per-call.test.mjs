@@ -4071,7 +4071,7 @@ test('package-check filters advisory provenance and charges once per normalized 
   assert.deepEqual([result.vulnerable, result.deprecated, result.latest_version, result.source_date, result.next],
     [true, true, '4.17.21', '2026-12-05T23:55:00.000Z', []]);
   const repeat = await request(packageCheckPath, { method: 'POST', headers,
-    body: JSON.stringify({ ecosystem: 'NPM', name: 'LODASH', version: 'v4.17.20' }) });
+    body: JSON.stringify({ ecosystem: 'NPM', name: ' lodash ', version: 'v4.17.20' }) });
   assert.equal(repeat.headers.get('Prepaid-Receipt'), receipt);
   assert.deepEqual(await repeat.json(), result);
   assert.equal(ledger.get(account).balanceUnits, '4500');
@@ -4086,6 +4086,40 @@ test('package-check filters advisory provenance and charges once per normalized 
   assert.equal(followingDay.status, 200);
   assert.notEqual(followingDay.headers.get('Prepaid-Receipt'), receipt);
   assert.equal((await followingDay.json()).snapshot_date, '2026-12-06');
+  assert.equal(ledger.get(account).balanceUnits, '1500');
+});
+
+test('package-check preserves case-sensitive npm package names in fetches and purchase scopes', async (t) => {
+  const { request, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '4500' });
+  const osvNames = [];
+  const registryNames = [];
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    if (url === osvEndpoint) {
+      osvNames.push(JSON.parse(init.body).package.name);
+      return Response.json({});
+    }
+    const { origin, pathname } = new URL(url);
+    assert.equal(origin, 'https://registry.npmjs.org');
+    const [, name, version] = pathname.split('/');
+    registryNames.push(name);
+    return Response.json({ name, version: version === 'latest' ? '2.0.0' : version });
+  });
+  const lookup = (name) => request(packageCheckPath + '?' + new URLSearchParams({ ecosystem: 'npm', name, version: '1.3.5' }),
+    { headers: { Authorization: 'Bearer ' + key } });
+  const legacy = await lookup('JSONStream');
+  const trimmed = await lookup(' JSONStream ');
+  const lowercase = await lookup('jsonstream');
+  for (const response of [legacy, trimmed, lowercase]) assert.equal(response.status, 200);
+  assert.equal(trimmed.headers.get('Prepaid-Receipt'), legacy.headers.get('Prepaid-Receipt'));
+  assert.notEqual(lowercase.headers.get('Prepaid-Receipt'), legacy.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(osvNames, ['JSONStream', 'JSONStream', 'jsonstream']);
+  assert.deepEqual(registryNames, osvNames.flatMap((name) => [name, name]));
+  assert.equal((await legacy.json()).name, 'JSONStream');
+  assert.equal((await lowercase.json()).name, 'jsonstream');
   assert.equal(ledger.get(account).balanceUnits, '1500');
 });
 
