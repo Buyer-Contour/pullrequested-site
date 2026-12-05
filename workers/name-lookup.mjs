@@ -187,10 +187,8 @@ async function connect(url, chainId, chain) {
 
 async function withChain(urls, chainId, chain, fn) {
   for (const url of urls) {
-    let client;
-    try { client = await connect(url, chainId, chain); }
-    catch { continue; }
-    return fn(client);
+    try { return await fn(await connect(url, chainId, chain)); }
+    catch {}
   }
   throw new Error('source_unavailable');
 }
