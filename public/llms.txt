@@ -149,6 +149,14 @@ A name returns its ETH address record and resolver: Basenames (`*.base.eth`) are
 
 Pay 0.0015 USDC with a prepaid Bearer key or via Base x402 (service pays gas), or 0.0015 OUSD via Tempo MPP (network fees extra). Unresolved names, and addresses with no verified primary name, return HTTP 200 free with `resolved: false`. A repeat with the same payer and normalized query on the same UTC snapshot date returns the saved result without another charge. Invalid input is a free 400; a source outage is a free 503 (`source_unavailable`); honor `Retry-After`. MCP's `get_name_lookup_link` builds the URL; payment and results are over HTTP. [Guide](https://phantompipe.com/docs/#name-lookup).
 
+## OFAC SDN and UK sanctions check (pay per call)
+
+GET [an address check](https://phantompipe.com/api/mpp/sanctions-check?address=0x833589fcd6edb6e08f4c7c32d4f71b54bda02913), or POST JSON such as `{"name":"AEROCARIBBEAN AIRLINES"}` to `/api/mpp/sanctions-check`. Send exactly one address or name. Bare GET and empty POST without credentials give a discovery-only 402. MCP's `get_sanctions_check_link` builds the URL without paying.
+
+Informational list match with each list’s publication date, not a compliance determination or screening of record. Returns a match flag, matches (list, name, program, listed date, score), list publication dates and source attribution. The US Treasury OFAC SDN list (including digital-currency identifiers) is public domain. The FCDO UK Sanctions List contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+
+Match and no-match results cost 0.0015 USDC with prepaid Bearer or Base x402, or 0.0015 OUSD via Tempo MPP. Repeat the same normalized query with the same payer on the same UTC snapshot day without a second charge. Invalid input (400) and source outages (503 with `Retry-After`) are free. [Guide](https://phantompipe.com/docs/#sanctions-check).
+
 ## Integrate
 
 - [API documentation](https://phantompipe.com/docs/) and [OpenAPI 3.1](https://phantompipe.com/openapi.json).

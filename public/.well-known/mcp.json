@@ -1,9 +1,14 @@
 {
   "name": "phantom-pipe",
   "title": "Phantom Pipe",
-  "description": "Companies House lead lists by SIC and town; US filings, SEC EDGAR, buyer/rival, wallet/token/gas.",
+  "description": "Companies House lead lists by SIC and town; US filings/SEC EDGAR/token; dated sanctions ≠ compliance",
   "version": "1.0.3",
   "websiteUrl": "https://phantompipe.com/docs/",
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "sanctions_check": "Informational list match with each list’s publication date, not a compliance determination or screening of record."
+    }
+  },
   "remotes": [
     { "type": "streamable-http", "url": "https://phantompipe.com/mcp" }
   ]

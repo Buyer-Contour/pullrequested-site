@@ -315,6 +315,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { emailCheckPath, emailCheckPrice } = await import('../workers/email-check.mjs');
   const { nameLookupPath, nameLookupPrice } = await import('../workers/name-lookup.mjs');
   const { secFilingsPath, secFilingsPrice } = await import('../workers/sec-filings.mjs');
+  const { sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } = await import('../workers/sanctions-check.mjs');
 
   assert.equal(manifest.x402Version, 2);
   assert.equal(manifest.name, offer.name);
@@ -335,6 +336,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', tokenCheckPath],
     ['GET', baseGasPath],
     ['GET', emailCheckPath],
+    ['GET', sanctionsCheckPath],
     ['GET', nameLookupPath],
     ['GET', '/api/mpp/listing-check'],
     ['GET', '/offer.json'],
@@ -379,6 +381,10 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const emailExample = new URL(offer.pay_per_call.find(({ id }) => id === 'email-check').example_url);
   assert.ok(listing.includes(`href="${emailExample.pathname}${emailExample.search}"`));
   assert.ok(listing.includes('href="/docs/#email-check"'));
+  const sanctions = manifest.resources.find(({ path }) => path === sanctionsCheckPath);
+  assert.deepEqual(sanctions.payment, { ...paid.payment, amount: usdUnits(sanctionsCheckPrice), amount_usdc: sanctionsCheckPrice });
+  assert.ok(sanctions.description.includes(sanctionsNotice));
+  assert.ok(listing.includes(sanctionsNotice[0].toLowerCase() + sanctionsNotice.slice(1)));
   assert.deepEqual(manifest.resources.find(({ path }) => path === nameLookupPath).payment,
     { ...paid.payment, amount: usdUnits(nameLookupPrice), amount_usdc: nameLookupPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === '/api/mpp/listing-check').payment,
