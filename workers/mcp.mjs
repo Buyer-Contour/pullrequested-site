@@ -23,6 +23,7 @@ import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, s
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 import { walletWatchDiscovery, walletWatchDocs, walletWatchPath, walletWatchPrice } from './wallet-watch.mjs';
 import { parseWebRead, webReadDiscovery, webReadDocs, webReadPath, webReadPrice } from './web-read.mjs';
+import { parseWeather, weatherDiscovery, weatherDocs, weatherPath, weatherPrice } from './weather.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const defaultProtocolVersion = '2025-03-26';
@@ -200,6 +201,12 @@ const tools = [
     description: 'Build a URL to fetch a public web page and return clean markdown, title, final URL, fetch time and content type. The HTTP API costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. Unreachable URLs and block pages are never charged. This tool does not fetch the page or pay.',
     annotations: readOnly,
     inputSchema: webReadDiscovery.querySchema,
+  },
+  {
+    name: 'get_weather_link',
+    description: 'Build a MET Norway forecast URL for a city (optional country code) or latitude and longitude. Pay 0.0015 via prepaid, Base x402 or Tempo MPP over HTTP. This tool does not retrieve results or pay.',
+    annotations: readOnly,
+    inputSchema: weatherDiscovery.querySchema,
   },
   {
     name: 'get_fx_rate_link',
@@ -407,6 +414,22 @@ async function callTool(name, args, siteRequest) {
       prepaid: { ...prepaidOffer, amount: ipLookupPrice },
       alternative_payment: 'Base USDC x402', amount_usdc: ipLookupPrice, payment: 'Tempo MPP', amount_ousd: ipLookupPrice,
       charge_once_per: ipLookupChargeOncePer });
+  }
+
+  if (name === 'get_weather_link') {
+    let query;
+    try { query = parseWeather(args); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    if (!query) return toolResult({ error: 'location_required' }, true);
+    const { name, lat, lon } = query.location;
+    const url = new URL(weatherPath, 'https://phantompipe.com');
+    url.search = new URLSearchParams(name ? {
+      city: args.city.trim(), ...(args.country && { country: args.country.trim().toUpperCase() }),
+    } : { lat, lon }).toString();
+    return toolResult({ url: url.href, method: 'GET', docs_url: weatherDocs,
+      prepaid: { ...prepaidOffer, amount: weatherPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: weatherPrice, payment: 'Tempo MPP', amount_ousd: weatherPrice,
+      charge_once_per: ['payer', 'normalized_query', 'utc_day'] });
   }
   if (name === 'get_us_new_businesses_link') {
     let query;

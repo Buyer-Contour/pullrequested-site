@@ -82,6 +82,8 @@ Create the private R2 bucket once. The loader downloads the IPtoASN TSV and DB-I
 
 After deploy, verify `curl -i https://phantompipe.com/api/mpp/ip-lookup` and `curl -i -X POST https://phantompipe.com/api/mpp/ip-lookup` return discovery-only 402s, and `curl -i 'https://phantompipe.com/api/mpp/ip-lookup?ip=8.8.8.8'` gives a payable 402, not 503.
 
+
+For [weather forecasts](https://phantompipe.com/docs/#weather), deploy only the site Worker: `npx wrangler@4 deploy --config wrangler.site.toml`. This applies the `weather-v1` migration for the MET Norway forecast cache and shared upstream rate limiter; no new secret or payments Worker deploy is required. Bare GET and POST at `/api/mpp/weather` return discovery-only 402s; GET with `?city=Oslo&country=NO` or `?lat=59.9127&lon=10.7461` returns a payable challenge when the source is available. Price: 0.0015 USDC prepaid or Base x402, or 0.0015 OUSD on Tempo MPP. The data is licensed for reuse (MET Norway: NLOD 2.0 and CC BY 4.0; GeoNames: CC BY 4.0). To refresh the city index, download and unzip [GeoNames cities15000](https://download.geonames.org/export/dump/cities15000.zip) and run `node scripts/build-weather-cities.mjs /path/to/cities15000.txt`.
 ### Prepaid refunds
 
 Use `POST /api/prepaid/keys?amount=5.00` to request a 5 USDC top-up in one Base transfer, or `POST /api/prepaid/top-up?amount=5.00` with the existing Bearer key. Send the exact quoted amount, which may differ slightly. Each transfer is capped at 5 USDC.

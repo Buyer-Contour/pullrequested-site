@@ -52,6 +52,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
     'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
     'get_wallet_watch_link', 'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_domain_check_link', 'get_name_lookup_link', 'get_package_check_link', 'get_sec_filings_link', 'get_sanctions_check_link', 'get_counterparty_check_link', 'get_web_read_link',
+    'get_weather_link',
     'get_fx_rate_link',
     'get_ip_lookup_link',
   ]);
@@ -285,6 +286,15 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual(ipLink.charge_once_per, ipLookup.charge_once_per);
   assert.match(ipLink.paid_answer, /Paid answers include next:/);
   assert.equal((await call('get_ip_lookup_link', { ip: '127.0.0.1' })).isError, true);
+
+  const weather = offer.pay_per_call.find(({ id }) => id === 'weather');
+  assert.deepEqual((await call('get_offer', { id: 'weather' })).structuredContent, weather);
+  const weatherLink = (await call('get_weather_link', { city: 'Oslo', country: 'no' })).structuredContent;
+  assert.equal(weatherLink.url, weather.example_url);
+  assert.equal(weatherLink.amount_usdc, weather.alternative_payment.amount);
+  assert.equal(weatherLink.amount_ousd, weather.payment.amount);
+  assert.deepEqual(weatherLink.charge_once_per, weather.charge_once_per);
+  assert.equal((await call('get_weather_link', { city: 'Oslo', lat: '59' })).isError, true);
   const links = (await call('get_quote_payment_links', { signed_quote_token: 'token+/=' })).structuredContent;
   assert.equal(links.card_url, origin + '/q/token%2B%2F%3D');
   assert.equal(new URL(links.mpp_url).searchParams.get('quote'), 'token+/=');

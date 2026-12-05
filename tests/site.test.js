@@ -325,6 +325,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { webReadPath, webReadPrice } = await import('../workers/web-read.mjs');
   const { fxRatePath, fxRatePrice } = await import('../workers/fx-rate.mjs');
   const { ipLookupPath, ipLookupPrice } = await import('../workers/ip-lookup.mjs');
+  const { weatherPath, weatherPrice } = await import('../workers/weather.mjs');
 
   assert.equal(manifest.x402Version, 2);
   assert.equal(manifest.name, offer.name);
@@ -341,6 +342,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', secFilingsPath],
     ['GET', fxRatePath],
     ['GET', ipLookupPath],
+    ['GET', weatherPath],
     ['GET', '/api/mpp/rival-changes'],
     ['GET', buyerMapPath],
     ['GET', walletCheckPath],
@@ -409,6 +411,13 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.deepEqual(ipResource.payment, { ...paid.payment, amount: usdUnits(ipLookupPrice), amount_usdc: ipLookupPrice });
   assert.ok(listing.includes('href="/api/mpp/ip-lookup?ip=8.8.8.8"'));
   assert.ok(listing.includes('href="/docs/#ip-lookup"'));
+
+  const weather = offer.pay_per_call.find(({ id }) => id === 'weather');
+  const weatherResource = manifest.resources.find(({ path }) => path === weatherPath);
+  assert.equal(weatherResource.url, weather.example_url);
+  assert.deepEqual(weatherResource.payment, { ...paid.payment, amount: usdUnits(weatherPrice), amount_usdc: weatherPrice });
+  assert.ok(listing.includes('href="' + weatherPath + '?city=Oslo&amp;country=NO"'));
+  assert.ok(listing.includes('href="/docs/#weather"'));
   const tokenExample = new URL(offer.pay_per_call.find(({ id }) => id === 'token-check').example_url);
   assert.ok(listing.includes(`href="${tokenExample.pathname}${tokenExample.search}"`));
   assert.ok(listing.includes('href="/docs/#token-check"'));

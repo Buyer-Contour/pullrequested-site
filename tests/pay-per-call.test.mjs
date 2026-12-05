@@ -31,10 +31,11 @@ import { domainCheckDiscovery, domainCheckExample, domainCheckPath } from '../wo
 import { packageCheckDiscovery, packageCheckPath } from '../workers/package-check.mjs';
 import { fxRateDiscovery, fxRatePath } from '../workers/fx-rate.mjs';
 import { ipLookupDiscovery, ipLookupPath } from '../workers/ip-lookup.mjs';
+import { MetWeather, parseWeather, weatherDiscovery, weatherPath } from '../workers/weather.mjs';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
-import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
+import { basePayTo, baseUsdc, parseX402 } from '../workers/pay-per-call-x402.mjs';
 import { cdpFacilitatorUrl, signCdpJwt } from '../workers/pay-per-call-cdp.mjs';
 import { handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../workers/prepaid.mjs';
 import { tokenCheckDiscovery, tokenCheckExample, tokenCheckPath } from '../workers/token-check.mjs';
@@ -1527,6 +1528,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
     'base-gas': [baseGasDiscovery.outputExample, []],
     'fx-rate': [fxRateDiscovery.outputExample, []],
     'ip-lookup': [ipLookupDiscovery.outputExample, []],
+    'weather': [weatherDiscovery.outputExample, []],
     'uk-new-companies': [{ companies: [{ company_number: '00445790', name: 'Tesco' }] }, [['uk-company', 'number', '00445790']]],
     'uk-company': [{ company: { name: 'Tesco', sic_codes: ['47110'] } }, [
       ['sanctions-check', 'name', 'Tesco'], ['uk-new-companies', 'sic', '47110'],
@@ -3277,6 +3279,148 @@ test('wallet checks debit a funded prepaid key only once for the normalized addr
 });
 
 const gasQuery = baseGasPath + '?snapshot=latest';
+
+test('bare weather GET and POST advertise both rails and a valid Bazaar schema without source reads or settlement', async () => {
+  const { env, request, dbs } = fixture();
+  env.MET_WEATHER = { getByName: () => assert.fail('unexpected source read') };
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '' }, { method: 'POST', body: '{}' }]) {
+    const { method } = init;
+    const response = await request(weatherPath, init);
+    assert.equal(response.status, 402);
+    assert.equal(Challenge.fromResponse(response).request.amount, '1500');
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(offer.accepts[0].amount, '1500');
+    assert.equal(offer.accepts[0].payTo, basePayTo);
+    assertValidBazaar(offer.extensions.bazaar);
+    const input = offer.extensions.bazaar.info.input;
+    assert.equal(input.method, method);
+    assert.deepEqual(input[method === 'GET' ? 'queryParams' : 'body'], weatherDiscovery.queryParams);
+    const body = await response.json();
+    assert.equal(body.discovery_only, true);
+    assert.deepEqual(body.input_schema, weatherDiscovery.querySchema);
+    assert.equal((await request(weatherPath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);
+  }
+  assert.equal(dbs.size, 0);
+});
+
+test('weather normalizes coordinate searches and GeoNames aliases and never charges for invalid queries', async () => {
+  const { env, request, dbs } = fixture();
+  env.MET_WEATHER = { getByName: () => assert.fail('unexpected source read') };
+  assert.deepEqual(parseWeather({ lat: '+059.91267', lon: '-0.00001' }), {
+    location: { lat: 59.9127, lon: 0 }, key: 'lat=59.9127&lon=0',
+  });
+  assert.equal(parseWeather({ city: 'Paris' }).location.country, 'FR');
+  assert.equal(parseWeather({ city: 'Paris', country: 'us' }).location.country, 'US');
+  assert.deepEqual(parseWeather({ city: '  Zürich, ch  ' }), parseWeather({ city: 'zurich', country: 'CH' }));
+  for (const suffix of ['?city=', '?city=UnknownCity', '?city=Paris&lat=1', '?lat=1', '?lat=90.00001&lon=0',
+    '?lat=0&lon=-181', '?lat=0x2&lon=0', '?lat=1&lon=0&lat=1', '?city=Paris,FR&country=US',
+    '?country=NO', '?lat=0&lon=2&other=x']) {
+    const response = await request(weatherPath + suffix, { headers: { Authorization: 'Bearer invalid' } });
+    assert.equal(response.status, 400, suffix);
+    assert.equal(response.headers.get('Payment-Required'), null);
+  }
+  assert.equal(dbs.size, 0);
+});
+
+test('weather caches and revalidates MET forecasts, and a normalized prepaid query charges once per UTC day', async (t) => {
+  const { env, request, dbs } = fixture();
+  const db = storage();
+  const start = Date.parse('2026-12-05T23:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: start + 55 * 60_000 });
+  let met = new MetWeather({ storage: db });
+  env.MET_WEATHER = { getByName(name) {
+    assert.equal(name, 'met-weather');
+    return { fetch: (url) => met.fetch(new Request(url)) };
+  } };
+  const lastModified = 'Sat, 05 Dec 2026 22:30:00 GMT';
+  const reads = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=59.9127&lon=10.7461');
+    assert.equal(init.redirect, 'manual');
+    assert.match(init.headers['User-Agent'], /phantompipe\.com/);
+    if (init.headers['If-Modified-Since']) {
+      assert.equal(init.headers['If-Modified-Since'], lastModified);
+      return new Response(null, { status: 304, headers: { Expires: 'Sun, 06 Dec 2026 00:12:00 GMT' } });
+    }
+    return Response.json({
+      geometry: { coordinates: [10.7461, 59.9127, 12] },
+      properties: {
+        meta: { updated_at: '2026-12-05T22:30:00Z' },
+        timeseries: Array.from({ length: 28 }, (_, i) => ({
+          time: new Date(start + 3600_000 * i).toISOString(),
+          data: { instant: { details: { air_temperature: i, wind_speed: 4 } },
+            next_1_hours: { details: { precipitation_amount: 0 }, summary: { symbol_code: 'cloudy' } } },
+        })),
+      },
+    }, { headers: { Expires: 'Sat, 05 Dec 2026 23:58:00 GMT', 'Last-Modified': lastModified } });
+  });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  const query = weatherPath + '?city=Oslo&country=NO';
+  const unpaid = await request(query);
+  assert.equal(unpaid.status, 402);
+  assert.equal((await unpaid.json()).discovery_only, undefined);
+  const offer = JSON.parse(Buffer.from(unpaid.headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '3'.repeat(64));
+  const proof = await signX402V2(payer, offer, 'a', '1500', { includeExtensions: true });
+  assert.equal((await parseX402(proof['Payment-Signature'], 2))?.units, '1500');
+  met = new MetWeather({ storage: db });
+  const paid = await request(query, { headers });
+  assert.equal(paid.status, 200);
+  assert.ok(paid.headers.get('Prepaid-Receipt'));
+  const result = await paid.json();
+  assert.deepEqual(result.location, { lat: 59.9127, lon: 10.7461, name: 'Oslo', country: 'NO', elevation_m: 12 });
+  assert.deepEqual(result.current, { time: '2026-12-05T23:00:00.000Z', temperature_c: 0, wind_speed_m_s: 4,
+    precipitation_next_hour_mm: 0, symbol_code: 'cloudy' });
+  assert.equal(result.hourly.length, 24);
+  assert.equal(result.hourly[0].time, '2026-12-06T00:00:00.000Z');
+  assert.equal(result.hourly[23].time, '2026-12-06T23:00:00.000Z');
+  assert.equal(result.source_date, '2026-12-05');
+  assert.equal(result.source_updated_at, '2026-12-05T22:30:00.000Z');
+  assert.deepEqual(result.attribution.map(({ credit, licenses }) => [credit, licenses]),
+    [['MET Norway', ['NLOD 2.0', 'CC BY 4.0']], ['GeoNames', ['CC BY 4.0']]]);
+  assert.equal(result.amount_usd, '0.0015');
+  assert.deepEqual(result.next, []);
+  const repeat = await request(weatherPath + '?city=%20oslo%2C%20no%20', { headers });
+  assert.equal(repeat.headers.get('Prepaid-Receipt'), paid.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(await repeat.json(), result);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+  t.mock.timers.tick(10 * 60_000);
+  const next = await request(query, { headers });
+  assert.equal(next.status, 200);
+  const fresh = await next.json();
+  assert.equal(fresh.snapshot_date, '2026-12-06');
+  assert.equal(fresh.current.temperature_c, 1);
+  assert.equal(fresh.source_date, '2026-12-05');
+  assert.equal(ledger.get(accountKey).balanceUnits, '2000');
+  assert.equal(reads.mock.callCount(), 2);
+  assert.equal((await request(query, { headers })).status, 200);
+  assert.equal(reads.mock.callCount(), 2);
+});
+
+test('weather source failure is free and Retry-After suppresses further upstream traffic across locations', async (t) => {
+  const { env, request, dbs } = fixture();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:00:00Z') });
+  const met = new MetWeather({ storage: storage() });
+  env.MET_WEATHER = { getByName: () => ({ fetch: (url) => met.fetch(new Request(url)) }) };
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response(null, {
+    status: 429, headers: { 'Retry-After': '50' },
+  }));
+  for (const query of ['?lat=1&lon=2', '?city=Paris']) {
+    const response = await request(weatherPath + query, { headers: { 'Payment-Signature': 'invalid' } });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Retry-After'), '50');
+    assert.equal(response.headers.get('Payment-Required'), null);
+    const { error, charged } = await response.json();
+    assert.equal(error, 'source_unavailable');
+    assert.equal(charged, false);
+  }
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(dbs.size, 0);
+});
 
 test('bare Base gas probes advertise both rails and Bazaar schemas without reading or charging', async (t) => {
   const { request, dbs } = fixture();

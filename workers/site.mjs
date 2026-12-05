@@ -30,6 +30,7 @@ import { handleUsBusinesses } from './us-businesses.mjs';
 import { readVariants, recordVariant } from './variant-stats.mjs';
 import { handleWalletCheck, walletCheckExample, walletCheckPath } from './wallet-check.mjs';
 import { handleWalletWatch, pollWalletWatch, walletWatchPath } from './wallet-watch.mjs';
+import { handleWeather, weatherDiscovery, weatherPath } from './weather.mjs';
 import { handleWebRead, webReadExample, webReadPath } from './web-read.mjs';
 import { handleNameLookup, nameLookupExample, nameLookupPath } from './name-lookup.mjs';
 import { handleX402Check, x402CheckPath } from './x402-check.mjs';
@@ -38,6 +39,7 @@ export { RivalSnapshots } from './rival-changes.mjs';
 export { SecEdgar } from './sec-filings.mjs';
 export { SanctionsSnapshots } from './sanctions-sources.mjs';
 export { WalletWatches } from './wallet-watch.mjs';
+export { MetWeather } from './weather.mjs';
 export { PayPerCallLedger as UkCompanyResults } from './pay-per-call.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult });
@@ -51,6 +53,7 @@ function x402Discovery(request, url) {
     url.origin + rivalsPath + '?' + new URLSearchParams(rivalsExample),
     url.origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
     url.origin + ipLookupPath + '?ip=' + ipLookupExample,
+    url.origin + weatherPath + '?' + new URLSearchParams(weatherDiscovery.queryParams),
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
     url.origin + walletWatchPath,
@@ -189,6 +192,7 @@ const site = {
     if (pathname.startsWith(walletWatchPath + '/')) return pollWalletWatch(request, env, pathname.slice(walletWatchPath.length + 1));
     if (pathname === tokenCheckPath) return handleTokenCheck(request, env);
     if (pathname === baseGasPath) return handleBaseGas(request, env);
+    if (pathname === weatherPath) return handleWeather(request, env);
     if (pathname === emailCheckPath) return handleEmailCheck(request, env);
     if (pathname === domainCheckPath) return handleDomainCheck(request, env);
     if (pathname === packageCheckPath) return handlePackageCheck(request, env);

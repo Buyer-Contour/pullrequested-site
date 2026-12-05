@@ -57,6 +57,10 @@ class_name = "SanctionsSnapshots"
 name = "WALLET_WATCHES"
 class_name = "WalletWatches"
 
+[[durable_objects.bindings]]
+name = "MET_WEATHER"
+class_name = "MetWeather"
+
 [[ratelimits]]
 name = "UK_COMPANY_LOOKUPS"
 namespace_id = "1001"
@@ -85,3 +89,7 @@ new_sqlite_classes = ["SanctionsSnapshots"]
 [[migrations]]
 tag = "wallet-watch-v1"
 new_sqlite_classes = ["WalletWatches"]
+
+[[migrations]]
+tag = "weather-v1"
+new_sqlite_classes = ["MetWeather"]
