@@ -114,8 +114,11 @@ const sanctionsFeeds = new Map([
     <idList><id><idType>Digital Currency Address - ETH</idType><idNumber>${sanctionsAddress}</idNumber></id></idList></sdnEntry></sdnList>`],
   [sanctionsSources.ofac_sdn.listed_date_url, `<?xml version="1.0"?><Sanctions>
     <DateOfIssue CalendarTypeID="1"><Year>2026</Year><Month>11</Month><Day>21</Day></DateOfIssue>
-    <SanctionsEntries><SanctionsEntry ProfileID="36"><EntryEvent EntryEventTypeID="1">
+    <SanctionsEntries><SanctionsEntry ProfileID="36" ListID="1550"><EntryEvent EntryEventTypeID="1">
     <Date CalendarTypeID="1"><Year>1999</Year><Month>6</Month><Day>11</Day></Date>
+    </EntryEvent></SanctionsEntry>
+    <SanctionsEntry ListID="91512" ProfileID="36"><EntryEvent EntryEventTypeID="1">
+    <Date CalendarTypeID="1"><Year>2006</Year><Month>4</Month><Day>12</Day></Date>
     </EntryEvent></SanctionsEntry></SanctionsEntries></Sanctions>`],
   [sanctionsSources.uk_sanctions_list.url, `<?xml version="1.0"?><Designations><DateGenerated>25/11/2026</DateGenerated>
     <Designation><UniqueID>CTD0001</UniqueID><DateDesignated>30/07/2019</DateDesignated><Names>

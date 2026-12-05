@@ -1,6 +1,7 @@
 const ofacXml = 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML';
 const ofacAdvanced = 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML';
 const ofacFileHost = 'https://wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com';
+const ofacSdnListId = '1550';
 const ukXml = 'https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml';
 
 export const sanctionsSources = {
@@ -132,7 +133,10 @@ function indexAddresses(addresses) {
 async function ofacDates() {
   const dates = new Map();
   const { header } = await readXml(ofacAdvanced, 'Sanctions', 'SanctionsEntry', (xml) => {
-    const profileId = /^<SanctionsEntry\b[^>]*\bProfileID="(\d+)"/.exec(xml)?.[1];
+    const entry = xml.slice(0, xml.indexOf('>'));
+    const listId = /\bListID="(\d+)"/.exec(entry)?.[1];
+    if (listId !== ofacSdnListId) return;
+    const profileId = /\bProfileID="(\d+)"/.exec(entry)?.[1];
     const event = /<EntryEvent\b[^>]*\bEntryEventTypeID="1"[^>]*>([\s\S]*?)<\/EntryEvent>/.exec(xml)?.[1];
     const part = event && tags(event, 'Date')[0];
     if (!profileId) throw new Error('invalid_ofac_profile');
