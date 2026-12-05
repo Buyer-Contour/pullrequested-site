@@ -1,4 +1,5 @@
 import { chargeForResult, failure } from './pay-per-call.mjs';
+import { nextLinksSchema } from './next-routes.mjs';
 import { CompaniesHouseThrottle, companiesAttribution, companiesLicenceUrl, companiesRegisterUrl, companiesSource,
   fetchCompaniesHouse } from './uk-company-query.mjs';
 
@@ -42,7 +43,7 @@ function sourced(company, retrievedAt) {
 export const ukCompanyDiscovery = {
   queryParams: { number: ukCompanyExample },
   querySchema,
-  outputSchema: { type: 'object', required: Object.keys(outputProperties), properties: outputProperties },
+  outputSchema: { type: 'object', required: Object.keys(outputProperties), properties: { ...outputProperties, next: nextLinksSchema } },
   outputExample: sourced({
     company_number: ukCompanyExample, name: 'TESCO PLC', status: 'active', incorporated_on: '1947-11-27',
     registered_office_address: { address_line_1: 'Tesco House', locality: 'Welwyn Garden City', postal_code: 'AL7 1GA' },

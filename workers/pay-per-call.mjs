@@ -3,6 +3,8 @@ import { Challenge, Credential, Receipt } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
 import { formatUnits } from 'viem';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
+import { followOnStatsPath, legacyFollowOnPath, listFollowOns, recordFollowOn } from './follow-on-stats.mjs';
+import { paidNext, paidRouteId } from './next-routes.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
 import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
@@ -21,7 +23,7 @@ const json = (body, status = 200, headers = {}) => Response.json(body, {
   headers: { 'Cache-Control': 'no-store', ...headers },
 });
 
-export async function readLedgerExport(request, env) {
+function ledgerReadError(request, env) {
   if (!env.LEDGER_EXPORT_TOKEN) return json({ error: 'not_found' }, 404);
   if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, { Allow: 'GET' });
   const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
@@ -29,6 +31,11 @@ export async function readLedgerExport(request, env) {
   if (!token || !timingSafeEqual(hash(token), hash(env.LEDGER_EXPORT_TOKEN))) {
     return json({ error: 'unauthorized' }, 401, { 'WWW-Authenticate': 'Bearer' });
   }
+}
+
+export async function readLedgerExport(request, env) {
+  const denied = ledgerReadError(request, env);
+  if (denied) return denied;
   const url = new URL('https://results.internal' + ledgerExportPath);
   const prefix = new URL(request.url).searchParams.get('prefix');
   if (prefix !== null) url.searchParams.set('prefix', prefix);
@@ -39,6 +46,18 @@ export async function readLedgerExport(request, env) {
     });
   } catch {
     return json({ error: 'ledger_export_unavailable' }, 503);
+  }
+}
+
+export async function readFollowOnStats(request, env) {
+  const denied = ledgerReadError(request, env);
+  if (denied) return denied;
+  const url = new URL('https://results.internal' + followOnStatsPath);
+  url.search = new URL(request.url).search;
+  try {
+    return await env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName).fetch(url.toString());
+  } catch {
+    return json({ error: 'follow_on_stats_unavailable' }, 503);
   }
 }
 
@@ -161,7 +180,18 @@ async function fingerprint(authorization) {
   return Buffer.from(hash).toString('hex');
 }
 
-export async function chargeForResult(request, env, {
+export async function chargeForResult(request, env, options) {
+  const response = await charge(request, env, options);
+  const route = paidRouteId(options.scope);
+  if (!route || !response.ok || options.sample || !['Prepaid-Receipt', 'Payment-Receipt', 'Payment-Response', 'X-Payment-Response']
+    .some((header) => response.headers.has(header))) return response;
+  const result = await response.json();
+  const headers = new Headers(response.headers);
+  headers.delete('Content-Length');
+  return Response.json({ ...result, next: paidNext(route, result, options.scope) }, { status: response.status, headers });
+}
+
+async function charge(request, env, {
   amount, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
   sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, oncePerOrder = false, perPayment = false,
 }) {
@@ -408,6 +438,7 @@ export class PayPerCallLedger {
     }
     const paid = { paid: true, hash: saved.hash, receipt, result: saved.result };
     this.storage.kv.put(key, paid);
+    recordFollowOn(this.storage, { scope, payer: saved.payer });
     notifyPayment(this.ctx, this.env, () => ({
       rail: 'mpp', scope, funders: [saved.payer], units: saved.challenge.request.amount, transaction: saved.hash,
     }));
@@ -418,6 +449,11 @@ export class PayPerCallLedger {
     const url = new URL(request.url);
     const path = url.pathname;
     if (path === ledgerExportPath) return exportLedgerPage(request, this.storage);
+    if (path === followOnStatsPath) return listFollowOns(request, this.storage);
+    if (path === legacyFollowOnPath && request.method === 'POST') {
+      recordFollowOn(this.storage, await request.json());
+      return new Response(null, { status: 204 });
+    }
     if (request.method === 'GET' && path === '/paid-order') {
       const paid = this.storage.kv.get(orderKey(url.searchParams.get('scope')));
       return paid?.paid ? paidOrderResponse(paid) : new Response(null, { status: 404 });
@@ -436,7 +472,8 @@ export class PayPerCallLedger {
     if (request.method === 'POST' && path.startsWith('/prepaid/')) {
       const input = await request.json();
       const purchase = (key) => handlePrepaidLedger(this.storage, path, input, (...args) => verifyBaseDeposit(this.env, ...args),
-        (event) => notifyPayment(this.ctx, this.env, () => event), key);
+        (event) => notifyPayment(this.ctx, this.env, () => event), key,
+        (payer) => recordFollowOn(this.storage, { scope: input.scope, payer, kind: 'prepaid' }));
       if (path === '/prepaid/purchase' && input.oncePerOrder) {
         return this.queuePayment(async () => {
           const key = orderKey(input.scope);
@@ -491,10 +528,16 @@ export class PayPerCallLedger {
     if (payment) {
       const { alert, ...recorded } = payment;
       this.storage.kv.put('result', { ...snapshot, ...recorded });
-      if (alert && !snapshot.receipt && recorded.receipt) {
+      if (alert && !snapshot.receipt && recorded.receipt && this.ctx.waitUntil) {
+        const transaction = Receipt.deserialize(recorded.receipt).reference;
+        const time = Date.now();
+        const payment = confirmedTempoPaymentDetails(alert, transaction, mppConfig(this.env));
+        this.ctx.waitUntil(payment.then((confirmed) => confirmed && this.env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName)
+          .fetch('https://results.internal' + legacyFollowOnPath, { method: 'POST', body: JSON.stringify({
+            scope: snapshot.scope, payer: confirmed.payer, receipt: transaction, time,
+          }) })).catch(() => console.warn('Legacy Tempo follow-on purchase counter unavailable')));
         notifyPayment(this.ctx, this.env, async () => {
-          const transaction = Receipt.deserialize(recorded.receipt).reference;
-          const confirmed = await confirmedTempoPaymentDetails(alert, transaction, mppConfig(this.env));
+          const confirmed = await payment;
           return {
             rail: 'mpp', scope: snapshot.scope, funders: confirmed ? [confirmed.payer] : [],
             units: alert.challenge.request.amount, transaction, query: alert.filter ?? snapshot.result.filter,
@@ -559,6 +602,7 @@ export class PayPerCallLedger {
       ? x402Response(paid.hash, proof.payer, version ?? paid.version) : { 'Payment-Receipt': paid.receipt });
     const paymentPayer = oncePerOrder ? { payer: proof.payer } : {};
     const alertPurchase = (paid, { scope: paidScope = scope, payer = proof.payer, units, query = filter } = {}) => {
+      recordFollowOn(this.storage, { scope: paidScope, payer });
       notifyPayment(this.ctx, this.env, () => ({
         rail: paid.version ? 'x402' : 'mpp', scope: paidScope, funders: [payer],
         transaction: paid.hash ?? Receipt.deserialize(paid.receipt).reference,

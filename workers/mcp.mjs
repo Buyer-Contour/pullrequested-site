@@ -2,6 +2,7 @@ import serverManifest from '../server.json' with { type: 'json' };
 import { baseGasDocs, baseGasExample, baseGasPath, baseGasPrice } from './base-gas.mjs';
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { emailCheckDiscovery, emailCheckDocs, emailCheckPath, emailCheckPrice, normalizeEmail } from './email-check.mjs';
+import { nextRouteDescription, paidRouteId } from './next-routes.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
 import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
@@ -181,7 +182,11 @@ function validArguments(args, schema) {
 }
 
 function toolResult(data, isError = false) {
-  return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data, ...(isError && { isError }) };
+  const url = data.url ?? data.pay_url;
+  const paid = URL.canParse(url) && paidRouteId(new URL(url).pathname);
+  if (paid && !data.id) data = { ...data, paid_answer: nextRouteDescription };
+  return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data,
+    ...(paid && data.id && { _meta: { 'com.phantompipe/paid-answer': nextRouteDescription } }), ...(isError && { isError }) };
 }
 
 async function callTool(name, args, siteRequest) {
@@ -368,6 +373,7 @@ async function callTool(name, args, siteRequest) {
 
   return toolResult({
     offer_url: new URL('/offer.json', offer.url).href,
+    paid_answer: nextRouteDescription,
     fixed_price_services: fixed.services,
     free_tools: freeTools,
     pay_per_call: payPerCall,
@@ -418,7 +424,7 @@ function describeMcp(accept) {
   const docs = '/docs/#mcp';
   const serverCard = '/.well-known/mcp.json';
   const registryManifest = '/server.json';
-  const description = 'Connect an MCP client using Streamable HTTP. Send JSON-RPC requests by POST to /mcp.';
+  const description = 'Connect an MCP client using Streamable HTTP. Send JSON-RPC requests by POST to /mcp. ' + nextRouteDescription;
   if (accepts(accept, ['text/html'])) {
     return new Response(
       `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phantom Pipe MCP</title><link rel="stylesheet" href="/styles.css"><main class="wrap"><h1>Phantom Pipe MCP</h1><p>${description}</p><p><a href="${docs}">MCP setup guide</a> · <a href="${serverCard}">Server card</a> · <a href="${registryManifest}">Registry manifest</a></p></main></html>`,

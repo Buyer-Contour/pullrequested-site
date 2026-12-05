@@ -14,6 +14,8 @@ import { Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
 import { emailCheckDiscovery, emailCheckExample, emailCheckPath } from '../workers/email-check.mjs';
+import { followOnStatsPath, recordFollowOn } from '../workers/follow-on-stats.mjs';
+import { nextRouteMap, paidNext } from '../workers/next-routes.mjs';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
@@ -813,6 +815,80 @@ test('ledger export is GET-only and rejects unauthorized requests before calling
   assert.equal(dbs.size, 0);
 });
 
+test('each paid offer has follow-on rules and only valid inputs produce links', () => {
+  const { pay_per_call: offers } = JSON.parse(readFileSync(new URL('../public/offer.json', import.meta.url)));
+  const byId = new Map(offers.map((offer) => [offer.id, offer]));
+  const address = walletCheckExample;
+  const cases = {
+    'uk-new-companies': [{ companies: [{ company_number: '00445790', name: 'Tesco' }] }, [['uk-company', 'number', '00445790']]],
+    'uk-company': [{ company: { name: 'Tesco', sic_codes: ['47110'] } }, [
+      ['sanctions-check', 'name', 'Tesco'], ['uk-new-companies', 'sic', '47110'],
+    ]],
+    'us-new-businesses': [{ businesses: [{ name: 'Acme & Sons' }] }, [['sanctions-check', 'name', 'Acme & Sons']]],
+    'sec-filings': [{ name: 'Apple Inc.', website: 'https://www.apple.com/' }, [
+      ['domain-check', 'domain', 'www.apple.com'], ['buyer-map', 'domain', 'www.apple.com'], ['sanctions-check', 'name', 'Apple Inc.'],
+    ]],
+    'rival-changes': [{ rows: [{ status: 'changed', source_url: 'https://botto.com/a' },
+      { status: 'unchanged', source_url: 'https://example.net' }] }, [['domain-check', 'domain', 'botto.com'], ['buyer-map', 'domain', 'botto.com']]],
+    'buyer-map': [{ filter: { domain: 'example.com' }, account: { name: 'Acme' } }, [
+      ['domain-check', 'domain', 'example.com'], ['sanctions-check', 'name', 'Acme'],
+    ]],
+    'domain-check': [{ domain: 'example.net' }, [['buyer-map', 'domain', 'example.net']]],
+    'email-check': [{ domain: 'example.net' }, [['domain-check', 'domain', 'example.net'], ['buyer-map', 'domain', 'example.net']]],
+    'listing-check': [{ url: 'https://example.com/api/pay' }, [['domain-check', 'domain', 'example.com'], ['buyer-map', 'domain', 'example.com']]],
+    'wallet-check': [{ address }, [['name-lookup', 'address', address], ['token-check', 'address', address], ['sanctions-check', 'address', address]]],
+    'token-check': [{ address }, [['wallet-check', 'address', address], ['name-lookup', 'address', address], ['sanctions-check', 'address', address]]],
+    'name-lookup': [{ address }, [['wallet-check', 'address', address], ['token-check', 'address', address], ['sanctions-check', 'address', address]]],
+    'sanctions-check': [{ query: { address } }, [['wallet-check', 'address', address], ['name-lookup', 'address', address]]],
+    'listing-order': [{ order_id: 'test' }, []],
+  };
+  for (const { id } of offers) assert.ok(Object.hasOwn(cases, id) && Object.hasOwn(nextRouteMap, id), id);
+  for (const [id, [answer, expected]] of Object.entries(cases)) {
+    assert.deepEqual(nextRouteMap[id](answer).filter(({ value }) => value).map(({ route, key, value }) => [route, key, value]), expected, id);
+    assert.deepEqual(paidNext(id, answer), expected.filter(([route]) => byId.has(route)).map(([route, key, value]) => {
+      const offer = byId.get(route);
+      const url = new URL(offer.url);
+      url.searchParams.set(key, value);
+      return { route, url: url.href, price: offer.prepaid.amount, why: nextRouteMap[id](answer).find((item) => item.route === route).why };
+    }), id);
+  }
+  assert.deepEqual(paidNext('wallet-check', { address: zeroAddress }), []);
+  assert.deepEqual(paidNext('email-check', { domain: 'example.com/?injected=parameter' }), []);
+  assert.deepEqual(paidNext('sec-filings', { website: 'https://user:pass@example.com/' }), []);
+});
+
+test('follow-on stats validate the token and count cross-route purchases on the second UTC day', async () => {
+  const { env, dbs, request } = fixture();
+  const authorization = { Authorization: 'Bearer test-export-token' };
+  assert.equal((await request(followOnStatsPath, { headers: authorization })).status, 404);
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  assert.equal((await request(followOnStatsPath)).status, 401);
+  assert.equal((await request(followOnStatsPath, { method: 'POST', headers: authorization })).status, 405);
+  assert.equal(dbs.size, 0);
+  env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const db = dbs.get('company-payment-ledger');
+  const settleRoute = (route, payer, at, options = {}) => recordFollowOn(db, {
+    scope: '/api/mpp/' + route + ':private input', payer, time: Date.parse(at), ...options,
+  });
+  settleRoute('wallet-check', from, '2026-01-01T23:54:00Z');
+  settleRoute('wallet-check', from, '2026-01-01T23:55:00Z');
+  settleRoute('token-check', from, '2026-01-02T00:00:00Z', { receipt: tx });
+  settleRoute('name-lookup', from, '2026-01-02T00:10:00Z', { receipt: tx });
+  settleRoute('name-lookup', from, '2026-01-02T00:20:00Z');
+  settleRoute('buyer-map', from, '2026-01-03T00:21:00Z');
+  settleRoute('name-lookup', from, '2026-01-03T00:22:00Z', { kind: 'prepaid' });
+  settleRoute('email-check', 'another payer', '2026-01-02T01:00:00Z');
+  const response = await request(followOnStatsPath + '?from=2026-01-01&through=2026-01-03', { headers: authorization });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await response.json(), { from: '2026-01-01', through: '2026-01-03', counts: [
+    { day: '2026-01-02', from: 'token-check', to: 'name-lookup', count: 1 },
+    { day: '2026-01-02', from: 'wallet-check', to: 'token-check', count: 1 },
+  ] });
+  assert.doesNotMatch(JSON.stringify([...db.values]), /private input|another payer|0x/);
+  assert.equal((await request(followOnStatsPath + '?from=2026-02-30', { headers: authorization })).status, 400);
+});
+
 test('ledger export paginates only the requested purchase or top-up prefix without writes', async (t) => {
   const { env, dbs, request } = fixture();
   const route = '/api/internal/ledger-export';
@@ -1025,13 +1101,14 @@ test('buyer map validates before payment, offers all rails, and returns a dated,
   assert.equal(paid.status, 200);
   const receipt = paid.headers.get('Prepaid-Receipt');
   assert.ok(receipt && receipt !== sampleReceipt);
+  const paidReport = { ...report, next: paidNext('buyer-map', report) };
   const upstreamCalls = fetchMock.mock.callCount();
   const repeat = await request(route + '?domain=WWW.EXAMPLE.COM.', { headers });
   assert.equal(repeat.headers.get('Prepaid-Receipt'), receipt);
-  assert.deepEqual(await repeat.json(), report);
+  assert.deepEqual(await repeat.json(), paidReport);
   const postRepeat = await request(route, { method: 'POST', body: '{"domain":"WWW.EXAMPLE.COM."}', headers });
   assert.equal(postRepeat.headers.get('Prepaid-Receipt'), receipt);
-  assert.deepEqual(await postRepeat.json(), report);
+  assert.deepEqual(await postRepeat.json(), paidReport);
   assert.equal(fetchMock.mock.callCount(), upstreamCalls);
   const other = await funded('0x' + '9'.repeat(64));
   assert.equal((await request(url + '&sample=true', { headers: other })).status, 409);
@@ -1560,7 +1637,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal(paid.status, 200);
   assert.ok(paid.headers.has('Prepaid-Receipt'));
   const paidBody = await paid.json();
-  assert.deepEqual(paidBody, sampleBody);
+  assert.deepEqual(paidBody, { ...sampleBody, next: paidNext('uk-new-companies', sampleBody) });
   const repeat = await request(path + '?town=Manchester,LONDON,Birmingham&sic=63120,63110,62020,62012&days=7', { headers });
   assert.equal(repeat.headers.get('Prepaid-Receipt'), paid.headers.get('Prepaid-Receipt'));
   assert.deepEqual(await repeat.json(), paidBody);
@@ -1913,7 +1990,7 @@ test('shared charge accepts a sibling scope, variable price, exact Base proof an
   for (const nonce of ['2', '3']) {
     const reply = await call(await signed(nonce, '300000'));
     assert.equal(reply.status, 200);
-    assert.deepEqual(await reply.json(), result);
+    assert.deepEqual(await reply.json(), { ...result, next: [] });
     assert.equal(JSON.parse(Buffer.from(reply.headers.get('Payment-Response'), 'base64')).transaction, tx);
   }
   assert.equal(paid, 1);
@@ -1960,7 +2037,7 @@ test('a repriced Tempo report honors only an old challenge with a confirmed tran
     const paid = await call('0.02', updated, authorization);
     assert.equal(paid.status, 200);
     assert.equal(Receipt.fromResponse(paid).reference, tx);
-    assert.deepEqual(await paid.json(), old);
+    assert.deepEqual(await paid.json(), { ...old, next: [] });
   }
 });
 
@@ -2285,8 +2362,25 @@ test('wallet checks debit a funded prepaid key only once for the normalized addr
   assert.equal(second.status, 200);
   assert.ok(first.headers.get('Prepaid-Receipt'));
   assert.equal(second.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
-  assert.deepEqual(await second.json(), await first.json());
+  const wallet = await first.json();
+  assert.deepEqual(await second.json(), wallet);
+  const token = wallet.next.find(({ route }) => route === 'token-check');
+  assert.equal(new URL(token.url).searchParams.get('address'), walletCheckExample);
+  assert.equal(token.price, '0.0015');
   assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+  const followOn = () => chargeForResult(new Request(token.url, { headers }), env, {
+    amount: token.price, scope: tokenCheckPath + ':' + walletCheckExample, description: 'Base ERC-20 token check',
+    result: { address: walletCheckExample, source_retrieved_at: wallet.source_retrieved_at },
+  });
+  const purchase = await followOn();
+  assert.equal(purchase.status, 200);
+  assert.equal((await followOn()).headers.get('Prepaid-Receipt'), purchase.headers.get('Prepaid-Receipt'));
+  assert.equal(ledger.get(accountKey).balanceUnits, '2000');
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const stats = await request(followOnStatsPath, { headers: { Authorization: 'Bearer test-export-token' } });
+  assert.deepEqual((await stats.json()).counts, [{
+    day: new Date().toISOString().slice(0, 10), from: 'wallet-check', to: 'token-check', count: 1,
+  }]);
 });
 
 const gasQuery = baseGasPath + '?snapshot=latest';
@@ -2594,6 +2688,7 @@ test('token check reads one finalized block and charges prepaid once across GET 
   const result = await first.json();
   assert.deepEqual(result, {
     ...tokenCheckDiscovery.outputExample,
+    next: paidNext('token-check', tokenCheckDiscovery.outputExample),
     block_number: 66, source_date: new Date(0x6955b900 * 1000).toISOString(),
     source_retrieved_at: '2026-12-05T23:55:00.000Z', snapshot_date: '2026-12-05',
     total_supply_raw: tokenSupply.toString(), total_supply: '123456789012345.678901',
@@ -3012,6 +3107,7 @@ test('name lookups debit a funded prepaid key once per normalized name and UTC d
   assert.equal(Object.keys(result)[0], 'gaps');
   assert.deepEqual({ ...result, source_retrieved_at: null, snapshot_date: null }, {
     ...nameLookupDiscovery.outputExample, chains: [{ chain: 'eip155:8453', block_number: 66, source_date: new Date(0x6955b900 * 1000).toISOString() }],
+    next: paidNext('name-lookup', nameLookupDiscovery.outputExample),
     source_date: new Date(0x6955b900 * 1000).toISOString(), source_retrieved_at: null, snapshot_date: null,
   });
   const second = await request(nameLookupPath, { method: 'POST', headers, body: JSON.stringify({ name: 'JESSE.Base.eth' }) });
@@ -3467,7 +3563,7 @@ test('CDP uncertain settle recovers onchain without double-submitting to direct 
   assert.equal(JSON.parse(Buffer.from(retry.headers.get('Payment-Response'), 'base64')).transaction, tx);
   const replay = await call(headers, '0.0015');
   assert.equal(replay.status, 200);
-  assert.deepEqual(await replay.json(), result);
+  assert.deepEqual(await replay.json(), { ...result, next: [] });
   assert.equal(directCalls, 0);
 });
 

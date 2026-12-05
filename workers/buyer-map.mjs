@@ -1,4 +1,5 @@
 import { chargeForResult, failure } from './pay-per-call.mjs';
+import { nextLinksSchema } from './next-routes.mjs';
 
 export const buyerMapPath = '/api/mpp/buyer-map';
 export const buyerMapPrice = '0.0015';
@@ -27,6 +28,7 @@ const discovery = {
       account: { type: ['object', 'null'] }, buyer_roles: { type: 'array', items: { type: 'object' } },
       signals: { type: 'array', items: { type: 'object' } }, gaps: { type: 'array', items: { type: 'string' } },
       amount_usd: { type: 'string' }, filter: { type: 'object', required: ['domain'], properties: { domain: { type: 'string' } } },
+      next: nextLinksSchema,
       snapshot_date: { type: 'string', format: 'date' }, data_source: { const: source },
       source_retrieved_at: { type: 'string', format: 'date-time' },
     },

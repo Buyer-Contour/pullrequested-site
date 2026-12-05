@@ -28,6 +28,11 @@
       "docs_url": "https://phantompipe.com/docs/#x402-check"
     }
   ],
+  "paid_answers": {
+    "next": "Related paid GET links prefilled with available answer data. Each entry gives route, url, price (decimal USD), and why. An empty list means no valid follow-on is available. Each follow-on is a separate purchase.",
+    "schema_url": "https://phantompipe.com/openapi.json#/components/schemas/PaidNextLinks",
+    "docs_url": "https://phantompipe.com/docs/#next-routes"
+  },
   "pay_per_call": [
     {
       "id": "uk-new-companies",

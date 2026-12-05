@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { nextLinksSchema } from './next-routes.mjs';
 
 export const usBusinessesPath = '/api/mpp/us-new-businesses';
 export const usBusinessesPrice = '0.0015';
@@ -161,5 +162,5 @@ export const usBusinessesDiscovery = {
     data_source: usBusinessesSource, source_retrieved_at: '2026-12-04T12:00:00.000Z',
     filter: { state: 'CO', days: 7, entity_type: null, keyword: null }, snapshot_date: '2026-12-04',
   },
-  outputSchema,
+  outputSchema: { ...outputSchema, properties: { ...outputSchema.properties, next: nextLinksSchema } },
 };

@@ -7,7 +7,8 @@
   "websiteUrl": "https://phantompipe.com/docs/",
   "_meta": {
     "io.modelcontextprotocol.registry/publisher-provided": {
-      "sanctions_check": "Informational list match with each list’s publication date, not a compliance determination or screening of record."
+      "sanctions_check": "Informational list match with each list’s publication date, not a compliance determination or screening of record.",
+      "paid_answer": "Paid answers include query-prefilled next links to related paid routes."
     }
   },
   "remotes": [
