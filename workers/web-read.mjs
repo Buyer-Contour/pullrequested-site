@@ -656,6 +656,28 @@ const allowedMediaTypes = new Set([
   'application/rss+xml', 'application/atom+xml',
 ]);
 
+function extractHeaderCharset(header) {
+  if (!header) return null;
+  const match = /;\s*charset\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s;]+))/i.exec(header);
+  return (match?.[1] || match?.[2] || match?.[3] || '').trim() || null;
+}
+
+function sniffMetaCharset(bytes) {
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.byteLength, 2048)));
+  const direct = /<meta\b[^>]*\bcharset\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'/>;]+))/i.exec(head);
+  if (direct) return (direct[1] || direct[2] || direct[3] || '').trim() || null;
+  return null;
+}
+
+function decodeBoundedText(bytes, contentTypeHeader) {
+  const label = extractHeaderCharset(contentTypeHeader) || sniffMetaCharset(bytes) || 'utf-8';
+  try {
+    return new TextDecoder(label, { fatal: false }).decode(bytes);
+  } catch {
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  }
+}
+
 function normalizeContentType(header) {
   if (!header) return null;
   const media = header.split(';', 1)[0].trim().toLowerCase();
@@ -806,7 +828,7 @@ async function fetchPublicPage(startUrl) {
       return fail({ message: 'unsupported_content_type', details: { charged: false, content_type: 'application/octet-stream' } }, 415);
     }
 
-    const raw = { text: new TextDecoder('utf-8', { fatal: false }).decode(rawBytes.bytes), truncated: rawBytes.truncated };
+    const raw = { text: decodeBoundedText(rawBytes.bytes, response.headers.get('Content-Type')), truncated: rawBytes.truncated };
     const contentType = declaredType ?? (/^\s*<(?:!doctype|html|head|body|main|article|h1|p|div)\b/i.test(raw.text) ? 'text/html' : 'text/plain');
 
     const fetchMs = Math.max(0, Date.now() - startedAt);

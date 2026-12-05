@@ -3961,3 +3961,28 @@ test('web-read rejects untyped binary downloads with free 415 without charging',
   assert.equal(res.status, 415);
   assert.equal(ledger.get(accountKey).balanceUnits, '5000');
 });
+
+test('web-read decodes non-UTF-8 pages using Content-Type charset', async (t) => {
+  const { request, dbs } = fixture();
+  // "<html><head><title>Café</title></head><body><p>Price: £100 at Café</p></body></html>" in windows-1252 / iso-8859-1
+  const latin1 = '<html><head><title>Caf\xe9</title></head><body><p>Price: \xa3100 at Caf\xe9</p></body></html>';
+  const bytes = Uint8Array.from(latin1, (ch) => ch.charCodeAt(0));
+  t.mock.method(globalThis, 'fetch', async () => new Response(bytes, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=windows-1252' },
+  }));
+
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+
+  const res = await request(webReadPath + '?url=' + encodeURIComponent('https://example.com/latin1'), {
+    headers: { Authorization: 'Bearer ' + key },
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.title, 'Café');
+  assert.match(body.markdown, /Price: £100 at Café/);
+  assert.ok(!body.markdown.includes('\ufffd'));
+});
