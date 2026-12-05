@@ -428,11 +428,22 @@ test('FX computes cross rates on the latest common date and charges a normalized
   assert.equal(latest.status, 200);
   const latestResult = await latest.json();
   assert.deepEqual([latestResult.requested_date, latestResult.rate_date, latestResult.converted_amount], [null, '2025-01-03', 104]);
+  const repeatLatest = await request(fxRatePath + '?base=EUR&quote=USD&amount=100', { headers });
+  assert.equal(repeatLatest.headers.get('Prepaid-Receipt'), latest.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(await repeatLatest.json(), latestResult);
+  assert.equal(ledger.get(account).balanceUnits, '1500');
   published = true;
   const omitted = await request(fxRatePath + '?base=EUR&quote=USD&amount=100', { headers });
-  assert.equal(omitted.headers.get('Prepaid-Receipt'), latest.headers.get('Prepaid-Receipt'));
-  assert.deepEqual(await omitted.json(), latestResult);
-  assert.equal(ledger.get(account).balanceUnits, '1500');
+  assert.equal(omitted.status, 200);
+  const publishedReceipt = omitted.headers.get('Prepaid-Receipt');
+  assert.ok(publishedReceipt);
+  assert.notEqual(publishedReceipt, latest.headers.get('Prepaid-Receipt'));
+  const publishedResult = await omitted.json();
+  assert.deepEqual([publishedResult.requested_date, publishedResult.rate_date, publishedResult.converted_amount], [null, '2025-01-06', 105]);
+  const repeatPublished = await request(fxRatePath + '?base=EUR&quote=USD&amount=100&date=', { headers });
+  assert.equal(repeatPublished.headers.get('Prepaid-Receipt'), publishedReceipt);
+  assert.deepEqual(await repeatPublished.json(), publishedResult);
+  assert.equal(ledger.get(account).balanceUnits, '0');
 });
 
 test('FX searches earlier ECB observations if the recent currency series do not overlap', async (t) => {
