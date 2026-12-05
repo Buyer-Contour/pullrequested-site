@@ -3919,3 +3919,28 @@ test('web-read defers upstream fetch inside chargeForResult so Tempo checkout us
   assert.equal(badCredRes.status, 400);
   assert.equal(fetches, 1);
 });
+
+test('web-read bounds table expansion for pathological wide and tall HTML tables', async (t) => {
+  const { request, dbs } = fixture();
+  const wideRow = '<tr>' + '<td>x</td>'.repeat(400) + '</tr>';
+  const tallRows = '<tr><td>a</td></tr>'.repeat(400);
+  const html = `<html><head><title>Big Table</title></head><body><table>${wideRow}${tallRows}</table></body></html>`;
+  t.mock.method(globalThis, 'fetch', async () => new Response(html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  }));
+
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+
+  const res = await request(webReadPath + '?url=' + encodeURIComponent('https://example.com/big-table'), {
+    headers: { Authorization: 'Bearer ' + key },
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  const lines = body.markdown.split('\n').filter((l) => l.startsWith('|'));
+  assert.ok(lines.length <= 201);
+  assert.ok(lines[0].split('|').length - 2 <= 50);
+});

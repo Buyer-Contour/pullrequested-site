@@ -12,6 +12,8 @@ const maxUrlLength = 2048;
 const maxBodyBytes = 4096;
 const maxResponseBytes = 1024 * 1024;
 const maxMarkdownChars = 100_000;
+const maxTableRows = 200;
+const maxTableCols = 50;
 const maxRedirects = 5;
 const fetchTimeoutMs = 8000;
 const retryAfter = 30;
@@ -369,15 +371,16 @@ function convertHtmlFragment(html, baseUrl) {
 
   const flushTable = () => {
     if (!tableRows.length) return;
-    const colCount = Math.max(...tableRows.map((row) => row.length));
+    const rows = tableRows.slice(0, maxTableRows);
+    const colCount = Math.min(maxTableCols, Math.max(...rows.map((row) => row.length)));
     if (colCount > 0) {
       const formatRow = (row) => {
-        const padded = [...row];
+        const padded = row.slice(0, colCount);
         while (padded.length < colCount) padded.push('');
         return '| ' + padded.map((cell) => cell.replace(/\|/g, '\\|').replace(/\n+/g, ' ').trim()).join(' | ') + ' |';
       };
-      const lines = [formatRow(tableRows[0]), '| ' + new Array(colCount).fill('---').join(' | ') + ' |'];
-      for (let i = 1; i < tableRows.length; i++) lines.push(formatRow(tableRows[i]));
+      const lines = [formatRow(rows[0]), '| ' + new Array(colCount).fill('---').join(' | ') + ' |'];
+      for (let i = 1; i < rows.length; i++) lines.push(formatRow(rows[i]));
       out.push('\n\n' + lines.join('\n') + '\n\n');
     }
     tableRows = [];
