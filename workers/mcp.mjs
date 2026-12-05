@@ -7,6 +7,7 @@ import { prepaidOffer } from './prepaid.mjs';
 import { fieldPrice, rivals, rivalsPath } from './rival-sources.mjs';
 import { validRivalWeek } from './rival-changes.mjs';
 import { tokenCheckDiscovery, tokenCheckDocs, tokenCheckPath, tokenCheckPrice } from './token-check.mjs';
+import { nameLookupDiscovery, nameLookupDocs, nameLookupPath, nameLookupPrice, parseNameLookup } from './name-lookup.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -120,6 +121,12 @@ const tools = [
     annotations: readOnly,
     inputSchema: tokenCheckDiscovery.querySchema,
   },
+  {
+    name: 'get_name_lookup_link',
+    description: 'Build a Basename or ENS lookup URL: name to address, or address to verified primary names. Send name or address, not both. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP; unresolved lookups are free. This tool does not read the chain or pay.',
+    annotations: readOnly,
+    inputSchema: nameLookupDiscovery.querySchema,
+  },
 ];
 
 function rpcFailure(id, code, message) {
@@ -163,6 +170,17 @@ async function callTool(name, args, siteRequest) {
       payment: 'Tempo MPP', amount_ousd: walletCheckPrice,
       alternative_payment: 'Base USDC x402', amount_usdc: walletCheckPrice, prepaid: prepaidOffer,
       charge_once_per: ['payer', 'normalized_address', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_name_lookup_link') {
+    let query;
+    try { query = parseNameLookup(args); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    const url = new URL(nameLookupPath, 'https://phantompipe.com');
+    url.searchParams.set(query.type, query.query);
+    return toolResult({ url: url.href, method: 'GET', docs_url: nameLookupDocs,
+      payment: 'Tempo MPP', amount_ousd: nameLookupPrice,
+      alternative_payment: 'Base USDC x402', amount_usdc: nameLookupPrice, prepaid: prepaidOffer,
+      charge_once_per: ['payer', 'normalized_query', 'utc_source_snapshot_date'], unresolved_results_free: true });
   }
   if (name === 'get_us_new_businesses_link') {
     let query;
@@ -394,7 +412,7 @@ async function dispatch(message, siteRequest) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: 'For Companies House lead lists of recent UK incorporations, buyer maps, rival reports, or Base wallet and token checks, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
+      instructions: 'For Companies House lead lists of recent UK incorporations, buyer maps, rival reports, Base wallet and token checks, or Basename and ENS lookups, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
     };
   } else if (method === 'ping') {
     result = {};

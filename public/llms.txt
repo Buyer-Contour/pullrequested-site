@@ -1,6 +1,6 @@
 # Phantom Pipe
 
-> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes or Base wallet and token checks. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
+> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes Base wallet and token checks, or Basename and ENS lookups. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
 
 ## First call
 
@@ -108,6 +108,14 @@ GET [a token check](https://phantompipe.com/api/mpp/token-check?address=0x833589
 The result reports code presence, name, symbol, decimals, raw and formatted total supply, the finalized Base block number and timestamp, and a BaseScan token link. No code or missing, reverted or unreadable methods yield null metadata. This does not verify compliance or safety.
 
 Pay 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. Repeat the same normalized address with the same payer on the same UTC snapshot date without another charge. Invalid input is a free 400; source outages are a free 503 with `Retry-After`. Use MCP's `get_token_check_link` to build the URL; payment happens over HTTP. [Guide](https://phantompipe.com/docs/#token-check).
+
+## Basename and ENS lookup (pay per call)
+
+GET [a name lookup](https://phantompipe.com/api/mpp/name-lookup?name=jesse.base.eth), GET `/api/mpp/name-lookup?address=0x…`, or POST JSON `{"name":"jesse.base.eth"}` or `{"address":"0x…"}`. Send exactly one of `name` or `address`. A bare GET or empty POST returns a discovery-only 402 with input and output schemas; do not pay it.
+
+A name returns its ETH address record and resolver: Basenames (`*.base.eth`) are read on Base, other ENS names on Ethereum mainnet through the ENS Universal Resolver. An address returns its verified ENS primary name and Basename primary name (each forward-resolves back to the address). Results include finalized block numbers and times per chain and gaps. Names that need an offchain CCIP-Read gateway (such as cb.id) are reported unresolved; text records and avatars are not included.
+
+Pay 0.0015 USDC with a prepaid Bearer key or via Base x402 (service pays gas), or 0.0015 OUSD via Tempo MPP (network fees extra). Unresolved names, and addresses with no verified primary name, return HTTP 200 free with `resolved: false`. A repeat with the same payer and normalized query on the same UTC snapshot date returns the saved result without another charge. Invalid input is a free 400; a source outage is a free 503 (`source_unavailable`); honor `Retry-After`. MCP's `get_name_lookup_link` builds the URL; payment and results are over HTTP. [Guide](https://phantompipe.com/docs/#name-lookup).
 
 ## Integrate
 

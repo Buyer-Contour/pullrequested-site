@@ -4,7 +4,11 @@ import { test } from 'node:test';
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from '@x402/extensions/bazaar';
 import { Challenge, Credential, Receipt } from 'mppx';
 import { Attribution } from 'mppx/tempo';
-import { encodeAbiParameters, encodeEventTopics, numberToHex, parseAbi, stringToHex, zeroAddress } from 'viem';
+import {
+  decodeFunctionData, encodeAbiParameters, encodeEventTopics, encodeFunctionData, encodeFunctionResult, namehash, numberToHex, parseAbi, stringToHex, toHex,
+  zeroAddress,
+} from 'viem';
+import { packetToBytes } from 'viem/ens';
 import { privateKeyToAccount } from 'viem/accounts';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import site from '../workers/site.mjs';
@@ -16,6 +20,7 @@ import { handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../worke
 import { tokenCheckDiscovery, tokenCheckExample, tokenCheckPath } from '../workers/token-check.mjs';
 import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../workers/wallet-check.mjs';
+import { nameLookupDiscovery, nameLookupExample, nameLookupPath } from '../workers/name-lookup.mjs';
 
 const origin = 'https://phantompipe.com';
 const tempoRecipient = /^MPP_PAY_TO = "([^"]+)"$/m.exec(readFileSync(new URL('../wrangler.site.toml', import.meta.url), 'utf8'))[1];
@@ -2079,6 +2084,244 @@ test('token check reads one finalized block and charges prepaid once across GET 
   assert.deepEqual([absent.is_contract, absent.name, absent.symbol, absent.decimals, absent.total_supply, absent.total_supply_raw],
     [false, null, null, null, null, null]);
   assert.equal(mock.mock.callCount() - before, 3, 'skip ERC-20 calls when code is absent');
+});
+
+const nameAbi = parseAbi([
+  'function resolver(bytes32 node) view returns (address)',
+  'function addr(bytes32 node) view returns (address)',
+  'function name(bytes32 node) view returns (string)',
+  'function nameForAddr(address addr) view returns (string)',
+  'function resolveWithGateways(bytes name, bytes data, string[] gateways) view returns (bytes, address)',
+  'function reverseWithGateways(bytes reverseName, uint256 coinType, string[] gateways) view returns (string, address, address)',
+]);
+const nameHolder = '0x2211d1D0020DAEA8039E46Cf1367962070d77DA9';
+const vitalik = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
+const basenameResolver = '0xC6d566A56A1aFf6508b41f6c90ff131615583BCD';
+const ensResolver = '0x231b0Ee14048e9dCcD1d247744d114a4EB5E8E63';
+const universalResolver = '0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe';
+const baseRpcOrigins = ['https://base.example', 'https://mainnet.base.org', 'https://base-rpc.publicnode.com'];
+const ethRpcOrigins = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'];
+
+function nameRpc(input, init, block = '0x42') {
+  const { jsonrpc, id, method, params } = JSON.parse(init.body);
+  assert.equal(init.method, 'POST');
+  assert.equal(init.redirect, 'manual');
+  assert.ok(init.signal instanceof AbortSignal);
+  const origin = new URL(input).origin;
+  const base = baseRpcOrigins.includes(origin);
+  assert.ok(base || ethRpcOrigins.includes(origin));
+  const ok = (result) => Response.json({ jsonrpc, id, result });
+  const revert = (data) => Response.json({ jsonrpc, id, error: { code: 3, message: 'execution reverted', data } });
+  if (method === 'eth_chainId') return ok(base ? '0x2105' : '0x1');
+  if (method === 'eth_getBlockByNumber') {
+    assert.deepEqual(params, ['finalized', false]);
+    return ok({ number: block, timestamp: base ? '0x6955b900' : '0x6955b8f0' });
+  }
+  assert.equal(method, 'eth_call');
+  assert.equal(params[1], block);
+  const [{ to, data }] = params;
+  const { functionName, args } = decodeFunctionData({ abi: nameAbi, data });
+  const result = (value) => ok(encodeFunctionResult({ abi: nameAbi, functionName, result: value }));
+  if (base) {
+    if (to === '0xB94704422c2a1E396835A571837Aa5AE53285a95') {
+      assert.equal(functionName, 'resolver');
+      return result(args[0] === namehash(nameLookupExample) ? basenameResolver : zeroAddress);
+    }
+    if (to === basenameResolver) {
+      assert.deepEqual([functionName, args], ['addr', [namehash(nameLookupExample)]]);
+      return result(nameHolder);
+    }
+    assert.equal(to, '0x0000000000D8e504002cC26E3Ec46D81971C1664');
+    assert.equal(functionName, 'nameForAddr');
+    return result(args[0] === nameHolder ? nameLookupExample : '');
+  }
+  assert.equal(to, universalResolver);
+  if (functionName === 'reverseWithGateways') {
+    assert.equal(args[1], 60n);
+    assert.deepEqual(args[2], []);
+    if (args[0].toLowerCase() === vitalik.toLowerCase()) return result(['vitalik.eth', ensResolver, zeroAddress]);
+    return revert('0x77209fe8');
+  }
+  assert.equal(functionName, 'resolveWithGateways');
+  assert.deepEqual(args[2], []);
+  if (args[0] === toHex(packetToBytes('vitalik.eth'))) {
+    assert.equal(args[1], encodeFunctionData({ abi: nameAbi, functionName: 'addr', args: [namehash('vitalik.eth')] }));
+    return result([encodeFunctionResult({ abi: nameAbi, functionName: 'addr', result: vitalik }), ensResolver]);
+  }
+  if (args[0] === toHex(packetToBytes('offchain.eth'))) return revert('0x556f1830' + '0'.repeat(64));
+  return revert('0x77209fe8');
+}
+
+test('bare name lookups advertise all rails and Bazaar schemas without querying or settling', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('must not read or settle'));
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(nameLookupPath, init);
+    assert.equal(response.status, 402, await response.clone().text());
+    const challenge = Challenge.fromResponse(response);
+    assert.equal(challenge.request.amount, '1500');
+    assert.equal(challenge.request.recipient, basePayTo);
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.discovery_only, true);
+    assert.equal(body.accepts[0].payTo, basePayTo);
+    assert.deepEqual(body.input_schema, nameLookupDiscovery.querySchema);
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(offer.accepts[0].amount, '1500');
+    assert.equal(offer.accepts[0].payTo, basePayTo);
+    assertValidBazaar(offer.extensions.bazaar);
+    const { info, schema } = offer.extensions.bazaar;
+    const key = init.method === 'GET' ? 'queryParams' : 'body';
+    assert.deepEqual(info.input[key], { name: nameLookupExample });
+    assert.deepEqual(schema.properties.input.properties[key], body.input_schema);
+    assert.deepEqual(schema.properties.output.properties.example, nameLookupDiscovery.outputSchema);
+    assert.doesNotMatch(JSON.stringify(offer.extensions.bazaar), /\(\?[=!<]/);
+    const both = structuredClone(offer.extensions.bazaar);
+    both.info.input[key].address = nameHolder;
+    assert.equal(validateDiscoveryExtension(both).valid, false);
+    const addressOnly = structuredClone(offer.extensions.bazaar);
+    addressOnly.info.input[key] = { address: nameHolder };
+    assertValidBazaar(addressOnly);
+  }
+  for (const [query, init] of [
+    ['?name=bad name'], ['?name=eth'], ['?name=a..eth'], ['?name='], ['?address=bad'], ['?address=' + zeroAddress],
+    ['?name=vitalik.eth&address=' + vitalik], ['?name=a.eth&name=b.eth'], ['?other=value'],
+    ['', { method: 'POST', body: '{"name":null}' }],
+    ['', { method: 'POST', body: JSON.stringify({ name: 'vitalik.eth', address: vitalik }) }],
+    ['', { method: 'POST', body: 'not JSON' }],
+    ['', { method: 'POST', body: ' '.repeat(2049) }],
+    ['?name=vitalik.eth', { method: 'POST', body: JSON.stringify({ name: 'vitalik.eth' }) }],
+  ]) {
+    const response = await request(nameLookupPath + query, init);
+    assert.equal(response.status, 400, query + (init?.body ?? ''));
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+    assert.equal(response.headers.get('Payment-Required'), null);
+  }
+  assert.equal(dbs.size, 0);
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
+
+test('name lookup source failures and redirects return a free 503 before any rail is charged', async (t) => {
+  const { env, request } = fixture();
+  const path = nameLookupPath + '?address=' + nameHolder;
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (input) => {
+    const { origin } = new URL(input);
+    if (origin === env.BASE_RPC_URL) return new Response(null, { status: 307, headers: { Location: 'https://redirect.example' } });
+    return new Response(null, { status: 429 });
+  });
+  const stateMock = t.mock.method(env.PAY_PER_CALL_STATE, 'getByName', () => assert.fail('payment state must not be opened'));
+  for (const headers of [{}, { Authorization: 'Bearer test' }, { 'Payment-Signature': 'test' }]) {
+    const response = await request(path, { headers });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Retry-After'), '30');
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+    const body = await response.json();
+    assert.equal(body.error, 'source_unavailable');
+    assert.equal(body.charged, false);
+  }
+  assert.equal(stateMock.mock.callCount(), 0);
+  assert.ok(fetchMock.mock.calls.every(({ arguments: [, init] }) => init.redirect === 'manual'));
+});
+
+test('unresolved names and addresses without a verified primary name are free', async (t) => {
+  const { request } = fixture();
+  t.mock.method(globalThis, 'fetch', async (input, init) => nameRpc(input, init));
+  for (const [query, reason] of [
+    ['?name=missing.eth', 'not_found'], ['?name=offchain.eth', 'offchain_resolver'], ['?name=missing.base.eth', 'not_found'],
+    ['?address=0x000000000000000000000000000000000000dEaD', 'no_verified_primary_name'],
+  ]) {
+    const response = await request(nameLookupPath + query, { headers: { 'Payment-Signature': 'test' } });
+    assert.equal(response.status, 200, query);
+    assert.equal(response.headers.get('Payment-Response'), null);
+    const body = await response.json();
+    assert.equal(body.resolved, false);
+    assert.equal(body.unresolved_reason, reason);
+    assert.equal(body.address === null, query.startsWith('?name'));
+  }
+});
+
+test('name lookups debit a funded prepaid key once per normalized name and UTC date', async (t) => {
+  const { env, request, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.ok([env.BASE_RPC_URL, ethRpcOrigins[0]].includes(new URL(input).origin));
+    return nameRpc(input, init);
+  });
+  const headers = { Authorization: 'Bearer ' + key };
+  const first = await request(nameLookupPath + '?name=' + nameLookupExample, { headers });
+  assert.equal(first.status, 200);
+  const result = await first.json();
+  assert.equal(Object.keys(result)[0], 'gaps');
+  assert.deepEqual({ ...result, source_retrieved_at: null, snapshot_date: null }, {
+    ...nameLookupDiscovery.outputExample, chains: [{ chain: 'eip155:8453', block_number: 66, source_date: new Date(0x6955b900 * 1000).toISOString() }],
+    source_date: new Date(0x6955b900 * 1000).toISOString(), source_retrieved_at: null, snapshot_date: null,
+  });
+  const second = await request(nameLookupPath, { method: 'POST', headers, body: JSON.stringify({ name: 'JESSE.Base.eth' }) });
+  assert.equal(second.status, 200);
+  assert.ok(first.headers.get('Prepaid-Receipt'));
+  assert.equal(second.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(await second.json(), result);
+  assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+  const ens = await (await request(nameLookupPath + '?name=Vitalik.eth', { headers })).json();
+  assert.equal(ens.address, vitalik);
+  assert.equal(ens.name_type, 'ens');
+  assert.equal(ens.resolver, ensResolver);
+  assert.equal(ledger.get(accountKey).balanceUnits, '2000');
+});
+
+test('address lookups settle x402 through CDP after both chains are read and dedupe by address and UTC date', async (t) => {
+  const { env, request } = fixture();
+  env.CDP_API_KEY_ID = 'test-only';
+  env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const cdpCalls = [];
+  let reads = 0;
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256' }));
+  t.mock.method(console, 'info', () => {});
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    if (url.origin === env.BASE_RPC_URL) throw new DOMException('Timed out', 'TimeoutError');
+    if (url.origin === 'https://ethereum-rpc.publicnode.com') return new Response(null, { status: 429 });
+    if ([...baseRpcOrigins, ...ethRpcOrigins].includes(url.origin)) {
+      if (JSON.parse(init.body).method === 'eth_call') reads++;
+      return nameRpc(input, init);
+    }
+    assert.ok([cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle'].includes(url.href));
+    assert.equal(reads, 3, 'all primary-name reads must finish before CDP');
+    cdpCalls.push(JSON.parse(init.body));
+    return Response.json(url.pathname.endsWith('/verify') ? { isValid: true, payer: payer.address } :
+      { success: true, transaction: tx, network: 'eip155:8453', payer: payer.address });
+  });
+  const call = (address, headers) => request(nameLookupPath, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ address }),
+  });
+  const quote = await call(vitalik.toLowerCase());
+  assert.equal(quote.status, 402);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  assert.equal(reads, 3);
+  reads = 0;
+  const paid = await call(vitalik, await signX402V2(payer, offer, 'a', '1500'));
+  assert.equal(paid.status, 200);
+  const result = await paid.json();
+  assert.equal(result.query, vitalik);
+  assert.equal(result.ens_primary_name, 'vitalik.eth');
+  assert.equal(result.basename_primary_name, null);
+  assert.deepEqual(result.chains.map(({ chain }) => chain), ['eip155:1', 'eip155:8453']);
+  assert.equal(result.source_date, new Date(0x6955b8f0 * 1000).toISOString());
+  assert.equal(cdpCalls.length, 2);
+  assert.equal(cdpCalls[1].paymentRequirements.payTo, basePayTo);
+  assertValidBazaar(cdpCalls[1].paymentPayload.extensions.bazaar);
+  reads = 3;
+  const repeat = await call(vitalik.toLowerCase(), await signX402V2(payer, offer, 'b', '1500'));
+  assert.equal(repeat.status, 200);
+  assert.equal(repeat.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
+  assert.deepEqual(await repeat.json(), result);
+  assert.equal(cdpCalls.length, 2);
 });
 
 test('signCdpJwt signs valid EdDSA and ES256 JWTs with CDP claims', async () => {

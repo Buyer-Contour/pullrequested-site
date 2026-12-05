@@ -212,6 +212,22 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.includes(tokenCheck.example_url));
   assert.match(docsHtml, /id="token-check"/);
   assert.match(docsHtml, /get_token_check_link/);
+  const nameLookup = offer.pay_per_call.find(({ id }) => id === 'name-lookup');
+  for (const method of nameLookup.methods) {
+    const operation = spec.paths['/api/mpp/name-lookup'][method.toLowerCase()];
+    assert.equal(operation['x-payment-info'].price.amount, nameLookup.payment.amount);
+    assert.deepEqual(operation['x-payment-info'].charge_once_per, nameLookup.charge_once_per);
+    assert.equal(operation['x-payment-info'].empty_results_free, true);
+    assert.deepEqual(operation['x-payment-info'].protocols, spec.paths[walletCheckPath].get['x-payment-info'].protocols);
+    assert.ok(operation.security.some((entry) => 'PrepaidKey' in entry));
+  }
+  const { nameLookupDiscovery } = await import('../workers/name-lookup.mjs');
+  assert.deepEqual(spec.components.schemas.NameLookup, nameLookupDiscovery.outputSchema);
+  assert.deepEqual(spec.components.schemas.NameLookupQuery, nameLookupDiscovery.querySchema);
+  assert.ok(docsHtml.includes(nameLookup.example_url));
+  assert.match(docsHtml, /id="name-lookup"/);
+  assert.match(docsHtml, /get_name_lookup_link/);
+  assert.doesNotMatch(JSON.stringify(spec.paths['/api/mpp/name-lookup']) + JSON.stringify(nameLookupDiscovery), /\(\?[=!<]/);
   const lookup = spec.paths[new URL(companies.url).pathname].get;
   assert.equal(lookup.summary, 'Find recently incorporated UK companies from Companies House by SIC code and registered-office town');
   assert.match(lookup.description, /lead lists of recent UK incorporations from Companies House.*SIC codes.*1–90 day incorporation window.*registered-office towns/);
@@ -474,6 +490,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + '/api/mpp/uk-new-companies?sic=62012', origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
+    origin + '/api/mpp/name-lookup?name=jesse.base.eth',
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
   ] });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');

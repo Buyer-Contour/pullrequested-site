@@ -16,6 +16,7 @@ import { usBusinessesPath } from './us-business-query.mjs';
 import { handleUsBusinesses } from './us-businesses.mjs';
 import { readVariants, recordVariant } from './variant-stats.mjs';
 import { handleWalletCheck, walletCheckExample, walletCheckPath } from './wallet-check.mjs';
+import { handleNameLookup, nameLookupExample, nameLookupPath } from './name-lookup.mjs';
 import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
 export { RivalSnapshots } from './rival-changes.mjs';
@@ -30,6 +31,7 @@ function x402Discovery(request, url) {
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
     url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
+    url.origin + nameLookupPath + '?name=' + nameLookupExample,
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
   ] }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
@@ -148,6 +150,7 @@ const site = {
     if (pathname === rivalsPath) return handleRivalChanges(request, env);
     if (pathname === walletCheckPath) return handleWalletCheck(request, env);
     if (pathname === tokenCheckPath) return handleTokenCheck(request, env);
+    if (pathname === nameLookupPath) return handleNameLookup(request, env);
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);
       if (prepaid) return prepaid;

@@ -51,7 +51,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
     'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_wallet_check_link',
-    'get_token_check_link',
+    'get_token_check_link', 'get_name_lookup_link',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
   assert.match(tools.find(({ name }) => name === 'get_uk_new_companies_link').description, /Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town/);
@@ -159,6 +159,16 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(tokenLink.amount_ousd, tokenCheck.payment.amount);
   assert.equal(tokenLink.prepaid.recommended, true);
   assert.equal((await call('get_token_check_link', { address: '0x' + '0'.repeat(40) })).isError, true);
+  const nameLookup = offer.pay_per_call.find(({ id }) => id === 'name-lookup');
+  assert.deepEqual((await call('get_offer', { id: 'name-lookup' })).structuredContent, nameLookup);
+  const nameLink = (await call('get_name_lookup_link', { name: 'Jesse.Base.eth' })).structuredContent;
+  assert.equal(nameLink.url, nameLookup.example_url);
+  assert.equal(nameLink.amount_usdc, nameLookup.alternative_payment.amount);
+  assert.deepEqual(nameLink.charge_once_per, nameLookup.charge_once_per);
+  const addressLink = (await call('get_name_lookup_link', { address: '0x2211d1d0020daea8039e46cf1367962070d77da9' })).structuredContent;
+  assert.equal(addressLink.url, nameLookup.url + '?address=0x2211d1D0020DAEA8039E46Cf1367962070d77DA9');
+  assert.equal((await call('get_name_lookup_link', { name: 'not a name' })).isError, true);
+  assert.equal((await call('get_name_lookup_link', { name: 'vitalik.eth', address: '0x2211d1d0020daea8039e46cf1367962070d77da9' })).isError, true);
   const links = (await call('get_quote_payment_links', { signed_quote_token: 'token+/=' })).structuredContent;
   assert.equal(links.card_url, origin + '/q/token%2B%2F%3D');
   assert.equal(new URL(links.mpp_url).searchParams.get('quote'), 'token+/=');
