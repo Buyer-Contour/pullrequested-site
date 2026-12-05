@@ -57,6 +57,10 @@ test('bare GET and POST only ask for discovery; a POST body runs the same report
   const viaPost = await handler(new Request(url, { method: 'POST', body: JSON.stringify({ rivals: 'botto' }) }), env);
   assert.equal(viaPost.status, 200);
   assert.deepEqual(await viaPost.json(), viaGet);
+  const queryPost = await handler(new Request(url + '?rivals=botto', { method: 'POST' }), env);
+  assert.deepEqual(await queryPost.json(), viaGet);
+  const split = await handler(new Request(url + '?week=2026-W49', { method: 'POST', body: '{"rivals":"botto"}' }), env);
+  assert.deepEqual([split.status, (await split.json()).error], [400, 'invalid_body']);
   assert.equal(charges.length, 0);
 });
 

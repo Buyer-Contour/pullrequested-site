@@ -160,10 +160,29 @@ const discoveryHint = 'Discovery only. Send GET with ?rivals=' + rivalsExample.r
   ' (optionally &week=YYYY-Www), or POST that as JSON, without credentials for the weekly report; a week with no changes is free.';
 
 async function readParams(request) {
-  if (request.method === 'GET') return new URL(request.url).searchParams;
-  const text = await request.text();
-  if (text.length > 1024) throw new Error();
-  const body = text.trim() ? JSON.parse(text) : {};
+  const query = new URL(request.url).searchParams;
+  if (request.method === 'GET' || !request.body) return query;
+  const reader = request.body.getReader();
+  const buffer = new Uint8Array(1024);
+  let length = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (length + value.byteLength > buffer.length) {
+        void reader.cancel().catch(() => {});
+        throw new Error();
+      }
+      buffer.set(value, length);
+      length += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length));
+  if (!text.trim()) return query;
+  if (query.size) throw new Error();
+  const body = JSON.parse(text);
   if (!body || typeof body !== 'object' || Array.isArray(body) ||
       Object.values(body).some((value) => typeof value !== 'string')) throw new Error();
   return new URLSearchParams(body);
@@ -185,7 +204,7 @@ export function createRivalChanges({ charge, check = checkRivals, now = Date.now
     }
     let params;
     try { params = await readParams(request); }
-    catch { return failure('invalid_body', 400, 'POST a JSON object with string rivals and optional week, or use GET.'); }
+    catch { return failure('invalid_body', 400, 'POST a JSON object with string rivals and optional week (in the body or the query, not both), or use GET.'); }
     if (!params.size) {
       return charge(request, env, { ...terms, amount: fieldPrice, scope: rivalsPath + ':discovery',
         discoveryOnly: { error: 'rivals_required', hint: discoveryHint } });
