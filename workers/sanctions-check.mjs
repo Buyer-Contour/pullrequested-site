@@ -1,7 +1,7 @@
 import { nextLinksSchema } from './next-routes.mjs';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { basePayTo, baseUsdc } from './pay-per-call-x402.mjs';
-import { addressPattern, invalidAddress, normalizedWords, normalizeSanctionsAddress, sanctionsSources } from './sanctions-sources.mjs';
+import { addressPattern, invalidAddress, logSanctionsError, normalizedWords, normalizeSanctionsAddress, safeSanctionsSourceError, sanctionsSources } from './sanctions-sources.mjs';
 
 export const sanctionsCheckPath = '/api/mpp/sanctions-check';
 export const sanctionsCheckDocs = 'https://phantompipe.com/docs/#sanctions-check';
@@ -88,6 +88,8 @@ async function readQuery(request) {
 
 const terms = { amount: sanctionsCheckPrice, description, docsUrl: sanctionsCheckDocs, source, discovery: sanctionsCheckDiscovery };
 const fail = (error, status, headers) => failure(error, status, null, headers, source);
+const unavailable = (code) => fail({ message: 'source_unavailable',
+  details: { charged: false, retry_after_seconds: 60, source_error: safeSanctionsSourceError(code) } }, 503, { 'Retry-After': '60' });
 
 async function labelResponse(response, listDates) {
   if (response.ok) return response;
@@ -111,20 +113,24 @@ export async function handleSanctionsCheck(request, env) {
       return chargeForResult(request, paymentEnv, { ...terms, scope: sanctionsCheckPath + ':discovery',
         discoveryOnly: { error: 'query_required', hint: 'Discovery only. Supply one address or name without credentials for a payable challenge.' } });
     }
-    let result;
+    let result, stage = 'rate_limit';
     try {
       const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
       if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'sanctions-check:' + ip })).success) {
         return fail('sanctions_check_rate_limited', 429, { 'Retry-After': '60' });
       }
+      stage = 'snapshot_request';
       const snapshot = await env.SANCTIONS_SNAPSHOTS.getByName('sanctions-check').fetch('https://sanctions.internal/', {
         method: 'POST', body: JSON.stringify(query),
       });
-      if (!snapshot.ok) throw new Error('sanctions_snapshot_unavailable');
+      if (snapshot.status === 503) return unavailable((await snapshot.json()).source_error);
+      if (!snapshot.ok) throw new Error('Unexpected sanctions snapshot HTTP status: ' + snapshot.status);
       result = await snapshot.json();
       listDates = result.list_dates;
-    } catch {
-      return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 60 } }, 503, { 'Retry-After': '60' });
+    } catch (error) {
+      logSanctionsError('sanctions_' + stage + '_failed', error);
+      const code = stage + '_failed:' + error?.name;
+      return unavailable(safeSanctionsSourceError(code) === code ? code : stage + '_failed:Error');
     }
     return chargeForResult(request, paymentEnv, { ...terms, scope: sanctionsCheckPath + ':' + JSON.stringify(query), free: false,
       result: { ...result, notice: sanctionsNotice, sources: sanctionsSources, data_source: source, amount_usd: sanctionsCheckPrice } });
