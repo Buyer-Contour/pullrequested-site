@@ -202,12 +202,18 @@ export async function handleWeather(request, env) {
         }
         const { lat, lon } = query.location;
         const coords = new URLSearchParams({ lat, lon });
-        const source = await env.MET_WEATHER.getByName('met-weather').fetch('https://weather.internal/?' + coords);
-        if (!source.ok) return unavailable(Number(source.headers.get('Retry-After')) || retryAfter);
-        const { elevation_m, ...data } = await source.json();
-        return { location: { ...query.location, ...(Number.isFinite(elevation_m) && { elevation_m }) },
-          ...data, attribution: query.location.name ? attribution : attribution.slice(0, 1),
-          source_url: endpoint + '?' + coords, snapshot_date: new Date().toISOString().slice(0, 10), amount_usd: weatherPrice };
+        const met = env.MET_WEATHER.getByName('met-weather');
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const source = await met.fetch('https://weather.internal/?' + coords);
+          if (!source.ok) return unavailable(Number(source.headers.get('Retry-After')) || retryAfter);
+          const { elevation_m, ...data } = await source.json();
+          const snapshot = data.current.time.slice(0, 10);
+          if (snapshot !== new Date().toISOString().slice(0, 10)) continue;
+          return { location: { ...query.location, ...(Number.isFinite(elevation_m) && { elevation_m }) },
+            ...data, attribution: query.location.name ? attribution : attribution.slice(0, 1),
+            source_url: endpoint + '?' + coords, snapshot_date: snapshot, amount_usd: weatherPrice };
+        }
+        return unavailable();
       } catch { return unavailable(); }
     },
   });

@@ -3453,15 +3453,26 @@ test('weather caches and revalidates MET forecasts, and a normalized prepaid que
   assert.equal(reads.mock.callCount(), 2);
 });
 
-test('a weather lookup finishing after midnight is billed and replayed on the new UTC day', async (t) => {
+test('a weather lookup crossing midnight selects a new-day forecast from the unexpired cache before charging', async (t) => {
   const { env, request, dbs } = fixture();
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:59:59Z') });
+  const met = new MetWeather({ storage: storage() });
+  const start = Date.parse('2026-12-05T23:00:00Z');
+  const reads = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    properties: {
+      meta: { updated_at: '2026-12-05T22:30:00Z' },
+      timeseries: Array.from({ length: 26 }, (_, i) => ({
+        time: new Date(start + i * 3600_000).toISOString(),
+        data: { instant: { details: { air_temperature: i } } },
+      })),
+    },
+  }, { headers: { Expires: 'Sun, 06 Dec 2026 00:20:00 GMT' } }));
   let lookups = 0;
-  env.MET_WEATHER = { getByName: () => ({ fetch: async () => {
+  env.MET_WEATHER = { getByName: () => ({ fetch: async (url) => {
     lookups++;
-    t.mock.timers.tick(2000);
-    const { current, hourly, source_date, source_updated_at, source_retrieved_at } = weatherDiscovery.outputExample;
-    return Response.json({ current, hourly, source_date, source_updated_at, source_retrieved_at });
+    const forecast = await met.fetch(new Request(url));
+    if (lookups === 1) t.mock.timers.tick(2000);
+    return forecast;
   } }) };
   const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
   const ledger = dbs.get('company-payment-ledger').kv;
@@ -3473,12 +3484,16 @@ test('a weather lookup finishing after midnight is billed and replayed on the ne
   assert.equal(first.status, 200);
   const result = await first.json();
   assert.equal(result.snapshot_date, '2026-12-06');
+  assert.equal(result.current.time, '2026-12-06T00:00:00.000Z');
+  assert.equal(result.current.temperature_c, 1);
+  assert.equal(result.source_retrieved_at, '2026-12-05T23:59:59.000Z');
   const again = await request(query, options);
   assert.equal(again.status, 200);
   assert.equal(again.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
   assert.deepEqual(await again.json(), result);
   assert.equal(ledger.get(account).balanceUnits, '3500');
-  assert.equal(lookups, 1);
+  assert.equal(lookups, 2);
+  assert.equal(reads.mock.callCount(), 1);
 });
 
 test('weather source failure is free and Retry-After suppresses further upstream traffic across locations', async (t) => {
