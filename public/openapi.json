@@ -1830,7 +1830,7 @@
       }
     },
     "parameters": {
-      "WalletWatchClientToken": {"name":"Wallet-Watch-Token","in":"header","description":"Optional for x402 purchases. Supply 32 cryptographically random bytes encoded as unpadded base64url and keep this token private. It allows polling and identifies you independently of a replayable x402 authorization.","schema":{"type":"string","pattern":"^[A-Za-z0-9_-]{43}$"}},
+      "WalletWatchClientToken": {"name":"Wallet-Watch-Token","in":"header","description":"Optional for x402 purchases. Supply 32 cryptographically random bytes encoded as unpadded base64url, or use the token in the first settlement-pending response's retry_header. Keep it private and use the same token on all retries.","schema":{"type":"string","pattern":"^[A-Za-z0-9_-]{43}$"}},
       "WalletWatchBaselineDate": {"name":"Wallet-Watch-Baseline-Date","in":"header","description":"Prepaid setup retry only. With the original address and prepaid key, use the value in the activation-pending response's retry_header to recover the original purchase without a new debit.","schema":{"type":"string","format":"date"}},
       "Variant": {
         "name": "v",

@@ -60,12 +60,18 @@ const fail = (error, status, headers) => failure(
 const json = (body, headers = {}) => Response.json(body, { headers: { 'Cache-Control': 'no-store', ...headers } });
 const retryHeaders = { 'Retry-After': '30' };
 const baselineDateHeader = 'Wallet-Watch-Baseline-Date';
+const watchTokenHeader = 'Wallet-Watch-Token';
 
-async function attributedError(response, baseline) {
+async function attributedError(response, baseline, x402RetryToken) {
   const body = await response.json();
   const headers = new Headers(response.headers);
   headers.delete('Content-Length');
+  const retry = x402RetryToken && body.error === 'company_receipt_pending' && {
+    retry_header: { [watchTokenHeader]: x402RetryToken },
+    next_step: 'Wait for Retry-After, then retry with the original x402 credential and the private retry_header. Do not send another transfer.',
+  };
   return Response.json({ ...body, ...attribution,
+    ...retry,
     source_date: baseline && body.source_retrieved_at === baseline.source_retrieved_at ? baseline.source_date : null },
   { status: response.status, headers });
 }
@@ -84,7 +90,7 @@ export async function handleWalletWatch(request, env, ctx) {
   try { address = await readAddress(request); }
   catch (error) { return fail(error.message, 400); }
   const x402 = request.headers.has('Payment-Signature') || request.headers.has('X-Payment');
-  const clientToken = request.headers.get('Wallet-Watch-Token');
+  const clientToken = request.headers.get(watchTokenHeader);
   if (clientToken !== null && !tokenPattern.test(clientToken)) return fail('invalid_watch_token', 400);
   const recoverDate = request.headers.get(baselineDateHeader);
   const keyHash = recoverDate !== null && !x402 && await prepaidKeyHash(request.headers.get('Authorization') ?? '');
@@ -123,7 +129,7 @@ export async function handleWalletWatch(request, env, ctx) {
   const payment = await chargeForResult(request, env, {
     ...terms, scope, result: order, free: false, recoverX402: true,
   });
-  if (!payment.ok) return attributedError(payment, baseline);
+  if (!payment.ok) return attributedError(payment, baseline, x402 ? token : undefined);
   return activatePurchase(payment, env, ctx, x402 ? token : undefined);
 }
 

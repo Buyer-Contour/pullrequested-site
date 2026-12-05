@@ -2977,6 +2977,46 @@ test('a settled direct x402 watch is recoverable after the authorization is used
   assert.equal(transfers, 1);
 });
 
+test('pending direct x402 settlement lets the initial buyer recover polling without exposing its token', async (t) => {
+  let ready = false;
+  let preparations = 0;
+  const { env, request } = fixture({
+    authorizationUsed: async () => false,
+    canPay: async () => true,
+    prepare: async () => { preparations++; return { serializedTransaction: '0x02', hash: tx, fromBlock: '1' }; },
+    confirm: async () => ready ? { status: 'paid', hash: tx } : { status: 'pending' },
+  });
+  let activeToken;
+  env.WALLET_WATCHES = { getByName: () => ({ fetch: async (url, init) => {
+    activeToken = JSON.parse(init.body).watch_token;
+    return new Response(null, { status: 204 });
+  } }) };
+  t.mock.method(globalThis, 'fetch', (url, init) => walletRpc(init));
+  const query = walletWatchPath + '?address=' + walletCheckExample;
+  const quote = await request(query);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const headers = await signX402V2(payer, offer, 'a', '9948');
+  const first = await request(query, { headers });
+  assert.equal(first.status, 503);
+  const pending = await first.json();
+  assert.equal(pending.error, 'company_receipt_pending');
+  const retryToken = pending.retry_header['Wallet-Watch-Token'];
+  assert.match(retryToken, /^[A-Za-z0-9_-]{43}$/);
+  const replayWhilePending = await request(query, { headers });
+  assert.equal(replayWhilePending.status, 503);
+  assert.notEqual((await replayWhilePending.json()).retry_header['Wallet-Watch-Token'], retryToken);
+  ready = true;
+  const replay = await request(query, { headers });
+  assert.equal(replay.status, 200);
+  assert.equal(Object.hasOwn(await replay.json(), 'watch_token'), false);
+  const recovered = await request(query, { headers: { ...headers, ...pending.retry_header } });
+  assert.equal(recovered.status, 200);
+  assert.equal((await recovered.json()).watch_token, retryToken);
+  assert.equal(activeToken, retryToken);
+  assert.equal(preparations, 1);
+});
+
 test('wallet watch source outage returns a free 503 before settlement on any rail', async (t) => {
   const { request, env, dbs } = fixture();
   env.WALLET_WATCHES = { getByName: () => assert.fail('should not activate') };
