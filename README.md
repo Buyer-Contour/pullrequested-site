@@ -69,6 +69,19 @@ For [URL-to-markdown web read](https://phantompipe.com/docs/#web-read), run `npx
 For the [Base counterparty check bundle](https://phantompipe.com/docs/#counterparty-check), run `npx wrangler@4 deploy --config wrangler.site.toml` only. It composes `wallet-check`, `name-lookup`, and `sanctions-check` (`SANCTIONS_SNAPSHOTS` DO, `BASE_RPC_URL`, optional `ETH_RPC_URL`, and existing payment, rate-limit and ledger bindings); no new secret, Durable Object migration, or payments Worker deploy is required. Sanctions results keep the informational list match wording with each list’s publication date, not a compliance determination or screening of record. After deployment, check bare GET and POST at `https://phantompipe.com/api/mpp/counterparty-check` for discovery-only 402s, and `?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` for a payable 402 (0.004).
 
 For [ECB FX conversions](https://phantompipe.com/docs/#fx-rate), deploy only the site Worker: `npx wrangler@4 deploy --config wrangler.site.toml`. The ECB charges nothing for the underlying data; the 0.0015 price covers the conversion service. No new secret, migration or payments Worker deploy is required. After deployment, confirm bare GET and POST at `https://phantompipe.com/api/mpp/fx-rate` return a discovery-only 402; `?base=EUR&quote=USD&amount=100&date=` should return a payable 402.
+
+For [public IP lookups](https://phantompipe.com/docs/#ip-lookup), DANE runs these commands from the repository root with the existing Cloudflare credentials and R2 bucket/object write permission:
+
+```sh
+npx wrangler@4 r2 bucket create phantompipe-ip-lookup --config wrangler.site.toml
+node scripts/load-ip-lookup.mjs --bucket phantompipe-ip-lookup --upload
+npx wrangler@4 deploy --config wrangler.site.toml
+```
+
+Create the private R2 bucket once. The loader downloads the IPtoASN TSV and DB-IP City Lite CSV, builds the packed data and activates it by uploading `manifest.json` last. To refresh the data, repeat only the loader command; the Worker can use the previous version for up to five minutes, so keep the previous version through that cache window. To build offline, pass `--iptoasn-file PATH --dbip-file PATH --out-dir PATH` without `--upload`; local source dates default to the files' modification dates. Deploy only the `phantompipe-site` Worker; no new Worker secret, Durable Object migration, or payments Worker deploy is required.
+
+After deploy, verify `curl -i https://phantompipe.com/api/mpp/ip-lookup` and `curl -i -X POST https://phantompipe.com/api/mpp/ip-lookup` return discovery-only 402s, and `curl -i 'https://phantompipe.com/api/mpp/ip-lookup?ip=8.8.8.8'` gives a payable 402, not 503.
+
 ### Prepaid refunds
 
 Use `POST /api/prepaid/keys?amount=5.00` to request a 5 USDC top-up in one Base transfer, or `POST /api/prepaid/top-up?amount=5.00` with the existing Bearer key. Send the exact quoted amount, which may differ slightly. Each transfer is capped at 5 USDC.

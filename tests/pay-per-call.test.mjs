@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from '@x402/extensions/bazaar';
 import { Challenge, Credential, Receipt } from 'mppx';
 import { Attribution } from 'mppx/tempo';
@@ -12,6 +18,8 @@ import { packetToBytes } from 'viem/ens';
 import { privateKeyToAccount } from 'viem/accounts';
 import { Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
+import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
+import { buildPackedIpData } from '../scripts/load-ip-lookup.mjs';
 import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
 import { rivalsDiscovery, rivalsExample } from '../workers/rival-changes.mjs';
 import { rivalsPath } from '../workers/rival-sources.mjs';
@@ -22,6 +30,7 @@ import { nextRouteMap, paidNext } from '../workers/next-routes.mjs';
 import { domainCheckDiscovery, domainCheckExample, domainCheckPath } from '../workers/domain-check.mjs';
 import { packageCheckDiscovery, packageCheckPath } from '../workers/package-check.mjs';
 import { fxRateDiscovery, fxRatePath } from '../workers/fx-rate.mjs';
+import { ipLookupDiscovery, ipLookupPath } from '../workers/ip-lookup.mjs';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
@@ -374,6 +383,227 @@ test('FX discovery is free on GET and POST and malformed inputs never reach ECB 
   assert.equal((await request(fxRatePath, { method: 'HEAD' })).headers.get('Allow'), 'GET, POST');
   assert.equal(outbound.mock.callCount(), 0);
   assert.equal(dbs.size, 0);
+});
+
+test('IP notation is strict and only public addresses are accepted', () => {
+  for (const [input, expected] of [
+    ['8.8.8.8', '8.8.8.8'], ['::FFFF:8.8.8.8', '8.8.8.8'],
+    ['2001:4860:4860:0000:0000:0000:0000:8888', '2001:4860:4860::8888'],
+    ['2600:0:0:1:0:0:0:2', '2600:0:0:1::2'], ['2600:0:0:1:0:0:2:3', '2600::1:0:0:2:3'],
+  ]) assert.equal(parsePublicIp(input)?.ip, expected, input);
+  for (const input of ['', '8.08.8.8', '8.8.8', '8.8.8.256', '0x08080808', '8.8.8.8\n', ' 8.8.8.8',
+    '8.8.8.8/24', '8.8.8.8:443', '[2001:4860::8]:443', '2001:4860::8%eth0', '2001:4860:::8', '2001::4860::8',
+    '2001:4860:0:0:0:0:0::8', '2001:4860::8.08.8.8', '0.0.0.0', '127.0.0.1', '10.0.0.1', '172.16.0.1',
+    '192.168.0.1', '169.254.1.1', '100.64.0.1', '192.0.2.1', '198.51.100.1', '203.0.113.1', '224.0.0.1',
+    '240.0.0.1', '255.255.255.255', '::', '::1', '::ffff:10.0.0.1', 'fd00::1', 'fe80::1', 'ff00::1',
+    '2001:db8::1', '3fff::1']) assert.equal(parsePublicIp(input), undefined, input);
+});
+
+async function packedIpFixture(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'phantompipe-ip-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const iptoasn = { file: join(directory, 'iptoasn.tsv.gz'), sourceDate: '2026-11-01' };
+  const dbip = { file: join(directory, 'dbip.csv'), sourceDate: '2026-12-01' };
+  const filler = Array.from({ length: 5000 }, (_, i) => {
+    const ip = '8.1.' + (i >> 8) + '.' + (i % 256);
+    return `${ip}\t${ip}\t13335\tUS\tFixture network\n`;
+  }).join('');
+  await Promise.all([
+    writeFile(iptoasn.file, gzipSync(filler +
+      '8.8.8.0\t8.8.8.255\t15169\tUS\tGOOGLE - Google LLC\n' +
+      '9.9.9.0\t9.9.9.255\t0\tNone\tNot routed\n' +
+      '2001:4860::\t2001:4860:ffff:ffff:ffff:ffff:ffff:ffff\t15169\tUS\tGOOGLE - Google LLC\n')),
+    writeFile(dbip.file, '8.8.8.0,8.8.8.255,NA,US,California,Mountain View,37.422,-122.085\r\n' +
+      '9.9.9.0,9.9.9.255,EU,CH,"Example, Region","The ""City""",0,0\r\n' +
+      '192.0.0.9,192.0.0.9,,ZZ,,,0,0\r\n' +
+      '2001:4860::,2001:4860:ffff:ffff:ffff:ffff:ffff:ffff,NA,CA,Quebec,Montreal,45.5019,-73.5674\r\n'),
+  ]);
+  const manifest = await buildPackedIpData({ iptoasn, dbip, outDir: directory });
+  const prefix = 'v/' + manifest.version + '/';
+  const objects = new Map(await Promise.all(['manifest.json', prefix + 'index.json',
+    ...['iptoasn-v4', 'iptoasn-v6', 'dbip-v4', 'dbip-v6'].map((name) => prefix + name + '.gzchunks'),
+  ].map(async (key) => [key, await readFile(join(directory, key))])));
+  const calls = [];
+  const bucket = { async get(key, { range } = {}) {
+    calls.push({ key, range });
+    const contents = objects.get(key);
+    if (!contents) return null;
+    if (!range) return new Response(contents);
+    assert.ok(range.offset >= 0 && range.length > 0 && range.offset + range.length <= contents.length);
+    return new Response(contents.subarray(range.offset, range.offset + range.length));
+  } };
+  return { manifest, prefix, calls, bucket, objects, directory, iptoasn, dbip };
+}
+
+test('IP dataset loader CLI uploads immutable packed data before the active manifest', async (t) => {
+  const { directory, iptoasn, dbip } = await packedIpFixture(t);
+  const log = join(directory, 'uploads');
+  await writeFile(join(directory, 'npx'), `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const file = args[args.indexOf('--file') + 1];
+const manifest = args[5].endsWith('/manifest.json') ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+fs.appendFileSync(process.env.TEST_UPLOAD_LOG, JSON.stringify({ args, manifest }) + '\\n');
+`, { mode: 0o755 });
+  const outDir = join(directory, 'cli');
+  const output = execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/load-ip-lookup.mjs', import.meta.url)),
+    '--iptoasn-file', iptoasn.file, '--dbip-file', dbip.file, '--out-dir', outDir, '--bucket', 'ip-fixtures', '--upload',
+  ], { encoding: 'utf8', env: { ...process.env, PATH: directory + ':' + process.env.PATH, TEST_UPLOAD_LOG: log } });
+  const manifest = JSON.parse(output);
+  const uploads = (await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  const prefix = 'ip-fixtures/v/' + manifest.version + '/';
+  assert.deepEqual(uploads.map(({ args }) => args[5]), [
+    ...['iptoasn-v4.gzchunks', 'iptoasn-v6.gzchunks', 'dbip-v4.gzchunks', 'dbip-v6.gzchunks', 'index.json'].map((key) => prefix + key),
+    'ip-fixtures/manifest.json',
+  ]);
+  assert.deepEqual(uploads.at(-1).manifest, manifest);
+  assert.ok(uploads.every(({ args }) => args.includes('--remote') && args.includes('wrangler@4')));
+});
+
+test('IP lookup advertises GET and POST discovery without reading data or settling, with valid Bazaar schemas', async () => {
+  const { env, dbs, request } = fixture();
+  env.IP_LOOKUP_DATA = { get: () => assert.fail('discovery must not read R2') };
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(ipLookupPath, init);
+    assert.equal(response.status, 402);
+    assert.equal(Challenge.fromResponse(response).request.amount, '1500');
+    const x402 = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(x402.accepts[0].amount, '1500');
+    const { bazaar } = x402.extensions;
+    assertValidBazaar(bazaar);
+    assert.doesNotMatch(JSON.stringify(bazaar), /\(\?[=!<]/);
+    assert.deepEqual(bazaar.info.input[init.method === 'GET' ? 'queryParams' : 'body'], ipLookupDiscovery.queryParams);
+    assert.deepEqual(bazaar.schema.properties.output.properties.example, ipLookupDiscovery.outputSchema);
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.discovery_only, true);
+    assert.deepEqual(body.input_schema, ipLookupDiscovery.querySchema);
+    const credential = await request(ipLookupPath, { ...init, headers: { 'Payment-Signature': 'invalid' } });
+    assert.equal(credential.status, 400);
+    assert.equal(credential.headers.has('Payment-Required'), false);
+  }
+  assert.equal(dbs.size, 0);
+});
+
+test('IP lookup fails free for bad inputs, absent R2 data and corrupt chunks', async (t) => {
+  const { env, dbs, request } = fixture();
+  env.IP_LOOKUP_DATA = { get: () => assert.fail('bad inputs must not read R2') };
+  const headers = { Authorization: 'Bearer invalid' };
+  for (const [suffix, init] of [
+    ['?country=US'], ['?ip='], ['?ip=10.1.2.3'], ['?ip=invalid'], ['?ip=8.8.8.8&ip=1.1.1.1'],
+    ['?ip=8.8.8.8', { method: 'POST', body: '{}' }],
+    ['', { method: 'POST', body: '{"ip":8}' }], ['', { method: 'POST', body: '{' }],
+  ]) {
+    const response = await request(ipLookupPath + suffix, { ...init, headers });
+    assert.equal(response.status, 400, suffix);
+    assert.equal(response.headers.has('Payment-Required'), false);
+  }
+  const packed = await packedIpFixture(t);
+  const key = packed.prefix + 'dbip-v4.gzchunks';
+  packed.objects.set(key, Buffer.alloc(packed.objects.get(key).length));
+  for (const binding of [undefined, { get: () => null }, { get: () => Promise.reject(new Error('R2 down')) }, packed.bucket]) {
+    env.IP_LOOKUP_DATA = binding;
+    const response = await request(ipLookupPath + '?ip=8.8.8.8');
+    assert.equal(response.status, 503, await response.clone().text());
+    assert.equal(response.headers.get('Retry-After'), '30');
+    assert.equal(response.headers.has('Payment-Required'), false);
+    const { error, charged } = await response.json();
+    assert.deepEqual([error, charged], ['source_unavailable', false]);
+  }
+  assert.equal(dbs.size, 0);
+});
+
+test('IP lookup serves real packed IPv4 and IPv6 ranges and charges once per payer, canonical IP, and UTC day', async (t) => {
+  const { env, dbs, request } = fixture();
+  const { bucket, calls, manifest, prefix } = await packedIpFixture(t);
+  env.IP_LOOKUP_DATA = bucket;
+  assert.deepEqual(manifest.sources.iptoasn.counts, { v4: 5002, v6: 1 });
+  assert.deepEqual(manifest.sources.dbip.counts, { v4: 3, v6: 1 });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-04T23:59:30Z') });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '9000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  const get = (ip) => request(ipLookupPath + '?' + new URLSearchParams({ ip }), { headers });
+  const ipv4 = await get('8.8.8.8');
+  assert.equal(ipv4.status, 200, await ipv4.clone().text());
+  const result = await ipv4.json();
+  assert.deepEqual(result, { ...ipLookupDiscovery.outputExample, data_source: 'IPtoASN and DB-IP IP-to-City Lite',
+    source_retrieved_at: '2026-12-04T23:59:30.000Z', snapshot_date: '2026-12-04' });
+  assert.deepEqual(calls.map(({ key }) => key), ['manifest.json', prefix + 'index.json', prefix + 'iptoasn-v4.gzchunks', prefix + 'dbip-v4.gzchunks']);
+  assert.ok(calls[2].range.offset > 0);
+  const v4Repeat = await get('::ffff:0808:0808');
+  assert.equal(v4Repeat.headers.get('Prepaid-Receipt'), ipv4.headers.get('Prepaid-Receipt'));
+  const ipv6 = await get('2001:4860:4860:0:0:0:0:8888');
+  assert.equal(ipv6.status, 200);
+  const v6 = await ipv6.json();
+  assert.deepEqual([v6.ip, v6.asn, v6.country, v6.city, v6.lat], ['2001:4860:4860::8888', 15169, 'US', 'Montreal', 45.5019]);
+  const repeat = await request(ipLookupPath, { method: 'POST', headers, body: '{"ip":"2001:4860:4860::8888"}' });
+  assert.equal(repeat.headers.get('Prepaid-Receipt'), ipv6.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(await repeat.json(), v6);
+  assert.equal(calls.filter(({ range }) => !range).length, 2);
+  assert.equal(ledger.get(account).balanceUnits, '6000');
+  const unrouted = await get('9.9.9.9');
+  assert.equal(unrouted.status, 200);
+  const { asn, as_owner, country, region, city, lat, lon } = await unrouted.json();
+  assert.deepEqual([asn, as_owner, country, region, city, lat, lon], [null, null, 'CH', 'Example, Region', 'The "City"', 0, 0]);
+  t.mock.timers.tick(60_000);
+  const tomorrow = await get(v6.ip);
+  assert.notEqual(tomorrow.headers.get('Prepaid-Receipt'), ipv6.headers.get('Prepaid-Receipt'));
+  assert.equal((await tomorrow.json()).snapshot_date, '2026-12-05');
+  assert.equal(ledger.get(account).balanceUnits, '3000');
+  const unknown = await get('192.0.0.9');
+  assert.equal(unknown.status, 200);
+  const location = await unknown.json();
+  for (const field of ['country', 'region', 'city', 'lat', 'lon']) assert.equal(location[field], null, field);
+});
+
+test('IP lookup retries a saved Tempo challenge without R2 and deduplicates x402 for the payer', async (t) => {
+  const { env, request } = fixture();
+  const { bucket, calls } = await packedIpFixture(t);
+  env.IP_LOOKUP_DATA = bucket;
+  env.CDP_API_KEY_ID = 'test-only';
+  env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const cdpCalls = [];
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256' }));
+  t.mock.method(console, 'info', () => {});
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    cdpCalls.push(String(url));
+    assert.ok([cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle'].includes(url));
+    assertValidBazaar(JSON.parse(init.body).paymentPayload.extensions.bazaar);
+    return Response.json(String(url).endsWith('/verify') ? { isValid: true, payer: payer.address } :
+      { success: true, transaction: tx, network: 'eip155:8453', payer: payer.address });
+  });
+  const path = ipLookupPath + '?ip=8.8.8.8';
+  const quote = await request(path);
+  assert.equal(quote.status, 402);
+  const challenge = Challenge.fromResponse(quote);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const paid = await request(path, { headers: await signX402V2(payer, offer, 'a', '1500') });
+  assert.equal(paid.status, 200, await paid.clone().text());
+  const result = await paid.json();
+  const again = await request(path, { headers: await signX402V2(payer, offer, 'b', '1500') });
+  assert.equal(again.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
+  assert.deepEqual(await again.json(), result);
+  const signature = await payer.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: Math.floor(Date.now() / 1000) + 60,
+    gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({
+      abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+      args: [basePayTo, 1500n, Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm })],
+    }) }],
+  }, { serializer: Transaction.serialize });
+  const credential = Credential.serialize({ challenge, payload: { type: 'transaction', signature } });
+  const readCount = calls.length;
+  env.IP_LOOKUP_DATA = { get: () => { throw new Error('R2 outage'); } };
+  const tempo = await request(ipLookupPath + '?ip=%3A%3Affff%3A8.8.8.8', { headers: { Authorization: credential } });
+  assert.equal(tempo.status, 200, await tempo.clone().text());
+  assert.deepEqual(await tempo.json(), result);
+  assert.equal(calls.length, readCount);
+  assert.deepEqual(cdpCalls, [cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle']);
 });
 
 function fxCsv(...observations) {
@@ -1296,6 +1526,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
   const cases = {
     'base-gas': [baseGasDiscovery.outputExample, []],
     'fx-rate': [fxRateDiscovery.outputExample, []],
+    'ip-lookup': [ipLookupDiscovery.outputExample, []],
     'uk-new-companies': [{ companies: [{ company_number: '00445790', name: 'Tesco' }] }, [['uk-company', 'number', '00445790']]],
     'uk-company': [{ company: { name: 'Tesco', sic_codes: ['47110'] } }, [
       ['sanctions-check', 'name', 'Tesco'], ['uk-new-companies', 'sic', '47110'],

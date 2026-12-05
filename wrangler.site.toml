@@ -24,6 +24,10 @@ binding = "ASSETS"
 html_handling = "none"
 run_worker_first = true
 
+[[r2_buckets]]
+binding = "IP_LOOKUP_DATA"
+bucket_name = "phantompipe-ip-lookup"
+
 [[durable_objects.bindings]]
 name = "QUOTE_RECEIPTS"
 class_name = "QuoteReceipts"

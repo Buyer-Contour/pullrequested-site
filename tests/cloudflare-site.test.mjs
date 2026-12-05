@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { recoverMessageAddress } from 'viem';
 import { emailCheckDiscovery, emailCheckPath, emailCheckPrice } from '../workers/email-check.mjs';
 import { fxRateDiscovery, fxRatePath, fxRatePrice } from '../workers/fx-rate.mjs';
+import { ipLookupDiscovery, ipLookupPath, ipLookupPrice } from '../workers/ip-lookup.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
 import { sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsNotice } from '../workers/sanctions-check.mjs';
@@ -348,6 +349,23 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.includes(fxRate.example_url.replaceAll('&', '&amp;')));
   assert.match(docsHtml, /id="fx-rate"/);
   assert.match(docsHtml, /get_fx_rate_link/);
+  const ipLookup = offer.pay_per_call.find(({ id }) => id === 'ip-lookup');
+  assert.deepEqual(ipLookup.example_json_body, ipLookupDiscovery.queryParams);
+  assert.deepEqual(ipLookup.methods, ['GET', 'POST']);
+  for (const method of ipLookup.methods) {
+    const op = spec.paths[ipLookupPath][method.toLowerCase()];
+    assert.deepEqual(op['x-payment-info'].prepaid, ipLookup.prepaid);
+    assert.equal(op['x-payment-info'].price.amount, ipLookupPrice);
+    assert.deepEqual(op['x-payment-info'].charge_once_per, ipLookup.charge_once_per);
+    assert.deepEqual(Object.keys(op.responses), ['200', '400', '402', '503']);
+  }
+  const { IpLookup, IpLookupQuery } = spec.components.schemas;
+  assert.deepEqual(IpLookupQuery, ipLookupDiscovery.querySchema);
+  assert.deepEqual({ ...IpLookup, properties: { ...IpLookup.properties, next: PaidNextLinks } }, ipLookupDiscovery.outputSchema);
+  assert.ok(docsHtml.includes(ipLookup.example_url));
+  assert.match(docsHtml, /id="ip-lookup"/);
+  assert.match(docsHtml, /get_ip_lookup_link/);
+  assert.ok(docsHtml.includes('<a href="https://db-ip.com">IP Geolocation by DB-IP</a>'));
   const nameLookup = offer.pay_per_call.find(({ id }) => id === 'name-lookup');
   for (const method of nameLookup.methods) {
     const operation = spec.paths['/api/mpp/name-lookup'][method.toLowerCase()];
@@ -641,6 +659,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + '/api/mpp/uk-new-companies?sic=62012', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,
     origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes?rivals=milo%2Cbotto%2Cinfinite-objects',
     origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
+    origin + ipLookupPath + '?' + new URLSearchParams(ipLookupDiscovery.queryParams),
     origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + walletWatchPath,

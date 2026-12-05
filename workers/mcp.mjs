@@ -1,4 +1,5 @@
 import serverManifest from '../server.json' with { type: 'json' };
+import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { baseGasDocs, baseGasExample, baseGasPath, baseGasPrice } from './base-gas.mjs';
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { counterpartyCheckDiscovery, counterpartyCheckDocs, counterpartyCheckPath, counterpartyCheckPrice } from './counterparty-check.mjs';
@@ -7,6 +8,7 @@ import { nextRouteDescription, paidRouteId } from './next-routes.mjs';
 import { domainCheckDiscovery, domainCheckDocs, domainCheckPath, domainCheckPrice, normalizeDomainCheckInput } from './domain-check.mjs';
 import { packageCheckDiscovery, packageCheckDocs, packageCheckPath, packageCheckPrice, parsePackageCheck } from './package-check.mjs';
 import { fxRateDiscovery, fxRateDocs, fxRatePath, fxRatePrice, parseFxRate } from './fx-rate.mjs';
+import { ipLookupChargeOncePer, ipLookupDiscovery, ipLookupDocs, ipLookupPath, ipLookupPrice } from './ip-lookup.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
 import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
@@ -205,6 +207,12 @@ const tools = [
     annotations: readOnly,
     inputSchema: fxRateDiscovery.querySchema,
   },
+  {
+    name: 'get_ip_lookup_link',
+    description: `Build an ASN, network owner and city geolocation lookup URL for one public IPv4 or IPv6 address. HTTP costs ${ipLookupPrice} via prepaid, Base USDC x402, or Tempo MPP. This tool does not fetch results or pay.`,
+    annotations: readOnly,
+    inputSchema: ipLookupDiscovery.querySchema,
+  },
 ];
 
 function rpcFailure(id, code, message) {
@@ -389,6 +397,16 @@ async function callTool(name, args, siteRequest) {
       prepaid: { ...prepaidOffer, amount: fxRatePrice },
       alternative_payment: 'Base USDC x402', amount_usdc: fxRatePrice, payment: 'Tempo MPP', amount_ousd: fxRatePrice,
       charge_once_per: ['payer', 'normalized_query', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_ip_lookup_link') {
+    const address = parsePublicIp(args.ip);
+    if (!address) return toolResult({ error: 'invalid_public_ip' }, true);
+    const url = new URL(ipLookupPath, 'https://phantompipe.com');
+    url.searchParams.set('ip', address.ip);
+    return toolResult({ url: url.href, method: 'GET', docs_url: ipLookupDocs,
+      prepaid: { ...prepaidOffer, amount: ipLookupPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: ipLookupPrice, payment: 'Tempo MPP', amount_ousd: ipLookupPrice,
+      charge_once_per: ipLookupChargeOncePer });
   }
   if (name === 'get_us_new_businesses_link') {
     let query;

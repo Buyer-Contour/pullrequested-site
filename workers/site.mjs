@@ -8,6 +8,7 @@ import { followOnStatsPath } from './follow-on-stats.mjs';
 import { domainCheckExample, domainCheckPath, handleDomainCheck } from './domain-check.mjs';
 import { handlePackageCheck, packageCheckDiscovery, packageCheckPath } from './package-check.mjs';
 import { fxRateDiscovery, fxRatePath, handleFxRate } from './fx-rate.mjs';
+import { handleIpLookup, ipLookupExample, ipLookupPath } from './ip-lookup.mjs';
 import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { handleMcp } from './mcp.mjs';
@@ -49,6 +50,7 @@ function x402Discovery(request, url) {
     url.origin + secFilingsPath + '?ticker=' + secFilingsExample,
     url.origin + rivalsPath + '?' + new URLSearchParams(rivalsExample),
     url.origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
+    url.origin + ipLookupPath + '?ip=' + ipLookupExample,
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
     url.origin + walletWatchPath,
@@ -177,6 +179,7 @@ const site = {
     if (pathname === usBusinessesPath) return handleUsBusinesses(request, env);
     if (pathname === secFilingsPath) return handleSecFilings(request, env);
     if (pathname === fxRatePath) return handleFxRate(request, env);
+    if (pathname === ipLookupPath) return handleIpLookup(request, env);
     if (pathname === buyerMapPath) return handleBuyerMap(request, env);
     if (pathname === listingCheckPath) return handleListingCheck(request, env);
     if (pathname === listingOrderPath) return handleListingOrder(request, env);
