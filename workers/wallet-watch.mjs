@@ -102,7 +102,9 @@ export async function handleWalletWatch(request, env, ctx) {
   }
   const token = (x402 && clientToken) || Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
   const order = purchase(address, baseline, crypto.randomUUID(), token);
-  const payment = await chargeForResult(request, env, { ...terms, scope: walletWatchPath + ':' + address, result: order, free: false });
+  const payment = await chargeForResult(request, env, {
+    ...terms, scope: walletWatchPath + ':' + address, result: order, free: false, recoverX402: true,
+  });
   if (!payment.ok) return attributedError(payment, baseline);
 
   const saved = await payment.json();

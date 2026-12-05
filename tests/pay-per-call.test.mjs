@@ -2948,6 +2948,35 @@ test('an x402 authorization exposed by direct fallback cannot disclose the watch
   assert.equal(transfers, 1);
 });
 
+test('a settled direct x402 watch is recoverable after the authorization is used and expired', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T12:00:00Z') });
+  let transfers = 0;
+  const { env, request } = fixture({
+    authorizationUsed: async () => transfers > 0,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+  });
+  env.WALLET_WATCHES = { getByName: () => ({ fetch: async () => new Response(null, { status: 204 }) }) };
+  t.mock.method(globalThis, 'fetch', (url, init) => walletRpc(init));
+  const query = walletWatchPath + '?address=' + walletCheckExample;
+  const quote = await request(query);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const headers = await signX402V2(payer, offer, 'a', '9948');
+  const paid = await request(query, { headers });
+  assert.equal(paid.status, 200);
+  const { watch_id } = await paid.json();
+  t.mock.timers.tick(10 * 60_000);
+  const retry = await request(query, { headers });
+  assert.equal(retry.status, 200);
+  assert.equal(retry.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
+  const recovered = await retry.json();
+  assert.equal(recovered.watch_id, watch_id);
+  assert.equal(Object.hasOwn(recovered, 'watch_token'), false);
+  assert.equal(transfers, 1);
+});
+
 test('wallet watch source outage returns a free 503 before settlement on any rail', async (t) => {
   const { request, env, dbs } = fixture();
   env.WALLET_WATCHES = { getByName: () => assert.fail('should not activate') };
