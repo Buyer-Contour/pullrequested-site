@@ -50,7 +50,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
-    'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_wallet_check_link',
+    'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
     'get_token_check_link', 'get_name_lookup_link',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
@@ -88,6 +88,16 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal((await call('get_offer', { id: 'evidence-brief-10' })).isError, true);
   assert.equal((await call('get_offer', { id: 'missing' })).isError, true);
   assert.deepEqual((await call('get_offer', { id: 'uk-new-companies' })).structuredContent, offer.pay_per_call[0]);
+  const ukCompany = offer.pay_per_call.find(({ id }) => id === 'uk-company');
+  assert.deepEqual((await call('get_offer', { id: ukCompany.id })).structuredContent, ukCompany);
+  const profileLink = (await call('get_uk_company_link', { number: '445790' })).structuredContent;
+  assert.equal(profileLink.url, ukCompany.example_url);
+  assert.equal(profileLink.prepaid.recommended, true);
+  assert.equal(profileLink.prepaid.amount, ukCompany.prepaid.amount);
+  assert.equal(profileLink.amount_usdc, ukCompany.alternative_payment.amount);
+  assert.equal(profileLink.amount_ousd, ukCompany.payment.amount);
+  assert.deepEqual(profileLink.charge_once_per, ukCompany.charge_once_per);
+  assert.equal((await call('get_uk_company_link', { number: 'SC-123' })).isError, true);
   const companyLink = (await call('get_uk_new_companies_link', {
     sic: '62012,62020,63110', town: 'London,Manchester,Birmingham',
   })).structuredContent;

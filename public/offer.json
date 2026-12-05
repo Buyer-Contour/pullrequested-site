@@ -44,6 +44,24 @@
       "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
     },
     {
+      "id": "uk-company",
+      "name": "Companies House UK company profile",
+      "description": "Look up one UK company number to get its public register profile: name, status, incorporation date, registered office address, SIC codes, Companies House link, and UTC source retrieval date. A number not found returns a free empty result; invalid numbers and source outages are never charged.",
+      "method": "GET",
+      "methods": ["GET", "POST"],
+      "url": "https://phantompipe.com/api/mpp/uk-company",
+      "docs_url": "https://phantompipe.com/docs/#uk-company",
+      "example_url": "https://phantompipe.com/api/mpp/uk-company?number=00445790",
+      "example_json_body": {"number":"00445790"},
+      "discovery": "A bare GET or empty POST returns a discovery-only 402. Supply a company number without credentials to see whether payment is required.",
+      "data_source": "Companies House public register",
+      "licence_url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+      "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"5.000000", "deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+      "alternative_payment": {"protocol":"x402", "scheme":"exact", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015"},
+      "payment": {"protocol":"MPP", "network":"Tempo", "currency":"OUSD", "amount":"0.0015"},
+      "charge_once_per": ["payer", "normalized_company_number", "utc_source_snapshot_date"]
+    },
+    {
       "id": "us-new-businesses",
       "name": "Recent US business filings",
       "description": "Up to 10 recent Colorado and New York business filings, newest first. Optionally filter by state, day window (1–90 days, default 7), exact source entity type, and name keyword. Source, reuse terms and freshness accompany each dataset; empty results are free. HTTP 503 source_unavailable means no charge; honor Retry-After.",

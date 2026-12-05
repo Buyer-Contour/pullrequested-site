@@ -11,6 +11,7 @@ import { createRivalChanges } from './rival-changes.mjs';
 import { rivalsPath } from './rival-sources.mjs';
 import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
+import { handleUkCompany, ukCompanyExample, ukCompanyPath } from './uk-company-profile.mjs';
 import { companiesPath } from './uk-company-query.mjs';
 import { usBusinessesPath } from './us-business-query.mjs';
 import { handleUsBusinesses } from './us-businesses.mjs';
@@ -27,6 +28,7 @@ const handleRivalChanges = createRivalChanges({ charge: chargeForResult });
 function x402Discovery(request, url) {
   const body = JSON.stringify({ version: 1, resources: [
     url.origin + companiesPath + '?sic=62012',
+    url.origin + ukCompanyPath + '?number=' + ukCompanyExample,
     url.origin + usBusinessesPath,
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
@@ -143,6 +145,7 @@ const site = {
     }
     if (pathname === ledgerExportPath) return readLedgerExport(request, env);
     if (pathname === companiesPath) return handleUkCompanies(request, env);
+    if (pathname === ukCompanyPath) return handleUkCompany(request, env);
     if (pathname === usBusinessesPath) return handleUsBusinesses(request, env);
     if (pathname === buyerMapPath) return handleBuyerMap(request, env);
     if (pathname === listingCheckPath) return handleListingCheck(request, env);

@@ -6,6 +6,7 @@ import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
 import { fieldPrice, trackedFields } from '../workers/rival-sources.mjs';
 import { tokenCheckDiscovery, tokenCheckPath, tokenCheckPrice } from '../workers/token-check.mjs';
+import { ukCompanyDiscovery, ukCompanyPath, ukCompanyPrice } from '../workers/uk-company-profile.mjs';
 import { walletCheckDiscovery, walletCheckPath } from '../workers/wallet-check.mjs';
 
 const origin = 'https://phantompipe.com';
@@ -228,6 +229,17 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(docsHtml, /id="name-lookup"/);
   assert.match(docsHtml, /get_name_lookup_link/);
   assert.doesNotMatch(JSON.stringify(spec.paths['/api/mpp/name-lookup']) + JSON.stringify(nameLookupDiscovery), /\(\?[=!<]/);
+  const ukCompany = offer.pay_per_call.find(({ id }) => id === 'uk-company');
+  for (const method of ukCompany.methods) {
+    const operation = spec.paths[ukCompanyPath][method.toLowerCase()];
+    assert.equal(operation['x-payment-info'].price.amount, ukCompanyPrice);
+    assert.deepEqual(operation['x-payment-info'].charge_once_per, ukCompany.charge_once_per);
+    assert.equal(operation['x-payment-info'].prepaid.recommended, true);
+  }
+  assert.deepEqual(spec.components.schemas.UKCompanyResult, ukCompanyDiscovery.outputSchema);
+  assert.deepEqual(spec.components.schemas.UKCompanyNumber, ukCompanyDiscovery.querySchema.properties.number);
+  assert.ok(docsHtml.includes(ukCompany.example_url));
+  assert.match(docsHtml, /id="uk-company"/);
   const lookup = spec.paths[new URL(companies.url).pathname].get;
   assert.equal(lookup.summary, 'Find recently incorporated UK companies from Companies House by SIC code and registered-office town');
   assert.match(lookup.description, /lead lists of recent UK incorporations from Companies House.*SIC codes.*1–90 day incorporation window.*registered-office towns/);
@@ -487,7 +499,8 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(discovery.headers.get('Content-Type'), 'application/json; charset=utf-8');
   assert.equal(discovery.headers.get('Access-Control-Allow-Origin'), '*');
   assert.deepEqual(await discovery.json(), { version: 1, resources: [
-    origin + '/api/mpp/uk-new-companies?sic=62012', origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
+    origin + '/api/mpp/uk-new-companies?sic=62012', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,
+    origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
     origin + '/api/mpp/name-lookup?name=jesse.base.eth',

@@ -4,15 +4,24 @@ export const companiesPath = '/api/mpp/uk-new-companies';
 export const companiesPrice = '0.0015';
 export const companiesSource = 'Companies House public register';
 export const maxSicCodes = 10;
-const licenceUrl = 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/';
-const registerUrl = 'https://find-and-update.company-information.service.gov.uk/company/';
-const searchUrl = 'https://api.company-information.service.gov.uk/advanced-search/companies';
+export const companiesLicenceUrl = 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/';
+export const companiesAttribution = 'Contains public sector information licensed under the Open Government Licence v3.0.';
+export const companiesRegisterUrl = 'https://find-and-update.company-information.service.gov.uk/company/';
+const companiesApi = 'https://api.company-information.service.gov.uk';
 const pageSize = 500;
 const limit = 10;
 const dayMs = 86_400_000;
 const townPattern = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&-]{0,59}$/u;
 const invalidQuery = `Use 1–${maxSicCodes} comma-separated five-digit SIC codes, optionally 1–3 towns and days from 1 to 90 (default 30).`;
 export class CompaniesHouseThrottle extends Error {}
+
+export async function fetchCompaniesHouse(path, apiKey, acquire) {
+  if (acquire && !await acquire()) throw new CompaniesHouseThrottle();
+  return fetch(new URL(path, companiesApi), {
+    headers: { Authorization: 'Basic ' + btoa(apiKey + ':'), Accept: 'application/json' },
+    redirect: 'manual', signal: AbortSignal.timeout(5000),
+  });
+}
 
 class InvalidSicQuery extends Error {
   constructor(message, codes) {
@@ -63,30 +72,24 @@ function company(item, query, town, from, to) {
     incorporated_on: incorporated,
     sic_codes: sic.filter((code) => typeof code === 'string' && /^\d{5}$/.test(code)),
     locality: typeof locality === 'string' && townPattern.test(locality.trim()) ? locality.trim() : null,
-    register_url: registerUrl + number,
+    register_url: companiesRegisterUrl + number,
   };
 }
 
 export async function searchCompanies(query, apiKey, now, acquire) {
   let requests = 0;
-  const authorization = 'Basic ' + btoa(apiKey + ':');
   async function search(town, start, end, index = 0) {
     if (++requests > 20) throw new Error('Search exceeded the upstream request limit');
     const from = date(start);
     const to = date(end);
-    const url = new URL(searchUrl);
-    url.search = new URLSearchParams({
+    const params = new URLSearchParams({
       incorporated_from: from, incorporated_to: to, sic_codes: query.sic.join(','),
       company_status: 'active', size: String(pageSize), start_index: String(index),
       ...(town && { location: town }),
     });
     let response, total, items;
     try {
-      if (acquire && !await acquire()) throw new CompaniesHouseThrottle();
-      response = await fetch(url, {
-        headers: { Authorization: authorization, Accept: 'application/json' },
-        redirect: 'manual', signal: AbortSignal.timeout(5000),
-      });
+      response = await fetchCompaniesHouse('/advanced-search/companies?' + params, apiKey, acquire);
       if (response.status === 404) return [];
       if (response.status === 429) throw new CompaniesHouseThrottle();
       if (!response.ok) throw new Error('Companies House is unavailable');
@@ -118,8 +121,8 @@ export async function searchCompanies(query, apiKey, now, acquire) {
     companies: topCompanies(rows.flat()),
     data_source: companiesSource,
     source_retrieved_at: new Date(now).toISOString(),
-    attribution: 'Contains public sector information licensed under the Open Government Licence v3.0.',
-    licence_url: licenceUrl,
+    attribution: companiesAttribution,
+    licence_url: companiesLicenceUrl,
   };
 }
 
@@ -165,12 +168,12 @@ export const companiesOutputExample = {
     incorporated_on: '2026-12-01',
     sic_codes: ['62012'],
     locality: 'London',
-    register_url: registerUrl + '16912345',
+    register_url: companiesRegisterUrl + '16912345',
   }],
   data_source: companiesSource,
   source_retrieved_at: '2026-12-03T12:00:00.000Z',
-  attribution: 'Contains public sector information licensed under the Open Government Licence v3.0.',
-  licence_url: licenceUrl,
+  attribution: companiesAttribution,
+  licence_url: companiesLicenceUrl,
   filter: { days: 30, sic: ['62012'], towns: [] },
   snapshot_date: '2026-12-03',
 };
