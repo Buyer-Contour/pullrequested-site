@@ -3000,6 +3000,39 @@ test('wallet watch source outage returns a free 503 before settlement on any rai
   assert.equal(dbs.size, 0);
 });
 
+test('a prepaid wallet watch activation retry after midnight uses only the original debit', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:59:59Z') });
+  const { request, env, dbs } = fixture();
+  let active = false;
+  env.WALLET_WATCHES = { getByName: () => ({ fetch: async () => new Response(null, { status: active ? 204 : 503 }) }) };
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '50000' });
+  const rpc = t.mock.method(globalThis, 'fetch', (url, init) => walletRpc(init));
+  const headers = { Authorization: 'Bearer ' + key };
+  const query = walletWatchPath + '?address=' + walletCheckExample;
+  const pending = await request(query, { headers });
+  assert.equal(pending.status, 503);
+  const original = await pending.json();
+  assert.equal(original.error, 'wallet_watch_activation_pending');
+  assert.deepEqual(original.retry_header, { 'Wallet-Watch-Baseline-Date': '2026-12-05' });
+  assert.equal(ledger.get(accountKey).balanceUnits, '40052');
+  assert.equal(rpc.mock.callCount(), 5);
+  t.mock.timers.tick(2_000);
+  active = true;
+  const missing = await request(query, { headers: { ...headers, 'Wallet-Watch-Baseline-Date': '2026-12-06' } });
+  assert.equal(missing.status, 404);
+  const recovered = await request(query, { headers: { ...headers, ...original.retry_header } });
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.headers.get('Prepaid-Receipt'), pending.headers.get('Prepaid-Receipt'));
+  const order = await recovered.json();
+  assert.equal(order.watch_id, original.watch_id);
+  assert.equal(order.watch_token, original.watch_token);
+  assert.equal(ledger.get(accountKey).balanceUnits, '40052');
+  assert.equal(rpc.mock.callCount(), 5);
+});
+
 test('a prepaid wallet watch activates once per payer, address and UTC day and retains only real changes', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T09:00:00Z') });
   const { request, env, dbs } = fixture();

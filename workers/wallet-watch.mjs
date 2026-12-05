@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { baseNetwork } from './pay-per-call-x402.mjs';
+import { prepaidKeyHash, prepaidRequest } from './prepaid.mjs';
 import { readAddress, readWalletWatchSnapshot, walletCheckDiscovery, walletCheckExample } from './wallet-check.mjs';
 
 export const walletWatchPath = '/api/mpp/wallet-watch';
@@ -58,6 +59,7 @@ const fail = (error, status, headers) => failure(
   { message: error, details: { data_license: dataLicense, source_date: null } }, status, null, headers, dataSource);
 const json = (body, headers = {}) => Response.json(body, { headers: { 'Cache-Control': 'no-store', ...headers } });
 const retryHeaders = { 'Retry-After': '30' };
+const baselineDateHeader = 'Wallet-Watch-Baseline-Date';
 
 async function attributedError(response, baseline) {
   const body = await response.json();
@@ -84,32 +86,52 @@ export async function handleWalletWatch(request, env, ctx) {
   const x402 = request.headers.has('Payment-Signature') || request.headers.has('X-Payment');
   const clientToken = request.headers.get('Wallet-Watch-Token');
   if (clientToken !== null && !tokenPattern.test(clientToken)) return fail('invalid_watch_token', 400);
+  const recoverDate = request.headers.get(baselineDateHeader);
+  const keyHash = recoverDate !== null && !x402 && await prepaidKeyHash(request.headers.get('Authorization') ?? '');
+  if (recoverDate !== null && (!address || !keyHash || !/^\d{4}-\d{2}-\d{2}$/.test(recoverDate))) {
+    return fail('invalid_wallet_watch_retry', 400);
+  }
   if (!address) {
     const discovery = await chargeForResult(request, env, { ...terms, scope: walletWatchPath + ':discovery',
       discoveryOnly: { error: 'address_required', hint: 'Discovery only. Supply a Base address to get a payable challenge.' } });
     return attributedError(discovery);
   }
   let baseline;
+  const scope = walletWatchPath + ':' + address;
   try {
     if (!env.WALLET_WATCHES) return fail('wallet_watch_unavailable', 503, retryHeaders);
     if (!await permitted(request, env, 'purchase')) {
       return fail('wallet_watch_rate_limited', 429, { 'Retry-After': '60' });
     }
-    baseline = await readWalletWatchSnapshot(env, address);
   } catch {
+    return fail('wallet_watch_unavailable', 503, retryHeaders);
+  }
+  if (recoverDate !== null) {
+    let payment;
+    try { payment = await prepaidRequest(env, '/prepaid/paid-purchase', { keyHash, scope, snapshot: recoverDate }); }
+    catch { return fail('wallet_watch_unavailable', 503, retryHeaders); }
+    if (!payment.ok) return attributedError(payment);
+    return activatePurchase(payment, env, ctx);
+  }
+  try { baseline = await readWalletWatchSnapshot(env, address); }
+  catch {
     return failure({ message: 'source_unavailable', details: { charged: false, data_license: dataLicense, source_date: null } },
       503, null, retryHeaders, dataSource);
   }
   const token = (x402 && clientToken) || Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
   const order = purchase(address, baseline, crypto.randomUUID(), token);
   const payment = await chargeForResult(request, env, {
-    ...terms, scope: walletWatchPath + ':' + address, result: order, free: false, recoverX402: true,
+    ...terms, scope, result: order, free: false, recoverX402: true,
   });
   if (!payment.ok) return attributedError(payment, baseline);
+  return activatePurchase(payment, env, ctx, x402 ? token : undefined);
+}
 
+async function activatePurchase(payment, env, ctx, x402Token) {
   const saved = await payment.json();
   const { watch_token, ...redacted } = saved;
-  const exposed = x402 && watch_token !== token ? redacted : saved;
+  const exposed = x402Token !== undefined && watch_token !== x402Token ? redacted : saved;
+  if (Date.now() >= Date.parse(saved.retain_until)) return fail('wallet_watch_expired', 410);
   const headers = new Headers(payment.headers);
   headers.delete('Content-Length');
   const activation = (async () => {
@@ -121,11 +143,14 @@ export async function handleWalletWatch(request, env, ctx) {
   try { await activation; }
   catch {
     headers.set('Retry-After', retryHeaders['Retry-After']);
+    const prepaid = headers.has('Prepaid-Receipt');
     return Response.json({ ...exposed, error: 'wallet_watch_activation_pending', charged: true,
-      next_step: 'Retry the original purchase with the same payment credential; do not send a new payment.' },
+      ...(prepaid && { retry_header: { [baselineDateHeader]: saved.snapshot_date } }),
+      next_step: prepaid ? 'Retry the original purchase with the same prepaid key and the retry_header.'
+        : 'Retry the original purchase with the same payment credential; do not send a new payment.' },
     { status: 503, headers });
   }
-  return json(exposed, headers);
+  return Response.json(exposed, { headers });
 }
 
 function pollToken(request) {
