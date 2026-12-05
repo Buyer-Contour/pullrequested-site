@@ -933,11 +933,13 @@ function storage() {
       get: (key) => structuredClone(values.get(key)),
       put: (key, value) => values.set(key, structuredClone(value)),
       delete: (key) => values.delete(key),
-      list: ({ prefix, startAfter, limit }) => new Map([...values.keys()].sort()
-        .filter((key) => key.startsWith(prefix) && (!startAfter || key > startAfter)).slice(0, limit)
-        .map((key) => [key, structuredClone(values.get(key))])),
+      *list({ prefix, startAfter, limit }) {
+        const keys = [...values.keys()].sort()
+          .filter((key) => key.startsWith(prefix) && (!startAfter || key > startAfter)).slice(0, limit);
+        for (const key of keys) yield [key, structuredClone(values.get(key))];
+      },
     },
-    async list(options) { return this.kv.list(options); },
+    async list(options) { return new Map(this.kv.list(options)); },
     setAlarm: async () => {},
     transactionSync: (fn) => fn(),
     values,
