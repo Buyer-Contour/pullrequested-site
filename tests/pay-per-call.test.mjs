@@ -12,6 +12,7 @@ import { packetToBytes } from 'viem/ens';
 import { privateKeyToAccount } from 'viem/accounts';
 import { Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
+import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
 import { emailCheckDiscovery, emailCheckExample, emailCheckPath } from '../workers/email-check.mjs';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
@@ -2105,6 +2106,157 @@ test('wallet checks debit a funded prepaid key only once for the normalized addr
   assert.equal(second.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
   assert.deepEqual(await second.json(), await first.json());
   assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+});
+
+const gasQuery = baseGasPath + '?snapshot=latest';
+
+test('bare Base gas probes advertise both rails and Bazaar schemas without reading or charging', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+  for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(baseGasPath, init);
+    assert.equal(response.status, 402);
+    const { request: challenge } = Challenge.fromResponse(response);
+    assert.equal(challenge.amount, '1500');
+    assert.equal(challenge.recipient, basePayTo);
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(offer.accepts[0].amount, '1500');
+    assert.equal(offer.accepts[0].payTo, basePayTo);
+    const bazaar = offer.extensions.bazaar;
+    assertValidBazaar(bazaar);
+    const key = init.method === 'GET' ? 'queryParams' : 'body';
+    assert.equal(bazaar.info.input.method, init.method);
+    assert.deepEqual(bazaar.info.input[key], baseGasDiscovery.queryParams);
+    assert.deepEqual(bazaar.schema.properties.output.properties.example, baseGasDiscovery.outputSchema);
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.discovery_only, true);
+    assert.deepEqual(body.input_schema, baseGasDiscovery.querySchema);
+    assert.equal((await request(baseGasPath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);
+  }
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+test('malformed Base gas queries return free 400 before any RPC or payment state', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+  for (const [query, init] of [
+    [baseGasPath + '?snapshot=earliest'], [gasQuery + '&snapshot=latest'], [gasQuery + '&unknown=1'],
+    [baseGasPath, { method: 'POST', body: 'not-json' }], [baseGasPath, { method: 'POST', body: '{"snapshot":false}' }],
+    [gasQuery, { method: 'POST', body: '{"snapshot":"latest"}' }],
+  ]) {
+    const response = await request(query, { ...init, headers: { 'Payment-Signature': 'invalid' } });
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+  }
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+function gasRpc(init, { block = '0x42', price = 300_000_000_000n, updatedAt = 1796511300n } = {}) {
+  const { jsonrpc, id, method, params } = JSON.parse(init.body);
+  assert.equal(init.redirect, 'manual');
+  assert.ok(init.signal instanceof AbortSignal);
+  assert.equal(jsonrpc, '2.0');
+  let result;
+  if (method === 'eth_chainId') {
+    assert.deepEqual(params, []);
+    result = '0x2105';
+  } else if (method === 'eth_feeHistory') {
+    assert.deepEqual(params, ['0x1', 'latest', [10, 50, 90]]);
+    result = { oldestBlock: block, baseFeePerGas: [toHex(5_000_000), toHex(6_000_000)],
+      reward: [[toHex(1_000_000), toHex(5_000_000), toHex(10_000_000)]] };
+  } else if (method === 'eth_getBlockByNumber') {
+    assert.deepEqual(params, [block, false]);
+    result = { number: block, baseFeePerGas: toHex(5_000_000), timestamp: toHex(1796511360) };
+  } else {
+    assert.equal(method, 'eth_call');
+    assert.equal(params[1], block);
+    assert.equal(params[0].to, '0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70');
+    if (params[0].data === '0x313ce567') result = numberToHex(8, { size: 32 });
+    else {
+      assert.equal(params[0].data, '0xfeaf968c');
+      result = encodeAbiParameters(['uint80', 'int256', 'uint256', 'uint256', 'uint80'].map((type) => ({ type })),
+        [1n, price, updatedAt, updatedAt, 1n]);
+    }
+  }
+  return Response.json({ jsonrpc, id, result });
+}
+
+test('Base gas never charges when RPCs redirect, lack fee history, or serve a stale oracle round', async (t) => {
+  const { env, request, dbs } = fixture();
+  const reads = new Set();
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input).origin;
+    reads.add(url);
+    if (url === env.BASE_RPC_URL) return Response.redirect('https://redirect.example', 307);
+    if (url === 'https://mainnet.base.org' && JSON.parse(init.body).method === 'eth_feeHistory') {
+      const { id } = JSON.parse(init.body);
+      return Response.json({ jsonrpc: '2.0', id, result: { oldestBlock: '0x42' } });
+    }
+    return gasRpc(init, { updatedAt: 1796504000n });
+  });
+  const response = await request(gasQuery, { headers: { 'Payment-Signature': 'invalid' } });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Retry-After'), '30');
+  assert.equal(response.headers.get('Payment-Required'), null);
+  assert.equal(response.headers.get('WWW-Authenticate'), null);
+  const { error, charged } = await response.json();
+  assert.equal(error, 'source_unavailable');
+  assert.equal(charged, false);
+  assert.deepEqual([...reads], [env.BASE_RPC_URL, 'https://mainnet.base.org', 'https://base-rpc.publicnode.com']);
+  assert.equal(dbs.size, 0);
+});
+
+test('Base gas computes precise transfers and charges one prepaid purchase per UTC day despite changing blocks', async (t) => {
+  const { env, request, dbs } = fixture();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:55:00Z') });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  let block = '0x42';
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.equal(new URL(input).origin, env.BASE_RPC_URL);
+    return gasRpc(init, { block });
+  });
+  const unpaid = await request(gasQuery);
+  assert.equal(unpaid.status, 402);
+  assert.equal((await unpaid.json()).discovery_only, undefined);
+  const first = await request(gasQuery, { headers });
+  assert.equal(first.status, 200);
+  assert.ok(first.headers.get('Prepaid-Receipt'));
+  const result = await first.json();
+  assert.deepEqual(result, { ...baseGasDiscovery.outputExample, block_number: 66,
+    block_timestamp: new Date(1796511360 * 1000).toISOString(), source_date: new Date(1796511300 * 1000).toISOString(),
+    source_retrieved_at: '2026-12-05T23:55:00.000Z', snapshot_date: '2026-12-05',
+    bands: {
+      low: { percentile: 10, priority_fee_wei: '1000000', eth_transfer: { gas_units: 21000, eth: '0.000000126', usd: '0.000378' },
+        usdc_transfer: { gas_units: 65000, eth: '0.00000039', usd: '0.00117' } },
+      standard: { percentile: 50, priority_fee_wei: '5000000', eth_transfer: { gas_units: 21000, eth: '0.00000021', usd: '0.00063' },
+        usdc_transfer: { gas_units: 65000, eth: '0.00000065', usd: '0.00195' } },
+      high: { percentile: 90, priority_fee_wei: '10000000', eth_transfer: { gas_units: 21000, eth: '0.000000315', usd: '0.000945' },
+        usdc_transfer: { gas_units: 65000, eth: '0.000000975', usd: '0.002925' } },
+    },
+  });
+  block = '0x43';
+  const postJson = () => request(baseGasPath, { method: 'POST', headers, body: '{"snapshot":"latest"}' });
+  for (const repeat of [await postJson(), await request(gasQuery, { method: 'POST', headers })]) {
+    assert.equal(repeat.status, 200);
+    assert.equal(repeat.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
+    assert.deepEqual(await repeat.json(), result);
+  }
+  assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+  t.mock.timers.tick(10 * 60_000);
+  const next = await postJson();
+  assert.equal(next.status, 200);
+  const fresh = await next.json();
+  assert.equal(fresh.block_number, 67);
+  assert.equal(fresh.snapshot_date, '2026-12-06');
+  assert.equal(ledger.get(accountKey).balanceUnits, '2000');
 });
 
 const tokenQuery = '?address=' + tokenCheckExample;
