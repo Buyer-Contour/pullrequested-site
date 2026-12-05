@@ -42,6 +42,8 @@ function assertPrepaidFirst(body) {
   assert.equal(body.prepaid.refund.request, 'POST /api/prepaid/refund');
   assert.equal(body.prepaid.create_key, '/api/prepaid/keys');
   assert.equal(body.prepaid.claim_top_up, '/api/prepaid/top-up');
+  assert.equal(body.prepaid.max_deposit_usdc, '5.000000');
+  assert.match(body.prepaid.deposit_quote, /5 USDC top-up in one transfer, pass \?amount=5\.00/);
 }
 
 test('the UK companies discovery-only 402 passes the x402 SDK validators', async () => {
@@ -903,7 +905,7 @@ test('deposit amounts remain exclusive while pending, then can be reused without
 test('explicit prepaid quotes stay unique across requested amounts and the default range', async (t) => {
   const { request } = fixture();
   const create = (query = '') => request('/api/prepaid/keys' + query, { method: 'POST' });
-  for (const query of ['?amount=', '?amount=0.005000', '?amount=1.000001', '?amount=0.1000000',
+  for (const query of ['?amount=', '?amount=0.005000', '?amount=5.000001', '?amount=6', '?amount=0.1000000',
     '?amount=NaN', '?amount=1e-1', '?amount=0.10&amount=0.10']) {
     const response = await create(query);
     assert.equal(response.status, 400, query);
@@ -926,9 +928,10 @@ test('explicit prepaid quotes stay unique across requested amounts and the defau
   assert.equal(target.deposit.amount_usdc, '0.100000');
   assert.equal((await (await create('?amount=0.100001')).json()).deposit.amount_usdc, '0.100001');
   assert.equal((await (await create('?amount=0.10')).json()).deposit.amount_usdc, '0.100002');
-  const atCap = await Promise.all([create('?amount=1.00'), create('?amount=1.00')]);
+  assert.equal((await (await create('?amount=1.000001')).json()).deposit.amount_usdc, '1.000001');
+  const atCap = await Promise.all([create('?amount=5.00'), create('?amount=5.00')]);
   assert.deepEqual(new Set(await Promise.all(atCap.map(async (response) => (await response.json()).deposit.amount_usdc))),
-    new Set(['1.000000', '0.999999']));
+    new Set(['5.000000', '4.999999']));
 
   assert.equal((await topUp('0.10')).status, 401);
   const mixed = await topUp('0.10', { headers, body: JSON.stringify({ tx_hash: tx }) });
@@ -959,7 +962,7 @@ test('claiming an expired exact prepaid quote reports expiry even with a newer q
   const expired = await (await create('0.10')).json();
   const headers = { Authorization: 'Bearer ' + expired.key };
   now += 60_000;
-  const active = await (await create('0.20', headers)).json();
+  const active = await (await create('5.00', headers)).json();
   now = Date.parse(expired.deposit.claim_by);
   assert.ok(now < Date.parse(active.deposit.claim_by));
 
@@ -990,6 +993,7 @@ test('claiming an expired exact prepaid quote reports expiry even with a newer q
   assert.equal(credited.status, 200);
   const credit = await credited.json();
   assert.equal(credit.credited_usdc, active.deposit.amount_usdc);
+  assert.equal(credit.balance, '5.000000');
   assert.deepEqual(credit.log_indices, [4]);
 });
 
