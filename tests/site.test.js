@@ -306,6 +306,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const offer = JSON.parse(read('public/offer.json'));
   const { basePayTo, baseUsdc, baseNetwork, usdUnits } = await import('../workers/pay-per-call-x402.mjs');
   const { companiesPath, companiesPrice } = await import('../workers/uk-company-query.mjs');
+  const { ukCompanyPath, ukCompanyPrice } = await import('../workers/uk-company-profile.mjs');
   const { buyerMapPath, buyerMapPrice } = await import('../workers/buyer-map.mjs');
   const { usBusinessesPath, usBusinessesPrice } = await import('../workers/us-business-query.mjs');
   const { walletCheckPath, walletCheckPrice } = await import('../workers/wallet-check.mjs');
@@ -322,6 +323,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.ok(!('payTo' in manifest));
   assert.deepEqual(manifest.resources.map(({ method, path }) => [method, path]), [
     ['GET', companiesPath],
+    ['GET', ukCompanyPath],
     ['GET', usBusinessesPath],
     ['GET', '/api/mpp/rival-changes'],
     ['GET', buyerMapPath],
@@ -338,6 +340,8 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.equal(paid.url, offer.url.replace(/\/$/, '') + companiesPath + '?sic=62012');
   assert.deepEqual(paid.payment, { scheme: 'exact', network: baseNetwork, asset: baseUsdc, payTo: basePayTo,
     amount: usdUnits(companiesPrice), amount_usdc: companiesPrice });
+  assert.deepEqual(manifest.resources.find(({ path }) => path === ukCompanyPath).payment,
+    { ...paid.payment, amount: usdUnits(ukCompanyPrice), amount_usdc: ukCompanyPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === usBusinessesPath).payment,
     { ...paid.payment, amount: usdUnits(usBusinessesPrice), amount_usdc: usBusinessesPrice });
   assert.equal(map.url, offer.pay_per_call.find(({ id }) => id === 'buyer-map').example_url);
@@ -435,6 +439,7 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   assert.ok(llms.includes('(' + siteUrl + 'receipts/)'));
   assert.ok(asset('sitemap.xml').includes('<loc>' + siteUrl + 'receipts/</loc>'));
   assert.ok(asset('lab-notes/index.html').includes('href="/quote/"'));
+  assert.ok(asset('listing/index.html').includes('href="https://phantompipe.com/api/mpp/uk-company"'));
   assert.ok(asset('robots.txt').includes('Sitemap: ' + siteUrl + 'sitemap.xml'));
   assert.equal(asset('.well-known/x402.json'), read('public/.well-known/x402.json'));
   assert.equal(asset('.surgeignore'), '!/.well-known/\n');

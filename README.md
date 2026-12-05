@@ -42,6 +42,8 @@ DANE: for the [Base token check](https://phantompipe.com/docs/#token-check), dep
 
 For the [Basename and ENS lookup](https://phantompipe.com/docs/#name-lookup), run `npx wrangler@4 deploy --config wrangler.site.toml` only. It reuses the site payment, rate-limit and ledger bindings and `BASE_RPC_URL`; no secret or migration is required. ENS reads default to public Ethereum mainnet RPCs (publicnode, then dRPC); set an optional `ETH_RPC_URL` site Worker secret to prefer another mainnet RPC. After deployment, `curl -i https://phantompipe.com/api/mpp/name-lookup` and `curl -i -X POST https://phantompipe.com/api/mpp/name-lookup` without credentials should return 402 with `discovery_only: true`.
 
+The [UK company profile lookup](https://phantompipe.com/docs/#uk-company) also ships with `npx wrangler@4 deploy --config wrangler.site.toml` only. It reuses the existing site Worker secret `COMPANIES_HOUSE_API_KEY`, upstream quota and payment bindings; no new secret or migration is required. After deploying, check the bare route for a discovery-only 402 and `curl -i 'https://phantompipe.com/api/mpp/uk-company?number=00445790'` for a payable 402 before submitting to directories.
+
 ### Prepaid refunds
 
 Use `POST /api/prepaid/keys?amount=5.00` to request a 5 USDC top-up in one Base transfer, or `POST /api/prepaid/top-up?amount=5.00` with the existing Bearer key. Send the exact quoted amount, which may differ slightly. Each transfer is capped at 5 USDC.

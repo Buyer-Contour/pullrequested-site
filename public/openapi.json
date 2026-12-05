@@ -4,7 +4,7 @@
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
     "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.0015 per non-empty result with a refundable prepaid Base USDC key, or via x402 (Base USDC) or Tempo MPP; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
-    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call",
+    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call",
     "contact": {"email":"dane@phantompipe.com"}
   },
   "servers": [{"url":"https://phantompipe.com"}],
@@ -1064,6 +1064,60 @@
         }
       }
     },
+    "/api/mpp/uk-company": {
+      "get": {
+        "operationId": "getUkCompany",
+        "summary": "Look up one UK company by number",
+        "description": "Supply a Companies House number in the query. A match returns the dated public register profile; no match is free. Same payer, normalized number and UTC snapshot date is charged once.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
+        "x-example-url": "https://phantompipe.com/api/mpp/uk-company?number=00445790",
+        "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"5.000000", "deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"UK company profile from Companies House"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
+          "protocols": [{"x402":{}}, {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}],
+          "charge_once_per": ["payer", "normalized_company_number", "utc_source_snapshot_date"]
+        },
+        "parameters": [
+          {"name":"number", "in":"query", "description":"Required for a lookup. A bare request without credentials returns a discovery-only 402.", "schema":{"$ref":"#/components/schemas/UKCompanyNumber"}, "example":"00445790"}
+        ],
+        "responses": {
+          "200": {"$ref":"#/components/responses/UKCompanyResult"},
+          "400": {"description":"Invalid company number, request or payment credential. No charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/UKCompanyPaymentRequired"},
+          "429": {"description":"Lookup rate limited; no charge.", "headers":{"Retry-After":{"schema":{"type":"string"}}}},
+          "503": {"$ref":"#/components/responses/UKCompanyUnavailable"}
+        }
+      },
+      "post": {
+        "operationId": "postUkCompany",
+        "summary": "Look up one UK company by number",
+        "description": "Send the company number as JSON. An empty body or empty object without credentials returns a discovery-only 402.",
+        "security": [{}, {"PrepaidKey":[]}, {"X402Credential":[]}, {"X402LegacyCredential":[]}, {"MppCredential":[]}],
+        "x-example-url": "https://phantompipe.com/api/mpp/uk-company",
+        "x-payment-info": {
+          "prepaid": {"recommended":true, "scheme":"Bearer", "network":"eip155:8453", "currency":"USDC", "amount":"0.0015", "create_key":"/api/prepaid/keys", "claim_top_up":"/api/prepaid/top-up", "balance":"/api/prepaid/balance", "min_deposit_usdc":"0.005001", "max_deposit_usdc":"5.000000", "deposit_quote":"For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.", "balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.", "refund": {"request":"POST /api/prepaid/refund", "status":"GET /api/prepaid/refund?request_id=<request_id>", "instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{"method":"tempo", "intent":"charge", "currency":"0x20c0000000000000000000006a37da5c996874be", "amount":"1500", "description":"UK company profile from Companies House"}],
+          "price": {"mode":"fixed", "currency":"USD", "amount":"0.0015"},
+          "protocols": [{"x402":{}}, {"mpp":{"method":"tempo","intent":"charge","currency":"0x20c0000000000000000000006a37da5c996874be"}}],
+          "charge_once_per": ["payer", "normalized_company_number", "utc_source_snapshot_date"]
+        },
+        "requestBody": {
+          "required": false,
+          "content": {"application/json":{"schema":{"type":"object", "additionalProperties":false,
+            "properties":{"number":{"$ref":"#/components/schemas/UKCompanyNumber"}}}, "example":{"number":"00445790"}}}
+        },
+        "responses": {
+          "200": {"$ref":"#/components/responses/UKCompanyResult"},
+          "400": {"description":"Invalid company number, request or payment credential. No charge."},
+          "401": {"description":"Invalid prepaid key."},
+          "402": {"$ref":"#/components/responses/UKCompanyPaymentRequired"},
+          "429": {"description":"Lookup rate limited; no charge.", "headers":{"Retry-After":{"schema":{"type":"string"}}}},
+          "503": {"$ref":"#/components/responses/UKCompanyUnavailable"}
+        }
+      }
+    },
     "/api/mpp/wallet-check": {
       "get": {
         "operationId": "getWalletCheck",
@@ -1424,6 +1478,23 @@
         "headers":{"Retry-After":{"schema":{"type":"string"}}},
         "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
       },
+      "UKCompanyResult": {
+        "description":"Paid or previously purchased company profile, or a free empty result with company: null.",
+        "headers":{"Payment-Receipt":{"schema":{"type":"string"}}, "Payment-Response":{"schema":{"type":"string"}}, "X-Payment-Response":{"schema":{"type":"string"}}, "Prepaid-Receipt":{"schema":{"type":"string"}}},
+        "content":{"application/json":{"schema":{"$ref":"#/components/schemas/UKCompanyResult"}}}
+      },
+      "UKCompanyPaymentRequired": {
+        "description":"Discovery-only challenge for a bare request, or payment required after a matching profile was found. Do not pay a response marked discovery_only.",
+        "headers":{
+          "WWW-Authenticate":{"description":"Tempo MPP challenge.","schema":{"type":"string"}},
+          "Payment-Required":{"description":"Base64-encoded x402 v2 requirements. See extensions.bazaar for the method-specific schemas and examples. For x402 v1 use accepts in the body.","schema":{"type":"string"}}
+        }
+      },
+      "UKCompanyUnavailable": {
+        "description":"A Companies House outage or throttle returns charged:false with Retry-After. Other 503s may reflect settlement status.",
+        "headers":{"Retry-After":{"schema":{"type":"string"}}},
+        "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
       "WalletCheckResult": {
         "description":"Paid or previously purchased wallet snapshot.",
         "headers":{"Payment-Receipt":{"schema":{"type":"string"}}, "Payment-Response":{"schema":{"type":"string"}}, "X-Payment-Response":{"schema":{"type":"string"}}, "Prepaid-Receipt":{"schema":{"type":"string"}}},
@@ -1482,6 +1553,35 @@
         "type":"object",
         "required":["buyer_id","currency","balance"],
         "properties":{"buyer_id":{"type":"string","format":"uuid"},"currency":{"const":"USDC"},"balance":{"type":"string","example":"0.003501"}}
+      },
+      "UKCompanyNumber": {"type":"string", "pattern":"^(?:[0-9]{1,8}|[A-Za-z]{2}[0-9]{1,6})$", "description":"UK company number: 1–8 digits, or two letters and 1–6 digits. Normalized to eight characters."},
+      "UKCompanyResult": {
+        "type":"object",
+        "required":["company", "source_date", "source_retrieved_at", "data_source", "attribution", "licence_url"],
+        "properties":{
+          "company":{
+            "type":["object","null"],
+            "required":["company_number","name","status","incorporated_on","registered_office_address","sic_codes","register_url"],
+            "properties":{
+              "company_number":{"type":"string","pattern":"^(?:[0-9]{8}|[A-Z]{2}[0-9]{6})$"},
+              "name":{"type":"string"},
+              "status":{"type":"string"},
+              "incorporated_on":{"type":["string","null"],"format":"date"},
+              "registered_office_address":{"type":["object","null"],"additionalProperties":false,"properties":{
+                "premises":{"type":"string"}, "address_line_1":{"type":"string"}, "address_line_2":{"type":"string"},
+                "locality":{"type":"string"}, "region":{"type":"string"}, "postal_code":{"type":"string"},
+                "country":{"type":"string"}, "po_box":{"type":"string"}
+              }},
+              "sic_codes":{"type":"array","items":{"type":"string","pattern":"^[0-9]{5}$"}},
+              "register_url":{"type":"string","format":"uri"}
+            }
+          },
+          "source_date":{"type":"string","format":"date"},
+          "source_retrieved_at":{"type":"string","format":"date-time"},
+          "data_source":{"const":"Companies House public register"},
+          "attribution":{"const":"Contains public sector information licensed under the Open Government Licence v3.0."},
+          "licence_url":{"const":"https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"}
+        }
       },
       "WalletAddress": {"type":"string", "pattern":"^0x[0-9a-fA-F]{40}$", "not":{"const":"0x0000000000000000000000000000000000000000"}, "description":"A nonzero Base wallet or contract address."},
       "NameLookupQuery": {"type":"object","additionalProperties":false,"minProperties":1,"maxProperties":1,"required":[],"properties":{"name":{"type":"string","minLength":3,"maxLength":255,"pattern":"^[^.\\s/?#]+(\\.[^.\\s/?#]+)+$","description":"A Basename (name.base.eth) or ENS name to resolve to an address. Send name or address, not both."},"address":{"type":"string","pattern":"^0x[0-9a-fA-F]{40}$","not":{"const":"0x0000000000000000000000000000000000000000"},"description":"A nonzero EVM address to reverse-resolve to its verified ENS and Basename primary names."}}},

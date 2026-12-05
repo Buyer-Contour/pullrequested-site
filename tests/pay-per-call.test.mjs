@@ -10,6 +10,7 @@ import {
 } from 'viem';
 import { packetToBytes } from 'viem/ens';
 import { privateKeyToAccount } from 'viem/accounts';
+import { Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
@@ -18,6 +19,7 @@ import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
 import { cdpFacilitatorUrl, signCdpJwt } from '../workers/pay-per-call-cdp.mjs';
 import { handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../workers/prepaid.mjs';
 import { tokenCheckDiscovery, tokenCheckExample, tokenCheckPath } from '../workers/token-check.mjs';
+import { ukCompanyDiscovery, ukCompanyExample, ukCompanyPath } from '../workers/uk-company-profile.mjs';
 import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../workers/wallet-check.mjs';
 import { nameLookupDiscovery, nameLookupExample, nameLookupPath } from '../workers/name-lookup.mjs';
@@ -2341,6 +2343,197 @@ test('address lookups settle x402 through CDP after both chains are read and ded
   assert.equal(repeat.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
   assert.deepEqual(await repeat.json(), result);
   assert.equal(cdpCalls.length, 2);
+});
+
+test('bare UK company lookups advertise both payment rails and pass Bazaar validation without reading or settling', async (t) => {
+  const { request, dbs } = fixture();
+  const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('must not read or settle'));
+  for (const init of [{}, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    const response = await request(ukCompanyPath, init);
+    assert.equal(response.status, 402);
+    const challenge = Challenge.fromResponse(response);
+    assert.equal(challenge.request.amount, '1500');
+    assert.equal(challenge.request.recipient, basePayTo);
+    const body = await response.json();
+    assertPrepaidFirst(body);
+    assert.equal(body.discovery_only, true);
+    assert.equal(body.accepts[0].payTo, basePayTo);
+    assert.deepEqual(body.input_schema, ukCompanyDiscovery.querySchema);
+    const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(offer.accepts[0].amount, '1500');
+    assert.equal(offer.accepts[0].payTo, basePayTo);
+    const extension = offer.extensions.bazaar;
+    assertValidBazaar(extension);
+    const key = init.method === 'POST' ? 'body' : 'queryParams';
+    assert.deepEqual(extension.info.input[key], { number: ukCompanyExample });
+    assert.deepEqual(extension.schema.properties.input.properties[key], ukCompanyDiscovery.querySchema);
+    assert.deepEqual(extension.schema.properties.output.properties.example, ukCompanyDiscovery.outputSchema);
+    const withCredentials = await request(ukCompanyPath, { ...init, headers: { 'Payment-Signature': 'test' } });
+    assert.equal(withCredentials.status, 400);
+    assert.equal((await withCredentials.json()).error, 'company_number_required');
+  }
+  for (const [query, init] of [
+    ['?number='], ['?number=SC-123'], ['?number=123456789'], ['?number=SC1234567'],
+    ['?number=1&number=2'], ['?other=1'], ['?number=%2Fcompany%2F1'],
+    ['', { method: 'POST', body: '{"number":123}' }],
+    ['', { method: 'POST', body: '[{"number":"123"}]' }],
+  ]) {
+    const response = await request(ukCompanyPath + query, { ...init, headers: { 'Payment-Signature': 'test' } });
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+  }
+  assert.equal(dbs.size, 0);
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
+
+function companyProfile(overrides) {
+  return {
+    company_number: 'SC000123', company_name: 'EXAMPLE LIMITED', company_status: 'dissolved',
+    date_of_creation: '2000-04-05', sic_codes: ['62012'],
+    registered_office_address: { address_line_1: '5 Example Road', locality: 'Edinburgh', postal_code: 'EH1 1AA', other: 'ignored' },
+    ...overrides,
+  };
+}
+
+test('a missing UK company or a failed uncached lookup never opens a payment ledger or settles', async (t) => {
+  const { request, dbs } = fixture();
+  const path = ukCompanyPath + '?number=sc123';
+  let status;
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url.href, 'https://api.company-information.service.gov.uk/company/SC000123');
+    assert.equal(init.headers.Authorization, 'Basic ' + btoa('test-only:'));
+    assert.equal(init.redirect, 'manual');
+    if (status === 201) return Response.json(companyProfile({ company_number: '00000000' }));
+    return new Response(null, { status, headers: { Location: 'https://redirect.example' } });
+  });
+  const quote = await request(ukCompanyPath);
+  assert.equal(quote.status, 402);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const credentials = [{ Authorization: 'Bearer pp_' + '1'.repeat(64) },
+    await signX402V2(privateKeyToAccount('0x' + '2'.repeat(64)), offer, 'a', '1500')];
+  for (const headers of [{}, ...credentials]) {
+    status = 404;
+    const missing = await request(path, { headers });
+    assert.equal(missing.status, 200);
+    const body = await missing.json();
+    assert.equal(body.company, null);
+    assert.equal(body.source_date, body.source_retrieved_at.slice(0, 10));
+    assert.match(body.attribution, /Open Government Licence v3\.0/);
+    assert.equal(missing.headers.get('Payment-Required'), null);
+    assert.equal(missing.headers.get('Payment-Response'), null);
+    assert.equal(missing.headers.get('Prepaid-Receipt'), null);
+    assert.equal(missing.headers.get('Payment-Receipt'), null);
+    for (const upstreamStatus of [503, 429, 302, 201]) {
+      status = upstreamStatus;
+      const failed = await request(path, { headers });
+      assert.equal(failed.status, 503);
+      assert.equal(failed.headers.get('Retry-After'), upstreamStatus === 429 ? '60' : '30');
+      assert.equal(failed.headers.get('Payment-Required'), null);
+      assert.equal(failed.headers.get('WWW-Authenticate'), null);
+      assert.equal((await failed.json()).charged, false);
+    }
+  }
+  assert.deepEqual([...dbs.keys()].sort(), ['companies-house-quota', 'x402-quote:' + ukCompanyPath + ':SC000123']);
+  assert.equal(fetchMock.mock.callCount(), 15);
+});
+
+test('a UK company profile is charged once per funded prepaid buyer, normalized company number and UTC day', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-04T23:59:00Z') });
+  const { request, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const accountKey = 'prepaid:account:' + buyer_id;
+  ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '5000' });
+  let name = 'EXAMPLE LIMITED';
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url.href, 'https://api.company-information.service.gov.uk/company/SC000123');
+    return Response.json(companyProfile({ company_name: name }));
+  });
+  const headers = { Authorization: 'Bearer ' + key };
+  const first = await request(ukCompanyPath + '?number=sc123', { headers });
+  assert.equal(first.status, 200);
+  assert.ok(first.headers.get('Prepaid-Receipt'));
+  const result = await first.json();
+  assert.deepEqual(result.company, {
+    company_number: 'SC000123', name, status: 'dissolved', incorporated_on: '2000-04-05', sic_codes: ['62012'],
+    registered_office_address: { address_line_1: '5 Example Road', locality: 'Edinburgh', postal_code: 'EH1 1AA' },
+    register_url: 'https://find-and-update.company-information.service.gov.uk/company/SC000123',
+  });
+  assert.equal(result.source_date, '2026-12-04');
+  assert.equal(result.source_retrieved_at, '2026-12-04T23:59:00.000Z');
+  assert.match(result.attribution, /Open Government Licence v3\.0/);
+  name = 'UPDATED EXAMPLE LIMITED';
+  const repeat = await request(ukCompanyPath, { method: 'POST', headers, body: '{"number":"SC000123"}' });
+  assert.equal(repeat.status, 200);
+  assert.equal(repeat.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(await repeat.json(), result);
+  assert.equal(ledger.get(accountKey).balanceUnits, '3500');
+  t.mock.timers.tick(120_000);
+  const tomorrow = await request(ukCompanyPath + '?number=SC123', { headers });
+  assert.equal(tomorrow.status, 200);
+  assert.notEqual(tomorrow.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
+  const updated = await tomorrow.json();
+  assert.equal(updated.source_date, '2026-12-05');
+  assert.equal(updated.company.name, name);
+  assert.equal(ledger.get(accountKey).balanceUnits, '2000');
+});
+
+test('paid x402 and Tempo retries use the UK company quote after the lookup quota is exhausted', async (t) => {
+  const { env, request } = fixture();
+  env.CDP_API_KEY_ID = 'test-only';
+  env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const calls = [];
+  let reads = 0;
+  let lookups = 0;
+  env.UK_COMPANY_LOOKUPS.limit = async () => ({ success: ++lookups === 1 });
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256' }));
+  t.mock.method(console, 'info', () => {});
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    if (url.href === 'https://api.company-information.service.gov.uk/company/SC000123') {
+      reads++;
+      return Response.json(companyProfile());
+    }
+    assert.ok([cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle'].includes(url.href));
+    assert.equal(reads, 1);
+    calls.push(JSON.parse(init.body));
+    return Response.json(url.pathname.endsWith('/verify') ? { isValid: true, payer: payer.address } :
+      { success: true, transaction: tx, network: 'eip155:8453', payer: payer.address });
+  });
+  const url = (number) => ukCompanyPath + '?number=' + number;
+  const quote = await request(url('sc123'));
+  assert.equal(quote.status, 402);
+  const challenge = Challenge.fromResponse(quote);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const paid = await request(url('SC000123'), { headers: await signX402V2(payer, offer, 'a', '1500') });
+  assert.equal(paid.status, 200);
+  const profile = await paid.json();
+  assert.equal(profile.company.name, 'EXAMPLE LIMITED');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].paymentRequirements.payTo, basePayTo);
+  assertValidBazaar(calls[1].paymentPayload.extensions.bazaar);
+  const repeat = await request(url('sc123'), { headers: await signX402V2(payer, offer, 'b', '1500') });
+  assert.equal(repeat.status, 200);
+  assert.equal(repeat.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
+  assert.deepEqual(await repeat.json(), profile);
+  const signature = await payer.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: Math.floor(Date.now() / 1000) + 60,
+    gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({
+      abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+      args: [basePayTo, 1500n, Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm })],
+    }) }],
+  }, { serializer: Transaction.serialize });
+  const tempoCredential = Credential.serialize({ challenge, payload: { type: 'transaction', signature } });
+  const tempo = await request(url('SC000123'), { headers: { Authorization: tempoCredential } });
+  assert.equal(tempo.status, 200);
+  assert.deepEqual(await tempo.json(), profile);
+  assert.equal(lookups, 1);
+  assert.equal(reads, 1);
+  assert.equal(calls.length, 2);
 });
 
 test('signCdpJwt signs valid EdDSA and ES256 JWTs with CDP claims', async () => {

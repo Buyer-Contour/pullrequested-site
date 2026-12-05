@@ -1,6 +1,7 @@
 import serverManifest from '../server.json' with { type: 'json' };
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { quoteServices } from './quote-intake.mjs';
+import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
 import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
 import { usBusinessesDiscovery, usBusinessesDocs, usBusinessesPath, usBusinessesPrice, parseUsBusinessQuery } from './us-business-query.mjs';
 import { prepaidOffer } from './prepaid.mjs';
@@ -110,6 +111,12 @@ const tools = [
     },
   },
   {
+    name: 'get_uk_company_link',
+    description: 'Build a Companies House profile URL for one UK company number. Pay over HTTP with a refundable prepaid key, Base USDC x402, or Tempo MPP. This tool does not fetch the profile or pay.',
+    annotations: readOnly,
+    inputSchema: ukCompanyDiscovery.querySchema,
+  },
+  {
     name: 'get_wallet_check_link',
     description: 'Build a Base wallet and ERC-8004 agent check URL. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP. This tool does not read the chain or pay.',
     annotations: readOnly,
@@ -159,6 +166,18 @@ async function callTool(name, args, siteRequest) {
     return toolResult({ url: url.href, method: 'GET', docs_url: tokenCheckDocs, prepaid: prepaidOffer,
       alternative_payment: 'Base USDC x402', amount_usdc: tokenCheckPrice, payment: 'Tempo MPP', amount_ousd: tokenCheckPrice,
       charge_once_per: ['payer', 'normalized_address', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_uk_company_link') {
+    let number;
+    try { number = normalizeCompanyNumber(args.number); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    const url = new URL(ukCompanyPath, 'https://phantompipe.com');
+    url.searchParams.set('number', number);
+    return toolResult({ url: url.href, method: 'GET', docs_url: ukCompanyDocs,
+      prepaid: { ...prepaidOffer, amount: ukCompanyPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: ukCompanyPrice,
+      payment: 'Tempo MPP', amount_ousd: ukCompanyPrice,
+      charge_once_per: ['payer', 'normalized_company_number', 'utc_source_snapshot_date'] });
   }
   if (name === 'get_wallet_check_link') {
     let address;
@@ -412,7 +431,7 @@ async function dispatch(message, siteRequest) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: 'For Companies House lead lists of recent UK incorporations, buyer maps, rival reports, Base wallet and token checks, or Basename and ENS lookups, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
+      instructions: 'For Companies House lead lists of recent UK incorporations or single-company profiles, buyer maps, rival reports, Base wallet and token checks, or Basename and ENS lookups, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
     };
   } else if (method === 'ping') {
     result = {};
