@@ -1439,10 +1439,11 @@ test('outside payer stats count distinct payers and repeats per route and expire
   assert.equal(seen().length, 6);
   assert.doesNotMatch(JSON.stringify(seen()), /private input|0x/);
   await Promise.all(alertJobs);
-  assert.equal(await db.getAlarm(), Date.parse('2026-01-09'));
+  assert.equal(await db.getAlarm(), Date.parse('2026-01-09T01:00:00Z'));
+  t.mock.timers.tick(3_600_000);
   await new PayPerCallLedger({ storage: db }, env).alarm();
   assert.ok(seen().every(([key]) => !key.includes('2026-01-01') && !key.includes('2026-01-08')));
-  assert.equal(await db.getAlarm(), Date.parse('2026-01-17'));
+  assert.equal(await db.getAlarm(), Date.parse('2026-01-17T01:00:00Z'));
   assert.equal((await request(outsidePayerStatsPath + '?from=2026-02-30', { headers })).status, 400);
 });
 
@@ -1467,7 +1468,7 @@ test('outside payer stats use charge time for delayed Tempo receipts, even when 
   await forwardReceipt('wallet-check', afterMidnight);
   await forwardReceipt('wallet-check', beforeMidnight);
   await forwardReceipt('token-check', beforeMidnight);
-  assert.equal(await dbs.get(name).getAlarm(), Date.parse('2026-01-09'));
+  assert.equal(await dbs.get(name).getAlarm(), Date.parse('2026-01-09T01:00:00Z'));
 
   const weekLater = Date.parse('2026-01-09');
   t.mock.timers.setTime(weekLater);
@@ -1480,6 +1481,39 @@ test('outside payer stats use charge time for delayed Tempo receipts, even when 
     { day: '2026-01-01', route: 'wallet-check', outside_payers: 1, paid_calls: 1, repeat_payers: 0, repeat_calls: 0 },
     { day: '2026-01-02', route: 'wallet-check', outside_payers: 1, paid_calls: 2, repeat_payers: 1, repeat_calls: 2 },
     { day: '2026-01-09', route: 'token-check', outside_payers: 1, paid_calls: 1, repeat_payers: 0, repeat_calls: 0 },
+  ]);
+});
+
+test('outside payer stats retain the last eligible day for delayed receipts without extending the repeat window', async (t) => {
+  const firstCharge = Date.parse('2026-01-01T23:59:59Z');
+  const lastEligible = Date.parse('2026-01-08T23:59:59Z');
+  const midnight = Date.parse('2026-01-09T00:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: firstCharge });
+  const { env, dbs, request, alertJobs } = fixture();
+  const name = 'company-payment-ledger';
+  const ledger = env.PAY_PER_CALL_STATE.getByName(name);
+  const db = dbs.get(name);
+  const receipt = (time) => ledger.fetch('https://results.internal' + legacyFollowOnPath, {
+    method: 'POST', body: JSON.stringify({ scope: '/api/mpp/wallet-check:example', payer: from, receipt: crypto.randomUUID(), time }),
+  });
+  assert.equal((await receipt(firstCharge)).status, 204);
+  await Promise.all(alertJobs.splice(0));
+  const alarm = new PayPerCallLedger({ storage: db }, env);
+  t.mock.timers.setTime(midnight);
+  await alarm.alarm();
+  t.mock.timers.tick(2000);
+  assert.equal((await receipt(lastEligible)).status, 204);
+  await Promise.all(alertJobs.splice(0));
+  assert.equal(await db.getAlarm(), Date.parse('2026-01-09T01:00:00Z'));
+  t.mock.timers.setTime(await db.getAlarm());
+  await alarm.alarm();
+  assert.ok([...db.values.keys()].every((key) => !key.startsWith('outside-payers:seen:2026-01-01')));
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const response = await request(outsidePayerStatsPath + '?from=2026-01-08&through=2026-01-09',
+    { headers: { Authorization: 'Bearer test-export-token' } });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).counts, [
+    { day: '2026-01-08', route: 'wallet-check', outside_payers: 1, paid_calls: 1, repeat_payers: 1, repeat_calls: 1 },
   ]);
 });
 

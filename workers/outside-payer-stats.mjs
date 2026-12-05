@@ -7,10 +7,12 @@ import { ignoredPaymentPayers } from './payment-alerts.mjs';
 export const outsidePayerStatsPath = '/api/internal/outside-payer-stats';
 const dayMs = 86_400_000;
 const windowDays = 7;
+const receiptGraceMs = 3_600_000;
 const seenPrefix = 'outside-payers:seen:';
 const countPrefix = 'outside-payers:count:';
 const routes = new Map(offer.pay_per_call.map(({ id, url }) => [new URL(url).pathname, id]));
 const day = (time) => new Date(time).toISOString().slice(0, 10);
+const expiry = (date) => Date.parse(date) + (windowDays + 1) * dayMs + receiptGraceMs;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 
 export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, time }) {
@@ -66,13 +68,13 @@ export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wall
         break;
       }
     }
-    return Date.parse(date) + (windowDays + 1) * dayMs;
+    return expiry(date);
   });
 }
 
 export function expireOutsidePayers(storage, now = Date.now()) {
   for (const [key] of storage.kv.list({ prefix: seenPrefix })) {
-    const expiresAt = Date.parse(key.slice(seenPrefix.length, seenPrefix.length + 10)) + (windowDays + 1) * dayMs;
+    const expiresAt = expiry(key.slice(seenPrefix.length, seenPrefix.length + 10));
     if (expiresAt > now) return expiresAt;
     storage.kv.delete(key);
   }
