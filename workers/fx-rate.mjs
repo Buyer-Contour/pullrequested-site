@@ -191,7 +191,5 @@ export async function handleFxRate(request, env) {
       503, { 'Retry-After': retryAfter });
   }
   if (result instanceof Response) return result;
-  const scope = fxRatePath + ':' + new URLSearchParams(query);
-  const prepaidScope = query.date ? scope : scope + '&rate_date=' + result.rate_date;
-  return chargeForResult(request, env, { ...terms, scope, prepaidScope, result, free: false });
+  return chargeForResult(request, env, { ...terms, scope: fxRatePath + ':' + new URLSearchParams(query), result, free: false });
 }

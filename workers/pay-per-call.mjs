@@ -196,7 +196,7 @@ export async function chargeForResult(request, env, options) {
 }
 
 async function charge(request, env, {
-  amount, scope, prepaidScope = scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
+  amount, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
   sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, oncePerOrder = false, perPayment = false,
   recoverX402 = false,
 }) {
@@ -339,7 +339,7 @@ async function charge(request, env, {
     const units = !isFree || baseProof ? usdUnits(amount) : undefined;
     let prepaidError;
     if (bearer) {
-      const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope: prepaidScope, result, units, free: isFree, sample, oncePerOrder });
+      const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample, oncePerOrder });
       if (response.ok) return response;
       const { error } = await response.json();
       if (error === 'sample_requires_top_up') {
