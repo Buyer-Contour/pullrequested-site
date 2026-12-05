@@ -17,7 +17,7 @@ const addressPattern = /^0x[\da-f]{40}$/i;
 const refundIdPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 const firstDepositUnits = 5_001;
 const defaultLastDepositUnits = 10_000;
-const lastDepositUnits = 1_000_000;
+const lastDepositUnits = 5_000_000;
 const depositSlotCount = defaultLastDepositUnits - firstDepositUnits + 1;
 const depositCursorKey = 'prepaid:deposit-cursor';
 const depositSlotsFullKey = 'prepaid:slots-full-until';
@@ -37,7 +37,7 @@ export const prepaidOffer = {
   currency: 'USDC',
   min_deposit_usdc: usdc(firstDepositUnits),
   max_deposit_usdc: usdc(lastDepositUnits),
-  deposit_quote: 'Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.',
+  deposit_quote: 'For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.',
   balance_policy: 'Unused balance never expires and is refunded on request to the wallet that paid.',
   refund: {
     request: 'POST /api/prepaid/refund',
@@ -51,7 +51,7 @@ export const prepaidSteps = {
   request_header: 'Authorization: Bearer <key>',
   receipt_header: 'Prepaid-Receipt',
   steps: [
-    'POST /api/prepaid/keys (optionally with ?amount=0.10) and save the key, which is shown once.',
+    'POST /api/prepaid/keys (use ?amount=5.00 for a 5 USDC top-up) and save the key, which is shown once.',
     'Send the exact deposit.amount_usdc in native Base USDC to deposit.pay_to before deposit.expires_at.',
     'After finalization, POST /api/prepaid/top-up with the Bearer key and JSON {"tx_hash":"0x…"} before deposit.claim_by.',
     'Check GET /api/prepaid/balance and retry the same data URL with the Bearer key.',
@@ -60,7 +60,7 @@ export const prepaidSteps = {
 
 export const prepaidRecovery = {
   invalid_prepaid_key: 'Use Authorization: Bearer <key> with the key returned by POST /api/prepaid/keys.',
-  invalid_deposit_amount: 'Pass one amount query parameter as a decimal in USDC from 0.005001 to 1.000000, with at most six fractional digits.',
+  invalid_deposit_amount: 'Pass one amount query parameter as a decimal in USDC from 0.005001 to 5.000000, with at most six fractional digits.',
   invalid_top_up: 'POST JSON {"tx_hash":"0x…"} with the Bearer key and the 32-byte Base transaction hash.',
   invalid_refund_address: 'POST JSON {"refund_address":"0x…"} with a wallet that funded the Bearer key.',
   refund_address_not_funder: 'Use the Base address of a wallet that funded this key.',
@@ -90,7 +90,7 @@ function usdc(units) {
 }
 
 function depositAmountUnits(amount) {
-  if (!/^[01](?:\.\d{1,6})?$/.test(amount)) return null;
+  if (!/^(?:[0-4](?:\.[0-9]{1,6})?|5(?:\.0{1,6})?)$/.test(amount)) return null;
   const [whole, fraction = ''] = amount.split('.');
   const units = Number(whole) * 1_000_000 + Number(fraction.padEnd(6, '0'));
   return units >= firstDepositUnits && units <= lastDepositUnits ? units : null;

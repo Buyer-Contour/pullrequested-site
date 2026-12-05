@@ -231,6 +231,9 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.indexOf('Refundable prepaid Base USDC (recommended)') < docsHtml.indexOf('<strong>Base x402:</strong>'));
   assert.ok(docsHtml.includes('POST /api/prepaid/refund'));
   assert.equal(spec.components.parameters.PrepaidAmount.name, 'amount');
+  const prepaidAmountPattern = new RegExp(spec.components.parameters.PrepaidAmount.schema.pattern);
+  assert.match('5.00', prepaidAmountPattern);
+  assert.doesNotMatch('5.000001', prepaidAmountPattern);
   for (const path of ['/api/prepaid/keys', '/api/prepaid/top-up']) {
     assert.deepEqual(spec.paths[path].post.parameters, [{ $ref: '#/components/parameters/PrepaidAmount' }]);
   }
@@ -244,8 +247,8 @@ test('API and MCP discovery assets agree with the public site routes', async () 
       assert.equal(terms.refund.request, 'POST /api/prepaid/refund');
       assert.equal(terms.refund.status, 'GET /api/prepaid/refund?request_id=<request_id>');
       assert.equal(terms.min_deposit_usdc, '0.005001');
-      assert.equal(terms.max_deposit_usdc, '1.000000');
-      assert.match(terms.deposit_quote, /\?amount=0\.10.*default 0\.005001–0\.010000/);
+      assert.equal(terms.max_deposit_usdc, '5.000000');
+      assert.match(terms.deposit_quote, /\?amount=5\.00.*default 0\.005001–0\.010000/);
       assert.equal(terms.balance_policy, balancePolicy);
     }
   }

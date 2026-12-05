@@ -97,7 +97,8 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(companyLink.amount_usdc, '0.0015');
   assert.equal(companyLink.empty_results_free, true);
   assert.equal(companyLink.prepaid.sample_requires_top_up, true);
-  assert.equal(companyLink.prepaid.max_deposit_usdc, '1.000000');
+  assert.equal(companyLink.prepaid.max_deposit_usdc, '5.000000');
+  assert.match(companyLink.prepaid.deposit_quote, /5 USDC top-up in one transfer, pass \?amount=5\.00/);
   assert.equal(companyLink.prepaid.balance_policy, 'Unused balance never expires and is refunded on request to the wallet that paid.');
   assert.equal(companyLink.prepaid.recommended, true);
   assert.equal(companyLink.prepaid.refund.request, 'POST /api/prepaid/refund');
