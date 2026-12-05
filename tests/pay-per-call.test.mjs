@@ -3422,7 +3422,16 @@ test('weather caches and revalidates MET forecasts, and a normalized prepaid que
   assert.deepEqual(await repeat.json(), result);
   const baseReplay = await request(query, { headers: proof });
   assert.equal(baseReplay.headers.get('Payment-Response'), baseReceipt);
-  assert.deepEqual(await baseReplay.json(), await basePaid.json());
+  const savedBaseResult = await basePaid.json();
+  assert.deepEqual(await baseReplay.json(), savedBaseResult);
+  const { payload } = JSON.parse(Buffer.from(proof['Payment-Signature'], 'base64'));
+  const legacyProof = Buffer.from(JSON.stringify({ x402Version: 1, scheme: 'exact', network: 'base', payload })).toString('base64');
+  const legacyReplay = await request(query, { headers: { 'X-Payment': legacyProof } });
+  assert.equal(legacyReplay.status, 200);
+  assert.equal(legacyReplay.headers.get('Payment-Response'), null);
+  assert.deepEqual(JSON.parse(Buffer.from(legacyReplay.headers.get('X-Payment-Response'), 'base64')),
+    { success: true, transaction: tx, payer: payer.address.toLowerCase(), network: 'base' });
+  assert.deepEqual(await legacyReplay.json(), savedBaseResult);
   const challenge = Challenge.fromResponse(unpaid);
   const invalidTempoProof = Credential.serialize({ challenge, payload: { signature: '0x01' } });
   assert.equal((await request(query, { headers: { Authorization: invalidTempoProof } })).status, 400);

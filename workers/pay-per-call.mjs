@@ -168,9 +168,9 @@ function settle(env, input) {
 
 const orderKey = (scope) => 'purchase:order::' + scope;
 
-function paidOrderResponse(paid) {
+function paidOrderResponse(paid, version = paid.version) {
   const headers = paid.prepaidReceipt ? { 'Prepaid-Receipt': paid.prepaidReceipt }
-    : paid.version ? x402Response(paid.hash, paid.payer, paid.version) : { 'Payment-Receipt': paid.receipt };
+    : paid.version ? x402Response(paid.hash, paid.payer, version) : { 'Payment-Receipt': paid.receipt };
   return json(paid.result, 200, headers);
 }
 
@@ -485,7 +485,7 @@ export class PayPerCallLedger {
         const mapped = this.storage.kv.get('nonce:' + payer + ':' + identity);
         if (mapped && mapped.scope !== scope) return failure('payment_query_mismatch', 400);
         const saved = mapped && this.storage.kv.get(mapped.key);
-        if (saved?.paid) return paidOrderResponse({ ...saved, payer });
+        if (saved?.paid) return paidOrderResponse({ ...saved, payer }, baseAttempt?.version);
         if (saved?.version && baseAttempt) return this.settlePayment({ ...baseAttempt, scope, result: saved.result });
         return new Response(null, { status: 404 });
       });
