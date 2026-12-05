@@ -62,7 +62,7 @@ const properties = {
   source_retrieved_at: { type: 'string', format: 'date-time' },
   snapshot_date: { type: 'string', format: 'date' },
   data_source: { const: source },
-  amount_usd: { type: 'string', enum: [nameLookupPrice], description: 'Price at purchase; a saved result may reflect a previous price.' },
+  amount_usd: { type: 'string', enum: ['0.000', nameLookupPrice], description: 'Price at purchase (0.000 for a free unresolved result); a saved result may reflect a previous price.' },
 };
 const exampleAddress = '0x2211d1D0020DAEA8039E46Cf1367962070d77DA9';
 export const nameLookupDiscovery = {
@@ -263,7 +263,7 @@ function finish(fields, blocks) {
   const retrievedAt = new Date().toISOString();
   const sourceDate = blocks.map(({ source_date }) => source_date).sort()[0];
   return { gaps, ...fields, chains: blocks, source_date: sourceDate, source_retrieved_at: retrievedAt,
-    snapshot_date: retrievedAt.slice(0, 10), data_source: source, amount_usd: nameLookupPrice };
+    snapshot_date: retrievedAt.slice(0, 10), data_source: source, amount_usd: fields.resolved ? nameLookupPrice : '0.000' };
 }
 
 async function lookupName(env, name) {

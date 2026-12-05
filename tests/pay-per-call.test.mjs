@@ -2238,7 +2238,26 @@ test('unresolved names and addresses without a verified primary name are free', 
     assert.equal(body.resolved, false);
     assert.equal(body.unresolved_reason, reason);
     assert.equal(body.address === null, query.startsWith('?name'));
+    assert.equal(body.amount_usd, '0.000');
   }
+});
+
+test('name lookups fail over when an RPC serves blocks but rejects contract reads', async (t) => {
+  const { env, request } = fixture();
+  const used = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { origin } = new URL(input);
+    const { jsonrpc, id, method } = JSON.parse(init.body);
+    used.push(origin);
+    if (origin === env.BASE_RPC_URL && method === 'eth_call') {
+      return Response.json({ jsonrpc, id, error: { code: -32005, message: 'rate limited' } });
+    }
+    return nameRpc(input, init);
+  });
+  const response = await request(nameLookupPath + '?name=missing.base.eth');
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).unresolved_reason, 'not_found');
+  assert.ok(used.includes('https://mainnet.base.org'));
 });
 
 test('name lookups debit a funded prepaid key once per normalized name and UTC date', async (t) => {
