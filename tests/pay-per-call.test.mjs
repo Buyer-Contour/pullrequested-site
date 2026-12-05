@@ -1446,6 +1446,43 @@ test('outside payer stats count distinct payers and repeats per route and expire
   assert.equal((await request(outsidePayerStatsPath + '?from=2026-02-30', { headers })).status, 400);
 });
 
+test('outside payer stats use charge time for delayed Tempo receipts, even when they arrive out of order', async (t) => {
+  const beforeMidnight = Date.parse('2026-01-01T23:59:59Z');
+  const afterMidnight = beforeMidnight + 1000;
+  t.mock.timers.enable({ apis: ['Date'], now: afterMidnight + 2000 });
+  const { env, dbs, request, alertJobs } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const name = 'company-payment-ledger';
+  const ledger = env.PAY_PER_CALL_STATE.getByName(name);
+  const forwardReceipt = async (route, time) => {
+    const response = await ledger.fetch('https://results.internal' + legacyFollowOnPath, {
+      method: 'POST', body: JSON.stringify({
+        scope: '/api/mpp/' + route + ':example', payer: from, receipt: crypto.randomUUID(), time,
+      }),
+    });
+    assert.equal(response.status, 204);
+    await Promise.all(alertJobs.splice(0));
+  };
+  await forwardReceipt('wallet-check', afterMidnight + 1000);
+  await forwardReceipt('wallet-check', afterMidnight);
+  await forwardReceipt('wallet-check', beforeMidnight);
+  await forwardReceipt('token-check', beforeMidnight);
+  assert.equal(await dbs.get(name).getAlarm(), Date.parse('2026-01-09'));
+
+  const weekLater = Date.parse('2026-01-09');
+  t.mock.timers.setTime(weekLater);
+  await forwardReceipt('token-check', weekLater);
+  const response = await request(outsidePayerStatsPath + '?from=2026-01-01&through=2026-01-09',
+    { headers: { Authorization: 'Bearer test-export-token' } });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).counts, [
+    { day: '2026-01-01', route: 'token-check', outside_payers: 1, paid_calls: 1, repeat_payers: 0, repeat_calls: 0 },
+    { day: '2026-01-01', route: 'wallet-check', outside_payers: 1, paid_calls: 1, repeat_payers: 0, repeat_calls: 0 },
+    { day: '2026-01-02', route: 'wallet-check', outside_payers: 1, paid_calls: 2, repeat_payers: 1, repeat_calls: 2 },
+    { day: '2026-01-09', route: 'token-check', outside_payers: 1, paid_calls: 1, repeat_payers: 0, repeat_calls: 0 },
+  ]);
+});
+
 test('outside payer stats count only newly charged prepaid calls with known outside funding', async () => {
   const { env, dbs, request } = fixture();
   const create = async (fundingWallets) => {

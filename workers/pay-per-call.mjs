@@ -437,10 +437,10 @@ export class PayPerCallLedger {
     if (recordFollowOn(this.storage, event) === 'duplicate') return;
     const failed = () => console.warn('Outside payer counter unavailable');
     try {
-      const expiresAt = recordOutsidePurchase(this.storage, this.env, { ...event, time: Date.now() });
+      const expiresAt = recordOutsidePurchase(this.storage, this.env, event);
       if (expiresAt && this.ctx.waitUntil) {
         this.ctx.waitUntil(this.storage.getAlarm()
-          .then((alarm) => alarm === null && this.storage.setAlarm(expiresAt)).catch(failed));
+          .then((alarm) => (alarm === null || expiresAt < alarm) && this.storage.setAlarm(expiresAt)).catch(failed));
       }
     } catch {
       failed();
