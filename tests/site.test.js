@@ -38,6 +38,24 @@ test('public assets and payment fragments use the Phantom Pipe brand', () => {
   assert.ok(read('public/sitemap.xml').includes('<loc>https://phantompipe.com/quote</loc>'));
 });
 
+test('wallet-check discovery pages link to Settled’s paid delivery receipt', () => {
+  const receipt = 'https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check';
+  const docs = read('public/docs/index.html').split('id="wallet-check"')[1].split('</section>')[0];
+  const listing = read('public/listing/index.html');
+  const llms = read('public/llms.txt').split('## Base wallet and agent check')[1].split('## Integrate')[0];
+  const { pay_per_call } = JSON.parse(read('public/offer.json'));
+  const { paths } = JSON.parse(read('public/openapi.json'));
+  const { get, post } = paths['/api/mpp/wallet-check'];
+  const offer = pay_per_call.find(({ id }) => id === 'wallet-check');
+
+  assert.ok(docs.includes(`href="${receipt}"`));
+  assert.ok(listing.includes(`href="${receipt}"`));
+  for (const description of [llms, get.description, post.description]) {
+    assert.ok(description.includes(`](${receipt})`));
+  }
+  assert.ok(offer.description.includes(receipt));
+});
+
 test('the receipts ledger is discoverable, dated, and reflects the anonymized samples', () => {
   const path = '/receipts/';
   const url = 'https://phantompipe.com' + path;

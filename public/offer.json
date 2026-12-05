@@ -90,7 +90,7 @@
     {
       "id": "wallet-check",
       "name": "Base wallet and ERC-8004 agent check",
-      "description": "Check contract status, nonce, ETH and USDC balances, and ERC-8004 IdentityRegistry NFT ownership at one finalized Base block. Includes block time, a BaseScan link and gaps. Invalid input and source outages are not charged.",
+      "description": "Check contract status, nonce, ETH and USDC balances, and ERC-8004 IdentityRegistry NFT ownership at one finalized Base block. Includes block time, a BaseScan link and gaps. Invalid input and source outages are not charged. On Dec. 5, 2026, independent tester Settled paid 0.0015 USDC on Base for wallet-check and received 687 bytes of JSON. Its delivery check reported as_advertised (15 of 15 schema fields present). Settled receipt: https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check",
       "method": "GET",
       "methods": ["GET", "POST"],
       "url": "https://phantompipe.com/api/mpp/wallet-check",
