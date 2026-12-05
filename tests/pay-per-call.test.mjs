@@ -1244,7 +1244,7 @@ test('refund requests reserve only unused USDC, are private to the buyer, and al
   assert.ok(!mail.text.includes(key) && !mail.text.includes('do not send this to the operator'));
 });
 
-test('wallets sharing a prepaid key can refund only their unspent share, including historical credits', async () => {
+test('wallets sharing a prepaid key get only their tracked share or a legacy review', async () => {
   const secondWallet = '0x0000000000000000000000000000000000000044';
   for (const legacy of [false, true]) {
     const db = storage();
@@ -1263,14 +1263,25 @@ test('wallets sharing a prepaid key can refund only their unspent share, includi
     }
     depositInputs.set(tx, { from, units: depositUnits(created) });
     assert.equal((await ledger('top-up', { keyHash, hash: tx })).status, 200);
+    const spend = (scope) => ledger('purchase', { keyHash, scope, units: '4500', result: {} });
+    if (legacy) assert.equal((await spend('/before-second-funder')).status, 200);
     const otherHash = '0x' + '0'.repeat(64);
     const second = await (await ledger('create', { keyHash, requestedUnits: 20_000 })).json();
     depositInputs.set(otherHash, { from: secondWallet, units: depositUnits(second) });
     assert.equal((await ledger('top-up', { keyHash, hash: otherHash })).status, 200);
-    const spend = (scope) => ledger('purchase', { keyHash, scope, units: '4500', result: {} });
     assert.equal((await spend('/before-refund')).status, 200);
     const refund = (refundAddress) => ledger('refund', { keyHash, refundAddress }).then((response) => response.json());
     const share = await refund(secondWallet);
+    if (legacy) {
+      assert.equal(share.status, 'queued');
+      assert.equal(share.manual_review_required, true);
+      assert.equal(share.amount_usdc, '0.111000');
+      assert.deepEqual(await refund(secondWallet), share);
+      assert.equal((await ledger('refund', { keyHash, refundAddress: from })).status, 409);
+      assert.equal((await (await ledger('balance', { keyHash })).json()).balance, '0.000000');
+      assert.equal((await spend('/after-refunds')).status, 402);
+      continue;
+    }
     assert.equal(share.amount_usdc, '0.020000');
     assert.deepEqual(await refund(secondWallet), share);
     assert.equal((await (await ledger('balance', { keyHash })).json()).balance, '0.095500');
@@ -1281,7 +1292,7 @@ test('wallets sharing a prepaid key can refund only their unspent share, includi
   }
 });
 
-test('historically credited authorization-based transfers are excluded from self-service refunds', async () => {
+test('legacy authorization-based credit is reserved only for manual review', async () => {
   const db = storage();
   const ledger = (operation, input) => handlePrepaidLedger(db, '/prepaid/' + operation, input, async () => ({
     logs: [{ index: 3, from, units: 100_000, authorized: true }],
@@ -1295,9 +1306,12 @@ test('historically credited authorization-based transfers are excluded from self
   db.kv.put('prepaid:credit:eip155:8453:' + tx + ':3', buyer_id);
   db.kv.put('prepaid:top-up:' + buyer_id + ':' + tx, { log_indices: [3], credited_usdc: '0.100000' });
   const response = await ledger('refund', { keyHash, refundAddress: from });
-  assert.equal(response.status, 409);
-  assert.equal((await response.json()).error, 'no_refundable_balance');
-  assert.equal((await (await ledger('balance', { keyHash })).json()).balance, '0.100000');
+  assert.equal(response.status, 202);
+  const queued = await response.json();
+  assert.equal(queued.manual_review_required, true);
+  assert.equal(queued.amount_usdc, '0.100000');
+  assert.deepEqual(await (await ledger('refund-status', { keyHash, requestId: queued.request_id })).json(), queued);
+  assert.equal((await (await ledger('balance', { keyHash })).json()).balance, '0.000000');
 });
 
 test('new samples wait for historical credits and reject a sender that sampled before wallet tracking', async () => {

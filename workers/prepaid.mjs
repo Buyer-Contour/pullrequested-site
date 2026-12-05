@@ -42,7 +42,7 @@ export const prepaidOffer = {
   refund: {
     request: 'POST /api/prepaid/refund',
     status: 'GET /api/prepaid/refund?request_id=<request_id>',
-    instructions: 'Use the same Bearer key and JSON {"refund_address":"0x…"} with a wallet that funded the key. Only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order.',
+    instructions: 'Use the same Bearer key and JSON {"refund_address":"0x…"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets.',
   },
 };
 
@@ -260,46 +260,6 @@ function debitFunding(balances, units) {
   }
 }
 
-async function backfillRefundFunding(storage, account, verifyDeposit) {
-  const { kv } = storage;
-  const accountKey = 'prepaid:account:' + account.id;
-  const prefix = topUpPrefix + account.id + ':';
-  const progress = account.refundBackfill;
-  const limit = 8;
-  const page = [...kv.list({ prefix, startAfter: progress?.after, limit })];
-  const funding = await Promise.all(page.map(async ([key, receipt]) => {
-    const hash = key.slice(prefix.length);
-    const { logs } = await verifyDeposit(hash, undefined, receipt.log_indices);
-    if (!logs?.length || logs.length !== receipt.log_indices.length ||
-        logs.some(({ index, units }) => kv.get(creditKey(hash, index)) !== account.id || !Number.isSafeInteger(units) || units <= 0) ||
-        usdc(logs.reduce((sum, { units }) => sum + BigInt(units), 0n)) !== receipt.credited_usdc) {
-      throw new Error('Could not verify refund funding');
-    }
-    return logs;
-  }));
-  return storage.transactionSync(() => {
-    const current = kv.get(accountKey);
-    if (current.funderBalances) return true;
-    if (current.topUpCount !== account.topUpCount || current.refundBackfill?.after !== progress?.after) return false;
-    const totals = progress?.totals ?? Object.fromEntries((current.fundingWallets ?? []).map((wallet) => [wallet, '0']));
-    let authorizationUnits = BigInt(progress?.authorizationUnits ?? 0);
-    for (const logs of funding) {
-      addFunding(totals, logs.filter(({ authorized }) => !authorized));
-      authorizationUnits += logs.reduce((sum, { authorized, units }) => sum + (authorized ? BigInt(units) : 0n), 0n);
-    }
-    if (page.length === limit) {
-      kv.put(accountKey, { ...current, refundBackfill: { after: page.at(-1)[0], totals, authorizationUnits: String(authorizationUnits) } });
-      return false;
-    }
-    const used = Object.values(totals).reduce((sum, amount) => sum + BigInt(amount), authorizationUnits) - BigInt(current.balanceUnits);
-    if (used < 0n) return false;
-    debitFunding(totals, used);
-    delete current.refundBackfill;
-    kv.put(accountKey, { ...current, funderBalances: totals });
-    return true;
-  });
-}
-
 async function backfillFundingWallets(storage, verifyDeposit) {
   const { kv } = storage;
   const startAfter = kv.get(fundingBackfillKey);
@@ -416,18 +376,16 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
   }
   if (path === '/prepaid/refund') {
     const { refundAddress } = input;
-    if (!account.funderBalances && BigInt(account.balanceUnits) > 0n &&
-        !await backfillRefundFunding(storage, account, verifyDeposit).catch(() => false)) {
-      return error('refund_funding_history_unavailable', 503, { 'Retry-After': '5' });
-    }
     let event;
     const response = storage.transactionSync(() => {
       const current = kv.get(accountKey);
-      const units = BigInt(current.funderBalances?.[refundAddress] ?? 0);
+      const manualReview = !current.funderBalances;
+      const balanceUnits = BigInt(current.balanceUnits);
+      const units = manualReview ? balanceUnits : BigInt(current.funderBalances[refundAddress] ?? 0);
       if (units === 0n) {
         const lastId = current.latestRefunds?.[refundAddress];
         if (lastId) return json(kv.get(prepaidRefundPrefix + lastId), 202);
-        if (BigInt(current.balanceUnits) > 0n && !Object.hasOwn(current.funderBalances ?? {}, refundAddress)) {
+        if (balanceUnits > 0n && !Object.hasOwn(current.funderBalances, refundAddress)) {
           return error('refund_address_not_funder', 400);
         }
         return error('no_refundable_balance', 409);
@@ -436,13 +394,14 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       const refund = {
         request_id: requestId, status: 'queued', buyer_id: id, network: baseNetwork, currency: 'USDC',
         refund_address: refundAddress, amount_usdc: usdc(units), requested_at: new Date().toISOString(),
+        ...(manualReview && { manual_review_required: true }),
       };
       kv.put(prepaidRefundPrefix + requestId, refund);
-      current.funderBalances[refundAddress] = '0';
-      current.balanceUnits = String(BigInt(current.balanceUnits) - units);
+      if (!manualReview) current.funderBalances[refundAddress] = '0';
+      current.balanceUnits = String(balanceUnits - units);
       current.latestRefunds = { ...current.latestRefunds, [refundAddress]: requestId };
       kv.put(accountKey, current);
-      event = { rail: 'prepaid_refund', scope: '/api/prepaid/refund', receipt: requestId, units, funders: [refundAddress] };
+      event = { rail: 'prepaid_refund', scope: '/api/prepaid/refund', receipt: requestId, units, funders: [refundAddress], manualReview };
       return json(refund, 202);
     });
     if (event) notify?.(event);
@@ -489,11 +448,6 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       current.balanceUnits = String(BigInt(current.balanceUnits) + units);
       if (current.funderBalances) {
         addFunding(current.funderBalances, logs);
-      } else {
-        current.topUpCount = (current.topUpCount ?? 0) + 1;
-        if (current.refundBackfill && receiptKey <= current.refundBackfill.after) {
-          addFunding(current.refundBackfill.totals, logs);
-        }
       }
       const topUp = { tx_hash: input.hash, credited_usdc: usdc(units), log_indices: logs.map(({ index }) => index) };
       for (const key of keys) kv.put(key, id);
