@@ -41,7 +41,7 @@ export const prepaidOffer = {
   refund: {
     request: 'POST /api/prepaid/refund',
     status: 'GET /api/prepaid/refund?request_id=<request_id>',
-    instructions: 'Use the same Bearer key and JSON {"refund_address":"0x…"} with a wallet that funded the key. The unused balance is reserved immediately and queued for manual payout in Base USDC.',
+    instructions: 'Use the same Bearer key and JSON {"refund_address":"0x…"} with a wallet that funded the key. Only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order.',
   },
 };
 
@@ -201,11 +201,11 @@ export async function verifyBaseDeposit(env, hash, findReservation, creditedIndi
     if (removed || !Number.isSafeInteger(logIndex) || logIndex < 0 ||
         isAddressEqual(args.from, zeroAddress) || !isAddressEqual(args.to, basePayTo)) continue;
     const from = args.from.toLowerCase();
+    const units = Number(args.value);
     if (creditedIndices) {
-      if (creditedIndices.includes(logIndex)) logs.set(logIndex, { index: logIndex, from });
+      if (creditedIndices.includes(logIndex)) logs.set(logIndex, { index: logIndex, from, units });
     } else {
       if (args.value < BigInt(firstDepositUnits) || args.value > BigInt(lastDepositUnits)) continue;
-      const units = Number(args.value);
       const reservation = findReservation(units);
       if (!reservation || block.timestamp < BigInt(reservation.start) ||
           block.timestamp >= BigInt(reservation.expires + miningGrace)) continue;
@@ -239,6 +239,57 @@ function saveFundingWallets(kv, account, hash, logs) {
   account.fundingWallets = [...new Set([...(account.fundingWallets ?? []), ...wallets])];
   if (kv.get(buyerSampleKey(account.id))) recordSampleWallets(kv, account.id, wallets);
   kv.put(topUpFundersKey(account.id, hash), true);
+}
+
+function addFunding(balances, logs) {
+  for (const { from, units } of logs) balances[from] = String(BigInt(balances[from] ?? 0) + BigInt(units));
+}
+
+function debitFunding(balances, units) {
+  let remaining = BigInt(units);
+  for (const [wallet, balance] of Object.entries(balances)) {
+    const amount = BigInt(balance);
+    const used = amount < remaining ? amount : remaining;
+    balances[wallet] = String(amount - used);
+    remaining -= used;
+    if (!remaining) break;
+  }
+}
+
+async function backfillRefundFunding(storage, account, verifyDeposit) {
+  const { kv } = storage;
+  const accountKey = 'prepaid:account:' + account.id;
+  const prefix = topUpPrefix + account.id + ':';
+  const progress = account.refundBackfill;
+  const limit = 8;
+  const page = [...kv.list({ prefix, startAfter: progress?.after, limit })];
+  const funding = await Promise.all(page.map(async ([key, receipt]) => {
+    const hash = key.slice(prefix.length);
+    const { logs } = await verifyDeposit(hash, undefined, receipt.log_indices);
+    if (!logs?.length || logs.length !== receipt.log_indices.length ||
+        logs.some(({ index, units }) => kv.get(creditKey(hash, index)) !== account.id || !Number.isSafeInteger(units) || units <= 0) ||
+        usdc(logs.reduce((sum, { units }) => sum + BigInt(units), 0n)) !== receipt.credited_usdc) {
+      throw new Error('Could not verify refund funding');
+    }
+    return logs;
+  }));
+  return storage.transactionSync(() => {
+    const current = kv.get(accountKey);
+    if (current.funderBalances) return true;
+    if (current.topUpCount !== account.topUpCount || current.refundBackfill?.after !== progress?.after) return false;
+    const totals = progress?.totals ?? Object.fromEntries((current.fundingWallets ?? []).map((wallet) => [wallet, '0']));
+    for (const logs of funding) addFunding(totals, logs);
+    if (page.length === limit) {
+      kv.put(accountKey, { ...current, refundBackfill: { after: page.at(-1)[0], totals } });
+      return false;
+    }
+    const used = Object.values(totals).reduce((sum, amount) => sum + BigInt(amount), 0n) - BigInt(current.balanceUnits);
+    if (used < 0n) return false;
+    debitFunding(totals, used);
+    delete current.refundBackfill;
+    kv.put(accountKey, { ...current, funderBalances: totals });
+    return true;
+  });
 }
 
 async function backfillFundingWallets(storage, verifyDeposit) {
@@ -327,7 +378,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     return storage.transactionSync(() => {
       const id = key ? crypto.randomUUID() : kv.get('prepaid:key:' + keyHash);
       const accountKey = 'prepaid:account:' + id;
-      const account = key ? { id, balanceUnits: '0' } : id && kv.get(accountKey);
+      const account = key ? { id, balanceUnits: '0', funderBalances: {} } : id && kv.get(accountKey);
       if (!account) return error('invalid_prepaid_key', 401);
       const now = Math.floor(Date.now() / 1000);
       const { requestedUnits } = input;
@@ -357,29 +408,32 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
   }
   if (path === '/prepaid/refund') {
     const { refundAddress } = input;
-    if (!account.fundingWallets?.includes(refundAddress) && BigInt(account.balanceUnits) > 0n &&
-        kv.get(fundingBackfillKey) !== true) {
-      const ready = await ensureFundingWallets(storage, verifyDeposit).catch(() => false);
-      if (!ready && !kv.get(accountKey).fundingWallets?.includes(refundAddress)) {
-        return error('refund_funding_history_unavailable', 503, { 'Retry-After': '5' });
-      }
+    if (!account.funderBalances && BigInt(account.balanceUnits) > 0n &&
+        !await backfillRefundFunding(storage, account, verifyDeposit).catch(() => false)) {
+      return error('refund_funding_history_unavailable', 503, { 'Retry-After': '5' });
     }
     let event;
     const response = storage.transactionSync(() => {
       const current = kv.get(accountKey);
-      const units = BigInt(current.balanceUnits);
+      const units = BigInt(current.funderBalances?.[refundAddress] ?? 0);
       if (units === 0n) {
-        const prior = current.latestRefund && kv.get(prepaidRefundPrefix + current.latestRefund);
-        return prior?.refund_address === refundAddress ? json(prior, 202) : error('no_refundable_balance', 409);
+        const lastId = current.latestRefunds?.[refundAddress];
+        if (lastId) return json(kv.get(prepaidRefundPrefix + lastId), 202);
+        if (BigInt(current.balanceUnits) > 0n && !Object.hasOwn(current.funderBalances ?? {}, refundAddress)) {
+          return error('refund_address_not_funder', 400);
+        }
+        return error('no_refundable_balance', 409);
       }
-      if (!current.fundingWallets?.includes(refundAddress)) return error('refund_address_not_funder', 400);
       const requestId = crypto.randomUUID();
       const refund = {
         request_id: requestId, status: 'queued', buyer_id: id, network: baseNetwork, currency: 'USDC',
         refund_address: refundAddress, amount_usdc: usdc(units), requested_at: new Date().toISOString(),
       };
       kv.put(prepaidRefundPrefix + requestId, refund);
-      kv.put(accountKey, { ...current, balanceUnits: '0', latestRefund: requestId });
+      current.funderBalances[refundAddress] = '0';
+      current.balanceUnits = String(BigInt(current.balanceUnits) - units);
+      current.latestRefunds = { ...current.latestRefunds, [refundAddress]: requestId };
+      kv.put(accountKey, current);
       event = { rail: 'prepaid_refund', scope: '/api/prepaid/refund', receipt: requestId, units, funders: [refundAddress] };
       return json(refund, 202);
     });
@@ -425,6 +479,14 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       }
       const units = logs.reduce((sum, log) => sum + BigInt(log.units), 0n);
       current.balanceUnits = String(BigInt(current.balanceUnits) + units);
+      if (current.funderBalances) {
+        addFunding(current.funderBalances, logs);
+      } else {
+        current.topUpCount = (current.topUpCount ?? 0) + 1;
+        if (current.refundBackfill && receiptKey <= current.refundBackfill.after) {
+          addFunding(current.refundBackfill.totals, logs);
+        }
+      }
       const topUp = { tx_hash: input.hash, credited_usdc: usdc(units), log_indices: logs.map(({ index }) => index) };
       for (const key of keys) kv.put(key, id);
       kv.put(accountKey, current);
@@ -467,6 +529,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     if (!sample && BigInt(account.balanceUnits) < BigInt(units)) return error('insufficient_prepaid_balance', 402);
     if (!sample) {
       account.balanceUnits = String(BigInt(account.balanceUnits) - BigInt(units));
+      if (account.funderBalances) debitFunding(account.funderBalances, units);
       kv.put(accountKey, account);
     }
     const receipt = crypto.randomUUID();

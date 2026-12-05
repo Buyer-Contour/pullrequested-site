@@ -1239,6 +1239,43 @@ test('refund requests reserve only unused USDC, are private to the buyer, and al
   assert.ok(!mail.text.includes(key) && !mail.text.includes('do not send this to the operator'));
 });
 
+test('wallets sharing a prepaid key can refund only their unspent share, including historical credits', async () => {
+  const secondWallet = '0x0000000000000000000000000000000000000044';
+  for (const legacy of [false, true]) {
+    const db = storage();
+    const depositInputs = new Map();
+    const ledger = (operation, input) => handlePrepaidLedger(db, '/prepaid/' + operation, input, async (hash, find) => {
+      const { from, units } = depositInputs.get(hash);
+      return { logs: [{ from, units, index: 0, ...(find && { start: find(units).start }) }] };
+    });
+    const created = await (await ledger('create', { requestedUnits: 100_000 })).json();
+    const keyHash = await prepaidKeyHash('Bearer ' + created.key);
+    const accountKey = 'prepaid:account:' + created.buyer_id;
+    if (legacy) {
+      const account = db.kv.get(accountKey);
+      delete account.funderBalances;
+      db.kv.put(accountKey, account);
+    }
+    depositInputs.set(tx, { from, units: depositUnits(created) });
+    assert.equal((await ledger('top-up', { keyHash, hash: tx })).status, 200);
+    const otherHash = '0x' + '0'.repeat(64);
+    const second = await (await ledger('create', { keyHash, requestedUnits: 20_000 })).json();
+    depositInputs.set(otherHash, { from: secondWallet, units: depositUnits(second) });
+    assert.equal((await ledger('top-up', { keyHash, hash: otherHash })).status, 200);
+    const spend = (scope) => ledger('purchase', { keyHash, scope, units: '4500', result: {} });
+    assert.equal((await spend('/before-refund')).status, 200);
+    const refund = (refundAddress) => ledger('refund', { keyHash, refundAddress }).then((response) => response.json());
+    const share = await refund(secondWallet);
+    assert.equal(share.amount_usdc, '0.020000');
+    assert.deepEqual(await refund(secondWallet), share);
+    assert.equal((await (await ledger('balance', { keyHash })).json()).balance, '0.095500');
+    assert.equal((await spend('/between-refunds')).status, 200);
+    assert.equal((await refund(from)).amount_usdc, '0.091000');
+    assert.deepEqual(await refund(secondWallet), share);
+    assert.equal((await spend('/after-refunds')).status, 402);
+  }
+});
+
 test('new samples wait for historical credits and reject a sender that sampled before wallet tracking', async () => {
   const db = storage();
   const legacyId = '0-legacy';
