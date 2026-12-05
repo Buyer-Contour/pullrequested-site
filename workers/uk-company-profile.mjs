@@ -112,6 +112,13 @@ const fail = (error, status, headers) => failure(error, status, null, headers, c
 const terms = { amount: ukCompanyPrice, description: 'UK company profile from Companies House',
   docsUrl: ukCompanyDocs, source: companiesSource, discovery: ukCompanyDiscovery };
 
+function sourceUnavailable(error) {
+  const throttled = error instanceof CompaniesHouseThrottle;
+  const retryAfter = throttled ? 60 : 30;
+  return fail({ message: throttled ? 'companies_house_throttled' : 'source_unavailable',
+    details: { charged: false, retry_after_seconds: retryAfter } }, 503, { 'Retry-After': String(retryAfter) });
+}
+
 async function lookup(request, env, number) {
   try {
     const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
@@ -129,10 +136,7 @@ async function lookup(request, env, number) {
     if (!response.ok) throw new Error('companies_house_unavailable');
     return sourced(profile(await response.json(), number), new Date().toISOString());
   } catch (error) {
-    const throttled = error instanceof CompaniesHouseThrottle;
-    const retryAfter = throttled ? 60 : 30;
-    return fail({ message: throttled ? 'companies_house_throttled' : 'source_unavailable',
-      details: { charged: false, retry_after_seconds: retryAfter } }, 503, { 'Retry-After': String(retryAfter) });
+    return sourceUnavailable(error);
   }
 }
 
@@ -150,7 +154,32 @@ export async function handleUkCompany(request, env) {
         hint: 'Discovery only. Supply a UK company number without credentials to get a payable challenge.' },
     });
   }
-  const result = await lookup(request, env, number);
-  if (result instanceof Response) return result;
-  return chargeForResult(request, env, { ...terms, scope: ukCompanyPath + ':' + number, result });
+  const scope = ukCompanyPath + ':' + number;
+  const x402 = request.headers.has('Payment-Signature') || request.headers.has('X-Payment');
+  const snapshot = () => env.PAY_PER_CALL_STATE.getByName('x402-quote:' + scope);
+  const snapshotUrl = 'https://results.internal/';
+  let quoted;
+  const response = await chargeForResult(request, env, { ...terms, scope, result: async () => {
+    try {
+      if (x402) {
+        const saved = await snapshot().fetch(snapshotUrl);
+        if (saved.ok) return (await saved.json()).result;
+        if (saved.status !== 404) return sourceUnavailable();
+      }
+      const result = await lookup(request, env, number);
+      if (!(result instanceof Response)) quoted = result;
+      return result;
+    } catch (error) {
+      return sourceUnavailable(error);
+    }
+  } });
+  if (!x402 && quoted && response.status === 402 && response.headers.has('Payment-Required')) {
+    try {
+      const saved = await snapshot().fetch(snapshotUrl, { method: 'POST', body: JSON.stringify({ result: quoted }) });
+      if (!saved.ok) return sourceUnavailable();
+    } catch (error) {
+      return sourceUnavailable(error);
+    }
+  }
+  return response;
 }

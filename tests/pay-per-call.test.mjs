@@ -10,6 +10,7 @@ import {
 } from 'viem';
 import { packetToBytes } from 'viem/ens';
 import { privateKeyToAccount } from 'viem/accounts';
+import { Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import site from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
@@ -2395,24 +2396,21 @@ function companyProfile(overrides) {
   };
 }
 
-test('a missing UK company or a source failure never opens a payment ledger or settles on any rail', async (t) => {
+test('a missing UK company or a failed uncached lookup never opens a payment ledger or settles', async (t) => {
   const { request, dbs } = fixture();
   const path = ukCompanyPath + '?number=sc123';
-  let status = 200;
+  let status;
   const fetchMock = t.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(url.href, 'https://api.company-information.service.gov.uk/company/SC000123');
     assert.equal(init.headers.Authorization, 'Basic ' + btoa('test-only:'));
     assert.equal(init.redirect, 'manual');
-    if (status === 200) return Response.json(companyProfile());
     if (status === 201) return Response.json(companyProfile({ company_number: '00000000' }));
     return new Response(null, { status, headers: { Location: 'https://redirect.example' } });
   });
-  const quote = await request(path);
+  const quote = await request(ukCompanyPath);
   assert.equal(quote.status, 402);
-  const challenge = Challenge.fromResponse(quote);
   const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
-  const credentials = [{ Authorization: 'Bearer test' },
-    { Authorization: Credential.serialize({ challenge, payload: { signature: '0x01' } }) },
+  const credentials = [{ Authorization: 'Bearer pp_' + '1'.repeat(64) },
     await signX402V2(privateKeyToAccount('0x' + '2'.repeat(64)), offer, 'a', '1500')];
   for (const headers of [{}, ...credentials]) {
     status = 404;
@@ -2436,8 +2434,8 @@ test('a missing UK company or a source failure never opens a payment ledger or s
       assert.equal((await failed.json()).charged, false);
     }
   }
-  assert.deepEqual([...dbs.keys()].sort(), [challenge.id, 'companies-house-quota'].sort());
-  assert.equal(fetchMock.mock.callCount(), 21);
+  assert.deepEqual([...dbs.keys()].sort(), ['companies-house-quota', 'x402-quote:' + ukCompanyPath + ':SC000123']);
+  assert.equal(fetchMock.mock.callCount(), 15);
 });
 
 test('a UK company profile is charged once per funded prepaid buyer, normalized company number and UTC day', async (t) => {
@@ -2481,7 +2479,7 @@ test('a UK company profile is charged once per funded prepaid buyer, normalized 
   assert.equal(ledger.get(accountKey).balanceUnits, '2000');
 });
 
-test('a paid UK company lookup carries the Bazaar extension into CDP and dedupes normalized numbers', async (t) => {
+test('paid x402 and Tempo retries use the UK company quote after the lookup quota is exhausted', async (t) => {
   const { env, request } = fixture();
   env.CDP_API_KEY_ID = 'test-only';
   env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
@@ -2489,16 +2487,18 @@ test('a paid UK company lookup carries the Bazaar extension into CDP and dedupes
   const payer = privateKeyToAccount('0x' + '2'.repeat(64));
   const calls = [];
   let reads = 0;
+  let lookups = 0;
+  env.UK_COMPANY_LOOKUPS.limit = async () => ({ success: ++lookups === 1 });
   t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256' }));
   t.mock.method(console, 'info', () => {});
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(input);
     if (url.href === 'https://api.company-information.service.gov.uk/company/SC000123') {
       reads++;
-      return Response.json(companyProfile({ company_name: 'EXAMPLE ' + reads }));
+      return Response.json(companyProfile());
     }
     assert.ok([cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle'].includes(url.href));
-    assert.equal(reads, 2);
+    assert.equal(reads, 1);
     calls.push(JSON.parse(init.body));
     return Response.json(url.pathname.endsWith('/verify') ? { isValid: true, payer: payer.address } :
       { success: true, transaction: tx, network: 'eip155:8453', payer: payer.address });
@@ -2506,11 +2506,12 @@ test('a paid UK company lookup carries the Bazaar extension into CDP and dedupes
   const url = (number) => ukCompanyPath + '?number=' + number;
   const quote = await request(url('sc123'));
   assert.equal(quote.status, 402);
+  const challenge = Challenge.fromResponse(quote);
   const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
   const paid = await request(url('SC000123'), { headers: await signX402V2(payer, offer, 'a', '1500') });
   assert.equal(paid.status, 200);
   const profile = await paid.json();
-  assert.equal(profile.company.name, 'EXAMPLE 2');
+  assert.equal(profile.company.name, 'EXAMPLE LIMITED');
   assert.equal(calls.length, 2);
   assert.equal(calls[1].paymentRequirements.payTo, basePayTo);
   assertValidBazaar(calls[1].paymentPayload.extensions.bazaar);
@@ -2518,6 +2519,20 @@ test('a paid UK company lookup carries the Bazaar extension into CDP and dedupes
   assert.equal(repeat.status, 200);
   assert.equal(repeat.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
   assert.deepEqual(await repeat.json(), profile);
+  const signature = await payer.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: Math.floor(Date.now() / 1000) + 60,
+    gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({
+      abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+      args: [basePayTo, 1500n, Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm })],
+    }) }],
+  }, { serializer: Transaction.serialize });
+  const tempoCredential = Credential.serialize({ challenge, payload: { type: 'transaction', signature } });
+  const tempo = await request(url('SC000123'), { headers: { Authorization: tempoCredential } });
+  assert.equal(tempo.status, 200);
+  assert.deepEqual(await tempo.json(), profile);
+  assert.equal(lookups, 1);
+  assert.equal(reads, 1);
   assert.equal(calls.length, 2);
 });
 
