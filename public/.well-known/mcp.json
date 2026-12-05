@@ -1,7 +1,7 @@
 {
   "name": "phantom-pipe",
   "title": "Phantom Pipe",
-  "description": "Companies House lead lists by SIC and town; US filings/SEC EDGAR/token; dated sanctions ≠ compliance",
+  "description": "Companies House lead lists by SIC and town; US filings/SEC EDGAR/token/domain/sanctions ≠ compliance",
   "version": "1.0.3",
   "websiteUrl": "https://phantompipe.com/docs/",
   "_meta": {

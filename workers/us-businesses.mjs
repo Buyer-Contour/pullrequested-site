@@ -23,7 +23,7 @@ export async function handleUsBusinesses(request, env) {
       const scope = usBusinessesPath + ':' + JSON.stringify(query);
       const wantsHtml = acceptsBrowserHtml(request);
       response = await chargeForResult(request, env, {
-        amount: usBusinessesPrice, scope, description: 'US new business filings lookup',
+        amount: usBusinessesPrice, scope, description: 'Recent Colorado and New York business filings by state, type and name',
         source: usBusinessesSource, filter: query, free: (result) => result.businesses.length === 0,
         sample, legacyTempoFallback: true, docsUrl: usBusinessesDocs, supportsSample: true, discovery: usBusinessesDiscovery,
         browserPaywall: wantsHtml ? renderCompanyPaywall : (result) => result,

@@ -100,6 +100,97 @@ export function weeklyReport(snapshot, previous, selected) {
   };
 }
 
+const reportSchema = {
+  type: 'object',
+  required: ['week', 'compared_with', 'rivals', 'changed_fields', 'price_per_changed_field_usd', 'amount_usd', 'rows',
+    'filter', 'snapshot_date', 'data_source', 'source_retrieved_at'],
+  properties: {
+    week: { type: 'string' }, compared_with: { type: ['string', 'null'] },
+    rivals: { type: 'array', items: { enum: ids } }, changed_fields: { type: 'integer', minimum: 0 },
+    price_per_changed_field_usd: { const: fieldPrice }, amount_usd: { type: 'string' },
+    rows: { type: 'array', items: { type: 'object',
+      required: ['rival', 'rival_name', 'field', 'status', 'value', 'previous_value', 'source_url', 'last_checked',
+        'previous_checked', 'price_usd'],
+      properties: {
+        rival: { enum: ids }, rival_name: { type: 'string' }, field: { type: 'string' },
+        status: { enum: ['changed', 'unchanged', 'baseline', 'unavailable'] },
+        value: { type: ['string', 'null'] }, previous_value: { type: ['string', 'null'] },
+        source_url: { type: 'string', format: 'uri' }, last_checked: { type: ['string', 'null'], format: 'date' },
+        previous_checked: { type: ['string', 'null'], format: 'date' }, price_usd: { type: 'string' },
+      } } },
+    filter: { type: 'object', required: ['week', 'rivals'],
+      properties: { week: { type: 'string' }, rivals: { type: 'array', items: { enum: ids } } } },
+    snapshot_date: { type: ['string', 'null'], format: 'date' },
+    data_source: { const: rivalsSource }, source_retrieved_at: { type: ['string', 'null'], format: 'date-time' },
+  },
+};
+
+const servedW49 = [
+  ['milo', 'catalog', 'Toys: Lantern by the door, Ledger bell; designs: greenhouse, log chalet'],
+  ['milo', 'shop_offer', 'December 2026 Patron gift: Gingersnap house & winter pom-pom hat, from US$4.50 until 31 December'],
+  ['milo', 'home', '6 rooms · 2 storeys · nine kinds growing · 1 part built by hand · 8 aims finished'],
+  ...seedWeek.rows.map((row) => [row.rival, row.field, row.value]),
+];
+const exampleWeek = (week, checkedAt, unavailable = []) => ({
+  week, taken_at: checkedAt,
+  rows: servedW49.map(([rival, field, value]) => {
+    const seeded = unavailable.includes(field) && seedWeek.rows.find((row) => row.field === field);
+    return seeded ? { ...seeded, unavailable: true } : { rival, field, value, checked_at: checkedAt,
+      source_url: trackedFields.find((tracked) => tracked.rival.id === rival && tracked.field === field).source };
+  }),
+});
+
+export const rivalsExample = { rivals: ids.join(',') };
+export const rivalsDiscovery = {
+  queryParams: rivalsExample,
+  querySchema: {
+    type: 'object', required: ['rivals'], additionalProperties: false,
+    properties: {
+      rivals: { type: 'string', pattern: `^(${ids.join('|')})(,(${ids.join('|')})){0,${ids.length - 1}}$`,
+        description: 'Comma-separated subset of ' + ids.join(', ') + '.' },
+      week: { type: 'string', pattern: weekPattern.source,
+        description: 'Optional ISO week (UTC) such as 2026-W49; default the current week. Past weeks must already be tracked.' },
+    },
+  },
+  outputSchema: reportSchema,
+  outputExample: weeklyReport(exampleWeek('2026-W50', '2026-12-07T09:00:00.000Z'),
+    exampleWeek('2026-W49', '2026-12-03T17:54:45.042Z', ['xxl_wood_price', 'xxl_wood_availability']), ids),
+};
+const discoveryHint = 'Discovery only. Send GET with ?rivals=' + rivalsExample.rivals +
+  ' (optionally &week=YYYY-Www), or POST that as JSON, without credentials for the weekly report; a week with no changes is free.';
+
+async function readParams(request) {
+  const query = new URL(request.url).searchParams;
+  if (request.method === 'GET' || !request.body) return query;
+  const reader = request.body.getReader();
+  const buffer = new Uint8Array(1024);
+  let length = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (length + value.byteLength > buffer.length) {
+        void reader.cancel().catch(() => {});
+        throw new Error();
+      }
+      buffer.set(value, length);
+      length += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length));
+  if (!text.trim()) return query;
+  if (query.size) throw new Error();
+  const body = JSON.parse(text);
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.values(body).some((value) => typeof value !== 'string')) throw new Error();
+  return new URLSearchParams(body);
+}
+
+const terms = { description: 'Weekly rival changes, ' + fieldPrice + ' per changed field',
+  docsUrl: 'https://phantompipe.com/docs/#rival-changes', source: rivalsSource, discovery: rivalsDiscovery };
+
 export function createRivalChanges({ charge, check = checkRivals, now = Date.now }) {
   return async function handleRivalChanges(request, env) {
     let sourceAt = null;
@@ -107,11 +198,17 @@ export function createRivalChanges({ charge, check = checkRivals, now = Date.now
     const failure = (error, status, next_step, headers) => json({
       error, next_step, filter, snapshot_date: date(sourceAt), data_source: rivalsSource, source_retrieved_at: sourceAt,
     }, status, headers);
-    if (request.method !== 'GET') {
-      const response = failure('method_not_allowed', 405, 'Use GET for rival changes.', { Allow: 'GET' });
+    if (request.method !== 'GET' && request.method !== 'POST') {
+      const response = failure('method_not_allowed', 405, 'Use GET or POST for rival changes.', { Allow: 'GET, POST' });
       return request.method === 'HEAD' ? new Response(null, response) : response;
     }
-    const params = new URL(request.url).searchParams;
+    let params;
+    try { params = await readParams(request); }
+    catch { return failure('invalid_body', 400, 'POST a JSON object with string rivals and optional week (in the body or the query, not both), or use GET.'); }
+    if (!params.size) {
+      return charge(request, env, { ...terms, amount: fieldPrice, scope: rivalsPath + ':discovery',
+        discoveryOnly: { error: 'rivals_required', hint: discoveryHint } });
+    }
     if ([...params.keys()].some((key) => !['week', 'rivals'].includes(key) || params.getAll(key).length > 1)) {
       return failure('invalid_query', 400, 'Provide week and rivals at most once each; omit any other query parameters.');
     }
@@ -145,14 +242,13 @@ export function createRivalChanges({ charge, check = checkRivals, now = Date.now
       sourceAt = result.source_retrieved_at;
       if (result.changed_fields === 0) return Response.json(result, { headers: { 'Cache-Control': 'no-store' } });
       return await charge(request, env, {
+        ...terms,
         amount: result.amount_usd,
         scope: rivalsPath + ':' + week + ':' + selected.join(','),
         description: `Rival changes ${week}: ${result.changed_fields} changed fields`,
         result,
         filter,
         free: false,
-        docsUrl: 'https://phantompipe.com/docs/#rival-changes',
-        source: rivalsSource,
       });
     } catch {
       return failure('rival_changes_unavailable', 503, 'Retry the same URL later.');

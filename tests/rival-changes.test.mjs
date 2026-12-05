@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { carryForward, createRivalChanges, isoWeek, RivalSnapshots, seedWeek } from '../workers/rival-changes.mjs';
+import { carryForward, createRivalChanges, isoWeek, rivalsDiscovery, RivalSnapshots, seedWeek } from '../workers/rival-changes.mjs';
 import { checkRivals, pageText, trackedFields } from '../workers/rival-sources.mjs';
 
 function memoryKv() {
@@ -38,6 +38,39 @@ function rows(overrides = {}, checkedAt = '2026-12-03T17:00:00.000Z') {
 
 const thursday = Date.parse('2026-12-03T17:00:00Z');
 const url = 'https://phantompipe.com/api/mpp/rival-changes';
+const all = url + '?rivals=milo,botto,infinite-objects';
+
+test('bare GET and POST only ask for discovery; a POST body runs the same report as GET', async () => {
+  charges.length = 0;
+  const env = environment();
+  let checks = 0;
+  const handler = createRivalChanges({ charge, now: () => thursday, check: async () => { checks += 1; return rows(); } });
+  for (const init of [{}, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
+    assert.equal((await handler(new Request(url, init), env)).status, 402);
+  }
+  assert.equal(checks, 0);
+  assert.deepEqual(charges.map(({ scope, amount, discoveryOnly }) => [scope, amount, discoveryOnly.error]),
+    Array(3).fill([url.replace('https://phantompipe.com', '') + ':discovery', '0.01', 'rivals_required']));
+  assert.ok(charges.every(({ discovery }) => discovery === rivalsDiscovery));
+  charges.length = 0;
+  const viaGet = await (await handler(new Request(url + '?rivals=botto'), env)).json();
+  const viaPost = await handler(new Request(url, { method: 'POST', body: JSON.stringify({ rivals: 'botto' }) }), env);
+  assert.equal(viaPost.status, 200);
+  assert.deepEqual(await viaPost.json(), viaGet);
+  const queryPost = await handler(new Request(url + '?rivals=botto', { method: 'POST' }), env);
+  assert.deepEqual(await queryPost.json(), viaGet);
+  const split = await handler(new Request(url + '?week=2026-W49', { method: 'POST', body: '{"rivals":"botto"}' }), env);
+  assert.deepEqual([split.status, (await split.json()).error], [400, 'invalid_body']);
+  assert.equal(charges.length, 0);
+});
+
+test('the discovery example is a real two-field report on the served 2026-W49 rows', () => {
+  const example = rivalsDiscovery.outputExample;
+  assert.deepEqual([example.week, example.compared_with, example.changed_fields, example.amount_usd], ['2026-W50', '2026-W49', 2, '0.02']);
+  assert.deepEqual(example.rows.filter(({ status }) => status === 'changed').map(({ field }) => field), ['shop_offer', 'home']);
+  assert.ok(example.rows.every(({ source_url, last_checked }) => source_url.startsWith('https://') && last_checked));
+  assert.deepEqual(Object.keys(example).sort(), Object.keys(rivalsDiscovery.outputSchema.properties).sort());
+});
 
 test('ISO weeks follow the Monday-start UTC calendar', () => {
   assert.equal(isoWeek(Date.parse('2026-11-26T00:00:00Z')), '2026-W48');
@@ -54,7 +87,7 @@ test('a changed field is charged 0.01 and every row carries a source URL and las
     charge, now: () => thursday,
     check: async () => { checks += 1; return rows({ 'infinite-objects:xxl_wood_price': 'US$1,499' }); },
   });
-  const response = await handler(new Request(url), env);
+  const response = await handler(new Request(all), env);
   assert.equal(response.status, 402);
   const [terms] = charges;
   assert.equal(terms.amount, '0.01');
@@ -77,7 +110,7 @@ test('a changed field is charged 0.01 and every row carries a source URL and las
   assert.equal(result.rows.find((row) => row.field === 'auction').status, 'unchanged');
   assert.equal(result.rows.find((row) => row.field === 'catalog').status, 'baseline');
 
-  await handler(new Request(url), env);
+  await handler(new Request(all), env);
   assert.equal(checks, 1, 'one snapshot per week');
   assert.deepEqual(charges[1].result, result, 'the same week always has the same result and price');
 });
@@ -116,12 +149,12 @@ test('the next week compares against the stored week and unavailable sources are
   let now = thursday;
   let next = rows({ 'botto:auction': 'Live auction: 1.2 ETH' });
   const handler = createRivalChanges({ charge, now: () => now, check: async () => next });
-  await handler(new Request(url), env);
+  await handler(new Request(all), env);
   assert.equal(charges[0].amount, '0.01');
 
   now = Date.parse('2026-12-10T09:00:00Z');
   next = rows({ 'botto:auction': 'No live auction', 'infinite-objects:xxl_wood_price': null }, '2026-12-10T09:00:00.000Z');
-  await handler(new Request(url), env);
+  await handler(new Request(all), env);
   const { result } = charges[1];
   assert.equal(result.compared_with, '2026-W49');
   assert.equal(result.rows.find((row) => row.field === 'auction').status, 'changed');
@@ -156,8 +189,12 @@ test('bad parameters, untracked weeks and dead sources are rejected without a ch
   assert.deepEqual(await status('?week=2026-W50'), [400, 'week_not_started']);
   assert.deepEqual(await status('?week=2026-W40'), [404, 'week_not_tracked']);
   assert.deepEqual(await status('?rivals=acme'), [400, 'invalid_rivals']);
-  assert.deepEqual(await status(''), [502, 'rival_sources_unavailable']);
-  assert.equal((await handler(new Request(url, { method: 'POST' }), env)).status, 405);
+  assert.deepEqual(await status('?rivals=milo,botto,infinite-objects'), [502, 'rival_sources_unavailable']);
+  assert.equal((await handler(new Request(url, { method: 'PUT' }), env)).status, 405);
+  for (const body of ['not-json', '[]', '{"rivals":["milo"]}', ' '.repeat(1025)]) {
+    const response = await handler(new Request(url, { method: 'POST', body }), env);
+    assert.deepEqual([response.status, (await response.json()).error], [400, 'invalid_body']);
+  }
   assert.equal(charges.length, 0);
 });
 

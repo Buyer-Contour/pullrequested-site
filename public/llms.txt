@@ -1,6 +1,6 @@
 # Phantom Pipe
 
-> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes, Base wallet and token checks, Base gas estimates, DNS-only email checks, or Basename and ENS lookups. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
+> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes, Base wallet and token checks, Base gas estimates, DNS-only email checks, domain checks, or Basename and ENS lookups. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
 
 ## First call
 
@@ -18,7 +18,7 @@ Paid data answers include `next`: optional purchases suggested from the answer, 
 
 ```sh
 URL='https://phantompipe.com/api/mpp/uk-new-companies?sic=62012'
-# Or: URL='https://phantompipe.com/api/mpp/rival-changes'
+# Or: URL='https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects'
 curl -i "$URL"
 ```
 
@@ -92,7 +92,7 @@ Invalid input gets a free HTTP 400; empty or ambiguous results get a free HTTP 2
 
 ## Weekly rival changes (pay per call)
 
-GET [the rival change report](https://phantompipe.com/api/mpp/rival-changes) for this ISO week's changes on Milo (Plazmi), Botto and Infinite Objects versus the previous stored week. Optional `week` (e.g. 2026-W49, tracked weeks only) and `rivals` (comma-separated subset of milo, botto, infinite-objects). Every row has `source_url`, `last_checked`, `status` (changed, unchanged, baseline, unavailable), `value` and `previous_value`; responses include `filter`, `snapshot_date`, and `source_retrieved_at`.
+GET [the rival change report](https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects) for this ISO week's changes on Milo (Plazmi), Botto and Infinite Objects versus the previous stored week. Set `rivals` (milo, botto, infinite-objects, or a comma-separated subset) and optionally `week` (e.g. 2026-W49, tracked weeks only); POST the same fields as JSON if you prefer. The bare path returns a discovery-only 402 with input/output schemas and an example report. Every row has `source_url`, `last_checked`, `status` (changed, unchanged, baseline, unavailable), `value` and `previous_value`; responses include `filter`, `snapshot_date`, and `source_retrieved_at`.
 
 Only changed fields cost money: 0.01 each, up to 0.08. A report with no changed fields returns HTTP 200 without charging or challenging. Otherwise HTTP 402 includes `changed_fields` and `amount_usd`, payable with a prepaid Base USDC key, Base x402 in USDC, or Tempo MPP in OUSD. One charge per payer, week and rival set. Sources are public web pages only. Use `get_offer` with ID `rival-changes` or build a URL with `get_rival_changes_link`. Docs: https://phantompipe.com/docs/#rival-changes
 
@@ -150,6 +150,13 @@ GET [a web page read](https://phantompipe.com/api/mpp/web-read?url=https%3A%2F%2
 
 Pay 0.0015 USDC with a prepaid Bearer key or Base x402, or 0.0015 OUSD via Tempo MPP. The same payer, normalized URL and UTC day are charged only once. A bare GET or empty POST returns a discovery-only 402; do not pay it. Invalid or blocked URLs (400), unsupported binary content types (415), and unreachable URLs or detected block pages (503 with `Retry-After`) are free. MCP's `get_web_read_link` builds the URL; payment happens over HTTP. [Guide](https://phantompipe.com/docs/#web-read).
 
+## Domain registration and email DNS check (pay per call)
+
+GET [a domain check](https://phantompipe.com/api/mpp/domain-check?domain=example.com) or POST to the same URL. A POST can send JSON `{"domain":"example.com"}` to `/api/mpp/domain-check` instead. Send one registered .com or .net domain in ASCII (Punycode for IDNs). Bare GET and empty POST return a discovery-only 402; do not pay it.
+
+Get the registrar, creation and expiration dates, age in days, status, nameservers, MX, inferred mail provider, SPF and DMARC. The observation time and source terms accompany per-request IANA-bootstrapped Verisign RDAP and public DNS over HTTPS data.
+
+Pay 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. Repeat with the same payer and normalized domain on the same UTC snapshot date without another charge. Invalid or unsupported input is a free 400; an absent registry record is a free 404; a source outage is a free 503 with `Retry-After`. MCP's `get_domain_check_link` builds the URL; payment happens over HTTP. [Guide](https://phantompipe.com/docs/#domain-check).
 ## Basename and ENS lookup (pay per call)
 
 GET [a name lookup](https://phantompipe.com/api/mpp/name-lookup?name=jesse.base.eth), GET `/api/mpp/name-lookup?address=0x…`, or POST JSON `{"name":"jesse.base.eth"}` or `{"address":"0x…"}`. Send exactly one of `name` or `address`. A bare GET or empty POST returns a discovery-only 402 with input and output schemas; do not pay it.

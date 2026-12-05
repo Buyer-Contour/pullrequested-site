@@ -4,6 +4,7 @@ import { baseGasExample, baseGasPath, handleBaseGas } from './base-gas.mjs';
 import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { emailCheckExample, emailCheckPath, handleEmailCheck } from './email-check.mjs';
 import { followOnStatsPath } from './follow-on-stats.mjs';
+import { domainCheckExample, domainCheckPath, handleDomainCheck } from './domain-check.mjs';
 import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { handleMcp } from './mcp.mjs';
@@ -11,7 +12,7 @@ import { nextRouteDescription } from './next-routes.mjs';
 import { chargeForResult, ledgerExportPath, readFollowOnStats, readLedgerExport } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
-import { createRivalChanges } from './rival-changes.mjs';
+import { createRivalChanges, rivalsExample } from './rival-changes.mjs';
 import { rivalsPath } from './rival-sources.mjs';
 import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
@@ -40,11 +41,13 @@ function x402Discovery(request, url) {
     url.origin + ukCompanyPath + '?number=' + ukCompanyExample,
     url.origin + usBusinessesPath,
     url.origin + secFilingsPath + '?ticker=' + secFilingsExample,
+    url.origin + rivalsPath + '?' + new URLSearchParams(rivalsExample),
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
     url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
     url.origin + baseGasPath + '?' + new URLSearchParams(baseGasExample),
     url.origin + emailCheckPath + '?' + new URLSearchParams({ email: emailCheckExample }),
+    url.origin + domainCheckPath + '?domain=' + domainCheckExample,
     url.origin + nameLookupPath + '?name=' + nameLookupExample,
     url.origin + sanctionsCheckPath + '?address=' + sanctionsCheckExample,
     url.origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
@@ -171,6 +174,7 @@ const site = {
     if (pathname === tokenCheckPath) return handleTokenCheck(request, env);
     if (pathname === baseGasPath) return handleBaseGas(request, env);
     if (pathname === emailCheckPath) return handleEmailCheck(request, env);
+    if (pathname === domainCheckPath) return handleDomainCheck(request, env);
     if (pathname === nameLookupPath) return handleNameLookup(request, env);
     if (pathname === sanctionsCheckPath) return handleSanctionsCheck(request, env);
     if (pathname === webReadPath) return handleWebRead(request, env);

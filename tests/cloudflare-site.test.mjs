@@ -11,6 +11,7 @@ import { tokenCheckDiscovery, tokenCheckPath, tokenCheckPrice } from '../workers
 import { baseGasDiscovery, baseGasPath, baseGasPrice } from '../workers/base-gas.mjs';
 import { secFilingsDiscovery, secFilingsPath, secFilingsPrice } from '../workers/sec-filings.mjs';
 import { webReadDiscovery, webReadExample, webReadPath, webReadPrice } from '../workers/web-read.mjs';
+import { domainCheckDiscovery, domainCheckPath, domainCheckPrice } from '../workers/domain-check.mjs';
 import { ukCompanyDiscovery, ukCompanyPath, ukCompanyPrice } from '../workers/uk-company-profile.mjs';
 import { walletCheckDiscovery, walletCheckPath } from '../workers/wallet-check.mjs';
 
@@ -283,6 +284,25 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(docsHtml, /id="web-read"/);
   assert.match(docsHtml, /get_web_read_link/);
   assert.doesNotMatch(JSON.stringify(spec.paths[webReadPath]) + JSON.stringify(webReadDiscovery), /\(\?[=!<]/);
+  const domainCheck = offer.pay_per_call.find(({ id }) => id === 'domain-check');
+  assert.deepEqual(domainCheck.methods, ['GET', 'POST']);
+  for (const method of domainCheck.methods) {
+    const { parameters, responses, 'x-payment-info': payment } = spec.paths[domainCheckPath][method.toLowerCase()];
+    assert.equal(parameters[0].schema.$ref, '#/components/schemas/DomainCheckInput');
+    assert.equal(responses[200].$ref, '#/components/responses/DomainCheckResult');
+    assert.deepEqual(payment.prepaid, domainCheck.prepaid);
+    assert.equal(payment.price.amount, domainCheckPrice);
+    assert.deepEqual(payment.charge_once_per, domainCheck.charge_once_per);
+  }
+  assert.deepEqual(domainCheck.example_json_body, domainCheckDiscovery.queryParams);
+  assert.deepEqual(spec.components.schemas.DomainCheckInput, domainCheckDiscovery.querySchema.properties.domain);
+  const { DomainCheck: domainSchema } = spec.components.schemas;
+  assert.deepEqual(domainSchema.properties.next, { $ref: '#/components/schemas/PaidNextLinks' });
+  assert.deepEqual({ ...domainSchema, properties: { ...domainSchema.properties, domain: spec.components.schemas.DomainCheckInput,
+    next: PaidNextLinks } }, domainCheckDiscovery.outputSchema);
+  assert.ok(docsHtml.includes(domainCheck.example_url));
+  assert.match(docsHtml, /id="domain-check"/);
+  assert.match(docsHtml, /get_domain_check_link/);
   const nameLookup = offer.pay_per_call.find(({ id }) => id === 'name-lookup');
   for (const method of nameLookup.methods) {
     const operation = spec.paths['/api/mpp/name-lookup'][method.toLowerCase()];
@@ -573,11 +593,13 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.match(paid_answer, /Paid answers include next:/);
   assert.deepEqual(resourcesResponse, { version: 1, resources: [
     origin + '/api/mpp/uk-new-companies?sic=62012', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,
-    origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
+    origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes?rivals=milo%2Cbotto%2Cinfinite-objects',
+    origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
     origin + baseGasPath + '?' + new URLSearchParams(baseGasDiscovery.queryParams),
     origin + emailCheckPath + '?' + new URLSearchParams(emailCheckDiscovery.queryParams),
+    origin + domainCheckPath + '?domain=' + domainCheckDiscovery.queryParams.domain,
     origin + '/api/mpp/name-lookup?name=jesse.base.eth',
     origin + sanctionsCheckPath + '?address=' + sanctionsCheckDiscovery.queryParams.address,
     origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
@@ -612,7 +634,7 @@ test('sanctions documentation, registry and OpenAPI publish the dated informatio
   }
   for (const path of ['/server.json', '/.well-known/mcp.json']) {
     const manifest = await (await get(path)).json();
-    assert.match(manifest.description, /dated sanctions ≠ compliance/);
+    assert.match(manifest.description, /sanctions ≠ compliance/);
     assert.equal(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].sanctions_check, sanctionsNotice);
     assert.match(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].paid_answer, /query-prefilled next links/);
   }
