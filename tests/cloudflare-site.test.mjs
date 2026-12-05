@@ -7,6 +7,7 @@ import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
 import { fieldPrice, trackedFields } from '../workers/rival-sources.mjs';
 import { tokenCheckDiscovery, tokenCheckPath, tokenCheckPrice } from '../workers/token-check.mjs';
+import { secFilingsDiscovery, secFilingsPath, secFilingsPrice } from '../workers/sec-filings.mjs';
 import { ukCompanyDiscovery, ukCompanyPath, ukCompanyPrice } from '../workers/uk-company-profile.mjs';
 import { walletCheckDiscovery, walletCheckPath } from '../workers/wallet-check.mjs';
 
@@ -232,6 +233,21 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.includes(emailCheck.example_url));
   assert.match(docsHtml, /id="email-check"/);
   assert.match(docsHtml, /get_email_check_link/);
+  const secFilings = offer.pay_per_call.find(({ id }) => id === 'sec-filings');
+  assert.deepEqual(secFilings.methods, ['GET', 'POST']);
+  assert.deepEqual(secFilings.example_json_body, secFilingsDiscovery.queryParams);
+  for (const method of secFilings.methods) {
+    const operation = spec.paths[secFilingsPath][method.toLowerCase()];
+    const payment = operation['x-payment-info'];
+    assert.deepEqual(payment.prepaid, secFilings.prepaid);
+    assert.equal(payment.price.amount, secFilingsPrice);
+    assert.deepEqual(payment.charge_once_per, secFilings.charge_once_per);
+  }
+  assert.deepEqual(spec.components.schemas.SecFilings, secFilingsDiscovery.outputSchema);
+  assert.deepEqual(spec.components.schemas.SecFilingsQuery, secFilingsDiscovery.querySchema);
+  assert.ok(docsHtml.includes(secFilings.example_url));
+  assert.match(docsHtml, /id="sec-filings"/);
+  assert.match(docsHtml, /get_sec_filings_link/);
   const nameLookup = offer.pay_per_call.find(({ id }) => id === 'name-lookup');
   for (const method of nameLookup.methods) {
     const operation = spec.paths['/api/mpp/name-lookup'][method.toLowerCase()];
@@ -333,6 +349,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(cardData.description, /Companies House lead lists by SIC and town/);
   assert.equal(cardData.description, (await (await get('/server.json')).json()).description);
   assert.match(cardData.description, /US filings/);
+  assert.match(cardData.description, /SEC EDGAR/);
   assert.match(cardData.description, /token/);
   assert.deepEqual(cardData.remotes, [{ type: mcp.transport, url: mcp.url }]);
   assert.equal(cardData.version, '1.0.3');
@@ -519,7 +536,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(discovery.headers.get('Access-Control-Allow-Origin'), '*');
   assert.deepEqual(await discovery.json(), { version: 1, resources: [
     origin + '/api/mpp/uk-new-companies?sic=62012', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,
-    origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
+    origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
     origin + emailCheckPath + '?' + new URLSearchParams(emailCheckDiscovery.queryParams),

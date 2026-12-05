@@ -10,6 +10,7 @@ import { fieldPrice, rivals, rivalsPath } from './rival-sources.mjs';
 import { validRivalWeek } from './rival-changes.mjs';
 import { tokenCheckDiscovery, tokenCheckDocs, tokenCheckPath, tokenCheckPrice } from './token-check.mjs';
 import { nameLookupDiscovery, nameLookupDocs, nameLookupPath, nameLookupPrice, parseNameLookup } from './name-lookup.mjs';
+import { parseSecFilings, secFilingsDiscovery, secFilingsDocs, secFilingsPath, secFilingsPrice } from './sec-filings.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -141,6 +142,12 @@ const tools = [
     annotations: readOnly,
     inputSchema: nameLookupDiscovery.querySchema,
   },
+  {
+    name: 'get_sec_filings_link',
+    description: 'Build a URL for EDGAR issuer details and up to 20 latest SEC filings. Supply a ticker or CIK, optionally with comma-separated form codes. The HTTP API costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. This tool does not read EDGAR or pay.',
+    annotations: readOnly,
+    inputSchema: secFilingsDiscovery.querySchema,
+  },
 ];
 
 function rpcFailure(id, code, message) {
@@ -219,6 +226,18 @@ async function callTool(name, args, siteRequest) {
       payment: 'Tempo MPP', amount_ousd: nameLookupPrice,
       alternative_payment: 'Base USDC x402', amount_usdc: nameLookupPrice, prepaid: prepaidOffer,
       charge_once_per: ['payer', 'normalized_query', 'utc_source_snapshot_date'], unresolved_results_free: true });
+  }
+  if (name === 'get_sec_filings_link') {
+    let query;
+    try { query = parseSecFilings(args); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    if (!query) return toolResult({ error: 'ticker_or_cik_required' }, true);
+    const url = new URL(secFilingsPath, 'https://phantompipe.com');
+    url.search = new URLSearchParams(query).toString();
+    return toolResult({ url: url.href, method: 'GET', docs_url: secFilingsDocs,
+      prepaid: { ...prepaidOffer, amount: secFilingsPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: secFilingsPrice, payment: 'Tempo MPP', amount_ousd: secFilingsPrice,
+      charge_once_per: ['payer', 'normalized_query', 'utc_source_snapshot_date'] });
   }
   if (name === 'get_us_new_businesses_link') {
     let query;

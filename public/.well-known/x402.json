@@ -1,7 +1,7 @@
 {
   "x402Version": 2,
   "name": "Phantom Pipe",
-  "description": "Pay for UK and US business filings, buyer maps, weekly rival reports, Base wallet and token checks, DNS-only email checks, and Basename/ENS lookups with Base USDC. Empty business lookups and reports with no changes are free.",
+  "description": "Pay for UK and US business filings, SEC EDGAR filings, buyer maps, weekly rival reports, Base wallet and token checks, DNS-only email checks, and Basename/ENS lookups with Base USDC. Empty business lookups and reports with no changes are free.",
   "url": "https://phantompipe.com/",
   "discovery_url": "https://phantompipe.com/.well-known/x402",
   "openapi_url": "https://phantompipe.com/openapi.json",
@@ -41,6 +41,21 @@
       "path": "/api/mpp/us-new-businesses",
       "url": "https://phantompipe.com/api/mpp/us-new-businesses",
       "description": "Up to 10 recent Colorado and New York business filings, filtered by state, day window, entity type and name keyword. Empty results are free.",
+      "mimeType": "application/json",
+      "payment": {
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "payTo": "0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765",
+        "amount": "1500",
+        "amount_usdc": "0.0015"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/mpp/sec-filings",
+      "url": "https://phantompipe.com/api/mpp/sec-filings?ticker=AAPL",
+      "description": "Look up issuer CIK, name, SIC and up to 20 latest SEC filings by ticker or CIK, optionally filtered by form. Includes accession numbers, EDGAR links, 8-K items, source date and public-domain EDGAR metadata attribution.",
       "mimeType": "application/json",
       "payment": {
         "scheme": "exact",
