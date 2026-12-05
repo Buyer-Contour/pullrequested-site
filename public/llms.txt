@@ -1,6 +1,6 @@
 # Phantom Pipe
 
-> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes, Base wallet and token checks, DNS-only email checks, or Basename and ENS lookups. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
+> Use a refundable prepaid Base USDC top-up for UK Companies House data, US business filings, buyer maps, weekly rival changes, Base wallet and token checks, Base gas estimates, DNS-only email checks, or Basename and ENS lookups. Pay-per-call Base x402 and Tempo MPP are also available. Empty business lookups and reports with no changed fields are free. Start without a credential and follow the HTTP 402 only if a payable result exists.
 
 ## First call
 
@@ -110,6 +110,14 @@ The gap-first result gives a checksummed address, network `eip155:8453`, code pr
 Pay 0.0015 USDC with a prepaid Bearer key or via Base x402 (service pays gas), or 0.0015 OUSD via Tempo MPP (network fees extra). A repeat with the same payer and address on the same UTC snapshot date returns the saved result without another charge. Invalid input is a free 400; a source outage is a free 503 (`source_unavailable`); honor `Retry-After`. MCP's `get_wallet_check_link` builds the URL; payment and results are over HTTP. [Guide](https://phantompipe.com/docs/#wallet-check).
 
 On Dec. 5, 2026, independent tester Settled paid 0.0015 USDC on Base for wallet-check and received 687 bytes of JSON. Its delivery check reported `as_advertised` (15 of 15 schema fields present). [View Settled’s receipt](https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check).
+
+## Base gas and transfer estimates (pay per call)
+
+GET [the latest Base gas snapshot](https://phantompipe.com/api/mpp/base-gas?snapshot=latest), or POST JSON `{"snapshot":"latest"}` to `/api/mpp/base-gas`. A bare GET or empty POST returns a discovery-only 402; do not pay it.
+
+Returns the Base block and timestamp, base fee in wei, observed priority fee bands (10th/50th/90th percentiles), and Chainlink ETH/USD with its round timestamp. Estimates for a simple ETH transfer (21,000 gas) and a typical USDC transfer (65,000 gas) are in ETH and USD; they cover L2 execution only and exclude L1 data and any operator fees. The result cites both public onchain sources.
+
+Pay 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. The same payer and query on the same UTC snapshot day gets the saved result without another charge. Invalid input is a free 400; source outages are a free 503 with `Retry-After`. Use MCP's `get_base_gas_link` for the URL. [Guide](https://phantompipe.com/docs/#base-gas).
 
 ## Base ERC-20 token check (pay per call)
 

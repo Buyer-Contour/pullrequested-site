@@ -7,6 +7,7 @@ import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
 import { fieldPrice, trackedFields } from '../workers/rival-sources.mjs';
 import { tokenCheckDiscovery, tokenCheckPath, tokenCheckPrice } from '../workers/token-check.mjs';
+import { baseGasDiscovery, baseGasPath, baseGasPrice } from '../workers/base-gas.mjs';
 import { secFilingsDiscovery, secFilingsPath, secFilingsPrice } from '../workers/sec-filings.mjs';
 import { ukCompanyDiscovery, ukCompanyPath, ukCompanyPrice } from '../workers/uk-company-profile.mjs';
 import { walletCheckDiscovery, walletCheckPath } from '../workers/wallet-check.mjs';
@@ -213,6 +214,19 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.deepEqual({ ...spec.components.schemas.TokenCheck.properties, address: spec.components.schemas.TokenAddress },
     tokenCheckDiscovery.outputSchema.properties);
   assert.ok(docsHtml.includes(tokenCheck.example_url));
+  const baseGas = offer.pay_per_call.find(({ id }) => id === 'base-gas');
+  assert.deepEqual(baseGas.example_json_body, baseGasDiscovery.queryParams);
+  assert.deepEqual(spec.components.schemas.BaseGasQuery, baseGasDiscovery.querySchema);
+  assert.deepEqual(spec.components.schemas.BaseGas, baseGasDiscovery.outputSchema);
+  assert.deepEqual(spec.components.responses.BaseGasResult.content['application/json'].example, baseGasDiscovery.outputExample);
+  for (const method of baseGas.methods) {
+    const operation = spec.paths[baseGasPath][method.toLowerCase()];
+    assert.deepEqual(operation['x-payment-info'].prepaid, baseGas.prepaid);
+    assert.equal(operation['x-payment-info'].price.amount, baseGasPrice);
+    assert.deepEqual(operation['x-payment-info'].charge_once_per, baseGas.charge_once_per);
+    for (const status of [200, 400, 401, 402, 429, 503]) assert.ok(operation.responses[status]);
+  }
+  assert.ok(docsHtml.includes(baseGas.example_url));
   assert.match(docsHtml, /id="token-check"/);
   assert.match(docsHtml, /get_token_check_link/);
   const emailCheck = offer.pay_per_call.find(({ id }) => id === 'email-check');
@@ -539,6 +553,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
+    origin + baseGasPath + '?' + new URLSearchParams(baseGasDiscovery.queryParams),
     origin + emailCheckPath + '?' + new URLSearchParams(emailCheckDiscovery.queryParams),
     origin + '/api/mpp/name-lookup?name=jesse.base.eth',
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,

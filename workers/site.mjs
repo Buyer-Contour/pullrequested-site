@@ -1,5 +1,6 @@
 import serverManifest from '../server.json' with { type: 'json' };
 import { withVariant } from '../lib/variants.mjs';
+import { baseGasExample, baseGasPath, handleBaseGas } from './base-gas.mjs';
 import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { emailCheckExample, emailCheckPath, handleEmailCheck } from './email-check.mjs';
 import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
@@ -37,6 +38,7 @@ function x402Discovery(request, url) {
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
     url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
+    url.origin + baseGasPath + '?' + new URLSearchParams(baseGasExample),
     url.origin + emailCheckPath + '?' + new URLSearchParams({ email: emailCheckExample }),
     url.origin + nameLookupPath + '?name=' + nameLookupExample,
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
@@ -159,6 +161,7 @@ const site = {
     if (pathname === rivalsPath) return handleRivalChanges(request, env);
     if (pathname === walletCheckPath) return handleWalletCheck(request, env);
     if (pathname === tokenCheckPath) return handleTokenCheck(request, env);
+    if (pathname === baseGasPath) return handleBaseGas(request, env);
     if (pathname === emailCheckPath) return handleEmailCheck(request, env);
     if (pathname === nameLookupPath) return handleNameLookup(request, env);
     if (pathname.startsWith('/api/prepaid/')) {

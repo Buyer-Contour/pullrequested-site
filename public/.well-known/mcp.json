@@ -1,7 +1,7 @@
 {
   "name": "phantom-pipe",
   "title": "Phantom Pipe",
-  "description": "Companies House lead lists by SIC and town; US filings, SEC EDGAR, buyer/rival, wallet/token/email.",
+  "description": "Companies House lead lists by SIC and town; US filings, SEC EDGAR, buyer/rival, wallet/token/gas.",
   "version": "1.0.3",
   "websiteUrl": "https://phantompipe.com/docs/",
   "remotes": [

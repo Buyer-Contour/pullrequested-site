@@ -1,4 +1,5 @@
 import serverManifest from '../server.json' with { type: 'json' };
+import { baseGasDocs, baseGasExample, baseGasPath, baseGasPrice } from './base-gas.mjs';
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { emailCheckDiscovery, emailCheckDocs, emailCheckPath, emailCheckPrice, normalizeEmail } from './email-check.mjs';
 import { quoteServices } from './quote-intake.mjs';
@@ -131,6 +132,12 @@ const tools = [
     inputSchema: tokenCheckDiscovery.querySchema,
   },
   {
+    name: 'get_base_gas_link',
+    description: 'Build a Base gas snapshot URL for priority fee bands, Chainlink ETH/USD and L2 execution estimates for ETH and USDC transfers. The HTTP API costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. This tool does not read the chain or pay.',
+    annotations: readOnly,
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  {
     name: 'get_email_check_link',
     description: 'Build a DNS-only email check URL. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP. This tool does not query DNS or pay.',
     annotations: readOnly,
@@ -171,6 +178,13 @@ function toolResult(data, isError = false) {
 }
 
 async function callTool(name, args, siteRequest) {
+  if (name === 'get_base_gas_link') {
+    const url = new URL(baseGasPath, 'https://phantompipe.com');
+    url.search = new URLSearchParams(baseGasExample).toString();
+    return toolResult({ url: url.href, method: 'GET', docs_url: baseGasDocs, prepaid: { ...prepaidOffer, amount: baseGasPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: baseGasPrice, payment: 'Tempo MPP', amount_ousd: baseGasPrice,
+      charge_once_per: ['payer', 'normalized_query', 'utc_source_snapshot_date'] });
+  }
   if (name === 'get_email_check_link') {
     let email;
     try { email = normalizeEmail(args.email); }
@@ -469,7 +483,7 @@ async function dispatch(message, siteRequest) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: 'For Companies House lead lists of recent UK incorporations or single-company profiles, buyer maps, rival reports, Base wallet and token checks, DNS-only email checks, or Basename and ENS lookups, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
+      instructions: 'For Companies House lead lists of recent UK incorporations or single-company profiles, buyer maps, rival reports, Base wallet and token checks or gas estimates, DNS-only email checks, or Basename and ENS lookups, use get_offer and GET the example_url. Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.',
     };
   } else if (method === 'ping') {
     result = {};
