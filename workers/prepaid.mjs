@@ -10,6 +10,7 @@ const routes = new Map([
 ]);
 const usdcEvents = parseAbi([
   'event Transfer(address indexed from, address indexed to, uint256 value)',
+  'event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)',
 ]);
 const hashPattern = /^0x[\da-f]{64}$/i;
 const addressPattern = /^0x[\da-f]{40}$/i;
@@ -36,7 +37,7 @@ export const prepaidOffer = {
   currency: 'USDC',
   min_deposit_usdc: usdc(firstDepositUnits),
   max_deposit_usdc: usdc(lastDepositUnits),
-  deposit_quote: 'Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount, which can differ slightly from the request.',
+  deposit_quote: 'Pass ?amount=0.10 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 1.000000 USDC with up to six decimal places. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.',
   balance_policy: 'Unused balance never expires and is refunded on request to the wallet that paid.',
   refund: {
     request: 'POST /api/prepaid/refund',
@@ -66,7 +67,7 @@ export const prepaidRecovery = {
   prepaid_quote_requires_empty_body: 'Request a quote with ?amount and no body. To claim a transfer, remove the amount query parameter and send JSON {"tx_hash":"0x…"}.',
   deposit_not_finalized: 'Wait for Base finalization and retry the same claim with the same hash and key. Do not send another transfer.',
   deposit_claim_window_expired: 'POST /api/prepaid/keys?amount=0.10 (replace 0.10 with the amount you want) with the same Bearer key for fresh deposit instructions.',
-  no_matching_deposit: 'Check that the finalized Base USDC transfer used the exact reserved amount and address before expires_at.',
+  no_matching_deposit: 'Check that a direct, finalized Base USDC transfer (not an x402 payment) used the exact reserved amount and address before expires_at.',
   deposit_already_claimed: 'Use the key for the buyer that claimed this deposit; do not send another transfer to retry the claim.',
   prepaid_rpc_unavailable: 'Retry the same claim with the same hash and key later. Do not send another transfer.',
   sample_requires_prepaid_key: 'Add Authorization: Bearer <key> after crediting a Base USDC top-up, or remove sample=true for a regular lookup.',
@@ -195,17 +196,20 @@ export async function verifyBaseDeposit(env, hash, findReservation, creditedIndi
   if (receipt.blockNumber > finalized.number) return { pending: true };
   const block = await rpc.getBlock({ blockNumber: receipt.blockNumber });
   if (block.hash !== receipt.blockHash) return { pending: true };
+  const usdcLogs = receipt.logs.filter(({ address }) => isAddressEqual(address, baseUsdc));
+  const authorizers = new Set(parseEventLogs({ abi: usdcEvents, eventName: 'AuthorizationUsed', logs: usdcLogs })
+    .filter(({ removed }) => !removed).map(({ args }) => args.authorizer.toLowerCase()));
   const logs = new Map();
-  for (const { args, removed, logIndex } of parseEventLogs({ abi: usdcEvents, eventName: 'Transfer',
-    logs: receipt.logs.filter(({ address }) => isAddressEqual(address, baseUsdc)) })) {
+  for (const { args, removed, logIndex } of parseEventLogs({ abi: usdcEvents, eventName: 'Transfer', logs: usdcLogs })) {
     if (removed || !Number.isSafeInteger(logIndex) || logIndex < 0 ||
         isAddressEqual(args.from, zeroAddress) || !isAddressEqual(args.to, basePayTo)) continue;
     const from = args.from.toLowerCase();
     const units = Number(args.value);
+    const authorized = authorizers.has(from);
     if (creditedIndices) {
-      if (creditedIndices.includes(logIndex)) logs.set(logIndex, { index: logIndex, from, units });
+      if (creditedIndices.includes(logIndex)) logs.set(logIndex, { index: logIndex, from, units, authorized });
     } else {
-      if (args.value < BigInt(firstDepositUnits) || args.value > BigInt(lastDepositUnits)) continue;
+      if (authorized || args.value < BigInt(firstDepositUnits) || args.value > BigInt(lastDepositUnits)) continue;
       const reservation = findReservation(units);
       if (!reservation || block.timestamp < BigInt(reservation.start) ||
           block.timestamp >= BigInt(reservation.expires + miningGrace)) continue;
@@ -278,12 +282,16 @@ async function backfillRefundFunding(storage, account, verifyDeposit) {
     if (current.funderBalances) return true;
     if (current.topUpCount !== account.topUpCount || current.refundBackfill?.after !== progress?.after) return false;
     const totals = progress?.totals ?? Object.fromEntries((current.fundingWallets ?? []).map((wallet) => [wallet, '0']));
-    for (const logs of funding) addFunding(totals, logs);
+    let authorizationUnits = BigInt(progress?.authorizationUnits ?? 0);
+    for (const logs of funding) {
+      addFunding(totals, logs.filter(({ authorized }) => !authorized));
+      authorizationUnits += logs.reduce((sum, { authorized, units }) => sum + (authorized ? BigInt(units) : 0n), 0n);
+    }
     if (page.length === limit) {
-      kv.put(accountKey, { ...current, refundBackfill: { after: page.at(-1)[0], totals } });
+      kv.put(accountKey, { ...current, refundBackfill: { after: page.at(-1)[0], totals, authorizationUnits: String(authorizationUnits) } });
       return false;
     }
-    const used = Object.values(totals).reduce((sum, amount) => sum + BigInt(amount), 0n) - BigInt(current.balanceUnits);
+    const used = Object.values(totals).reduce((sum, amount) => sum + BigInt(amount), authorizationUnits) - BigInt(current.balanceUnits);
     if (used < 0n) return false;
     debitFunding(totals, used);
     delete current.refundBackfill;

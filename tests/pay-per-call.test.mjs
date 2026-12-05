@@ -1119,6 +1119,11 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal(additionalAmount, 200_000n);
   authorized = true;
   at = expires + 24 * 60 * 60 - 1;
+  const authorizedTransfer = await claim();
+  assert.equal(authorizedTransfer.status, 400);
+  assert.equal((await authorizedTransfer.json()).error, 'no_matching_deposit');
+  assert.equal(await balance(), '0.000000');
+  authorized = false;
   for (const credited of await Promise.all([claim(), claim()])) {
     assert.equal(credited.status, 200);
     assert.deepEqual(await credited.json(), { tx_hash: tx, credited_usdc: '0.300000', log_indices: [3, 4],
@@ -1274,6 +1279,25 @@ test('wallets sharing a prepaid key can refund only their unspent share, includi
     assert.deepEqual(await refund(secondWallet), share);
     assert.equal((await spend('/after-refunds')).status, 402);
   }
+});
+
+test('historically credited authorization-based transfers are excluded from self-service refunds', async () => {
+  const db = storage();
+  const ledger = (operation, input) => handlePrepaidLedger(db, '/prepaid/' + operation, input, async () => ({
+    logs: [{ index: 3, from, units: 100_000, authorized: true }],
+  }));
+  const { buyer_id, key } = await (await ledger('create', {})).json();
+  const keyHash = await prepaidKeyHash('Bearer ' + key);
+  const accountKey = 'prepaid:account:' + buyer_id;
+  const account = db.kv.get(accountKey);
+  delete account.funderBalances;
+  db.kv.put(accountKey, { ...account, balanceUnits: '100000', fundingWallets: [from] });
+  db.kv.put('prepaid:credit:eip155:8453:' + tx + ':3', buyer_id);
+  db.kv.put('prepaid:top-up:' + buyer_id + ':' + tx, { log_indices: [3], credited_usdc: '0.100000' });
+  const response = await ledger('refund', { keyHash, refundAddress: from });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, 'no_refundable_balance');
+  assert.equal((await (await ledger('balance', { keyHash })).json()).balance, '0.100000');
 });
 
 test('new samples wait for historical credits and reject a sender that sampled before wallet tracking', async () => {
