@@ -415,6 +415,7 @@ async function packedIpFixture(t) {
       '2001:4860::\t2001:4860:ffff:ffff:ffff:ffff:ffff:ffff\t15169\tUS\tGOOGLE - Google LLC\n')),
     writeFile(dbip.file, '8.8.8.0,8.8.8.255,NA,US,California,Mountain View,37.422,-122.085\r\n' +
       '9.9.9.0,9.9.9.255,EU,CH,"Example, Region","The ""City""",0,0\r\n' +
+      '192.0.0.9,192.0.0.9,,ZZ,,,0,0\r\n' +
       '2001:4860::,2001:4860:ffff:ffff:ffff:ffff:ffff:ffff,NA,CA,Quebec,Montreal,45.5019,-73.5674\r\n'),
   ]);
   const manifest = await buildPackedIpData({ iptoasn, dbip, outDir: directory });
@@ -517,7 +518,7 @@ test('IP lookup serves real packed IPv4 and IPv6 ranges and charges once per pay
   const { bucket, calls, manifest, prefix } = await packedIpFixture(t);
   env.IP_LOOKUP_DATA = bucket;
   assert.deepEqual(manifest.sources.iptoasn.counts, { v4: 5002, v6: 1 });
-  assert.deepEqual(manifest.sources.dbip.counts, { v4: 2, v6: 1 });
+  assert.deepEqual(manifest.sources.dbip.counts, { v4: 3, v6: 1 });
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-04T23:59:30Z') });
   const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
   const ledger = dbs.get('company-payment-ledger').kv;
@@ -552,6 +553,10 @@ test('IP lookup serves real packed IPv4 and IPv6 ranges and charges once per pay
   assert.notEqual(tomorrow.headers.get('Prepaid-Receipt'), ipv6.headers.get('Prepaid-Receipt'));
   assert.equal((await tomorrow.json()).snapshot_date, '2026-12-05');
   assert.equal(ledger.get(account).balanceUnits, '3000');
+  const unknown = await get('192.0.0.9');
+  assert.equal(unknown.status, 200);
+  const location = await unknown.json();
+  for (const field of ['country', 'region', 'city', 'lat', 'lon']) assert.equal(location[field], null, field);
 });
 
 test('IP lookup retries a saved Tempo challenge without R2 and deduplicates x402 for the payer', async (t) => {

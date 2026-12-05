@@ -115,7 +115,7 @@ async function lookup(bucket, { prefix, index }, source, address) {
   return findPackedRange(rows, address.key);
 }
 
-const countryCode = (value) => /^[A-Z]{2}$/.test(value ?? '') ? value : null;
+const countryCode = (value) => value !== 'ZZ' && /^[A-Z]{2}$/.test(value ?? '') ? value : null;
 const fail = (error, status, headers) => failure(error, status, null, headers, dataSource);
 const terms = { amount: ipLookupPrice, description: 'Look up a public IPv4 or IPv6 address: ASN, network owner, country, region, city and coordinates.',
   docsUrl: ipLookupDocs, source: dataSource, discovery: ipLookupDiscovery };
@@ -124,7 +124,8 @@ async function readResult(bucket, address, now) {
   try {
     if (!bucket) throw new Error('Missing IP lookup binding');
     const data = await metadata(bucket);
-    const [network, geo] = await Promise.all([lookup(bucket, data, 'iptoasn', address), lookup(bucket, data, 'dbip', address)]);
+    const [network, dbip] = await Promise.all([lookup(bucket, data, 'iptoasn', address), lookup(bucket, data, 'dbip', address)]);
+    const geo = dbip?.[2] === 'ZZ' ? null : dbip;
     return {
       ip: address.ip, asn: network?.[2] || null, as_owner: network?.[2] ? network[4] : null,
       country: countryCode(network?.[3]) ?? countryCode(geo?.[2]),
