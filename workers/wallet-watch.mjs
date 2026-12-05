@@ -197,12 +197,14 @@ export class WalletWatches {
       const { watch_token, ...order } = await request.json();
       const tokenHash = await hashToken(watch_token);
       const start = Date.parse(order.source_retrieved_at);
+      const end = Date.parse(order.expires_at);
       const retainUntil = Date.parse(order.retain_until);
       await this.storage.transaction(async (txn) => {
-        if (Date.now() >= retainUntil || await txn.get('watch')) return;
+        const now = Date.now();
+        if (now >= retainUntil || await txn.get('watch')) return;
         await txn.put('watch', { order, tokenHash: tokenHash.toString('hex'), current: order.baseline,
           last_check_at: order.source_retrieved_at, last_check_status: 'ok' });
-        await txn.setAlarm(Math.max(Date.now(), start + intervalMs));
+        await txn.setAlarm(now >= end ? retainUntil : Math.max(now, start + intervalMs));
       });
       return new Response(null, { status: 204 });
     }
@@ -232,7 +234,7 @@ export class WalletWatches {
     const end = Date.parse(order.expires_at);
     const purgeAt = Date.parse(order.retain_until);
     if (started >= purgeAt) return await this.storage.deleteAll();
-    if (started >= end) return await this.storage.setAlarm(purgeAt);
+    if (started >= end && Date.parse(watch.last_check_at) >= end) return await this.storage.setAlarm(purgeAt);
 
     let snapshot;
     try { snapshot = await readWalletWatchSnapshot(this.env, order.address); }
@@ -247,7 +249,7 @@ export class WalletWatches {
       if (event) await txn.put('event:' + event.id.padStart(16, '0'), event);
       await txn.put('watch', { ...watch, current: snapshot?.block_number > current.block_number ? snapshot : current,
         last_check_at: new Date(started).toISOString(), last_check_status: snapshot ? 'ok' : 'source_unavailable' });
-      await txn.setAlarm(next < end ? next : purgeAt);
+      await txn.setAlarm(started < end ? Math.min(next, end) : purgeAt);
     });
   }
 }
