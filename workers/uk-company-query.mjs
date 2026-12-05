@@ -1,4 +1,5 @@
 import { companySicCodes } from './uk-company-sic.mjs';
+import { nextLinksSchema } from './next-routes.mjs';
 
 export const companiesPath = '/api/mpp/uk-new-companies';
 export const companiesPrice = '0.0015';
@@ -144,6 +145,7 @@ export const companiesOutputSchema = {
   required: ['companies', 'data_source', 'source_retrieved_at', 'attribution', 'licence_url', 'filter', 'snapshot_date'],
   properties: {
     companies: { type: 'array', maxItems: limit, items: companyRowSchema },
+    next: nextLinksSchema,
     data_source: { type: 'string', const: companiesSource },
     source_retrieved_at: { type: 'string', format: 'date-time' },
     attribution: { type: 'string' },

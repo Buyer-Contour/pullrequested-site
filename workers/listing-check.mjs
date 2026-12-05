@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { bareUrl, runX402Checks } from '../lib/x402-probe.mjs';
 import { chargeForResult, failure } from './pay-per-call.mjs';
+import { nextLinksSchema } from './next-routes.mjs';
 
 export const listingCheckPath = '/api/mpp/listing-check';
 export const listingCheckPrice = '0.0015';
@@ -31,6 +32,7 @@ const discovery = {
     properties: {
       url: { type: 'string', format: 'uri' },
       checks: { type: 'array', items: checkSchema },
+      next: nextLinksSchema,
       amount_usd: { const: listingCheckPrice },
       fix_offer_url: { const: offerUrl },
       data_source: { const: source },

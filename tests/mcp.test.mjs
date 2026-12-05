@@ -61,6 +61,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.ok(!briefSchema.required.includes('form-name'));
   const call = (name, args) => client.callTool({ name, arguments: args });
   const list = await call('list_offers');
+  assert.match(list.structuredContent.paid_answer, /prefilled/);
   assert.deepEqual(list.structuredContent.fixed_price_services, offer.fixed_price_services.services);
   assert.deepEqual(list.structuredContent.pay_per_call, offer.pay_per_call);
   assert.deepEqual(list.structuredContent.free_tools, offer.free_tools);

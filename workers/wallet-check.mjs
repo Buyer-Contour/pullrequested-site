@@ -1,5 +1,6 @@
 import { encodeFunctionData, formatEther, formatUnits, getAddress, parseAbi, zeroAddress } from 'viem';
 import { chargeForResult, failure } from './pay-per-call.mjs';
+import { nextLinksSchema } from './next-routes.mjs';
 import { baseNetwork, baseUsdc } from './pay-per-call-x402.mjs';
 
 export const walletCheckPath = '/api/mpp/wallet-check';
@@ -44,7 +45,7 @@ const properties = {
 export const walletCheckDiscovery = {
   queryParams: { address: walletCheckExample },
   querySchema: inputSchema,
-  outputSchema: { type: 'object', required: Object.keys(properties), properties },
+  outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
   outputExample: {
     gaps, address: walletCheckExample, chain: baseNetwork, is_contract: true, nonce: 1,
     eth_balance: '0', usdc_balance: '0', erc8004_registered: false, block_number: 39_000_000,

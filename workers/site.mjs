@@ -3,10 +3,12 @@ import { withVariant } from '../lib/variants.mjs';
 import { baseGasExample, baseGasPath, handleBaseGas } from './base-gas.mjs';
 import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { emailCheckExample, emailCheckPath, handleEmailCheck } from './email-check.mjs';
+import { followOnStatsPath } from './follow-on-stats.mjs';
 import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { handleMcp } from './mcp.mjs';
-import { chargeForResult, ledgerExportPath, readLedgerExport } from './pay-per-call.mjs';
+import { nextRouteDescription } from './next-routes.mjs';
+import { chargeForResult, ledgerExportPath, readFollowOnStats, readLedgerExport } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { createRivalChanges } from './rival-changes.mjs';
@@ -45,7 +47,7 @@ function x402Discovery(request, url) {
     url.origin + nameLookupPath + '?name=' + nameLookupExample,
     url.origin + sanctionsCheckPath + '?address=' + sanctionsCheckExample,
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
-  ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice } }, null, 2) + '\n';
+  ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
   } });
@@ -154,6 +156,7 @@ const site = {
       });
     }
     if (pathname === ledgerExportPath) return readLedgerExport(request, env);
+    if (pathname === followOnStatsPath) return readFollowOnStats(request, env);
     if (pathname === companiesPath) return handleUkCompanies(request, env);
     if (pathname === ukCompanyPath) return handleUkCompany(request, env);
     if (pathname === usBusinessesPath) return handleUsBusinesses(request, env);

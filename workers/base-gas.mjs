@@ -1,4 +1,5 @@
 import { decodeAbiParameters, formatUnits, toHex } from 'viem';
+import { nextLinksSchema } from './next-routes.mjs';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { baseNetwork } from './pay-per-call-x402.mjs';
 
@@ -67,7 +68,7 @@ function estimates(baseFee, rewards, ethUsd, decimals) {
 export const baseGasDiscovery = {
   queryParams: baseGasExample,
   querySchema,
-  outputSchema: { type: 'object', required: Object.keys(properties), properties },
+  outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
   outputExample: {
     gaps, chain: baseNetwork, block_number: 39_000_000, block_timestamp: '2026-01-01T12:03:00.000Z',
     base_fee_wei: '5000000', eth_usd: '3000',

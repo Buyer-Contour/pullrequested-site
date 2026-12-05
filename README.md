@@ -20,6 +20,10 @@ Run `npm ci` and `npm test` with Node.js 22. To preview the static site, run `py
 
 ## Deploy the site to Cloudflare
 
+Paid lookup responses carry a [`next` array](https://phantompipe.com/docs/#next-routes) of related GET URLs prefilled from the answer. Each lists a route, advertised USD price and reason, and must be purchased separately. If no valid related input is available, the array is empty.
+
+After seven complete UTC days on the new deployment, query `GET /api/internal/follow-on-stats?from=YYYY-MM-DD&through=YYYY-MM-DD` using `Authorization: Bearer <LEDGER_EXPORT_TOKEN>` on the site Worker. The dates are inclusive (up to 31 days); omitted dates default to the seven days ending today, including the partial current day. The existing payment ledger tallies consecutive paid calls to different routes by the same payer within 24 hours, by the UTC date of the second settled charge. Replays, free calls and top-ups do not count. Direct payments share a wallet identity across Base and Tempo; a prepaid buyer account is separate. Analytics stores a digest of each payer’s identity, their latest paid route and timestamp, and aggregate counts; it does not record queries or prove which link was clicked. There is no backfill or automatic report.
+
 The `phantompipe-site` Worker serves `public/`. Browser quote submissions still go to the existing Netlify Forms deployment (`phantompipe.netlify.app`), which also receives API submissions as form data with a request ID appended to the brief. POST JSON or request a JSON response on `/quote` to get a receipt. The site's `QuoteReceipts` Durable Object stores receipts for 30 days with no submission fields; status reads do not query Netlify. The legacy `/agent-pay-test` page also keeps the Netlify origin. The live payment routes remain on a separate Worker.
 
 Deploy from the repository root with Wrangler 4 and the zone's deploy credentials:

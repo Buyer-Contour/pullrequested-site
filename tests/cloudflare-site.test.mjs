@@ -218,7 +218,10 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   const baseGas = offer.pay_per_call.find(({ id }) => id === 'base-gas');
   assert.deepEqual(baseGas.example_json_body, baseGasDiscovery.queryParams);
   assert.deepEqual(spec.components.schemas.BaseGasQuery, baseGasDiscovery.querySchema);
-  assert.deepEqual(spec.components.schemas.BaseGas, baseGasDiscovery.outputSchema);
+  const { BaseGas, PaidNextLinks } = spec.components.schemas;
+  assert.deepEqual(BaseGas.properties.next, { $ref: '#/components/schemas/PaidNextLinks' });
+  assert.deepEqual({ ...BaseGas, properties: { ...BaseGas.properties, next: PaidNextLinks } },
+    baseGasDiscovery.outputSchema);
   assert.deepEqual(spec.components.responses.BaseGasResult.content['application/json'].example, baseGasDiscovery.outputExample);
   for (const method of baseGas.methods) {
     const operation = spec.paths[baseGasPath][method.toLowerCase()];
@@ -549,7 +552,9 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(discovery.status, 200);
   assert.equal(discovery.headers.get('Content-Type'), 'application/json; charset=utf-8');
   assert.equal(discovery.headers.get('Access-Control-Allow-Origin'), '*');
-  assert.deepEqual(await discovery.json(), { version: 1, resources: [
+  const { paid_answer, ...resourcesResponse } = await discovery.json();
+  assert.match(paid_answer, /Paid answers include next:/);
+  assert.deepEqual(resourcesResponse, { version: 1, resources: [
     origin + '/api/mpp/uk-new-companies?sic=62012', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,
     origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
@@ -571,7 +576,10 @@ test('sanctions documentation, registry and OpenAPI publish the dated informatio
   assert.equal(product.docs_url, sanctionsCheckDocs);
   assert.ok(product.description.includes(sanctionsNotice));
   assert.equal(product.payment.empty_results_free, false);
-  assert.deepEqual(spec.components.schemas.SanctionsCheck, sanctionsCheckDiscovery.outputSchema);
+  const { SanctionsCheck, PaidNextLinks } = spec.components.schemas;
+  assert.deepEqual(SanctionsCheck.properties.next, { $ref: '#/components/schemas/PaidNextLinks' });
+  assert.deepEqual({ ...SanctionsCheck, properties: { ...SanctionsCheck.properties, next: PaidNextLinks } },
+    sanctionsCheckDiscovery.outputSchema);
   assert.deepEqual(spec.components.schemas.SanctionsCheckInput, sanctionsCheckDiscovery.querySchema);
   for (const method of product.methods) {
     const operation = spec.paths[sanctionsCheckPath][method.toLowerCase()];
@@ -588,6 +596,7 @@ test('sanctions documentation, registry and OpenAPI publish the dated informatio
     const manifest = await (await get(path)).json();
     assert.match(manifest.description, /dated sanctions ≠ compliance/);
     assert.equal(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].sanctions_check, sanctionsNotice);
+    assert.match(manifest._meta['io.modelcontextprotocol.registry/publisher-provided'].paid_answer, /query-prefilled next links/);
   }
 });
 

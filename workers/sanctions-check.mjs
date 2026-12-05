@@ -1,3 +1,4 @@
+import { nextLinksSchema } from './next-routes.mjs';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { basePayTo, baseUsdc } from './pay-per-call-x402.mjs';
 import { addressPattern, invalidAddress, normalizedWords, normalizeSanctionsAddress, sanctionsSources } from './sanctions-sources.mjs';
@@ -37,7 +38,7 @@ const properties = {
 export const sanctionsCheckDiscovery = {
   queryParams: { address: sanctionsCheckExample },
   querySchema: { type: 'object', additionalProperties: false, minProperties: 1, maxProperties: 1, required: [], properties: inputProperties },
-  outputSchema: { type: 'object', required: Object.keys(properties), properties },
+  outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
   outputExample: { notice: sanctionsNotice, match: false, matches: [],
     list_dates: { ofac_sdn: '2026-12-02', uk_sanctions_list: '2026-12-02' }, sources: sanctionsSources,
     data_source: source, source_retrieved_at: '2026-12-03T01:00:00.000Z', snapshot_date: '2026-12-03', amount_usd: sanctionsCheckPrice },

@@ -1,5 +1,6 @@
 import { decodeAbiParameters, formatUnits, hexToBytes, zeroAddress } from 'viem';
 import { chargeForResult, failure } from './pay-per-call.mjs';
+import { nextLinksSchema } from './next-routes.mjs';
 import { baseNetwork, baseUsdc } from './pay-per-call-x402.mjs';
 import { readAddress } from './wallet-check.mjs';
 
@@ -41,7 +42,7 @@ const properties = {
 export const tokenCheckDiscovery = {
   queryParams: { address: tokenCheckExample },
   querySchema: inputSchema,
-  outputSchema: { type: 'object', required: Object.keys(properties), properties },
+  outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
   outputExample: {
     gaps, address: tokenCheckExample, chain: baseNetwork, is_contract: true,
     name: 'USD Coin', symbol: 'USDC', decimals: 6, total_supply_raw: '1070000001234567', total_supply: '1070000001.234567',

@@ -342,7 +342,7 @@ function reserveDeposit(kv, now, requestedUnits) {
   return null;
 }
 
-export async function handlePrepaidLedger(storage, path, input, verifyDeposit, notify, orderKey) {
+export async function handlePrepaidLedger(storage, path, input, verifyDeposit, notify, orderKey, recordPurchase) {
   const { kv } = storage;
   if (path === '/prepaid/create') {
     const key = input.keyHash ? null : 'pp_' + Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex');
@@ -510,6 +510,9 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     };
     return json(result, 200, { 'Prepaid-Receipt': receipt });
   });
-  if (event) notify?.(event);
+  if (event) {
+    recordPurchase?.(id);
+    notify?.(event);
+  }
   return response;
 }

@@ -5,6 +5,7 @@
   "url": "https://phantompipe.com/",
   "discovery_url": "https://phantompipe.com/.well-known/x402",
   "openapi_url": "https://phantompipe.com/openapi.json",
+  "paid_answer": "Paid answers include a next array of query-prefilled related paid GET links with route, url, price in USD, and why. See https://phantompipe.com/docs/#next-routes.",
   "resources": [
     {
       "method": "GET",

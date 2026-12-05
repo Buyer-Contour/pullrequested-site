@@ -1,4 +1,5 @@
 import { chargeForResult, failure } from './pay-per-call.mjs';
+import { nextLinksSchema } from './next-routes.mjs';
 
 export const secFilingsPath = '/api/mpp/sec-filings';
 export const secFilingsDocs = 'https://phantompipe.com/docs/#sec-filings';
@@ -47,7 +48,9 @@ export const secFilingsDiscovery = {
   queryParams: { ticker: secFilingsExample },
   querySchema: { type: 'object', additionalProperties: false, required: [], properties: params,
     oneOf: [{ required: ['ticker'] }, { required: ['cik'] }] },
-  outputSchema: { type: 'object', required: Object.keys(properties), properties },
+  outputSchema: { type: 'object', required: Object.keys(properties), properties: {
+    ...properties, website: { type: 'string', description: 'Issuer website where supplied by EDGAR.' }, next: nextLinksSchema,
+  } },
   outputExample: {
     cik: '0000320193', name: 'Apple Inc.', sic: '3571', forms: [],
     filings: [{ form: '8-K', filed_date: '2024-05-02', accession: '0000320193-24-000068',
@@ -256,6 +259,7 @@ export class SecEdgar {
         latest = [...candidates.values()].sort(compareFiling).slice(0, limit);
       }
       return Response.json({ cik, name: data.name, sic: data.sic || null, forms,
+        ...(typeof data.website === 'string' && data.website.trim() && { website: data.website.trim() }),
         filings: latest.map(({ accepted, ...filing }) => filing),
         older_filings_not_scanned: olderFilingsNotScanned,
         source_date: recent[0]?.filed_date ?? retrievedAt.slice(0, 10), source_retrieved_at: retrievedAt,

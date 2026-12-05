@@ -3,6 +3,7 @@ import {
 } from 'viem';
 import { normalize, packetToBytes } from 'viem/ens';
 import { chargeForResult, failure } from './pay-per-call.mjs';
+import { nextLinksSchema } from './next-routes.mjs';
 import { baseNetwork } from './pay-per-call-x402.mjs';
 
 export const nameLookupPath = '/api/mpp/name-lookup';
@@ -68,7 +69,7 @@ const exampleAddress = '0x2211d1D0020DAEA8039E46Cf1367962070d77DA9';
 export const nameLookupDiscovery = {
   queryParams: { name: nameLookupExample },
   querySchema: inputSchema,
-  outputSchema: { type: 'object', required: Object.keys(properties), properties },
+  outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
   outputExample: {
     gaps, query_type: 'name', query: nameLookupExample, resolved: true, unresolved_reason: null, address: exampleAddress,
     name_type: 'basename', resolver: '0xC6d566A56A1aFf6508b41f6c90ff131615583BCD', ens_primary_name: null, basename_primary_name: null,

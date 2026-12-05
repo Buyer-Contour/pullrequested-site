@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 import { readBoundedJson } from '../lib/x402-probe.mjs';
 import { disposableDomains, disposableListDate, disposableListUrl } from './disposable-email-domains.mjs';
 import { chargeForResult, failure } from './pay-per-call.mjs';
+import { nextLinksSchema } from './next-routes.mjs';
 
 export const emailCheckPath = '/api/mpp/email-check';
 export const emailCheckDocs = 'https://phantompipe.com/docs/#email-check';
@@ -60,7 +61,7 @@ const properties = {
 export const emailCheckDiscovery = {
   queryParams: { email: emailCheckExample },
   querySchema: inputSchema,
-  outputSchema: { type: 'object', required: Object.keys(properties), properties },
+  outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
   outputExample: {
     gaps, email: emailCheckExample, syntax_valid: true, domain: 'gmail.com', domain_exists: true,
     mx_status: 'explicit', mx_records: [{ preference: 5, exchange: 'gmail-smtp-in.l.google.com' }],
