@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from '@x402/extensions/bazaar';
 import { Challenge, Credential, Receipt } from 'mppx';
@@ -19,7 +22,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
-import { buildPackedIpData } from '../scripts/load-ip-lookup.mjs';
+import { buildPackedIpData, uploadPackedIpData } from '../scripts/load-ip-lookup.mjs';
 import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
 import { rivalsDiscovery, rivalsExample } from '../workers/rival-changes.mjs';
 import { rivalsPath } from '../workers/rival-sources.mjs';
@@ -30,9 +33,9 @@ import { nextRouteMap, paidNext } from '../workers/next-routes.mjs';
 import { domainCheckDiscovery, domainCheckExample, domainCheckPath } from '../workers/domain-check.mjs';
 import { packageCheckDiscovery, packageCheckPath } from '../workers/package-check.mjs';
 import { fxRateDiscovery, fxRatePath } from '../workers/fx-rate.mjs';
-import { ipLookupDiscovery, ipLookupPath } from '../workers/ip-lookup.mjs';
+import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath } from '../workers/ip-lookup.mjs';
 import { MetWeather, parseWeather, weatherDiscovery, weatherPath } from '../workers/weather.mjs';
-import site from '../workers/site.mjs';
+import site, { IpLookupData } from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc, parseX402 } from '../workers/pay-per-call-x402.mjs';
@@ -420,50 +423,133 @@ async function packedIpFixture(t) {
       '2001:4860::,2001:4860:ffff:ffff:ffff:ffff:ffff:ffff,NA,CA,Quebec,Montreal,45.5019,-73.5674\r\n'),
   ]);
   const manifest = await buildPackedIpData({ iptoasn, dbip, outDir: directory });
-  const prefix = 'v/' + manifest.version + '/';
-  const objects = new Map(await Promise.all(['manifest.json', prefix + 'index.json',
-    ...['iptoasn-v4', 'iptoasn-v6', 'dbip-v4', 'dbip-v6'].map((name) => prefix + name + '.gzchunks'),
-  ].map(async (key) => [key, await readFile(join(directory, key))])));
-  const calls = [];
-  const bucket = { async get(key, { range } = {}) {
-    calls.push({ key, range });
-    const contents = objects.get(key);
-    if (!contents) return null;
-    if (!range) return new Response(contents);
-    assert.ok(range.offset >= 0 && range.length > 0 && range.offset + range.length <= contents.length);
-    return new Response(contents.subarray(range.offset, range.offset + range.length));
-  } };
-  return { manifest, prefix, calls, bucket, objects, directory, iptoasn, dbip };
+  return { manifest, directory, iptoasn, dbip };
 }
 
-test('IP dataset loader CLI uploads immutable packed data before the active manifest', async (t) => {
-  const { directory, iptoasn, dbip } = await packedIpFixture(t);
-  const log = join(directory, 'uploads');
-  await writeFile(join(directory, 'npx'), `#!${process.execPath}
-const fs = require('node:fs');
-const args = process.argv.slice(2);
-const file = args[args.indexOf('--file') + 1];
-const manifest = args[5].endsWith('/manifest.json') ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
-fs.appendFileSync(process.env.TEST_UPLOAD_LOG, JSON.stringify({ args, manifest }) + '\\n');
-`, { mode: 0o755 });
-  const outDir = join(directory, 'cli');
-  const output = execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/load-ip-lookup.mjs', import.meta.url)),
-    '--iptoasn-file', iptoasn.file, '--dbip-file', dbip.file, '--out-dir', outDir, '--bucket', 'ip-fixtures', '--upload',
-  ], { encoding: 'utf8', env: { ...process.env, PATH: directory + ':' + process.env.PATH, TEST_UPLOAD_LOG: log } });
-  const manifest = JSON.parse(output);
-  const uploads = (await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
-  const prefix = 'ip-fixtures/v/' + manifest.version + '/';
-  assert.deepEqual(uploads.map(({ args }) => args[5]), [
-    ...['iptoasn-v4.gzchunks', 'iptoasn-v6.gzchunks', 'dbip-v4.gzchunks', 'dbip-v6.gzchunks', 'index.json'].map((key) => prefix + key),
-    'ip-fixtures/manifest.json',
-  ]);
-  assert.deepEqual(uploads.at(-1).manifest, manifest);
-  assert.ok(uploads.every(({ args }) => args.includes('--remote') && args.includes('wrangler@4')));
+function sqliteIpStore(t) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const reads = [];
+  const storage = {
+    sql: { exec(query, ...args) {
+      const stmt = db.prepare(query);
+      const bindings = args.map((arg) => arg instanceof ArrayBuffer ? new Uint8Array(arg) : arg);
+      if (query.startsWith('SELECT')) {
+        if (query.startsWith('SELECT start_key, payload')) reads.push(args);
+        return { toArray: () => stmt.all(...bindings) };
+      }
+      stmt.run(...bindings);
+    } },
+    transactionSync(callback) {
+      db.exec('BEGIN');
+      try {
+        const result = callback();
+        db.exec('COMMIT');
+        return result;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+  const object = new IpLookupData({ storage });
+  const binding = { idFromName: (name) => name, get(id) {
+    assert.equal(id, 'dataset');
+    return object;
+  } };
+  return { binding, db, reads };
+}
+
+async function ipLoadServer(t, request) {
+  const actions = [];
+  const server = createServer(async (incoming, outgoing) => {
+    try {
+      const body = [];
+      for await (const piece of incoming) body.push(piece);
+      const path = incoming.url;
+      const method = incoming.method;
+      actions.push(path);
+      const response = await request(path, { method, headers: incoming.headers,
+        body: method === 'POST' ? Buffer.concat(body) : undefined });
+      outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+      outgoing.end(Buffer.from(await response.arrayBuffer()));
+    } catch {
+      outgoing.writeHead(500).end();
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  return { url: 'http://127.0.0.1:' + server.address().port, actions };
+}
+
+const ipLoadToken = 'ip-loader-test-only';
+const ipLoadHeaders = { Authorization: 'Bearer ' + ipLoadToken };
+
+async function loadIpFixture(t, env, request) {
+  const packed = await packedIpFixture(t);
+  const store = sqliteIpStore(t);
+  env.IP_LOOKUP_LOAD_TOKEN = ipLoadToken;
+  env.IP_LOOKUP_DATA = store.binding;
+  const { url } = await ipLoadServer(t, request);
+  await uploadPackedIpData({ url, token: ipLoadToken, outDir: packed.directory, manifest: packed.manifest });
+  return { ...packed, ...store };
+}
+
+test('IP dataset loader CLI retries transient writes and activates complete versions last, pruning old chunks', async (t) => {
+  const { env, request } = fixture();
+  const { directory, manifest: previous, iptoasn, dbip, db } = await loadIpFixture(t, env, request);
+  const status = async () => (await request(ipLookupDataPath + 'status', { headers: ipLoadHeaders })).json();
+  assert.deepEqual(await status(), { active: previous });
+  const post = (action, body) => request(ipLookupDataPath + action, { method: 'POST', headers: ipLoadHeaders, body: JSON.stringify(body) });
+  assert.equal((await post('activate', { ...previous, version: 'missing' })).status, 409);
+  assert.equal((await post('activate', { ...previous, sources: { ...previous.sources,
+    dbip: { ...previous.sources.dbip, source_date: '2026-02-30' } } })).status, 400);
+  assert.equal((await post('chunks', { version: 'bad', name: 'iptoasn-v4',
+    chunks: [{ start: '08080800', data_b64: 'AA==' }, { start: 'invalid', data_b64: 'AA==' }] })).status, 400);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM chunks WHERE version = 'bad'").get().n, 0);
+  let first = true;
+  const { url, actions } = await ipLoadServer(t, async (path, init) => {
+    assert.deepEqual(await status(), { active: previous });
+    const response = await request(path, init);
+    if (!first) return response;
+    first = false;
+    assert.equal(response.status, 200);
+    return new Response(null, { status: 503 });
+  });
+  const { stdout } = await promisify(execFile)(process.execPath, [fileURLToPath(new URL('../scripts/load-ip-lookup.mjs', import.meta.url)),
+    '--iptoasn-file', iptoasn.file, '--dbip-file', dbip.file, '--out-dir', join(directory, 'cli'),
+    '--url', url, '--token-env', 'TEST_IP_LOOKUP_TOKEN',
+  ], { encoding: 'utf8', env: { ...process.env, TEST_IP_LOOKUP_TOKEN: ipLoadToken } });
+  const manifest = JSON.parse(stdout);
+  assert.notEqual(manifest.version, previous.version);
+  assert.deepEqual(actions, [...Array(5).fill(ipLookupDataPath + 'chunks'), ipLookupDataPath + 'activate']);
+  assert.deepEqual(await status(), { active: manifest });
+  assert.ok(db.prepare('SELECT COUNT(*) AS n FROM chunks').get().n >= 5);
+  assert.deepEqual(db.prepare('SELECT DISTINCT version FROM chunks').all().map(({ version }) => version), [manifest.version]);
+  assert.equal((await post('chunks', { version: manifest.version, name: 'iptoasn-v4',
+    chunks: [{ start: '08080800', data_b64: 'AA==' }] })).status, 409);
+});
+
+test('IP dataset can activate one nonempty family per source', async (t) => {
+  const { env, request } = fixture();
+  const { binding } = sqliteIpStore(t);
+  env.IP_LOOKUP_DATA = binding;
+  env.IP_LOOKUP_LOAD_TOKEN = ipLoadToken;
+  assert.deepEqual(await (await request(ipLookupDataPath + 'status', { headers: ipLoadHeaders })).json(), { active: null });
+  const post = (action, body) => request(ipLookupDataPath + action, { method: 'POST', headers: ipLoadHeaders, body: JSON.stringify(body) });
+  const version = 'ipv4-only';
+  const source = { source_date: '2026-12-01', counts: { v4: 1, v6: 0 } };
+  const activate = () => post('activate', { version, sources: { iptoasn: source, dbip: source } });
+  const batch = { version, chunks: [{ start: '08080800', data_b64: 'AA==' }] };
+  assert.equal((await post('chunks', { ...batch, name: 'iptoasn-v4' })).status, 200);
+  assert.equal((await activate()).status, 409);
+  assert.equal((await post('chunks', { ...batch, name: 'dbip-v4' })).status, 200);
+  assert.equal((await activate()).status, 200);
 });
 
 test('IP lookup advertises GET and POST discovery without reading data or settling, with valid Bazaar schemas', async () => {
   const { env, dbs, request } = fixture();
-  env.IP_LOOKUP_DATA = { get: () => assert.fail('discovery must not read R2') };
+  env.IP_LOOKUP_DATA = { idFromName: () => assert.fail('discovery must not read the IP lookup store') };
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(ipLookupPath, init);
     assert.equal(response.status, 402);
@@ -486,9 +572,9 @@ test('IP lookup advertises GET and POST discovery without reading data or settli
   assert.equal(dbs.size, 0);
 });
 
-test('IP lookup fails free for bad inputs, absent R2 data and corrupt chunks', async (t) => {
+test('IP lookup fails free for bad inputs, absent SQLite data and corrupt chunks', async (t) => {
   const { env, dbs, request } = fixture();
-  env.IP_LOOKUP_DATA = { get: () => assert.fail('bad inputs must not read R2') };
+  env.IP_LOOKUP_DATA = { idFromName: () => assert.fail('bad inputs must not read the IP lookup store') };
   const headers = { Authorization: 'Bearer invalid' };
   for (const [suffix, init] of [
     ['?country=US'], ['?ip='], ['?ip=10.1.2.3'], ['?ip=invalid'], ['?ip=8.8.8.8&ip=1.1.1.1'],
@@ -499,10 +585,9 @@ test('IP lookup fails free for bad inputs, absent R2 data and corrupt chunks', a
     assert.equal(response.status, 400, suffix);
     assert.equal(response.headers.has('Payment-Required'), false);
   }
-  const packed = await packedIpFixture(t);
-  const key = packed.prefix + 'dbip-v4.gzchunks';
-  packed.objects.set(key, Buffer.alloc(packed.objects.get(key).length));
-  for (const binding of [undefined, { get: () => null }, { get: () => Promise.reject(new Error('R2 down')) }, packed.bucket]) {
+  const { db, binding: corrupt } = await loadIpFixture(t, env, request);
+  db.exec("UPDATE chunks SET payload = X'00' WHERE name = 'dbip-v4'");
+  for (const binding of [undefined, sqliteIpStore(t).binding, { idFromName: () => { throw new Error('DO down'); } }, corrupt]) {
     env.IP_LOOKUP_DATA = binding;
     const response = await request(ipLookupPath + '?ip=8.8.8.8');
     assert.equal(response.status, 503, await response.clone().text());
@@ -516,8 +601,7 @@ test('IP lookup fails free for bad inputs, absent R2 data and corrupt chunks', a
 
 test('IP lookup serves real packed IPv4 and IPv6 ranges and charges once per payer, canonical IP, and UTC day', async (t) => {
   const { env, dbs, request } = fixture();
-  const { bucket, calls, manifest, prefix } = await packedIpFixture(t);
-  env.IP_LOOKUP_DATA = bucket;
+  const { reads, manifest, db } = await loadIpFixture(t, env, request);
   assert.deepEqual(manifest.sources.iptoasn.counts, { v4: 5002, v6: 1 });
   assert.deepEqual(manifest.sources.dbip.counts, { v4: 3, v6: 1 });
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-04T23:59:30Z') });
@@ -532,8 +616,8 @@ test('IP lookup serves real packed IPv4 and IPv6 ranges and charges once per pay
   const result = await ipv4.json();
   assert.deepEqual(result, { ...ipLookupDiscovery.outputExample, data_source: 'IPtoASN and DB-IP IP-to-City Lite',
     source_retrieved_at: '2026-12-04T23:59:30.000Z', snapshot_date: '2026-12-04' });
-  assert.deepEqual(calls.map(({ key }) => key), ['manifest.json', prefix + 'index.json', prefix + 'iptoasn-v4.gzchunks', prefix + 'dbip-v4.gzchunks']);
-  assert.ok(calls[2].range.offset > 0);
+  assert.deepEqual(reads, ['iptoasn-v4', 'dbip-v4'].map((name) => [manifest.version, name, '08080808']));
+  assert.ok(db.prepare("SELECT COUNT(*) AS n FROM chunks WHERE name = 'iptoasn-v4'").get().n > 1);
   const v4Repeat = await get('::ffff:0808:0808');
   assert.equal(v4Repeat.headers.get('Prepaid-Receipt'), ipv4.headers.get('Prepaid-Receipt'));
   const ipv6 = await get('2001:4860:4860:0:0:0:0:8888');
@@ -543,7 +627,9 @@ test('IP lookup serves real packed IPv4 and IPv6 ranges and charges once per pay
   const repeat = await request(ipLookupPath, { method: 'POST', headers, body: '{"ip":"2001:4860:4860::8888"}' });
   assert.equal(repeat.headers.get('Prepaid-Receipt'), ipv6.headers.get('Prepaid-Receipt'));
   assert.deepEqual(await repeat.json(), v6);
-  assert.equal(calls.filter(({ range }) => !range).length, 2);
+  assert.deepEqual(reads.slice(2, 4), reads.slice(0, 2));
+  assert.deepEqual(reads.slice(4, 6).map(([, name]) => name), ['iptoasn-v6', 'dbip-v6']);
+  assert.deepEqual(reads.slice(6), reads.slice(4, 6));
   assert.equal(ledger.get(account).balanceUnits, '6000');
   const unrouted = await get('9.9.9.9');
   assert.equal(unrouted.status, 200);
@@ -560,10 +646,9 @@ test('IP lookup serves real packed IPv4 and IPv6 ranges and charges once per pay
   for (const field of ['country', 'region', 'city', 'lat', 'lon']) assert.equal(location[field], null, field);
 });
 
-test('IP lookup retries a saved Tempo challenge without R2 and deduplicates x402 for the payer', async (t) => {
+test('IP lookup retries a saved Tempo challenge without the data store and deduplicates x402 for the payer', async (t) => {
   const { env, request } = fixture();
-  const { bucket, calls } = await packedIpFixture(t);
-  env.IP_LOOKUP_DATA = bucket;
+  const { reads } = await loadIpFixture(t, env, request);
   env.CDP_API_KEY_ID = 'test-only';
   env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
   delete env.BASE_SETTLER_PRIVATE_KEY;
@@ -598,12 +683,12 @@ test('IP lookup retries a saved Tempo challenge without R2 and deduplicates x402
     }) }],
   }, { serializer: Transaction.serialize });
   const credential = Credential.serialize({ challenge, payload: { type: 'transaction', signature } });
-  const readCount = calls.length;
-  env.IP_LOOKUP_DATA = { get: () => { throw new Error('R2 outage'); } };
+  const readCount = reads.length;
+  env.IP_LOOKUP_DATA = { idFromName: () => { throw new Error('DO outage'); } };
   const tempo = await request(ipLookupPath + '?ip=%3A%3Affff%3A8.8.8.8', { headers: { Authorization: credential } });
   assert.equal(tempo.status, 200, await tempo.clone().text());
   assert.deepEqual(await tempo.json(), result);
-  assert.equal(calls.length, readCount);
+  assert.equal(reads.length, readCount);
   assert.deepEqual(cdpCalls, [cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle']);
 });
 

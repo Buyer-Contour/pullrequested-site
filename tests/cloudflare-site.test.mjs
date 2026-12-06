@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { recoverMessageAddress } from 'viem';
 import { emailCheckDiscovery, emailCheckPath, emailCheckPrice } from '../workers/email-check.mjs';
 import { fxRateDiscovery, fxRatePath, fxRatePrice } from '../workers/fx-rate.mjs';
-import { ipLookupDiscovery, ipLookupPath, ipLookupPrice } from '../workers/ip-lookup.mjs';
+import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath, ipLookupPrice } from '../workers/ip-lookup.mjs';
 import { weatherDiscovery, weatherPath, weatherPrice } from '../workers/weather.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
@@ -42,6 +42,23 @@ const env = {
 function get(path, init) {
   return site.fetch(new Request(origin + path, init), env);
 }
+
+test('IP dataset load routes require a dedicated write token before accessing storage', async () => {
+  const binding = { idFromName() { assert.fail('unauthorized requests must not access storage'); } };
+  for (const [action, method] of [['status', 'GET'], ['chunks', 'POST'], ['activate', 'POST']]) {
+    const request = (token) => new Request(origin + ipLookupDataPath + action, {
+      method, headers: token ? { Authorization: 'Bearer ' + token } : {},
+    });
+    const bindings = { ...env, IP_LOOKUP_DATA: binding, LEDGER_EXPORT_TOKEN: 'ledger-test-token' };
+    assert.equal((await site.fetch(request('ledger-test-token'), bindings)).status, 404);
+    const loadEnv = { ...bindings, IP_LOOKUP_LOAD_TOKEN: 'separate-test-token' };
+    for (const token of [undefined, 'ledger-test-token']) {
+      const denied = await site.fetch(request(token), loadEnv);
+      assert.equal(denied.status, 401);
+      assert.equal(denied.headers.get('WWW-Authenticate'), 'Bearer');
+    }
+  }
+});
 
 test('free x402 checker page, agent catalog, and API documentation resolve together', async () => {
   const page = await get('/x402-check/');

@@ -1,8 +1,12 @@
-import { findPackedRange, floorByStart, packedFamilies, packedName, packedSources, parsePublicIp } from '../lib/ip-lookup-data.mjs';
+import { Buffer } from 'node:buffer';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { findPackedRange, maxIpBatchBytes, maxIpChunkBytes, maxIpChunksPerBatch,
+  packedFamilies, packedName, packedSources, parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { nextLinksSchema } from './next-routes.mjs';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 
 export const ipLookupPath = '/api/mpp/ip-lookup';
+export const ipLookupDataPath = '/api/internal/ip-lookup-data/';
 export const ipLookupDocs = 'https://phantompipe.com/docs/#ip-lookup';
 export const ipLookupPrice = '0.0015';
 export const ipLookupExample = '8.8.8.8';
@@ -52,89 +56,191 @@ export const ipLookupDiscovery = {
   },
 };
 
-const cache = new WeakMap();
-const metadataTtl = 5 * 60_000;
+const unavailable = () => fail({ message: 'source_unavailable', details: { charged: false } }, 503, { 'Retry-After': '30' });
+const loadJson = (body, status = 200, headers = {}) => Response.json(body, {
+  status, headers: { 'Cache-Control': 'no-store', ...headers },
+});
+const loadMethods = { chunks: 'POST', activate: 'POST', status: 'GET' };
+const validVersion = (version) => typeof version === 'string' && /^[a-zA-Z0-9-]{1,100}$/.test(version);
+const validStart = (start, name) => typeof start === 'string' &&
+  start.length === (name.endsWith('-v4') ? 8 : 32) && /^[0-9a-f]+$/.test(start);
+const validDate = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+const names = packedSources.flatMap((source) => packedFamilies.map((family) => packedName(source, family)));
 
-async function readJson(bucket, key) {
-  const object = await bucket.get(key);
-  if (!object) throw new Error('Missing IP dataset metadata');
-  return object.json();
-}
-
-async function readMetadata(bucket) {
-  const { version, sources } = await readJson(bucket, 'manifest.json');
-  if (typeof version !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(version)) throw new Error('Invalid IP dataset version');
-  const dates = Object.fromEntries(packedSources.map((source) => {
-    const value = sources?.[source]?.source_date;
-    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-        !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) {
-      throw new Error('Invalid IP dataset source date');
-    }
-    return [source, value];
+function normalizedSources(sources) {
+  return Object.fromEntries(packedSources.map((source) => {
+    const { source_date, counts } = sources?.[source] ?? {};
+    if (!validDate(source_date) ||
+        !packedFamilies.every((family) => Number.isSafeInteger(counts?.[family]) && counts[family] >= 0) ||
+        !packedFamilies.some((family) => counts[family] > 0)) throw new Error('Invalid IP dataset sources');
+    return [source, { source_date, counts: { v4: counts.v4, v6: counts.v6 } }];
   }));
-  const prefix = 'v/' + version + '/';
-  const index = await readJson(bucket, prefix + 'index.json');
-  for (const source of packedSources) {
-    for (const family of packedFamilies) {
-      const chunks = index?.[packedName(source, family)];
-      if (!Array.isArray(chunks)) throw new Error('Missing IP dataset index');
-      let previous = '';
-      let endOffset = 0;
-      for (const [start, offset, length] of chunks) {
-        if (typeof start !== 'string' || start.length !== (family === 'v4' ? 8 : 32) ||
-            /[^0-9a-f]/.test(start) || start <= previous || offset !== endOffset ||
-            !Number.isSafeInteger(length) || length <= 0) throw new Error('Invalid IP dataset index');
-        previous = start;
-        endOffset += length;
-      }
+}
+
+function decodeBatch(name, chunks) {
+  if (!names.includes(name) || !Array.isArray(chunks) || !chunks.length || chunks.length > maxIpChunksPerBatch) {
+    throw new Error('Invalid IP dataset batch');
+  }
+  const starts = new Set();
+  let size = 0;
+  return chunks.map(({ start, data_b64 }) => {
+    if (!validStart(start, name) || starts.has(start) || typeof data_b64 !== 'string' ||
+        !data_b64.length || data_b64.length > Math.ceil(maxIpChunkBytes / 3) * 4) throw new Error('Invalid IP dataset chunk');
+    const bytes = atob(data_b64);
+    if (!bytes.length || bytes.length > maxIpChunkBytes || (size += bytes.length) > maxIpBatchBytes) {
+      throw new Error('Invalid IP dataset chunk size');
     }
-  }
-  return { prefix, dates, index };
+    starts.add(start);
+    const payload = Buffer.from(bytes, 'latin1');
+    return [start, payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength)];
+  });
 }
 
-async function metadata(bucket) {
-  const now = Date.now();
-  const cached = cache.get(bucket);
-  if (cached?.until > now) return cached.value;
-  const value = await readMetadata(bucket);
-  if (!cache.get(bucket) || cache.get(bucket).until <= now + metadataTtl) {
-    cache.set(bucket, { until: now + metadataTtl, value });
-  }
-  return value;
-}
-
-async function lookup(bucket, { prefix, index }, source, address) {
-  const name = packedName(source, address.family);
-  const chunk = floorByStart(index[name], address.key);
+async function packedRow(chunk, address) {
   if (!chunk) return null;
-  const [, offset, length] = chunk;
-  const object = await bucket.get(prefix + name + '.gzchunks', { range: { offset, length } });
-  if (!object?.body) throw new Error('Missing IP dataset chunk');
-  const rows = await new Response(object.body.pipeThrough(new DecompressionStream('gzip'))).json();
-  if (!Array.isArray(rows) || rows[0]?.[0] !== chunk[0]) throw new Error('Invalid IP dataset chunk');
+  const { start_key, payload } = chunk;
+  const stream = new Blob([payload]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const rows = await new Response(stream).json();
+  if (!Array.isArray(rows) || rows[0]?.[0] !== start_key) throw new Error('Invalid IP dataset chunk');
   return findPackedRange(rows, address.key);
 }
 
+export class IpLookupData {
+  constructor(ctx) {
+    this.storage = ctx.storage;
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS chunks (
+      version TEXT NOT NULL, name TEXT NOT NULL, start_key TEXT NOT NULL, payload BLOB NOT NULL,
+      PRIMARY KEY (version, name, start_key)
+    )`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS manifest (
+      id INTEGER PRIMARY KEY CHECK (id = 1), version TEXT NOT NULL, sources_json TEXT NOT NULL
+    )`);
+  }
+
+  manifest() {
+    return this.sql.exec('SELECT version, sources_json FROM manifest WHERE id = 1').toArray()[0];
+  }
+
+  async lookup(address) {
+    const active = this.manifest();
+    if (!active) return unavailable();
+    const { version, sources_json } = active;
+    const chunks = packedSources.map((source) => this.sql.exec(`SELECT start_key, payload FROM chunks
+      WHERE version = ? AND name = ? AND start_key <= ? ORDER BY start_key DESC LIMIT 1`,
+    version, packedName(source, address.family), address.key).toArray()[0]);
+    const [network, dbip] = await Promise.all(chunks.map((chunk) => packedRow(chunk, address)));
+    return Response.json({ network, dbip, sources: JSON.parse(sources_json) });
+  }
+
+  writeChunks(version, name, batch) {
+    return this.storage.transactionSync(() => {
+      if (this.manifest()?.version === version) return loadJson({ error: 'version_active' }, 409);
+      for (const [start, payload] of batch) {
+        this.sql.exec('INSERT OR REPLACE INTO chunks VALUES (?, ?, ?, ?)', version, name, start, payload);
+      }
+      return loadJson({ written: batch.length });
+    });
+  }
+
+  activate(version, sources) {
+    return this.storage.transactionSync(() => {
+      const active = this.manifest();
+      const sourcesJson = JSON.stringify(sources);
+      if (active?.version === version) {
+        return active.sources_json === sourcesJson ? loadJson({ active: { version, sources } })
+          : loadJson({ error: 'version_active' }, 409);
+      }
+      for (const source of packedSources) {
+        for (const family of packedFamilies) {
+          const hasChunks = this.sql.exec('SELECT 1 FROM chunks WHERE version = ? AND name = ? LIMIT 1',
+            version, packedName(source, family)).toArray().length !== 0;
+          if (hasChunks !== (sources[source].counts[family] > 0)) return loadJson({ error: 'incomplete_version' }, 409);
+        }
+      }
+      this.sql.exec('INSERT OR REPLACE INTO manifest VALUES (1, ?, ?)', version, sourcesJson);
+      this.sql.exec('DELETE FROM chunks WHERE version != ?', version);
+      return loadJson({ active: { version, sources } });
+    });
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === '/lookup' && request.method === 'GET') {
+      const address = parsePublicIp(url.searchParams.get('ip'));
+      if (!address) return loadJson({ error: 'invalid_public_ip' }, 400);
+      try {
+        return await this.lookup(address);
+      } catch {
+        return unavailable();
+      }
+    }
+    const action = url.pathname.slice(ipLookupDataPath.length);
+    if (!url.pathname.startsWith(ipLookupDataPath) || !Object.hasOwn(loadMethods, action) || request.method !== loadMethods[action]) {
+      return loadJson({ error: 'not_found' }, 404);
+    }
+    if (action === 'status') {
+      const active = this.manifest();
+      return loadJson({ active: active ? { version: active.version, sources: JSON.parse(active.sources_json) } : null });
+    }
+    let version, name, batch, sources;
+    try {
+      const body = await readBody(request, action === 'chunks' ? maxIpBatchBytes * 2 : 4096);
+      ({ version, name } = body);
+      if (!validVersion(version)) throw new Error('Invalid IP dataset version');
+      if (action === 'chunks') batch = decodeBatch(name, body.chunks);
+      else sources = normalizedSources(body.sources);
+    } catch {
+      return loadJson({ error: 'invalid_body' }, 400);
+    }
+    return action === 'chunks' ? this.writeChunks(version, name, batch) : this.activate(version, sources);
+  }
+}
+
+function ipLookupStore(binding) {
+  return binding.get(binding.idFromName('dataset'));
+}
+
+export async function handleIpLookupData(request, env) {
+  const action = new URL(request.url).pathname.slice(ipLookupDataPath.length);
+  if (!env.IP_LOOKUP_LOAD_TOKEN || !Object.hasOwn(loadMethods, action)) return loadJson({ error: 'not_found' }, 404);
+  const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
+  const hash = (value) => createHash('sha256').update(value).digest();
+  if (!token || !timingSafeEqual(hash(token), hash(env.IP_LOOKUP_LOAD_TOKEN))) {
+    return loadJson({ error: 'unauthorized' }, 401, { 'WWW-Authenticate': 'Bearer' });
+  }
+  const method = loadMethods[action];
+  if (request.method !== method) return loadJson({ error: 'method_not_allowed' }, 405, { Allow: method });
+  try {
+    return await ipLookupStore(env.IP_LOOKUP_DATA).fetch(request);
+  } catch {
+    return unavailable();
+  }
+}
 const countryCode = (value) => value !== 'ZZ' && /^[A-Z]{2}$/.test(value ?? '') ? value : null;
 const fail = (error, status, headers) => failure(error, status, null, headers, dataSource);
 const terms = { amount: ipLookupPrice, description: 'Look up a public IPv4 or IPv6 address: ASN, network owner, country, region, city and coordinates.',
   docsUrl: ipLookupDocs, source: dataSource, discovery: ipLookupDiscovery };
 
-async function readResult(bucket, address, now) {
+async function readResult(binding, address, now) {
   try {
-    if (!bucket) throw new Error('Missing IP lookup binding');
-    const data = await metadata(bucket);
-    const [network, dbip] = await Promise.all([lookup(bucket, data, 'iptoasn', address), lookup(bucket, data, 'dbip', address)]);
+    const url = new URL('https://ip-lookup.internal/lookup');
+    url.searchParams.set('ip', address.ip);
+    const response = await ipLookupStore(binding).fetch(new Request(url));
+    if (!response.ok) return unavailable();
+    const { network, dbip, sources } = await response.json();
+    const dates = Object.fromEntries(packedSources.map((source) => [source, sources[source].source_date]));
     const geo = dbip?.[2] === 'ZZ' ? null : dbip;
     return {
       ip: address.ip, asn: network?.[2] || null, as_owner: network?.[2] ? network[4] : null,
       country: countryCode(network?.[3]) ?? countryCode(geo?.[2]),
       region: geo?.[3] ?? null, city: geo?.[4] ?? null, lat: geo?.[5] ?? null, lon: geo?.[6] ?? null, timezone: null,
-      attribution, source_date: Object.values(data.dates).sort()[0], sources: datedSources(data.dates),
+      attribution, source_date: Object.values(dates).sort()[0], sources: datedSources(dates),
       data_source: dataSource, source_retrieved_at: now, snapshot_date: now.slice(0, 10),
     };
   } catch {
-    return fail({ message: 'source_unavailable', details: { charged: false } }, 503, { 'Retry-After': '30' });
+    return unavailable();
   }
 }
 
@@ -142,18 +248,22 @@ async function readInput(request) {
   const params = new URL(request.url).searchParams;
   if (params.size > 1 || (params.size && request.body)) throw new Error('invalid_query');
   if (!request.body) return Object.fromEntries(params);
+  return readBody(request, 2048);
+}
+
+async function readBody(request, limit) {
+  if (!request.body) return {};
   const reader = request.body.getReader();
-  const bytes = new Uint8Array(2048);
-  let length = 0;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let length = 0, body = '';
   try {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      if (length + value.byteLength > bytes.length) throw new Error();
-      bytes.set(value, length);
-      length += value.byteLength;
+      if ((length += value.byteLength) > limit) throw new Error();
+      body += decoder.decode(value, { stream: true });
     }
-    const body = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length));
+    body += decoder.decode();
     return body.trim() ? JSON.parse(body) : {};
   } catch {
     throw new Error('invalid_body');
