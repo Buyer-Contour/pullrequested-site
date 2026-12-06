@@ -3906,7 +3906,7 @@ test('bare Base gas probes advertise both payable rails and Bazaar schemas witho
     assert.equal(body.payment_options.prepaid.amount, '0.001');
     assert.equal((await request(baseGasPath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);
   }
-  assert.equal(fetchMock.mock.callCount(), 40);
+  assert.equal(fetchMock.mock.callCount(), 20);
   assert.equal(dbs.has('company-payment-ledger'), false);
 });
 
@@ -3960,8 +3960,10 @@ function gasRpc(init, { block = '0x42', price = 300_000_000_000n, updatedAt = 17
 test('Base gas never charges when RPCs redirect, lack fee history, or serve a stale oracle round', async (t) => {
   const { env, request, dbs } = fixture();
   const reads = new Set();
+  let available = true;
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(input).origin;
+    if (available) return gasRpc(init);
     reads.add(url);
     if (url === env.BASE_RPC_URL) return Response.redirect('https://redirect.example', 307);
     if (url === 'https://mainnet.base.org' && JSON.parse(init.body).method === 'eth_feeHistory') {
@@ -3970,7 +3972,11 @@ test('Base gas never charges when RPCs redirect, lack fee history, or serve a st
     }
     return gasRpc(init, { updatedAt: 1796504000n });
   });
-  const response = await request(baseGasPath, { headers: { 'Payment-Signature': 'invalid' } });
+  const quote = await request(baseGasPath);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  available = false;
+  const response = await request(baseGasPath, { headers: await signX402V2(payer, offer, 'a', '1000') });
   assert.equal(response.status, 503);
   assert.equal(response.headers.get('Retry-After'), '30');
   assert.equal(response.headers.get('Payment-Required'), null);
@@ -3979,7 +3985,7 @@ test('Base gas never charges when RPCs redirect, lack fee history, or serve a st
   assert.equal(error, 'source_unavailable');
   assert.equal(charged, false);
   assert.deepEqual([...reads], [env.BASE_RPC_URL, 'https://mainnet.base.org', 'https://base-rpc.publicnode.com']);
-  assert.equal(dbs.size, 0);
+  assert.equal(dbs.get('company-payment-ledger').values.size, 0);
 });
 
 test('Base gas computes precise transfers and charges a prepaid payer once per block', async (t) => {
@@ -4034,12 +4040,17 @@ test('Base gas computes precise transfers and charges a prepaid payer once per b
 });
 
 test('Base gas settles x402 once per payer and block and shares the purchase with MPP', async (t) => {
+  const usedNonces = new Set();
   let transfers = 0;
   const { env, request } = fixture({
-    authorizationUsed: async () => false,
+    authorizationUsed: async ({ nonce }) => usedNonces.has(nonce),
     canPay: async () => true,
     prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
-    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+    confirm: async ({ nonce }) => {
+      usedNonces.add(nonce);
+      transfers++;
+      return { status: 'paid', hash: tx };
+    },
   });
   let block = '0x42';
   t.mock.method(globalThis, 'fetch', (input, init) => {
@@ -4053,7 +4064,8 @@ test('Base gas settles x402 once per payer and block and shares the purchase wit
   const pay = async (nonce, method = 'GET') => request(baseGasPath, {
     method, headers: await signX402V2(payer, offer, nonce, '1000'),
   });
-  const first = await pay('a');
+  const originalHeaders = await signX402V2(payer, offer, 'a', '1000');
+  const first = await request(baseGasPath, { headers: originalHeaders });
   assert.equal(first.status, 200, await first.clone().text());
   const result = await first.json();
   assert.equal(result.block_number, 66);
@@ -4066,7 +4078,11 @@ test('Base gas settles x402 once per payer and block and shares the purchase wit
   assert.equal(next.status, 200, await next.clone().text());
   assert.equal((await next.json()).block_number, 67);
   assert.equal(transfers, 2);
-  assert.deepEqual(await (await pay('a')).json(), result);
+  const replay = await request(baseGasPath, { headers: originalHeaders });
+  assert.equal(replay.status, 200, await replay.clone().text());
+  assert.equal(replay.headers.get('Payment-Response'), first.headers.get('Payment-Response'));
+  assert.deepEqual(await replay.json(), result);
+  assert.equal(transfers, 2);
 
   const signature = await payer.signTransaction({
     type: 'tempo', chainId: 4217, nonce: 0, validBefore: Math.floor(Date.now() / 1000) + 60,

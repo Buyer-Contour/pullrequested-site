@@ -68,7 +68,7 @@ curl -i "$URL" -H "X-PAYMENT: $X402_V1_CREDENTIAL"</code></pre>
         <pre><code>npx --yes mppx@0.22.0 "$URL" --protocol mpp --network mainnet --confirm -i
 # Or retry with the credential produced by your Tempo wallet.
 curl -i "$URL" -H "Authorization: Payment $MPP_CREDENTIAL"</code></pre>
-        <p>Save the response and receipt: <code>PAYMENT-RESPONSE</code> (x402 v2), <code>X-PAYMENT-RESPONSE</code> (v1), <code>Payment-Receipt</code> (MPP), or <code>Prepaid-Receipt</code>. If the receipt is pending, honor <code>Retry-After</code> and retry the same URL with the original credential. Do not send another transfer. If x402 reports the authorization was used, sign a fresh authorization with the same wallet only while the original UTC snapshot date is still current. Otherwise, use the original Base transaction hash from your receipt or wallet activity to check the payment; a new snapshot can incur a new charge.</p>
+        <p>Save the response and receipt: <code>PAYMENT-RESPONSE</code> (x402 v2), <code>X-PAYMENT-RESPONSE</code> (v1), <code>Payment-Receipt</code> (MPP), or <code>Prepaid-Receipt</code>. If the receipt is pending, honor <code>Retry-After</code> and retry the same URL with the original credential. Do not send another transfer. If x402 reports the authorization was used, sign a fresh authorization with the same wallet only while the same snapshot is still current. Otherwise, use the original Base transaction hash from your receipt or wallet activity to check the payment; a new snapshot can incur a new charge.</p>
       </section>
 
       <section class="notes-section notes-prose" aria-labelledby="quotes">

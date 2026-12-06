@@ -148,7 +148,7 @@ async function readSnapshot(url) {
 
 const fail = (error, status, headers) => failure(error, status, null, headers, source);
 const terms = { amount: baseGasPrice, description: baseGasDescription,
-  docsUrl: baseGasDocs, source, discovery: baseGasDiscovery, perBlock: true };
+  docsUrl: baseGasDocs, source, discovery: baseGasDiscovery, perBlock: true, recoverX402: true };
 
 async function readQuery(request) {
   const params = new URL(request.url).searchParams;
