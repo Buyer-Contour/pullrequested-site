@@ -169,16 +169,16 @@
     {
       "method": "GET",
       "path": "/api/mpp/base-gas",
-      "url": "https://phantompipe.com/api/mpp/base-gas?snapshot=latest",
-      "description": "Read the Base block and timestamp, base fee, 10th/50th/90th percentile priority fees, and Chainlink ETH/USD with its source date. ETH and USDC transfer cost estimates cover L2 execution only, excluding L1 data and any operator fees.",
+      "url": "https://phantompipe.com/api/mpp/base-gas",
+      "description": "Poll before sending Base transactions to decide when to send, set maxFeePerGas and priority fees, and budget ETH or USDC transfer costs. Returns the latest Base block, base fee, 10th/50th/90th percentile priority fees, and Chainlink ETH/USD with its source date. Transfer estimates cover L2 execution, not L1 data or operator fees.",
       "mimeType": "application/json",
       "payment": {
         "scheme": "exact",
         "network": "eip155:8453",
         "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
         "payTo": "0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765",
-        "amount": "1500",
-        "amount_usdc": "0.0015"
+        "amount": "1000",
+        "amount_usdc": "0.001"
       }
     },
     {

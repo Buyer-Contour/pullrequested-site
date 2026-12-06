@@ -474,8 +474,8 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     return response;
   }
   if (path !== '/prepaid/purchase') return error('not_found', 404);
-  const { scope, result, units, free, sample } = input;
-  const snapshot = result.snapshot_date ?? result.source_retrieved_at?.slice(0, 10) ?? '';
+  const { scope, result, units, free, sample, perBlock } = input;
+  const snapshot = perBlock ? 'block-' + result.block_number : result.snapshot_date ?? result.source_retrieved_at?.slice(0, 10) ?? '';
   const key = sample ? buyerSampleKey(id) : 'prepaid:purchase:' + id + ':' + snapshot + ':' + scope;
   if (sample && !free && kv.get(fundingBackfillKey) !== true && kv.get(key)?.scope !== scope) {
     const ready = await ensureFundingWallets(storage, verifyDeposit).catch(() => false);

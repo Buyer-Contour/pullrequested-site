@@ -222,7 +222,7 @@ async function charge(request, env, {
   amount, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
   sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
   oncePerOrder = false, perPayment = false,
-  recoverX402 = false, replaySnapshot,
+  recoverX402 = false, replaySnapshot, perBlock = false,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -246,7 +246,7 @@ async function charge(request, env, {
     if ((legacyX402 !== null && modernX402 !== null) || (authorization !== null && baseProof)) {
       return fail('use_one_payment_credential', 400);
     }
-    const terms = { amount, scope, description, oncePerOrder, perPayment };
+    const terms = { amount, scope, description, oncePerOrder, perPayment, perBlock };
     const bearer = /^Bearer(?:\s|$)/i.test(authorization ?? '');
     const keyHash = bearer ? await prepaidKeyHash(authorization) : null;
     if (bearer && !keyHash) return fail('invalid_prepaid_key', 401);
@@ -369,7 +369,7 @@ async function charge(request, env, {
     const units = !isFree || baseProof ? usdUnits(amount) : undefined;
     let prepaidError;
     if (bearer) {
-      const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample, oncePerOrder });
+      const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample, oncePerOrder, perBlock });
       if (response.ok) return response;
       const { error } = await response.json();
       if (error === 'sample_requires_top_up') {
@@ -652,11 +652,11 @@ export class PayPerCallLedger {
 
   async settlePayment(input) {
     const { scope, amount, description, result, proof, cdpRequest, version, authorization, url, recordedReceipt, previouslyRecorded,
-      legacy, free: isFree, filter, oncePerOrder, perPayment, recoverX402 } = input;
+      legacy, free: isFree, filter, oncePerOrder, perPayment, recoverX402, perBlock } = input;
     const sourceAt = result.source_retrieved_at ?? null;
     const fail = (error, status, date = sourceAt) => failure(error, status, date, undefined, result.data_source, filter);
     const identity = version ? 'base:' + proof.nonce : 'tempo:' + proof.hash;
-    const snapshot = result.snapshot_date ?? sourceAt?.slice(0, 10) ?? '';
+    const snapshot = perBlock ? 'block-' + result.block_number : result.snapshot_date ?? sourceAt?.slice(0, 10) ?? '';
     const key = oncePerOrder ? orderKey(scope)
       : dailyPurchaseKey(proof.payer, perPayment ? identity.replace(':', '-') : snapshot, scope);
     const nonceKey = 'nonce:' + proof.payer + ':' + identity;

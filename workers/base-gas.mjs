@@ -5,8 +5,9 @@ import { baseNetwork } from './pay-per-call-x402.mjs';
 
 export const baseGasPath = '/api/mpp/base-gas';
 export const baseGasDocs = 'https://phantompipe.com/docs/#base-gas';
-export const baseGasPrice = '0.0015';
-export const baseGasExample = { snapshot: 'latest' };
+export const baseGasPrice = '0.001';
+export const baseGasDescription = 'Poll before sending Base transactions to decide when to send, set maxFeePerGas and priority fees, and budget ETH or USDC transfer costs.';
+const baseGasExample = {};
 const source = 'Base mainnet eth_feeHistory and Chainlink ETH/USD on Base';
 const sourceLicense = 'Public onchain facts; no proprietary vendor API data. Transfer estimates are derived by Phantom Pipe.';
 const feed = '0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70';
@@ -33,7 +34,7 @@ const band = {
   properties: { percentile: { enum: percentiles }, priority_fee_wei: integerAmount, eth_transfer: cost, usdc_transfer: cost },
 };
 const querySchema = {
-  type: 'object', required: ['snapshot'], additionalProperties: false,
+  type: 'object', required: [], additionalProperties: false,
   properties: { snapshot: { type: 'string', const: 'latest' } },
 };
 const properties = {
@@ -146,15 +147,14 @@ async function readSnapshot(url) {
 }
 
 const fail = (error, status, headers) => failure(error, status, null, headers, source);
-const terms = { amount: baseGasPrice, description: 'Base gas fees and ETH and USDC transfer estimates',
-  docsUrl: baseGasDocs, source, discovery: baseGasDiscovery };
+const terms = { amount: baseGasPrice, description: baseGasDescription,
+  docsUrl: baseGasDocs, source, discovery: baseGasDiscovery, perBlock: true };
 
 async function readQuery(request) {
   const params = new URL(request.url).searchParams;
   if (!request.body) {
-    if (!params.size) return false;
-    if (params.size !== 1 || params.get('snapshot') !== baseGasExample.snapshot) throw new Error('invalid_query');
-    return true;
+    if (params.size && (params.size !== 1 || params.get('snapshot') !== 'latest')) throw new Error('invalid_query');
+    return;
   }
   if (params.size) throw new Error('invalid_query');
   const reader = request.body.getReader();
@@ -181,8 +181,7 @@ async function readQuery(request) {
   }
   if (!body || typeof body !== 'object' || Array.isArray(body) ||
       Object.keys(body).some((key) => key !== 'snapshot') ||
-      (Object.hasOwn(body, 'snapshot') && body.snapshot !== baseGasExample.snapshot)) throw new Error('invalid_body');
-  return Object.hasOwn(body, 'snapshot');
+      (Object.hasOwn(body, 'snapshot') && body.snapshot !== 'latest')) throw new Error('invalid_body');
 }
 
 export async function handleBaseGas(request, env) {
@@ -190,27 +189,23 @@ export async function handleBaseGas(request, env) {
     const response = fail('method_not_allowed', 405, { Allow: 'GET, POST' });
     return request.method === 'HEAD' ? new Response(null, response) : response;
   }
-  let requested;
-  try { requested = await readQuery(request); }
+  try { await readQuery(request); }
   catch (error) { return fail(error.message, 400); }
-  if (!requested) {
-    return chargeForResult(request, env, {
-      ...terms, scope: baseGasPath + ':discovery',
-      discoveryOnly: { error: 'snapshot_required', hint: 'Discovery only. Send GET with ?snapshot=latest without credentials to get a payable challenge.' },
-    });
-  }
-  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-  try {
-    if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'base-gas:' + ip })).success) {
-      return fail('base_gas_rate_limited', 429, { 'Retry-After': '60' });
-    }
-    for (const url of new Set([env.BASE_RPC_URL?.trim(), ...rpcFallbacks].filter(Boolean))) {
-      let result;
-      try { result = await readSnapshot(url); }
-      catch { continue; }
-      return chargeForResult(request, env, { ...terms, scope: baseGasPath + ':latest', result, free: false });
-    }
-  } catch {}
-  return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 30 } },
-    503, { 'Retry-After': '30' });
+  return chargeForResult(request, env, {
+    ...terms, scope: baseGasPath + ':latest', free: false,
+    result: async () => {
+      const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+      try {
+        if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'base-gas:' + ip })).success) {
+          return fail('base_gas_rate_limited', 429, { 'Retry-After': '60' });
+        }
+        for (const url of new Set([env.BASE_RPC_URL?.trim(), ...rpcFallbacks].filter(Boolean))) {
+          try { return await readSnapshot(url); }
+          catch { continue; }
+        }
+      } catch {}
+      return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 30 } },
+        503, { 'Retry-After': '30' });
+    },
+  });
 }

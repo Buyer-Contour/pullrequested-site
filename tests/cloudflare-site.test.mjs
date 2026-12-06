@@ -12,7 +12,7 @@ import { sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sancti
 import { counterpartyCheckDiscovery, counterpartyCheckDocs, counterpartyCheckPath, counterpartyCheckPrice } from '../workers/counterparty-check.mjs';
 import { fieldPrice, trackedFields } from '../workers/rival-sources.mjs';
 import { tokenCheckDiscovery, tokenCheckPath, tokenCheckPrice } from '../workers/token-check.mjs';
-import { baseGasDiscovery, baseGasPath, baseGasPrice } from '../workers/base-gas.mjs';
+import { baseGasDescription, baseGasDiscovery, baseGasPath, baseGasPrice } from '../workers/base-gas.mjs';
 import { secFilingsDiscovery, secFilingsPath, secFilingsPrice } from '../workers/sec-filings.mjs';
 import { webReadDiscovery, webReadExample, webReadPath, webReadPrice } from '../workers/web-read.mjs';
 import { domainCheckDiscovery, domainCheckPath, domainCheckPrice } from '../workers/domain-check.mjs';
@@ -251,6 +251,10 @@ test('API and MCP discovery assets agree with the public site routes', async () 
     tokenCheckDiscovery.outputSchema.properties);
   assert.ok(docsHtml.includes(tokenCheck.example_url));
   const baseGas = offer.pay_per_call.find(({ id }) => id === 'base-gas');
+  assert.equal(baseGas.example_url, baseGas.url);
+  assert.match(baseGas.description, /maxFeePerGas.*ETH or USDC transfer costs/);
+  assert.deepEqual(baseGas.charge_once_per, ['payer', 'block_number']);
+  for (const rail of ['prepaid', 'alternative_payment', 'payment']) assert.equal(baseGas[rail].amount, '0.001');
   assert.deepEqual(baseGas.example_json_body, baseGasDiscovery.queryParams);
   assert.deepEqual(spec.components.schemas.BaseGasQuery, baseGasDiscovery.querySchema);
   const { BaseGas, PaidNextLinks } = spec.components.schemas;
@@ -697,7 +701,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + walletWatchPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
-    origin + baseGasPath + '?' + new URLSearchParams(baseGasDiscovery.queryParams),
+    origin + baseGasPath,
     origin + emailCheckPath + '?' + new URLSearchParams(emailCheckDiscovery.queryParams),
     origin + domainCheckPath + '?domain=' + domainCheckDiscovery.queryParams.domain,
     origin + packageCheckPath + '?' + new URLSearchParams(packageCheckDiscovery.queryParams),
@@ -706,7 +710,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + counterpartyCheckPath + '?address=' + counterpartyCheckDiscovery.queryParams.address,
     origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
-  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice } });
+  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice } });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
 });

@@ -1,6 +1,6 @@
 import serverManifest from '../server.json' with { type: 'json' };
 import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
-import { baseGasDocs, baseGasExample, baseGasPath, baseGasPrice } from './base-gas.mjs';
+import { baseGasDescription, baseGasDocs, baseGasPath, baseGasPrice } from './base-gas.mjs';
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { counterpartyCheckDiscovery, counterpartyCheckDocs, counterpartyCheckPath, counterpartyCheckPrice } from './counterparty-check.mjs';
 import { emailCheckDiscovery, emailCheckDocs, emailCheckPath, emailCheckPrice, normalizeEmail } from './email-check.mjs';
@@ -150,7 +150,7 @@ const tools = [
   },
   {
     name: 'get_base_gas_link',
-    description: 'Build a Base gas snapshot URL for priority fee bands, Chainlink ETH/USD and L2 execution estimates for ETH and USDC transfers. The HTTP API costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. This tool does not read the chain or pay.',
+    description: `Build the parameterless Base gas URL. ${baseGasDescription} The HTTP API costs ${baseGasPrice} via prepaid, Base USDC x402, or Tempo MPP. This tool does not read the chain or pay.`,
     annotations: readOnly,
     inputSchema: { type: 'object', additionalProperties: false, properties: {} },
   },
@@ -249,10 +249,9 @@ function toolResult(data, isError = false) {
 async function callTool(name, args, siteRequest) {
   if (name === 'get_base_gas_link') {
     const url = new URL(baseGasPath, 'https://phantompipe.com');
-    url.search = new URLSearchParams(baseGasExample).toString();
     return toolResult({ url: url.href, method: 'GET', docs_url: baseGasDocs, prepaid: { ...prepaidOffer, amount: baseGasPrice },
       alternative_payment: 'Base USDC x402', amount_usdc: baseGasPrice, payment: 'Tempo MPP', amount_ousd: baseGasPrice,
-      charge_once_per: ['payer', 'normalized_query', 'utc_source_snapshot_date'] });
+      charge_once_per: ['payer', 'block_number'] });
   }
   if (name === 'get_wallet_watch_link') {
     let address;
@@ -578,7 +577,7 @@ function describeMcp(accept) {
   const docs = '/docs/#mcp';
   const serverCard = '/.well-known/mcp.json';
   const registryManifest = '/server.json';
-  const description = 'Connect an MCP client using Streamable HTTP. Send JSON-RPC requests by POST to /mcp. ' + nextRouteDescription;
+  const description = 'Connect an MCP client using Streamable HTTP. Send JSON-RPC requests by POST to /mcp. ' + baseGasDescription + ' ' + nextRouteDescription;
   if (accepts(accept, ['text/html'])) {
     return new Response(
       `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phantom Pipe MCP</title><link rel="stylesheet" href="/styles.css"><main class="wrap"><h1>Phantom Pipe MCP</h1><p>${description}</p><p><a href="${docs}">MCP setup guide</a> · <a href="${serverCard}">Server card</a> · <a href="${registryManifest}">Registry manifest</a></p></main></html>`,
