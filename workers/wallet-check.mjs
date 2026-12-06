@@ -119,10 +119,11 @@ async function readSnapshot(url, address, watchOnly = false) {
       method: 'POST', redirect: 'manual', signal, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }),
     });
-    if (!response.ok) throw new Error('base_rpc_unavailable', { cause: { upstreamStatus: response.status } });
+    const cause = { upstreamStatus: response.status, upstreamRay: response.headers.get('CF-Ray') };
+    if (!response.ok) throw new Error('base_rpc_unavailable', { cause });
     const data = await response.json();
     if (data?.jsonrpc !== '2.0' || data.id !== requestId || data.error || !Object.hasOwn(data, 'result')) {
-      throw new Error('invalid_rpc_response');
+      throw new Error('invalid_rpc_response', { cause });
     }
     return data.result;
   }

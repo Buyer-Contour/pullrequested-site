@@ -19,7 +19,7 @@ import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { createRivalChanges, rivalsExample } from './rival-changes.mjs';
 import { readRouteAcceptance, routeAcceptancePath } from './route-acceptance.mjs';
-import { readRouteHealth, routeHealthPath, saveRouteHealth } from './route-health.mjs';
+import { readRouteHealth, routeHealthPath, routeHealthRunPath, saveRouteHealth, startRouteHealth } from './route-health.mjs';
 import { rivalsPath } from './rival-sources.mjs';
 import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
@@ -171,6 +171,7 @@ const site = {
     const { pathname } = url;
     if (pathname === routeAcceptancePath) return readRouteAcceptance(request);
     if (pathname === routeHealthPath) return readRouteHealth(request, env);
+    if (pathname === routeHealthRunPath) return startRouteHealth(request, env, ctx, () => site.scheduled(null, env, ctx));
     const fetchForListingCheck = (target, init) => {
       const hostname = new URL(target).hostname;
       // Cloudflare routes do not receive same-zone fetch() subrequests.

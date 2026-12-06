@@ -27,14 +27,20 @@ const json = (body, status = 200, headers = {}) => Response.json(body, {
   headers: { 'Cache-Control': 'no-store', ...headers },
 });
 
-function ledgerReadError(request, env) {
+export function ledgerTokenError(request, env) {
   if (!env.LEDGER_EXPORT_TOKEN) return json({ error: 'not_found' }, 404);
-  if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, { Allow: 'GET' });
   const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
   const hash = (value) => createHash('sha256').update(value).digest();
   if (!token || !timingSafeEqual(hash(token), hash(env.LEDGER_EXPORT_TOKEN))) {
     return json({ error: 'unauthorized' }, 401, { 'WWW-Authenticate': 'Bearer' });
   }
+}
+
+function ledgerReadError(request, env) {
+  if (env.LEDGER_EXPORT_TOKEN && request.method !== 'GET') {
+    return json({ error: 'method_not_allowed' }, 405, { Allow: 'GET' });
+  }
+  return ledgerTokenError(request, env);
 }
 
 export async function readLedgerExport(request, env) {
@@ -195,7 +201,7 @@ export function isRouteHealthProbe(request) {
 
 export function logRouteHealthFailure(request, stage, error) {
   if (!isRouteHealthProbe(request)) return;
-  const status = error?.cause?.upstreamStatus;
+  const { upstreamStatus: status, upstreamRay } = error?.cause ?? {};
   let reason = 'other';
   if (typeof error?.message === 'string' && /\b(?:too many subrequests|subrequest limit)\b/i.test(error.message)) {
     reason = 'subrequest_limit';
@@ -207,7 +213,9 @@ export function logRouteHealthFailure(request, stage, error) {
     /^(?:invalid_(?:ecb_(?:csv|observation|rate)|rpc_(?:quantity|integer|response|balance|code))|duplicate_ecb_observation|ecb_rate_unavailable|wrong_rpc_chain)$/.test(error.message)) {
     reason = 'invalid_upstream_data';
   }
-  console.warn('route_health_upstream_failure', { stage, reason });
+  console.warn('route_health_upstream_failure', {
+    stage, reason, ...(/^[a-f0-9]{16}-[A-Z]{3}$/i.test(upstreamRay ?? '') && { upstream_ray: upstreamRay }),
+  });
 }
 
 export async function probePaidRoute(fetcher, url, method) {

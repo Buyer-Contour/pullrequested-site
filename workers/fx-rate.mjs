@@ -153,10 +153,11 @@ async function readInput(request) {
 
 async function readObservations(sourceUrl, codes, end) {
   const response = await fetch(sourceUrl, { redirect: 'manual', signal: AbortSignal.timeout(ecbTimeoutMs) });
-  if (!response.ok) throw new Error('ecb_unavailable', { cause: { upstreamStatus: response.status } });
+  const cause = { upstreamStatus: response.status, upstreamRay: response.headers.get('CF-Ray') };
+  if (!response.ok) throw new Error('ecb_unavailable', { cause });
   const [header, ...rows] = (await response.text()).trim().split(/\r?\n/);
   if (header !== 'KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE') {
-    throw new Error('invalid_ecb_csv');
+    throw new Error('invalid_ecb_csv', { cause });
   }
   const observations = new Map();
   for (const row of rows) {
@@ -164,14 +165,14 @@ async function readObservations(sourceUrl, codes, end) {
     if (!codes.includes(code) || key !== `EXR.D.${code}.EUR.SP00.A` || freq !== 'D' || denom !== 'EUR' ||
         type !== 'SP00' || suffix !== 'A' || !isDate(day) || day < earliestDate || day > end ||
         value === undefined || extra.length) {
-      throw new Error('invalid_ecb_observation');
+      throw new Error('invalid_ecb_observation', { cause });
     }
     if (!amountPattern.test(value)) continue;
     const rate = Number(value);
-    if (!Number.isFinite(rate) || rate <= 0) throw new Error('invalid_ecb_observation');
+    if (!Number.isFinite(rate) || rate <= 0) throw new Error('invalid_ecb_observation', { cause });
     if (!observations.has(day)) observations.set(day, new Map());
     const rates = observations.get(day);
-    if (rates.has(code)) throw new Error('duplicate_ecb_observation');
+    if (rates.has(code)) throw new Error('duplicate_ecb_observation', { cause });
     rates.set(code, rate);
   }
   let rateDate;
