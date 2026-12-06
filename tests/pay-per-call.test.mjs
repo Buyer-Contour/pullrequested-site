@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -1758,11 +1759,17 @@ test('outside payer stats count distinct payers and repeats per route and expire
   const seen = () => [...db.values].filter(([key]) => key.startsWith('outside-payers:seen:'));
   assert.equal(seen().length, 6);
   assert.doesNotMatch(JSON.stringify(seen()), /private input|0x/);
+  const callStats = () => request(outsidePayerStatsPath + '?from=2026-01-01&through=2026-01-16&include=calls', { headers });
+  const { calls } = await (await callStats()).json();
+  assert.equal(calls.length, 9);
+  assert.deepEqual(new Set(calls.filter(({ outside }) => !outside).map(({ payer }) => payer)), new Set([internalPayer, ignored]));
+  assert.ok(calls.every(({ query_hash }) => query_hash === createHash('sha256').update('private input').digest('hex')));
   await Promise.all(alertJobs);
   assert.equal(await db.getAlarm(), Date.parse('2026-01-09T01:00:00Z'));
   t.mock.timers.tick(3_600_000);
   await new PayPerCallLedger({ storage: db }, env).alarm();
   assert.ok(seen().every(([key]) => !key.includes('2026-01-01') && !key.includes('2026-01-08')));
+  assert.deepEqual((await (await callStats()).json()).calls.map(({ ts }) => ts.slice(0, 10)), ['2026-01-09', '2026-01-16']);
   assert.equal(await db.getAlarm(), Date.parse('2026-01-17T01:00:00Z'));
   assert.equal((await request(outsidePayerStatsPath + '?from=2026-02-30', { headers })).status, 400);
 });
@@ -3320,6 +3327,60 @@ test('wallet POST settles x402 through CDP only after a complete fallback snapsh
   assert.deepEqual(await repeat.json(), result);
   assert.equal(snapshotReads, 6);
   assert.equal(cdpCalls.length, 2);
+
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const statsHeaders = { Authorization: 'Bearer test-export-token' };
+  const stats = await request(outsidePayerStatsPath + '?include=calls', { headers: statsHeaders });
+  const { calls, next_cursor } = await stats.json();
+  assert.equal(calls.length, 1);
+  assert.equal(next_cursor, null);
+  assert.deepEqual(calls[0], {
+    route: 'wallet-check', payer: payer.address.toLowerCase(), query_hash: createHash('sha256')
+      .update(walletCheckExample.toLowerCase()).digest('hex'), ts: calls[0].ts, outside: true, tx,
+  });
+  assert.equal(new Date(calls[0].ts).toISOString(), calls[0].ts);
+  assert.equal((await request(outsidePayerStatsPath + '?include=calls')).status, 401);
+});
+
+test('free wallet report uses a stable opaque URL and updates only after another paid check', async (t) => {
+  const { env, request, dbs } = fixture();
+  const path = walletCheckPath + '?address=' + walletCheckExample;
+  let block = '0x42';
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.equal(new URL(input).origin, env.BASE_RPC_URL);
+    return walletRpc(init, block);
+  });
+  const buyer = async () => {
+    const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+    const { kv } = dbs.get('company-payment-ledger');
+    const account = 'prepaid:account:' + buyer_id;
+    kv.put(account, { ...kv.get(account), balanceUnits: '5000' });
+    return { Authorization: 'Bearer ' + key };
+  };
+  assert.equal((await request(path)).status, 402);
+  const firstBuyer = await buyer();
+  const first = await (await request(path, { headers: firstBuyer })).json();
+  const reportPath = new URL(first.report_url).pathname;
+  assert.match(reportPath, /^\/r\/wallet-check\/[0-9a-f-]{36}$/);
+  assert.equal(first.next.find(({ route }) => route === 'wallet-check-report').price, '0');
+  const report = await request(reportPath);
+  assert.equal(report.status, 200);
+  assert.equal(report.headers.get('X-Robots-Tag'), 'noindex');
+  const original = await report.json();
+  assert.equal(original.address, walletCheckExample);
+  assert.equal(original.block_number, 66);
+  assert.equal(new Date(original.last_checked_at).toISOString(), original.last_checked_at);
+  assert.equal(Object.hasOwn(original, 'payer'), false);
+  assert.equal((await request(reportPath, { method: 'POST' })).status, 405);
+  assert.equal((await request('/r/wallet-check/' + walletCheckExample)).status, 404);
+  assert.equal((await request('/r/wallet-check/' + crypto.randomUUID())).status, 404);
+  block = '0x43';
+  assert.equal((await request(path)).status, 402);
+  assert.equal((await (await request(path, { headers: firstBuyer })).json()).report_url, first.report_url);
+  assert.deepEqual(await (await request(reportPath)).json(), original);
+  const second = await (await request(path, { headers: await buyer() })).json();
+  assert.equal(second.report_url, first.report_url);
+  assert.equal((await (await request(reportPath)).json()).block_number, 67);
 });
 
 test('wallet checks debit a funded prepaid key only once for the normalized address and UTC date', async (t) => {

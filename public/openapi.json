@@ -11855,6 +11855,11 @@
               "0.0015"
             ],
             "description": "Price at purchase; a saved result may reflect the previous price."
+          },
+          "report_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Free link to the latest saved paid check for this address."
           }
         }
       },

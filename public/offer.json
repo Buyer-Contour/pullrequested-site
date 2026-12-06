@@ -29,7 +29,7 @@
     }
   ],
   "paid_answers": {
-    "next": "Related paid GET links prefilled with available answer data. Each entry gives route, url, price (decimal USD), and why. An empty list means no valid follow-on is available. Each follow-on is a separate purchase.",
+    "next": "Related GET links prefilled with available answer data. Each entry gives route, url, price (decimal USD), and why. An empty list means no valid follow-on is available. Only links with a nonzero price are separate purchases.",
     "schema_url": "https://phantompipe.com/openapi.json#/components/schemas/PaidNextLinks",
     "docs_url": "https://phantompipe.com/docs/#next-routes"
   },

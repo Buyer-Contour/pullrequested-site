@@ -2,6 +2,7 @@ import { encodeFunctionData, formatEther, formatUnits, getAddress, parseAbi, zer
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { nextLinksSchema } from './next-routes.mjs';
 import { baseNetwork, baseUsdc } from './pay-per-call-x402.mjs';
+import { walletCheckReportPath } from './wallet-check-report.mjs';
 
 export const walletCheckPath = '/api/mpp/wallet-check';
 export const walletCheckDocs = 'https://phantompipe.com/docs/#wallet-check';
@@ -45,13 +46,15 @@ const properties = {
 export const walletCheckDiscovery = {
   queryParams: { address: walletCheckExample },
   querySchema: inputSchema,
-  outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
+  outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema,
+    report_url: { type: 'string', format: 'uri', description: 'Free link to the latest saved paid check for this address.' } } },
   outputExample: {
     gaps, address: walletCheckExample, chain: baseNetwork, is_contract: true, nonce: 1,
     eth_balance: '0', usdc_balance: '0', erc8004_registered: false, block_number: 39_000_000,
     source_date: '2026-01-01T12:00:00.000Z', source_retrieved_at: '2026-01-01T12:03:00.000Z',
     snapshot_date: '2026-01-01', basescan_url: 'https://basescan.org/address/' + walletCheckExample,
     data_source: source, amount_usd: walletCheckPrice,
+    report_url: 'https://phantompipe.com' + walletCheckReportPath + 'b60e8104-1ccf-43d3-a0f3-b34554006843',
   },
 };
 

@@ -2,7 +2,7 @@ import { getAddress } from 'viem';
 import offer from '../public/offer.json' with { type: 'json' };
 import { companySicCodes } from './uk-company-sic.mjs';
 
-export const nextRouteDescription = 'Paid answers include next: related paid GET links prefilled with available answer data. Each entry gives the route, URL, price in USD, and why to call it. Following a link is a separate purchase.';
+export const nextRouteDescription = 'Paid answers include next: related GET links prefilled with available answer data. Each entry gives the route, URL, price in USD, and why to call it. Links with a nonzero price are separate purchases.';
 export const nextLinksSchema = {
   type: 'array',
   description: 'Present on paid answers; empty if no related route can be prefilled.',
