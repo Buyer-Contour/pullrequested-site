@@ -165,7 +165,8 @@ async function readRate({ base, quote, amount, date }, today) {
 }
 
 const fail = (error, status, headers) => failure(error, status, null, headers, dataSource);
-const terms = { amount: fxRatePrice, description: 'ECB reference-rate currency conversion. ' + freeData,
+export const fxRateDescription = 'ECB reference rates for price conversion, invoicing and multi-currency pricing. ' + freeData;
+const terms = { amount: fxRatePrice, description: fxRateDescription,
   docsUrl: fxRateDocs, source: dataSource, discovery: fxRateDiscovery };
 
 export async function handleFxRate(request, env) {

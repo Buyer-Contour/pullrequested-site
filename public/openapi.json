@@ -4726,7 +4726,7 @@
       "get": {
         "operationId": "getFxRate",
         "summary": "Convert currencies at ECB reference rates",
-        "description": "Convert currencies via EUR using ECB reference rates, with the rate, converted amount, actual observation date and source attribution. For weekends or holidays, use the latest common rate on or before the requested date. The underlying rates are available free of charge from the ECB. Supply base, quote and amount, or make a bare request for a discovery-only 402. Repeat with the same payer and normalized query on the same UTC day without another charge.",
+        "description": "Use ECB reference rates for price conversion, invoicing and multi-currency pricing. Convert currencies via EUR, with the rate, converted amount, actual observation date and source attribution. For weekends or holidays, use the latest common rate on or before the requested date. The underlying rates are available free of charge from the ECB. Supply base, quote and amount, or make a bare request for a discovery-only 402. Repeat with the same payer and normalized query on the same UTC day without another charge.",
         "security": [
           {},
           {
@@ -4768,7 +4768,7 @@
               "intent": "charge",
               "currency": "0x20c0000000000000000000006a37da5c996874be",
               "amount": "1500",
-              "description": "ECB reference-rate currency conversion. The underlying reference rates are available free of charge from the ECB."
+              "description": "ECB reference rates for price conversion, invoicing and multi-currency pricing. The underlying reference rates are available free of charge from the ECB."
             }
           ],
           "price": {
@@ -4852,7 +4852,7 @@
       "post": {
         "operationId": "postFxRate",
         "summary": "Convert currencies at ECB reference rates",
-        "description": "Same fields and pricing as GET. Put the fields in a JSON body or the query, not both. An empty POST returns a discovery-only 402. The underlying reference rates are available free of charge from the ECB.",
+        "description": "Use ECB reference rates for price conversion, invoicing and multi-currency pricing. Same fields and pricing as GET. Put the fields in a JSON body or the query, not both. An empty POST returns a discovery-only 402. The underlying reference rates are available free of charge from the ECB.",
         "security": [
           {},
           {
@@ -4894,7 +4894,7 @@
               "intent": "charge",
               "currency": "0x20c0000000000000000000006a37da5c996874be",
               "amount": "1500",
-              "description": "ECB reference-rate currency conversion. The underlying reference rates are available free of charge from the ECB."
+              "description": "ECB reference rates for price conversion, invoicing and multi-currency pricing. The underlying reference rates are available free of charge from the ECB."
             }
           ],
           "price": {

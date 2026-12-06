@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { recoverMessageAddress } from 'viem';
 import { emailCheckDiscovery, emailCheckPath, emailCheckPrice } from '../workers/email-check.mjs';
-import { fxRateDiscovery, fxRatePath, fxRatePrice } from '../workers/fx-rate.mjs';
+import { fxRateDescription, fxRateDiscovery, fxRatePath, fxRatePrice } from '../workers/fx-rate.mjs';
 import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath, ipLookupPrice } from '../workers/ip-lookup.mjs';
 import { weatherDiscovery, weatherPath, weatherPrice } from '../workers/weather.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
@@ -705,7 +705,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + counterpartyCheckPath + '?address=' + counterpartyCheckDiscovery.queryParams.address,
     origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
-  ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice } });
+  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice } });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
 });

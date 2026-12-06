@@ -210,7 +210,7 @@ const tools = [
   },
   {
     name: 'get_fx_rate_link',
-    description: 'Build an ECB reference-rate conversion URL. Supply base, quote, amount and optionally a date. HTTP costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. The underlying rates are free from the ECB. This tool does not fetch rates or pay.',
+    description: 'Build an ECB reference-rate URL for price conversion, invoicing and multi-currency pricing. Supply base, quote, amount and optionally a date. HTTP costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. The underlying rates are free from the ECB. This tool does not fetch rates or pay.',
     annotations: readOnly,
     inputSchema: fxRateDiscovery.querySchema,
   },

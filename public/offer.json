@@ -148,7 +148,7 @@
     {
       "id": "fx-rate",
       "name": "Convert currencies at ECB reference rates",
-      "description": "Convert currencies via EUR using ECB reference rates, with the rate, converted amount, actual observation date and source attribution. For weekends or holidays, use the latest common rate on or before the requested date. The underlying rates are available free of charge from the ECB.",
+      "description": "Use ECB reference rates for price conversion, invoicing and multi-currency pricing. Convert currencies via EUR, with the rate, converted amount, actual observation date and source attribution. For weekends or holidays, use the latest common rate on or before the requested date. The underlying rates are available free of charge from the ECB.",
       "method": "GET",
       "methods": ["GET","POST"],
       "url": "https://phantompipe.com/api/mpp/fx-rate",
