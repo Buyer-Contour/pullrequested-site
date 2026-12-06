@@ -1575,6 +1575,35 @@ test('FX health checks both the payable bare table and the weekend conversion', 
   assert.equal(dbs.size, 0);
 });
 
+test('health probes log sanitized FX and counterparty upstream failure reasons', async (t) => {
+  const { env, request } = fixture();
+  const diagnostics = t.mock.method(console, 'warn', () => {});
+  t.mock.method(console, 'error', () => {});
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: async () => Response.json({ matches: [] }) }) };
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    if (url.hostname === 'data-api.ecb.europa.eu') {
+      if (url.pathname.includes('+')) throw new Error('Too many subrequests.');
+      return new Response(null, { status: 503 });
+    }
+    if (url.origin === env.BASE_RPC_URL) throw new DOMException('RPC detail not logged', 'TimeoutError');
+    throw new Error('RPC detail not logged');
+  });
+  assert.equal((await request(fxRatePath, { headers: { 'X-Route-Health': 'true' } })).status, 503);
+  assert.equal((await request(counterpartyCheckPath + '?address=' + counterpartyCheckExample)).status, 503);
+  assert.deepEqual(diagnostics.mock.calls, []);
+  const routes = offer.pay_per_call.filter(({ id }) => ['fx-rate', 'counterparty-check'].includes(id));
+  const report = await runRouteHealth((probe) => site.fetch(probe, env), routes);
+  assert.deepEqual(report.routes.map(({ example }) => example.http_status), [503, 503]);
+  assert.deepEqual(new Set(diagnostics.mock.calls.map(({ arguments: [event, { stage, reason }] }) => event + ':' + stage + ':' + reason)), new Set([
+    'route_health_upstream_failure:fx-rate:latest:subrequest_limit',
+    'route_health_upstream_failure:fx-rate:conversion:upstream_http_503',
+    'route_health_upstream_failure:counterparty-check:wallet-rpc:timeout_or_abort',
+    'route_health_upstream_failure:counterparty-check:wallet-rpc:other',
+  ]));
+  assert.doesNotMatch(JSON.stringify(diagnostics.mock.calls.map(({ arguments: args }) => args)), /detail not logged|https:\/\//);
+});
+
 test('the site publishes a free acceptance contract for each exact offer example', async () => {
   const request = (path, init) => site.fetch(new Request(origin + path, init), {});
   const response = await request(routeAcceptancePath);

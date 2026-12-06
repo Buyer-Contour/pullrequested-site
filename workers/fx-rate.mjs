@@ -1,5 +1,5 @@
 import { nextLinksSchema } from './next-routes.mjs';
-import { chargeForResult, failure } from './pay-per-call.mjs';
+import { chargeForResult, failure, logRouteHealthFailure } from './pay-per-call.mjs';
 
 export const fxRatePath = '/api/mpp/fx-rate';
 export const fxRateDocs = 'https://phantompipe.com/docs/#fx-rate';
@@ -153,7 +153,7 @@ async function readInput(request) {
 
 async function readObservations(sourceUrl, codes, end) {
   const response = await fetch(sourceUrl, { redirect: 'manual', signal: AbortSignal.timeout(ecbTimeoutMs) });
-  if (!response.ok) throw new Error('ecb_unavailable');
+  if (!response.ok) throw new Error('ecb_unavailable', { cause: { upstreamStatus: response.status } });
   const [header, ...rows] = (await response.text()).trim().split(/\r?\n/);
   if (header !== 'KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE') {
     throw new Error('invalid_ecb_csv');
@@ -237,7 +237,8 @@ export async function handleFxRate(request, env) {
         return fail('fx_rate_rate_limited', 429, { 'Retry-After': '60' });
       }
       return query ? await readRate(query, today) : await readLatestRates(today);
-    } catch {
+    } catch (error) {
+      logRouteHealthFailure(request, query ? 'fx-rate:conversion' : 'fx-rate:latest', error);
       return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
         503, { 'Retry-After': retryAfter });
     }

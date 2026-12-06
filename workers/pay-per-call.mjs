@@ -193,6 +193,23 @@ export function isRouteHealthProbe(request) {
   return routeHealthProbes.has(request);
 }
 
+export function logRouteHealthFailure(request, stage, error) {
+  if (!isRouteHealthProbe(request)) return;
+  const status = error?.cause?.upstreamStatus;
+  let reason = 'other';
+  if (typeof error?.message === 'string' && /\b(?:too many subrequests|subrequest limit)\b/i.test(error.message)) {
+    reason = 'subrequest_limit';
+  } else if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+    reason = 'timeout_or_abort';
+  } else if (Number.isInteger(status) && status >= 300 && status <= 599) {
+    reason = 'upstream_http_' + status;
+  } else if (typeof error?.message === 'string' &&
+    /^(?:invalid_(?:ecb_(?:csv|observation|rate)|rpc_(?:quantity|integer|response|balance|code))|duplicate_ecb_observation|ecb_rate_unavailable|wrong_rpc_chain)$/.test(error.message)) {
+    reason = 'invalid_upstream_data';
+  }
+  console.warn('route_health_upstream_failure', { stage, reason });
+}
+
 export async function probePaidRoute(fetcher, url, method) {
   const request = new Request(url, { method, headers: { Accept: 'application/json' } });
   const probe = {};

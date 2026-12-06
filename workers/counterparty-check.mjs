@@ -1,7 +1,7 @@
 import { zeroAddress } from 'viem';
 import { runNameLookup } from './name-lookup.mjs';
 import { nextLinksSchema } from './next-routes.mjs';
-import { chargeForResult, failure } from './pay-per-call.mjs';
+import { chargeForResult, failure, logRouteHealthFailure } from './pay-per-call.mjs';
 import { baseNetwork, basePayTo, baseUsdc } from './pay-per-call-x402.mjs';
 import { runSanctionsCheck, sanctionsNotice } from './sanctions-check.mjs';
 import { logSanctionsError, safeSanctionsSourceError, sanctionsSources } from './sanctions-sources.mjs';
@@ -193,7 +193,8 @@ export async function handleCounterpartyCheck(request, env) {
         try {
           const [[walletRaw, nameRaw], sanctionsRaw] = await Promise.all([
             (async () => {
-              const wallet = await runWalletCheck(env, address);
+              const wallet = await runWalletCheck(env, address,
+                (error) => logRouteHealthFailure(request, 'counterparty-check:wallet-rpc', error));
               const name = await runNameLookup(env, { type: 'address', query: address });
               return [wallet, name];
             })(),
