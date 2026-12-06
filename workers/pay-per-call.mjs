@@ -219,7 +219,8 @@ export async function chargeForResult(request, env, options) {
 
 async function charge(request, env, {
   amount, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
-  sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, oncePerOrder = false, perPayment = false,
+  sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
+  oncePerOrder = false, perPayment = false,
   recoverX402 = false,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
@@ -413,7 +414,8 @@ async function charge(request, env, {
           : prepaidError ? paymentRecovery[prepaidError] : request.method === 'POST'
             ? 'Use a refundable prepaid top-up, or pay per call. Retry the same JSON request with only one credential.'
             : 'Use a refundable prepaid top-up, or pay per call. Retry the same URL with only one credential.',
-        ...(discoveryOnly && { discovery_only: true, input_schema: discovery.querySchema, example_input: discovery.queryParams }),
+        ...(discoveryOnly && { discovery_only: true }),
+        ...((discoveryOnly || exposeInputSchema) && { input_schema: discovery.querySchema, example_input: discovery.queryParams }),
         ...(prepaidError && { error: prepaidError, next_step: paymentRecovery[prepaidError] }),
         docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: {
           prepaid, ...(x402Enabled && { x402: { ...x402Steps, amount } }), mpp,

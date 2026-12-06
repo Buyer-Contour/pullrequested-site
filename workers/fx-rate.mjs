@@ -13,6 +13,7 @@ const earliestDate = '1999-01-04';
 const ecbTimeoutMs = 12_000;
 const retryAfter = '30';
 const currencies = new Set('AUD BRL CAD CHF CNY CZK DKK EUR GBP HKD HUF IDR ILS INR ISK JPY KRW MXN MYR NOK NZD PHP PLN RON SEK SGD THB TRY USD ZAR'.split(' '));
+const latestCodes = [...currencies].filter((code) => code !== 'EUR');
 const currencyPattern = /^[A-Za-z]{3}$/;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const amountPattern = /^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
@@ -43,9 +44,11 @@ const properties = {
   amount_usd: { const: fxRatePrice },
 };
 const example = { base: 'EUR', quote: 'USD', amount: '100', date: '2025-01-05' };
+const querySchema = { type: 'object', required: [], additionalProperties: false, properties: params,
+  anyOf: [{ maxProperties: 0 }, { required: ['base', 'quote', 'amount'] }] };
 export const fxRateDiscovery = {
   queryParams: example,
-  querySchema: { type: 'object', required: ['base', 'quote', 'amount'], additionalProperties: false, properties: params },
+  querySchema,
   outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
   outputExample: {
     base: 'EUR', quote: 'USD', amount: 100, rate: 1.0299, converted_amount: 102.99,
@@ -53,6 +56,41 @@ export const fxRateDiscovery = {
     source_retrieved_at: '2025-01-05T12:00:00.000Z', snapshot_date: '2025-01-05', source_url: ecbUrl(['USD'], example.date),
     data_source: dataSource, data_license: dataLicense, data_license_url: licenseUrl, data_note: properties.data_note.const,
     amount_usd: fxRatePrice,
+  },
+};
+
+const latestProperties = {
+  base: { const: 'EUR' },
+  rates: { type: 'object', additionalProperties: false, required: [...currencies],
+    properties: Object.fromEntries([...currencies].map((code) =>
+      [code, code === 'EUR' ? { const: 1 } : { type: 'number', exclusiveMinimum: 0 }])) },
+  rate_date: { ...properties.rate_date, description: 'Latest common ECB observation date.' },
+  source_date: properties.source_date,
+  source_retrieved_at: properties.source_retrieved_at,
+  snapshot_date: properties.snapshot_date,
+  source_url: properties.source_url,
+  data_source: properties.data_source,
+  data_license: properties.data_license,
+  data_license_url: properties.data_license_url,
+  data_note: { const: freeData + ' Rates are currency units per EUR, not transaction rates.' },
+  amount_usd: properties.amount_usd,
+};
+
+export const fxLatestDiscovery = {
+  queryParams: {},
+  querySchema,
+  outputSchema: { type: 'object', required: Object.keys(latestProperties),
+    properties: { ...latestProperties, next: nextLinksSchema } },
+  outputExample: {
+    base: 'EUR',
+    rates: { AUD: 1.6556, BRL: 6.3478, CAD: 1.4842, CHF: 0.9362, CNY: 7.5371, CZK: 25.166, DKK: 7.4599,
+      EUR: 1, GBP: 0.82993, HKD: 8.0122, HUF: 414.93, IDR: 16703.85, ILS: 3.7614, INR: 88.3335, ISK: 144.1,
+      JPY: 161.77, KRW: 1512.7, MXN: 21.2331, MYR: 4.6346, NOK: 11.713, NZD: 1.8366, PHP: 59.835,
+      PLN: 4.2725, RON: 4.9752, SEK: 11.4395, SGD: 1.4113, THB: 35.475, TRY: 36.4248, USD: 1.0299, ZAR: 19.2957 },
+    rate_date: fxRateDiscovery.outputExample.rate_date, source_date: fxRateDiscovery.outputExample.source_date,
+    source_retrieved_at: fxRateDiscovery.outputExample.source_retrieved_at, snapshot_date: fxRateDiscovery.outputExample.snapshot_date,
+    source_url: ecbUrl(latestCodes, example.date), data_source: dataSource, data_license: dataLicense, data_license_url: licenseUrl,
+    data_note: latestProperties.data_note.const, amount_usd: fxRatePrice,
   },
 };
 
@@ -164,8 +202,20 @@ async function readRate({ base, quote, amount, date }, today) {
   };
 }
 
+async function readLatestRates(today) {
+  const sourceUrl = ecbUrl(latestCodes, today);
+  const { rateDate, rates } = await readObservations(sourceUrl, latestCodes, today);
+  if (!rateDate) throw new Error('ecb_rate_unavailable');
+  return {
+    base: 'EUR', rates: Object.fromEntries([...currencies].map((code) => [code, code === 'EUR' ? 1 : rates.get(code)])),
+    rate_date: rateDate, source_date: rateDate, source_retrieved_at: new Date().toISOString(), snapshot_date: today,
+    source_url: sourceUrl, data_source: dataSource, data_license: dataLicense, data_license_url: licenseUrl,
+    data_note: latestProperties.data_note.const, amount_usd: fxRatePrice,
+  };
+}
+
 const fail = (error, status, headers) => failure(error, status, null, headers, dataSource);
-export const fxRateDescription = 'ECB reference rates for price conversion, invoicing and multi-currency pricing. ' + freeData;
+export const fxRateDescription = 'ECB reference rates for price conversion, invoicing and multi-currency pricing. Get the latest rates against EUR without parameters, or request a conversion. ' + freeData;
 const terms = { amount: fxRatePrice, description: fxRateDescription,
   docsUrl: fxRateDocs, source: dataSource, discovery: fxRateDiscovery };
 
@@ -178,20 +228,20 @@ export async function handleFxRate(request, env) {
   let query;
   try { query = parseFxRate(await readInput(request), today); }
   catch (error) { return fail(error.message, 400); }
-  if (!query) return chargeForResult(request, env, { ...terms, scope: fxRatePath + ':discovery',
-    discoveryOnly: { error: 'conversion_required', hint: 'Discovery only. Supply base, quote and amount to get a payable challenge. ' + freeData },
-  });
-  let result;
-  try {
-    const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-    if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'fx-rate:' + ip })).success) {
-      return fail('fx_rate_rate_limited', 429, { 'Retry-After': '60' });
+  const prepare = async () => {
+    try {
+      const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+      if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'fx-rate:' + ip })).success) {
+        return fail('fx_rate_rate_limited', 429, { 'Retry-After': '60' });
+      }
+      return query ? await readRate(query, today) : await readLatestRates(today);
+    } catch {
+      return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
+        503, { 'Retry-After': retryAfter });
     }
-    result = await readRate(query, today);
-  } catch {
-    return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
-      503, { 'Retry-After': retryAfter });
-  }
+  };
+  const result = query ? await prepare() : prepare;
   if (result instanceof Response) return result;
-  return chargeForResult(request, env, { ...terms, scope: fxRatePath + ':' + new URLSearchParams(query), result, free: false });
+  return chargeForResult(request, env, { ...terms, scope: fxRatePath + ':' + new URLSearchParams(query),
+    ...(query ? {} : { discovery: fxLatestDiscovery, exposeInputSchema: true }), result, free: false });
 }

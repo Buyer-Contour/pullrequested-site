@@ -276,6 +276,9 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(fxLink.amount_ousd, fxRate.payment.amount);
   assert.match(fxLink.paid_answer, /Paid answers include next:/);
   assert.deepEqual(fxLink.charge_once_per, fxRate.charge_once_per);
+  const fxLatest = (await call('get_fx_rate_link', {})).structuredContent;
+  assert.equal(fxLatest.url, fxRate.url);
+  assert.equal(fxLatest.amount_usdc, fxLink.amount_usdc);
   assert.equal((await call('get_fx_rate_link', { base: 'BTC', quote: 'USD', amount: '100' })).isError, true);
   const ipLookup = offer.pay_per_call.find(({ id }) => id === 'ip-lookup');
   assert.deepEqual((await call('get_offer', { id: 'ip-lookup' })).structuredContent, ipLookup);
