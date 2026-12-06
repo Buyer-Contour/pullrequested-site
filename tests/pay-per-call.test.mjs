@@ -1501,7 +1501,7 @@ test('the hourly site handler persists a sanitized report covering every offer r
   assert.equal((await request(routeHealthPath, { method: 'PUT', body: '{}' })).status, 405);
 });
 
-test('only an authorized POST can queue the hourly route health sweep', async (t) => {
+test('only an authorized POST can run the route health sweep and return its persisted report', async (t) => {
   const { env, request } = fixture();
   const upstream = t.mock.method(globalThis, 'fetch', () => new Response(null, { status: 503 }));
   const logs = t.mock.method(console, 'info', () => {});
@@ -1523,15 +1523,15 @@ test('only an authorized POST can queue the hourly route health sweep', async (t
   assert.equal(waitUntil.mock.callCount(), 0);
   assert.equal(logs.mock.callCount(), 0);
 
-  const accepted = await trigger('POST', 'Bearer route-health-test');
-  assert.equal(accepted.status, 202);
-  assert.equal(accepted.headers.get('Cache-Control'), 'no-store');
-  assert.equal(waitUntil.mock.callCount(), 1);
+  const completed = await trigger('POST', 'Bearer route-health-test');
+  assert.equal(completed.status, 200);
+  assert.equal(completed.headers.get('Cache-Control'), 'no-store');
+  assert.equal(waitUntil.mock.callCount(), 0);
   assert.deepEqual(logs.mock.calls[0].arguments, ['route_health_manual_start', { colo: 'IAD' }]);
-  await waitUntil.mock.calls[0].arguments[0];
   const response = await request(routeHealthPath);
   assert.equal(response.status, 200);
   const report = await response.json();
+  assert.deepEqual(await completed.json(), report);
   assert.deepEqual(report.routes.map(({ id }) => id), offer.pay_per_call.map(({ id }) => id));
   assert.equal(report.routes.find(({ id }) => id === 'fx-rate').example.http_status, 503);
 });

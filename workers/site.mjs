@@ -171,7 +171,7 @@ const site = {
     const { pathname } = url;
     if (pathname === routeAcceptancePath) return readRouteAcceptance(request);
     if (pathname === routeHealthPath) return readRouteHealth(request, env);
-    if (pathname === routeHealthRunPath) return startRouteHealth(request, env, ctx, () => site.scheduled(null, env, ctx));
+    if (pathname === routeHealthRunPath) return startRouteHealth(request, env, (probe) => site.fetch(probe, env, ctx));
     const fetchForListingCheck = (target, init) => {
       const hostname = new URL(target).hostname;
       // Cloudflare routes do not receive same-zone fetch() subrequests.

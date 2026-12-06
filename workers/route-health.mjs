@@ -97,9 +97,10 @@ export async function saveRouteHealth(fetcher, env) {
   const store = env.PAY_PER_CALL_STATE.getByName('route-health');
   const saved = await store.fetch(storageUrl, { method: 'PUT', body: JSON.stringify(report) });
   if (!saved.ok) throw new Error('Could not save route health');
+  return report;
 }
 
-export function startRouteHealth(request, env, ctx, run) {
+export async function startRouteHealth(request, env, fetcher) {
   const denied = ledgerTokenError(request, env);
   if (denied) return denied;
   const headers = { 'Cache-Control': 'no-store' };
@@ -108,8 +109,7 @@ export function startRouteHealth(request, env, ctx, run) {
   }
   const colo = request.cf?.colo;
   console.info('route_health_manual_start', { colo: /^[A-Z]{3}$/.test(colo ?? '') ? colo : null });
-  ctx.waitUntil(run());
-  return Response.json({ status: 'accepted' }, { status: 202, headers });
+  return Response.json(await saveRouteHealth(fetcher, env), { headers });
 }
 
 export async function readRouteHealth(request, env) {
