@@ -65,10 +65,15 @@ export async function runRouteHealth(fetcher, routes = offer.pay_per_call) {
   for (const route of routes) {
     const bare = await checkBare(fetcher, route);
     const example = await checkExample(fetcher, route);
-    const status = bare.mpp && bare.x402 ? example.status : 'broken';
-    results.push({ id: route.id, status, bare, example });
+    results.push({ route, bare, example });
   }
-  return { checked_at: new Date().toISOString(), status: results.some(({ status }) => status === 'broken') ? 'broken' : 'ok', routes: results };
+  for (const row of results) {
+    if (row.example.http_status === 503) row.example = await checkExample(fetcher, row.route);
+  }
+  const report = results.map(({ route, bare, example }) => ({
+    id: route.id, status: bare.mpp && bare.x402 ? example.status : 'broken', bare, example,
+  }));
+  return { checked_at: new Date().toISOString(), status: report.some(({ status }) => status === 'broken') ? 'broken' : 'ok', routes: report };
 }
 
 export async function saveRouteHealth(fetcher, env) {

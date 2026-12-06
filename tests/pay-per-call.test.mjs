@@ -1383,6 +1383,33 @@ test('route health accepts Base gas estimates with decimal-string prices', async
   assert.equal(report.routes[0].status, 'ok');
 });
 
+test('route health retries only 503 examples once, after the first sweep', async () => {
+  const { env, dbs } = fixture();
+  const routes = offer.pay_per_call.filter(({ id }) => ['fx-rate', 'base-gas', 'weather'].includes(id));
+  const requests = [];
+  const report = await runRouteHealth((probe) => {
+    requests.push(probe.url);
+    const route = routes.find(({ url }) => probe.url.split('?')[0] === url);
+    const example = probe.url === route.example_url;
+    if (example && route.id === 'fx-rate') return new Response(null, { status: 503 });
+    if (example && route.id === 'weather') return new Response(null, { status: 400 });
+    if (example && requests.filter((url) => url === probe.url).length === 1) {
+      return new Response(null, { status: 503 });
+    }
+    return chargeForResult(probe, env, {
+      scope: new URL(route.url).pathname, amount: '0.0015', description: 'Example route', result: baseGasDiscovery.outputExample,
+    });
+  }, routes);
+  assert.deepEqual(requests, [
+    ...routes.flatMap(({ url, example_url }) => [url, example_url]),
+    ...routes.filter(({ id }) => id !== 'weather').map(({ example_url }) => example_url),
+  ]);
+  assert.deepEqual(report.routes.map(({ id, status, example }) => [id, status, example.http_status]), [
+    ['fx-rate', 'broken', 503], ['weather', 'broken', 400], ['base-gas', 'ok', 402],
+  ]);
+  assert.equal(dbs.size, 0);
+});
+
 test('the site publishes a free acceptance contract for each exact offer example', async () => {
   const request = (path, init) => site.fetch(new Request(origin + path, init), {});
   const response = await request(routeAcceptancePath);
@@ -5998,11 +6025,15 @@ test('counterparty-check bundles wallet-check, name-lookup and sanctions-check w
   } };
   const snapshots = new SanctionsSnapshots({ storage: { sql, transactionSync: (fn) => fn() } });
   env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: (url, init) => snapshots.fetch(new Request(url, init)) }) };
+  const chainReads = [];
   const counterpartyFetch = async (url, init) => {
     assert.equal(init.redirect, 'manual');
     if (sanctionsFeeds.has(url)) return new Response(sanctionsFeeds.get(url));
     const parsed = JSON.parse(init.body);
-    if (ethRpcOrigins.includes(new URL(url).origin)) return nameRpc(url, init);
+    if (ethRpcOrigins.includes(new URL(url).origin)) {
+      chainReads.push('name:' + parsed.method);
+      return nameRpc(url, init);
+    }
     if (parsed.method === 'eth_call' && [
       '0xB94704422c2a1E396835A571837Aa5AE53285a95',
       '0x0000000000D8e504002cC26E3Ec46D81971C1664',
@@ -6011,6 +6042,7 @@ test('counterparty-check bundles wallet-check, name-lookup and sanctions-check w
     const normalizedBody = parsed.method === 'eth_call'
       ? init.body.replace(new RegExp(sanctionsAddress.slice(2), 'gi'), counterpartyCheckExample.slice(2).toLowerCase())
       : init.body.replace(new RegExp(sanctionsAddress.slice(2), 'gi'), counterpartyCheckExample.slice(2));
+    chainReads.push('wallet:' + parsed.method);
     return walletRpc({ ...init, body: normalizedBody });
   };
   t.mock.method(globalThis, 'fetch', counterpartyFetch);
@@ -6018,6 +6050,9 @@ test('counterparty-check bundles wallet-check, name-lookup and sanctions-check w
   // Unpaid valid request returns payable 402 at 0.004
   const unpaid = await request(counterpartyCheckPath + '?address=' + counterpartyCheckExample);
   assert.equal(unpaid.status, 402);
+  const firstNameRead = chainReads.findIndex((read) => read.startsWith('name:'));
+  const lastWalletRead = chainReads.lastIndexOf('wallet:eth_getTransactionCount');
+  assert.ok(lastWalletRead >= 0 && firstNameRead > lastWalletRead, 'finish the wallet read before starting name RPC calls');
   const unpaidOffer = JSON.parse(Buffer.from(unpaid.headers.get('Payment-Required'), 'base64'));
   assert.equal(unpaidOffer.accepts[0].amount, '4000');
   assert.equal(unpaidOffer.accepts[0].payTo, basePayTo);

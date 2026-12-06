@@ -191,9 +191,12 @@ export async function handleCounterpartyCheck(request, env) {
       free: false,
       result: async () => {
         try {
-          const [walletRaw, nameRaw, sanctionsRaw] = await Promise.all([
-            runWalletCheck(env, address),
-            runNameLookup(env, { type: 'address', query: address }),
+          const [[walletRaw, nameRaw], sanctionsRaw] = await Promise.all([
+            (async () => {
+              const wallet = await runWalletCheck(env, address);
+              const name = await runNameLookup(env, { type: 'address', query: address });
+              return [wallet, name];
+            })(),
             runSanctionsCheck(env, { address: address.toLowerCase() }),
           ]);
           const walletCheck = stripAmount(walletRaw);
