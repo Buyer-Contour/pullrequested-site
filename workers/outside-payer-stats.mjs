@@ -10,25 +10,43 @@ const windowDays = 7;
 const receiptGraceMs = 3_600_000;
 const seenPrefix = 'outside-payers:seen:';
 const countPrefix = 'outside-payers:count:';
+const callPrefix = 'outside-payers:call:';
+const callPageSize = 100;
 const routes = new Map(offer.pay_per_call.map(({ id, url }) => [new URL(url).pathname, id]));
 const day = (time) => new Date(time).toISOString().slice(0, 10);
 const expiry = (date) => Date.parse(date) + (windowDays + 1) * dayMs + receiptGraceMs;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 
-export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, time }) {
+function normalizedQuery(route, scope) {
+  const query = scope.slice(scope.indexOf(':') + 1);
+  if (route === 'sanctions-check' && query.startsWith('{')) return JSON.parse(query).address ?? query;
+  const address = /^(?:address:)?(0x[0-9a-f]{40})$/i.exec(query);
+  return address ? address[1].toLowerCase() : query;
+}
+
+export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, time, transaction }) {
   const now = Date.now();
   time ??= now;
   const route = routes.get(scope?.split(':', 1)[0]) ?? paidRouteId(scope);
-  if (!route || !payer || (kind === 'prepaid' && !funders?.length)) return;
+  if (!route || !payer) return;
   const ignored = ignoredPaymentPayers(env);
   const id = payer.toLowerCase();
-  if (ignored.has(id) || funders?.some((wallet) => ignored.has(wallet.toLowerCase()))) return;
+  const wallets = kind === 'prepaid' ? (funders ?? []).map((wallet) => wallet.toLowerCase()) : [id];
+  const outside = wallets.length > 0 && !ignored.has(id) && !wallets.some((wallet) => ignored.has(wallet));
   const digest = hash(kind + ':' + id);
-  const date = day(time);
+  const ts = new Date(time).toISOString();
+  const date = ts.slice(0, 10);
   const seenKey = (date) => seenPrefix + date + ':' + route + ':' + digest;
   const countKey = (date) => countPrefix + date + ':' + route;
   return storage.transactionSync(() => {
     const { kv } = storage;
+    kv.put(callPrefix + date + ':' + ts.slice(11) + ':' + crypto.randomUUID(), {
+      route, payer: wallets.length === 1 ? wallets[0] : null,
+      ...(kind === 'prepaid' && { buyer_id: id, funding_wallets: wallets }),
+      query_hash: hash(normalizedQuery(route, scope)),
+      ts, outside, ...(transaction && { tx: transaction }),
+    });
+    if (!outside) return expiry(date);
     const today = kv.get(seenKey(date));
     const recent = (previous) => previous && previous.last <= time && time - previous.last <= windowDays * dayMs;
     let repeat = Boolean(today && today.first <= time);
@@ -73,13 +91,40 @@ export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wall
 }
 
 export function expireOutsidePayers(storage, now = Date.now()) {
-  for (const [key] of storage.kv.list({ prefix: seenPrefix })) {
-    const expiresAt = expiry(key.slice(seenPrefix.length, seenPrefix.length + 10));
-    if (expiresAt > now) return expiresAt;
-    storage.kv.delete(key);
+  let next;
+  for (const prefix of [seenPrefix, callPrefix]) {
+    for (const [key] of storage.kv.list({ prefix })) {
+      const expiresAt = expiry(key.slice(prefix.length, prefix.length + 10));
+      if (expiresAt > now) {
+        next = Math.min(next ?? expiresAt, expiresAt);
+        break;
+      }
+      storage.kv.delete(key);
+    }
   }
+  return next;
 }
 
-export function listOutsidePayers(request, storage) {
-  return listDailyCounts(request, storage, countPrefix);
+export async function listOutsidePayers(request, storage) {
+  const response = await listDailyCounts(request, storage, countPrefix);
+  const params = new URL(request.url).searchParams;
+  if (!response.ok || params.get('include') !== 'calls') return response;
+  const counts = await response.json();
+  const cursor = params.get('cursor');
+  const startAfter = cursor === null ? undefined : Buffer.from(cursor, 'base64url').toString('utf8');
+  const cursorDay = startAfter?.slice(callPrefix.length, callPrefix.length + 10);
+  const headers = { 'Cache-Control': 'no-store' };
+  if (startAfter !== undefined && (!startAfter.startsWith(callPrefix) || cursorDay < counts.from ||
+      cursorDay > counts.through || Buffer.from(startAfter).toString('base64url') !== cursor)) {
+    return Response.json({ error: 'invalid_cursor' }, { status: 400, headers });
+  }
+  const page = [];
+  for (let time = Date.parse(counts.from); time <= Date.parse(counts.through) && page.length <= callPageSize; time += dayMs) {
+    if (cursorDay && day(time) < cursorDay) continue;
+    page.push(...await storage.list({ prefix: callPrefix + day(time) + ':',
+      startAfter: day(time) === cursorDay ? startAfter : undefined, limit: callPageSize + 1 - page.length }));
+  }
+  const calls = page.slice(0, callPageSize).map(([, call]) => call);
+  const next_cursor = page.length > callPageSize ? Buffer.from(page[callPageSize - 1][0]).toString('base64url') : null;
+  return Response.json({ ...counts, calls, next_cursor }, { headers });
 }

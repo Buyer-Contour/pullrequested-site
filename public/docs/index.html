@@ -29,9 +29,9 @@
         <p class="eyebrow">Refundable prepaid quickstart</p>
         <h2 id="first-call">Make your first call.</h2>
         <p>Start without a credential. A free result returns <code>200</code>. A payable result returns <code>402</code> with the decimal amount, payment methods, and instructions. Use only one payment credential on a retry.</p>
-        <h3 id="next-routes">Related paid routes</h3>
+        <h3 id="next-routes">Related routes</h3>
         <p>Paid data answers include a <code>next</code> array. Each item gives <code>route</code>, a query-prefilled GET <code>url</code>, the advertised decimal USD <code>price</code>, and <code>why</code> it may help. For example, a Base wallet answer can link to a name lookup for the same address, and recent UK incorporations can link to the Companies House profiles of returned companies. An empty array means the answer had no valid follow-on. Free answers and payment challenges need not include it.</p>
-        <p>Follow a link only if you want another lookup. Start without credentials to get its own quote, then use a funded prepaid key, Base x402 or Tempo MPP. A payment signature for the original call does not authorize the next call.</p>
+        <p>Links with a price of zero are free. For any other link, start without credentials to get its own quote, then use a funded prepaid key, Base x402 or Tempo MPP. A payment signature for the original call does not authorize the next call.</p>
         <pre><code>URL='https://phantompipe.com/api/mpp/uk-new-companies?sic=62012'
 # Or: URL='https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects'
 curl -i "$URL"</code></pre>
@@ -203,6 +203,7 @@ curl -i 'https://phantompipe.com/api/mpp/wallet-check' -H 'Content-Type: applica
   -d '{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}'</code></pre>
         <p>The gap-first result gives the checksummed address, code presence, account nonce, ETH and native USDC balances as decimal strings, and whether the address holds an <a href="https://basescan.org/address/0x8004A169FB4a3325136EB29fA0ceB6D2e539a432">ERC-8004 IdentityRegistry</a> NFT. All fields come from public Base mainnet state at one finalized block. The result includes that block number and timestamp (<code>source_date</code>), retrieval time, and a BaseScan address link. It does not establish first funder, wallet control, safety, reputation or agent activity.</p>
         <p>Pay <strong>0.0015 USDC</strong> with a prepaid Bearer key, or pay per call via Base x402 (0.0015 USDC; service pays gas) or Tempo MPP (0.0015 OUSD plus network fees). Retry the same payer and normalized address within the same UTC snapshot date for the saved result without another charge. Invalid addresses return a free HTTP 400; if the RPC read fails, HTTP 503 <code>source_unavailable</code> includes <code>Retry-After</code> and no payment is attempted.</p>
+        <p>Save <code>report_url</code> to read the latest saved check for free. Anyone with the link can read the report. Another settled wallet check for the same address updates it without changing the URL.</p>
       </section>
       <section class="notes-section notes-prose" aria-labelledby="sanctions-check">
         <h2 id="sanctions-check">Look up an address or name on two sanctions lists.</h2>

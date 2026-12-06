@@ -12,6 +12,7 @@ import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer
 import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails } from './pay-per-call-tempo.mjs';
 import { cdpFacilitator } from './pay-per-call-cdp.mjs';
 import { baseReader, baseSettlement, cdpSettlementInput, parseX402, usdUnits, x402Offer, x402Response } from './pay-per-call-x402.mjs';
+import { saveWalletCheckReport, walletCheckReportIdPath, walletCheckReportPath, walletCheckReportResponse, walletCheckReportUrl } from './wallet-check-report.mjs';
 
 const challengeMs = 5 * 60_000;
 const snapshotMs = 15 * 60_000;
@@ -193,7 +194,10 @@ export async function chargeForResult(request, env, options) {
   const result = await response.json();
   const headers = new Headers(response.headers);
   headers.delete('Content-Length');
-  return Response.json({ ...result, next: paidNext(route, result, options.scope) }, { status: response.status, headers });
+  const report_url = route === 'wallet-check' ? await walletCheckReportUrl(env, result.address).catch(() => undefined) : undefined;
+  const next = paidNext(route, result, options.scope);
+  if (report_url) next.unshift({ route: 'wallet-check-report', url: report_url, price: '0', why: 'Read the latest saved wallet check for this address.' });
+  return Response.json({ ...result, ...(report_url && { report_url }), next }, { status: response.status, headers });
 }
 
 async function charge(request, env, {
@@ -435,6 +439,10 @@ export class PayPerCallLedger {
 
   recordPaidCall(event) {
     if (recordFollowOn(this.storage, event) === 'duplicate') return;
+    if (paidRouteId(event.scope) === 'wallet-check') {
+      try { saveWalletCheckReport(this.storage, event.result, event.time); }
+      catch { console.warn('Wallet check report unavailable'); }
+    }
     const failed = () => console.warn('Outside payer counter unavailable');
     try {
       const expiresAt = recordOutsidePurchase(this.storage, this.env, event);
@@ -458,7 +466,7 @@ export class PayPerCallLedger {
     }
     const paid = { paid: true, hash: saved.hash, receipt, result: saved.result };
     this.storage.kv.put(key, paid);
-    this.recordPaidCall({ scope, payer: saved.payer });
+    this.recordPaidCall({ scope, payer: saved.payer, transaction: saved.hash, result: paid.result });
     notifyPayment(this.ctx, this.env, () => ({
       rail: 'mpp', scope, funders: [saved.payer], units: saved.challenge.request.amount, transaction: saved.hash,
     }));
@@ -471,6 +479,9 @@ export class PayPerCallLedger {
     if (path === ledgerExportPath) return exportLedgerPage(request, this.storage);
     if (path === followOnStatsPath) return listFollowOns(request, this.storage);
     if (path === outsidePayerStatsPath) return listOutsidePayers(request, this.storage);
+    if (request.method === 'GET' && (path === walletCheckReportIdPath || path.startsWith(walletCheckReportPath))) {
+      return walletCheckReportResponse(this.storage, url);
+    }
     if (path === legacyFollowOnPath && request.method === 'POST') {
       this.recordPaidCall(await request.json());
       return new Response(null, { status: 204 });
@@ -494,7 +505,7 @@ export class PayPerCallLedger {
       const input = await request.json();
       const purchase = (key) => handlePrepaidLedger(this.storage, path, input, (...args) => verifyBaseDeposit(this.env, ...args),
         (event) => notifyPayment(this.ctx, this.env, () => event), key,
-        (payer, funders) => this.recordPaidCall({ scope: input.scope, payer, funders, kind: 'prepaid' }));
+        (payer, funders) => this.recordPaidCall({ scope: input.scope, payer, funders, kind: 'prepaid', result: input.result }));
       if (path === '/prepaid/purchase' && input.oncePerOrder) {
         return this.queuePayment(async () => {
           const key = orderKey(input.scope);
@@ -555,7 +566,7 @@ export class PayPerCallLedger {
         const payment = confirmedTempoPaymentDetails(alert, transaction, mppConfig(this.env));
         this.ctx.waitUntil(payment.then((confirmed) => confirmed && this.env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName)
           .fetch('https://results.internal' + legacyFollowOnPath, { method: 'POST', body: JSON.stringify({
-            scope: snapshot.scope, payer: confirmed.payer, receipt: transaction, time,
+            scope: snapshot.scope, payer: confirmed.payer, receipt: transaction, transaction, time,
           }) })).catch(() => console.warn('Legacy Tempo follow-on purchase counter unavailable')));
         notifyPayment(this.ctx, this.env, async () => {
           const confirmed = await payment;
@@ -623,7 +634,7 @@ export class PayPerCallLedger {
       ? x402Response(paid.hash, proof.payer, version ?? paid.version) : { 'Payment-Receipt': paid.receipt });
     const paymentPayer = oncePerOrder ? { payer: proof.payer } : {};
     const alertPurchase = (paid, { scope: paidScope = scope, payer = proof.payer, units, query = filter } = {}) => {
-      this.recordPaidCall({ scope: paidScope, payer });
+      this.recordPaidCall({ scope: paidScope, payer, transaction: paid.hash, result: paid.result });
       notifyPayment(this.ctx, this.env, () => ({
         rail: paid.version ? 'x402' : 'mpp', scope: paidScope, funders: [payer],
         transaction: paid.hash ?? Receipt.deserialize(paid.receipt).reference,
