@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -36,7 +37,7 @@ import { packageCheckDiscovery, packageCheckPath } from '../workers/package-chec
 import { fxLatestDiscovery, fxRateDiscovery, fxRatePath } from '../workers/fx-rate.mjs';
 import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath } from '../workers/ip-lookup.mjs';
 import { MetWeather, parseWeather, weatherDiscovery, weatherPath } from '../workers/weather.mjs';
-import site, { IpLookupData } from '../workers/site.mjs';
+import site, { IpLookupData, UkCompanyResults } from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc, parseX402 } from '../workers/pay-per-call-x402.mjs';
@@ -55,7 +56,7 @@ import { counterpartyCheckDiscovery, counterpartyCheckExample, counterpartyCheck
 import { SanctionsSnapshots, sanctionsSources } from '../workers/sanctions-sources.mjs';
 import { fetchSanctionsTls } from '../workers/sanctions-transport.mjs';
 import { exampleAcceptance, routeAcceptancePath } from '../workers/route-acceptance.mjs';
-import { routeHealthPath, routeHealthRunPath, runRouteHealth } from '../workers/route-health.mjs';
+import { routeHealthPath, routeHealthProbePath, routeHealthRunPath, runRouteHealth } from '../workers/route-health.mjs';
 import offer from '../public/offer.json' with { type: 'json' };
 
 const origin = 'https://phantompipe.com';
@@ -1431,7 +1432,7 @@ function fixture(baseRail) {
         if (!objects.has(name)) {
           const db = storage();
           dbs.set(name, db);
-          const object = new PayPerCallLedger({ storage: db, waitUntil: (job) => alertJobs.push(job) }, env);
+          const object = new UkCompanyResults({ storage: db, waitUntil: (job) => alertJobs.push(job) }, env);
           if (baseRail) object.baseRail = () => baseRail;
           objects.set(name, object);
         }
@@ -1534,6 +1535,42 @@ test('only an authorized POST can run the route health sweep and return its pers
   assert.deepEqual(await completed.json(), report);
   assert.deepEqual(report.routes.map(({ id }) => id), offer.pay_per_call.map(({ id }) => id));
   assert.equal(report.routes.find(({ id }) => id === 'fx-rate').example.http_status, 503);
+});
+
+test('the hourly sweep gives each route and its 503 retry a fresh subrequest budget', async (t) => {
+  const { env, request } = fixture();
+  const invocation = new AsyncLocalStorage();
+  const calls = [];
+  let fxAttempts = 0;
+  const upstream = t.mock.method(globalThis, 'fetch', (input) => {
+    const budget = invocation.getStore();
+    if (!budget || ++budget.used > 2) throw new Error('Too many subrequests.');
+    const url = new URL(input);
+    if (budget.id !== 'fx-rate') return new Response(null, { status: 503 });
+    if (++fxAttempts <= 2) throw new Error('Too many subrequests.');
+    return url.pathname.includes('+') ? fxLatestCsv() : fxCsv(['USD', '2025-01-03', 1.0299]);
+  });
+  const getByName = env.PAY_PER_CALL_STATE.getByName;
+  t.mock.method(env.PAY_PER_CALL_STATE, 'getByName', (name) => {
+    const stub = getByName(name);
+    if (name !== 'route-health-probe') return stub;
+    return { fetch(url, init) {
+      const target = new URL(url);
+      assert.equal(target.pathname, routeHealthProbePath);
+      const id = target.searchParams.get('route');
+      calls.push(id);
+      return invocation.run({ id, used: 0 }, () => stub.fetch(url, init));
+    } };
+  });
+  await site.scheduled({}, env);
+  const report = await (await request(routeHealthPath)).json();
+  assert.deepEqual(calls.slice(0, offer.pay_per_call.length), offer.pay_per_call.map(({ id }) => id));
+  assert.equal(calls.slice(offer.pay_per_call.length).filter((id) => id === 'fx-rate').length, 1);
+  assert.ok(upstream.mock.callCount() > 2);
+  const fx = report.routes.find(({ id }) => id === 'fx-rate');
+  assert.equal(fx.status, 'ok');
+  assert.equal(fx.bare.example.http_status, 402);
+  assert.equal(fx.example.http_status, 402);
 });
 
 test('route health accepts a parameterless Base gas example with decimal-string prices', async (t) => {

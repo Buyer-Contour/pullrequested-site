@@ -8,6 +8,7 @@ import { exampleAcceptance } from './route-acceptance.mjs';
 export const routeHealthPath = '/api/health/routes';
 export const routeHealthRunPath = '/api/internal/route-health/run';
 const storageUrl = 'https://results.internal' + routeHealthStoragePath;
+export const routeHealthProbePath = routeHealthStoragePath + '/probe';
 const hasText = (value) => typeof value === 'string' && value.trim().length > 0;
 const positive = (value) => Number.isFinite(value) && value > 0;
 
@@ -70,20 +71,26 @@ async function probeExample(fetcher, route, target) {
   } catch { return resultFor('broken', 'Example check could not complete.'); }
 }
 
-export async function runRouteHealth(fetcher, routes = offer.pay_per_call) {
+async function checkRoute(fetcher, route, parts) {
+  const sameUrl = route.url === route.example_url;
+  const bare = parts.bare && !sameUrl ? await checkBare(fetcher, route) : undefined;
+  if (!parts.example) return { bare };
+  const { challenge, example } = await probeExample(fetcher, route, route.example_url);
+  return { bare: sameUrl ? challenge : bare, example };
+}
+
+async function sweepRoutes(probe, routes) {
   const results = [];
   for (const route of routes) {
-    const bare = route.url === route.example_url ? null : await checkBare(fetcher, route);
-    const { challenge, example } = await probeExample(fetcher, route, route.example_url);
-    results.push({ route, bare: bare ?? challenge, example });
+    results.push({ route, ...await probe(route, { bare: true, example: true }) });
   }
   for (const row of results) {
-    if (row.bare.example?.http_status === 503) row.bare = await checkBare(fetcher, row.route);
-    if (row.example.http_status === 503) {
-      const { challenge, example } = await probeExample(fetcher, row.route, row.route.example_url);
-      row.example = example;
-      if (row.route.url === row.route.example_url) row.bare = challenge;
-    }
+    const bare = row.bare.example?.http_status === 503;
+    const example = row.example.http_status === 503;
+    if (!bare && !example) continue;
+    const retry = await probe(row.route, { bare, example });
+    row.bare = retry.bare ?? row.bare;
+    row.example = retry.example ?? row.example;
   }
   const report = results.map(({ route, bare, example }) => ({
     id: route.id, status: bare.mpp && bare.x402 && (!bare.example || bare.example.status === 'ok') ? example.status : 'broken',
@@ -92,15 +99,38 @@ export async function runRouteHealth(fetcher, routes = offer.pay_per_call) {
   return { checked_at: new Date().toISOString(), status: report.some(({ status }) => status === 'broken') ? 'broken' : 'ok', routes: report };
 }
 
-export async function saveRouteHealth(fetcher, env) {
-  const report = await runRouteHealth(fetcher);
+export function runRouteHealth(fetcher, routes = offer.pay_per_call) {
+  return sweepRoutes((route, parts) => checkRoute(fetcher, route, parts), routes);
+}
+
+export async function handleRouteHealthProbe(request, fetcher) {
+  const url = new URL(request.url);
+  if (request.method !== 'POST') return new Response(null, { status: 405 });
+  const route = offer.pay_per_call.find(({ id }) => id === url.searchParams.get('route'));
+  if (!route) return new Response(null, { status: 404 });
+  const parts = { bare: url.searchParams.has('bare'), example: url.searchParams.has('example') };
+  if (!parts.example && (!parts.bare || route.url === route.example_url)) return new Response(null, { status: 400 });
+  return Response.json(await checkRoute(fetcher, route, parts));
+}
+
+export async function saveRouteHealth(env) {
+  const probe = env.PAY_PER_CALL_STATE.getByName('route-health-probe');
+  const report = await sweepRoutes(async (route, parts) => {
+    const url = new URL(routeHealthProbePath, storageUrl);
+    url.searchParams.set('route', route.id);
+    if (parts.bare) url.searchParams.set('bare', '1');
+    if (parts.example) url.searchParams.set('example', '1');
+    const response = await probe.fetch(url.href, { method: 'POST' });
+    if (!response.ok) throw new Error('Could not run route health probe');
+    return response.json();
+  }, offer.pay_per_call);
   const store = env.PAY_PER_CALL_STATE.getByName('route-health');
   const saved = await store.fetch(storageUrl, { method: 'PUT', body: JSON.stringify(report) });
   if (!saved.ok) throw new Error('Could not save route health');
   return report;
 }
 
-export async function startRouteHealth(request, env, fetcher) {
+export async function startRouteHealth(request, env) {
   const denied = ledgerTokenError(request, env);
   if (denied) return denied;
   const headers = { 'Cache-Control': 'no-store' };
@@ -109,7 +139,7 @@ export async function startRouteHealth(request, env, fetcher) {
   }
   const colo = request.cf?.colo;
   console.info('route_health_manual_start', { colo: /^[A-Z]{3}$/.test(colo ?? '') ? colo : null });
-  return Response.json(await saveRouteHealth(fetcher, env), { headers });
+  return Response.json(await saveRouteHealth(env), { headers });
 }
 
 export async function readRouteHealth(request, env) {

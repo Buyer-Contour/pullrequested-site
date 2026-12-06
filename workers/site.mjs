@@ -14,12 +14,12 @@ import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { handleMcp } from './mcp.mjs';
 import { nextRouteDescription } from './next-routes.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
-import { chargeForResult, isRouteHealthProbe, ledgerExportPath, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
+import { chargeForResult, isRouteHealthProbe, ledgerExportPath, PayPerCallLedger, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { createRivalChanges, rivalsExample } from './rival-changes.mjs';
 import { readRouteAcceptance, routeAcceptancePath } from './route-acceptance.mjs';
-import { readRouteHealth, routeHealthPath, routeHealthRunPath, saveRouteHealth, startRouteHealth } from './route-health.mjs';
+import { handleRouteHealthProbe, readRouteHealth, routeHealthPath, routeHealthProbePath, routeHealthRunPath, saveRouteHealth, startRouteHealth } from './route-health.mjs';
 import { rivalsPath } from './rival-sources.mjs';
 import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
@@ -44,7 +44,6 @@ export { SanctionsSnapshots } from './sanctions-sources.mjs';
 export { WalletWatches } from './wallet-watch.mjs';
 export { MetWeather } from './weather.mjs';
 export { IpLookupData } from './ip-lookup.mjs';
-export { PayPerCallLedger as UkCompanyResults } from './pay-per-call.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult, isReadOnly: isRouteHealthProbe });
 
@@ -157,8 +156,8 @@ async function taggedDiscovery(response, headers, url) {
 }
 
 const site = {
-  async scheduled(_event, env, ctx) {
-    await saveRouteHealth((request) => site.fetch(request, env, ctx), env);
+  async scheduled(_event, env) {
+    await saveRouteHealth(env);
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -171,7 +170,7 @@ const site = {
     const { pathname } = url;
     if (pathname === routeAcceptancePath) return readRouteAcceptance(request);
     if (pathname === routeHealthPath) return readRouteHealth(request, env);
-    if (pathname === routeHealthRunPath) return startRouteHealth(request, env, (probe) => site.fetch(probe, env, ctx));
+    if (pathname === routeHealthRunPath) return startRouteHealth(request, env);
     const fetchForListingCheck = (target, init) => {
       const hostname = new URL(target).hostname;
       // Cloudflare routes do not receive same-zone fetch() subrequests.
@@ -271,5 +270,14 @@ const site = {
     return new Response(response.body, { status: response.status, headers });
   },
 };
+
+export class UkCompanyResults extends PayPerCallLedger {
+  async fetch(request) {
+    if (new URL(request.url).pathname === routeHealthProbePath) {
+      return handleRouteHealthProbe(request, (probe) => site.fetch(probe, this.env, this.ctx));
+    }
+    return super.fetch(request);
+  }
+}
 
 export default site;
