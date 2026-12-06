@@ -36,7 +36,7 @@ const readOnly = { readOnlyHint: true, openWorldHint: false };
 const tools = [
   {
     name: 'list_offers',
-    description: 'List Phantom Pipe services, published prices, samples, and free tools. Paid API offers list refundable prepaid first. Request a 5 USDC top-up in one transfer with POST /api/prepaid/keys?amount=5.00, or request a refund with POST /api/prepaid/refund, over HTTP, not MCP. Scoped work may need a quote. The quote_request details are for direct HTTP intake; use the submit_brief tool schema for MCP inquiries.',
+    description: 'List Phantom Pipe services, published prices, samples, and free tools. Paid API offers list refundable prepaid first. After a first paid call, request the 0.05 USDC starter credit pack with POST /api/prepaid/keys?amount=0.05 over HTTP, not MCP. Credit equals what you pay; use POST /api/prepaid/refund to request unused credit. Failed lookups and empty results are not charged. Scoped work may need a quote. The quote_request details are for direct HTTP intake; use the submit_brief tool schema for MCP inquiries.',
     annotations: readOnly,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
