@@ -54,7 +54,7 @@ import { sanctionsCheckDiscovery, sanctionsCheckExample, sanctionsCheckPath, san
 import { counterpartyCheckDiscovery, counterpartyCheckExample, counterpartyCheckPath, counterpartyCheckPrice, counterpartySources } from '../workers/counterparty-check.mjs';
 import { SanctionsSnapshots, sanctionsSources } from '../workers/sanctions-sources.mjs';
 import { fetchSanctionsTls } from '../workers/sanctions-transport.mjs';
-import { routeAcceptancePath } from '../workers/route-acceptance.mjs';
+import { exampleAcceptance, routeAcceptancePath } from '../workers/route-acceptance.mjs';
 import { routeHealthPath, runRouteHealth } from '../workers/route-health.mjs';
 import offer from '../public/offer.json' with { type: 'json' };
 
@@ -1595,6 +1595,45 @@ test('the site publishes a free acceptance contract for each exact offer example
   assert.deepEqual(await single.json(), ip);
   assert.equal((await request(routeAcceptancePath + '?route=listing-order')).status, 404);
   assert.equal((await request(routeAcceptancePath, { method: 'POST' })).status, 405);
+});
+
+test('published acceptance schemas reject contradictory sanctions and rival reports', async () => {
+  const response = await site.fetch(new Request(origin + routeAcceptancePath), {});
+  const { routes } = await response.json();
+  const contract = (id) => routes.find((route) => route.id === id);
+  const internal = (id) => exampleAcceptance(offer.pay_per_call.find((route) => route.id === id));
+  const valid = (schema, info) => validateDiscoveryExtension({ schema, info }).valid;
+  const source_retrieved_at = '2026-12-06T00:00:00Z';
+  const sanctions = { source_retrieved_at, list_dates: { ofac_sdn: '2026-12-06', uk_sanctions_list: '2026-12-06' } };
+  const matches = [{ name: 'example' }];
+  for (const [match, rows, expected] of [[true, matches, true], [true, [], false], [false, matches, false], [false, [], true]]) {
+    const result = { ...sanctions, match, matches: rows };
+    assert.equal(valid(contract('sanctions-check').paid.response_schema, result), expected);
+    assert.equal(internal('sanctions-check').paid.accepts(result), expected);
+    const example = counterpartyCheckDiscovery.outputExample;
+    const counterparty = { ...example, wallet_check: { ...example.wallet_check, block_number: 123 }, sanctions_check: result };
+    assert.equal(valid(contract('counterparty-check').paid.response_schema, counterparty), expected);
+    assert.equal(internal('counterparty-check').paid.accepts(counterparty), expected);
+  }
+
+  const baseline = { source_url: 'https://example.com', status: 'baseline', value: 'example' };
+  const changed = { ...baseline, status: 'changed' };
+  const free = { week: '2026-W49', source_retrieved_at, changed_fields: 0, amount_usd: '0.00', rows: [baseline] };
+  const rival = contract('rival-changes');
+  const predicate = internal('rival-changes');
+  for (const [kind, result, expected] of [
+    ['free', free, true],
+    ['free', { ...free, rows: [baseline, changed] }, false],
+    ['paid', { ...free, changed_fields: 1, rows: [baseline, changed] }, true],
+    ['paid', { ...free, changed_fields: 1 }, false],
+  ]) {
+    assert.equal(valid(rival[kind].response_schema, result), expected);
+    assert.equal(predicate[kind].accepts(result), expected);
+  }
+  const inconsistentCount = { ...free, changed_fields: 2, rows: [baseline, changed] };
+  assert.equal(valid(rival.paid.response_schema, inconsistentCount), true);
+  assert.equal(predicate.paid.accepts(inconsistentCount), false);
+  assert.deepEqual(rival.paid.rules, ['changed_fields must equal the number of rows with status "changed".']);
 });
 
 function enableAlerts(env, alerts, recipient = 'dane@phantompipe.com') {

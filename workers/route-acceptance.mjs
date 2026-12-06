@@ -31,23 +31,37 @@ const list = (items, { minItems = 1, contains } = {}) => field({
   type: 'array', minItems, items: items.schema, ...(contains && { contains: contains.schema }),
 }, (value) => Array.isArray(value) && value.length >= minItems && value.every(items.accepts) &&
   (!contains || value.some(contains.accepts)));
-const where = (rule, description, test) => field({ ...rule.schema, description },
-  (value) => rule.accepts(value) && test(value));
+const where = (rule, description, test) => ({ ...field(rule.schema, (value) => rule.accepts(value) && test(value)), rules: [description] });
 
 const source = { source_retrieved_at: date };
 const walletFields = { address, block_number: positive, eth_balance: text, usdc_balance: text, erc8004_registered: bool };
-const sanctions = (extra = {}) => where(object({
-  ...extra, match: bool, matches: field({ type: 'array' }, Array.isArray), list_dates: object({ ofac_sdn: date, uk_sanctions_list: date }),
-}), 'match is true if and only if matches is nonempty.', (value) => value.match === (value.matches.length > 0));
+const matchFlag = object({ match: literal(true) });
+const nonemptyMatches = object({ matches: field({ type: 'array', minItems: 1 }, (value) => Array.isArray(value) && value.length > 0) });
+const emptyMatches = object({ matches: field({ type: 'array', maxItems: 0 }, (value) => Array.isArray(value) && value.length === 0) });
+const sanctions = (extra = {}) => {
+  const record = object({
+    ...extra, match: bool, matches: field({ type: 'array' }, Array.isArray),
+    list_dates: object({ ofac_sdn: date, uk_sanctions_list: date }),
+  });
+  return field({ ...record.schema, if: matchFlag.schema, then: nonemptyMatches.schema, else: emptyMatches.schema },
+    (value) => record.accepts(value) && (matchFlag.accepts(value) ? nonemptyMatches : emptyMatches).accepts(value));
+};
 const rivalStatuses = ['baseline', 'changed', 'unchanged'];
-const rivals = (free) => where(object({
-  week: text, source_retrieved_at: date, changed_fields: free ? literal(0) : positiveInteger,
-  ...(free && { amount_usd: literal('0.00') }),
-  rows: list(object({ source_url: text, status: oneOf(...rivalStatuses, 'unavailable') }), {
+const changedRow = object({ status: literal('changed') });
+const changedRows = field({ type: 'array', contains: changedRow.schema }, (rows) => rows.some(changedRow.accepts));
+const rivals = (free) => {
+  const rows = list(object({ source_url: text, status: oneOf(...rivalStatuses, 'unavailable') }), {
     contains: object({ status: oneOf(...rivalStatuses), value: text }),
-  }),
-}), 'changed_fields equals the number of rows with status "changed".',
-(value) => value.changed_fields === value.rows.filter(({ status }) => status === 'changed').length);
+  });
+  const rule = object({
+    week: text, source_retrieved_at: date, changed_fields: free ? literal(0) : positiveInteger,
+    ...(free && { amount_usd: literal('0.00') }),
+    rows: field({ ...rows.schema, allOf: [free ? { not: changedRows.schema } : changedRows.schema] },
+      (value) => rows.accepts(value) && changedRows.accepts(value) !== free),
+  });
+  return free ? rule : where(rule, 'changed_fields must equal the number of rows with status "changed".',
+    (value) => value.changed_fields === value.rows.filter(changedRow.accepts).length);
+};
 
 const answer = (properties) => object({ ...source, ...properties });
 const gasBand = object({ priority_fee_wei: decimal });
@@ -95,7 +109,7 @@ export function exampleAcceptance({ id, example_url }, url = example_url) {
 function publicAcceptance(route) {
   const { paid, free } = exampleAcceptance(route);
   const schema = (rule) => ({ $schema: dialect, ...rule.schema });
-  const delivery = (rule) => ({ http_status: 200, response_schema: schema(rule) });
+  const delivery = (rule) => ({ http_status: 200, response_schema: schema(rule), ...(rule.rules && { rules: rule.rules }) });
   return {
     id: route.id,
     request: { method: route.method, url: route.example_url },

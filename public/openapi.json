@@ -9626,7 +9626,12 @@
         "required": ["http_status", "response_schema"],
         "properties": {
           "http_status": { "const": 200 },
-          "response_schema": { "type": "object", "description": "JSON Schema 2020-12 for the successful delivery body." }
+          "response_schema": { "type": "object", "description": "JSON Schema 2020-12 for the successful delivery body." },
+          "rules": {
+            "type": "array",
+            "description": "Additional acceptance rules that cannot be expressed by the response schema.",
+            "items": { "type": "string" }
+          }
         }
       },
       "IpLookupQuery": {
