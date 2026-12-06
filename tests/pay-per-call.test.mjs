@@ -359,7 +359,7 @@ test('FX latest rates offer payable MPP and x402 challenges on bare GET and POST
     const body = await response.json();
     assertPrepaidFirst(body);
     assert.equal(body.discovery_only, undefined);
-    assert.deepEqual(body.input_schema, fxRateDiscovery.querySchema);
+    assert.deepEqual(body.input_schema, fxLatestDiscovery.querySchema);
     const { request: { recipient, amount } } = Challenge.fromResponse(response);
     assert.deepEqual({ recipient, amount }, { recipient: basePayTo, amount: '1500' });
     const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
@@ -373,10 +373,31 @@ test('FX latest rates offer payable MPP and x402 challenges on bare GET and POST
     extension.info.input[key].date = '';
     assert.equal(validateDiscoveryExtension(extension).valid, false);
     Object.assign(extension.info.input[key], fxRateDiscovery.queryParams, { date: '' });
+    assert.equal(validateDiscoveryExtension(extension).valid, false);
+    assert.equal((await request(fxRatePath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);
+  }
+});
+
+test('FX conversion Bazaar offers require conversion inputs and describe only conversions', async (t) => {
+  const { request } = fixture();
+  t.mock.method(globalThis, 'fetch', () => fxCsv(['USD', '2025-01-03', 1.0299]));
+  const input = { ...fxRateDiscovery.queryParams, date: '' };
+  for (const [suffix, init, key] of [
+    ['?' + new URLSearchParams(input), { method: 'GET' }, 'queryParams'],
+    ['', { method: 'POST', body: JSON.stringify(input) }, 'body'],
+  ]) {
+    const response = await request(fxRatePath + suffix, init);
+    assert.equal(response.status, 402);
+    const { extensions: { bazaar: extension } } = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(extension.info.input.method, init.method);
+    assert.deepEqual(extension.schema.properties.output.properties.example, fxRateDiscovery.outputSchema);
+    assert.deepEqual(extension.info.input[key], fxRateDiscovery.queryParams);
+    extension.info.input[key].date = '';
     assertValidBazaar(extension);
     extension.info.input[key].amount = '00.000';
     assert.equal(validateDiscoveryExtension(extension).valid, false);
-    assert.equal((await request(fxRatePath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);
+    extension.info.input[key] = {};
+    assert.equal(validateDiscoveryExtension(extension).valid, false);
   }
 });
 

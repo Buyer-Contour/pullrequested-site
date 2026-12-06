@@ -44,11 +44,13 @@ const properties = {
   amount_usd: { const: fxRatePrice },
 };
 const example = { base: 'EUR', quote: 'USD', amount: '100', date: '2025-01-05' };
-const querySchema = { type: 'object', required: [], additionalProperties: false, properties: params,
-  anyOf: [{ maxProperties: 0 }, { required: ['base', 'quote', 'amount'] }] };
+const conversionQuerySchema = { type: 'object', required: ['base', 'quote', 'amount'], additionalProperties: false, properties: params };
+const latestQuerySchema = { type: 'object', required: [], additionalProperties: false, properties: {} };
+export const fxRateQuerySchema = { ...conversionQuerySchema, required: [],
+  anyOf: [{ maxProperties: 0 }, { required: conversionQuerySchema.required }] };
 export const fxRateDiscovery = {
   queryParams: example,
-  querySchema,
+  querySchema: conversionQuerySchema,
   outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema } },
   outputExample: {
     base: 'EUR', quote: 'USD', amount: 100, rate: 1.0299, converted_amount: 102.99,
@@ -78,7 +80,7 @@ const latestProperties = {
 
 export const fxLatestDiscovery = {
   queryParams: {},
-  querySchema,
+  querySchema: latestQuerySchema,
   outputSchema: { type: 'object', required: Object.keys(latestProperties),
     properties: { ...latestProperties, next: nextLinksSchema } },
   outputExample: {

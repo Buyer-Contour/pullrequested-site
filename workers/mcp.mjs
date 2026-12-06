@@ -7,7 +7,7 @@ import { emailCheckDiscovery, emailCheckDocs, emailCheckPath, emailCheckPrice, n
 import { nextRouteDescription, paidRouteId } from './next-routes.mjs';
 import { domainCheckDiscovery, domainCheckDocs, domainCheckPath, domainCheckPrice, normalizeDomainCheckInput } from './domain-check.mjs';
 import { packageCheckDiscovery, packageCheckDocs, packageCheckPath, packageCheckPrice, parsePackageCheck } from './package-check.mjs';
-import { fxRateDiscovery, fxRateDocs, fxRatePath, fxRatePrice, parseFxRate } from './fx-rate.mjs';
+import { fxRateDocs, fxRatePath, fxRatePrice, fxRateQuerySchema, parseFxRate } from './fx-rate.mjs';
 import { ipLookupChargeOncePer, ipLookupDiscovery, ipLookupDocs, ipLookupPath, ipLookupPrice } from './ip-lookup.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
@@ -212,7 +212,7 @@ const tools = [
     name: 'get_fx_rate_link',
     description: 'Build an ECB reference-rate URL for price conversion, invoicing and multi-currency pricing. Omit all fields for the latest rates against EUR, or supply base, quote, amount and optionally a date for a conversion. HTTP costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. The underlying rates are free from the ECB. This tool does not fetch rates or pay.',
     annotations: readOnly,
-    inputSchema: fxRateDiscovery.querySchema,
+    inputSchema: fxRateQuerySchema,
   },
   {
     name: 'get_ip_lookup_link',

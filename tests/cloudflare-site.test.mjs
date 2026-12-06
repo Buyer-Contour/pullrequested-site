@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { recoverMessageAddress } from 'viem';
 import { emailCheckDiscovery, emailCheckPath, emailCheckPrice } from '../workers/email-check.mjs';
-import { fxLatestDiscovery, fxRateDescription, fxRateDiscovery, fxRatePath, fxRatePrice } from '../workers/fx-rate.mjs';
+import { fxLatestDiscovery, fxRateDescription, fxRateDiscovery, fxRatePath, fxRatePrice, fxRateQuerySchema } from '../workers/fx-rate.mjs';
 import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath, ipLookupPrice } from '../workers/ip-lookup.mjs';
 import { weatherDiscovery, weatherPath, weatherPrice } from '../workers/weather.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
@@ -364,7 +364,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   const { FxLatestRates, FxRate, PaidNextLinks: fxNext } = spec.components.schemas;
   assert.deepEqual({ ...FxRate, properties: { ...FxRate.properties, next: fxNext } }, fxRateDiscovery.outputSchema);
   assert.deepEqual({ ...FxLatestRates, properties: { ...FxLatestRates.properties, next: fxNext } }, fxLatestDiscovery.outputSchema);
-  assert.deepEqual(spec.components.schemas.FxRateQuery, fxRateDiscovery.querySchema);
+  assert.deepEqual(spec.components.schemas.FxRateQuery, fxRateQuerySchema);
   assert.ok(docsHtml.includes(fxRate.example_url.replaceAll('&', '&amp;')));
   assert.match(docsHtml, /id="fx-rate"/);
   assert.match(docsHtml, /get_fx_rate_link/);
