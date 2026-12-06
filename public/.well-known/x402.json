@@ -85,7 +85,6 @@
     },
     {
       "method": "GET",
-      "method": "GET",
       "path": "/api/mpp/weather",
       "url": "https://phantompipe.com/api/mpp/weather?city=Oslo&country=NO",
       "description": "Get the current-hour forecast and next 24 hourly forecasts from MET Norway Locationforecast 2.0. Supply lat and lon, or city with optional country (GeoNames cities15000). Returns the location, forecast source date and attribution.",
