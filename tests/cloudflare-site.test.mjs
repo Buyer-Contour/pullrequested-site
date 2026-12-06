@@ -694,7 +694,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + weatherPath + '?' + new URLSearchParams(weatherDiscovery.queryParams),
     origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
-    origin + walletWatchPath,
+    origin + walletWatchPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
     origin + baseGasPath + '?' + new URLSearchParams(baseGasDiscovery.queryParams),
     origin + emailCheckPath + '?' + new URLSearchParams(emailCheckDiscovery.queryParams),

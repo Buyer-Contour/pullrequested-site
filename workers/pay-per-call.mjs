@@ -18,6 +18,8 @@ const challengeMs = 5 * 60_000;
 const snapshotMs = 15 * 60_000;
 const upstreamRequestsPerMinute = 80;
 export const ledgerExportPath = '/api/internal/ledger-export';
+export const routeHealthStoragePath = '/route-health';
+const routeHealthProbes = new WeakMap();
 const ledgerExportPrefixes = new Set(['purchase:', 'prepaid:top-up:', 'prepaid:purchase:', prepaidRefundPrefix]);
 const ledgerExportPageSize = 10;
 const json = (body, status = 200, headers = {}) => Response.json(body, {
@@ -186,6 +188,21 @@ async function fingerprint(authorization) {
   return Buffer.from(hash).toString('hex');
 }
 
+export function isRouteHealthProbe(request) {
+  return routeHealthProbes.has(request);
+}
+
+export async function probePaidRoute(fetcher, url, method) {
+  const request = new Request(url, { method, headers: { Accept: 'application/json' } });
+  const probe = {};
+  routeHealthProbes.set(request, probe);
+  try {
+    return { response: await fetcher(request), ...probe };
+  } finally {
+    routeHealthProbes.delete(request);
+  }
+}
+
 export async function chargeForResult(request, env, options) {
   const response = await charge(request, env, options);
   const route = paidRouteId(options.scope);
@@ -340,6 +357,8 @@ async function charge(request, env, {
     result = withFilter(result, filter);
     sourceAt = result.source_retrieved_at ?? null;
     const isFree = typeof free === 'function' ? free(result) : !!free;
+    const probe = routeHealthProbes.get(request);
+    if (probe && !discoveryOnly) probe.result = result;
     if (isFree && !bearer && (!baseProof || free === true)) return json(result);
     const units = !isFree || baseProof ? usdUnits(amount) : undefined;
     let prepaidError;
@@ -372,7 +391,7 @@ async function charge(request, env, {
       ...terms, meta: sourceAt === null ? undefined : { source_retrieved_at: sourceAt },
       expires: new Date(Date.now() + challengeMs),
     })(bearer ? new Request(request.url, { method: request.method }) : request);
-    if (!discoveryOnly) {
+    if (!discoveryOnly && !probe) {
       const { id } = Challenge.fromResponse(challenge.challenge);
       const saved = await env.PAY_PER_CALL_STATE.getByName(id).fetch('https://results.internal/', {
         method: 'POST', body: JSON.stringify({ scope, result }),
@@ -476,6 +495,17 @@ export class PayPerCallLedger {
   async fetch(request) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === routeHealthStoragePath) {
+      if (request.method === 'GET') {
+        const report = this.storage.kv.get('latest-route-health');
+        return report ? json(report) : json({ status: 'pending', routes: [] }, 503);
+      }
+      if (request.method === 'PUT') {
+        this.storage.kv.put('latest-route-health', await request.json());
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 405 });
+    }
     if (path === ledgerExportPath) return exportLedgerPage(request, this.storage);
     if (path === followOnStatsPath) return listFollowOns(request, this.storage);
     if (path === outsidePayerStatsPath) return listOutsidePayers(request, this.storage);

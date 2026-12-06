@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { isRouteHealthProbe, probePaidRoute } from '../workers/pay-per-call.mjs';
 import { carryForward, createRivalChanges, isoWeek, rivalsDiscovery, RivalSnapshots, seedWeek } from '../workers/rival-changes.mjs';
 import { checkRivals, pageText, trackedFields } from '../workers/rival-sources.mjs';
 
@@ -16,8 +17,8 @@ function memoryKv() {
   };
 }
 
-function environment() {
-  const snapshots = new RivalSnapshots({ storage: { kv: memoryKv() } });
+function environment(kv = memoryKv()) {
+  const snapshots = new RivalSnapshots({ storage: { kv } });
   return { RIVAL_SNAPSHOTS: { getByName: () => ({ fetch: (url, init) => snapshots.fetch(new Request(url, init)) }) } };
 }
 
@@ -141,6 +142,38 @@ test('a saved week keeps the comparison it was first priced against', async () =
   await save('2026-W49', seedWeek.rows);
   const again = await (await snapshots.fetch(new Request('https://rivals.internal/week?week=2026-W50'))).json();
   assert.equal(again.previous.week, '2026-W48');
+});
+
+test('health probes do not seed or freeze rival snapshots before the first customer request', async (t) => {
+  const kv = memoryKv();
+  const writes = t.mock.method(kv, 'put');
+  const env = environment(kv);
+  let readings = rows();
+  let checks = 0;
+  const charge = t.mock.fn(() => new Response(null, { status: 402 }));
+  const handler = createRivalChanges({
+    charge, now: () => thursday, isReadOnly: isRouteHealthProbe,
+    check: async () => { checks++; return readings; },
+  });
+  const probe = () => probePaidRoute((request) => handler(request, env), all, 'GET');
+  const { response } = await probe();
+  assert.equal(response.status, 200);
+  const free = await response.json();
+  assert.equal(free.changed_fields, 0);
+  assert.equal(free.compared_with, '2026-W48');
+  assert.equal(writes.mock.callCount(), 0);
+
+  readings = rows({ 'infinite-objects:xxl_wood_price': 'US$1,499' });
+  const customer = await handler(new Request(all, { headers: { 'X-Route-Health': 'true' } }), env);
+  assert.equal(customer.status, 402);
+  assert.equal(charge.mock.calls[0].arguments[2].result.changed_fields, 1);
+  const saved = kv.get('week:2026-W49');
+  assert.equal(saved.rows.find(({ field }) => field === 'xxl_wood_price').value, 'US$1,499');
+
+  assert.equal((await probe()).response.status, 402);
+  assert.equal(checks, 2);
+  assert.equal(writes.mock.callCount(), 3);
+  assert.deepEqual(kv.get('week:2026-W49'), saved);
 });
 
 test('the next week compares against the stored week and unavailable sources are free and carried forward', async () => {

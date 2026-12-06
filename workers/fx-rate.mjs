@@ -10,6 +10,7 @@ const licenseUrl = 'https://www.ecb.europa.eu/services/using-our-site/disclaimer
 const freeData = 'The underlying reference rates are available free of charge from the ECB.';
 const sourceEndpoint = 'https://data-api.ecb.europa.eu/service/data/EXR/';
 const earliestDate = '1999-01-04';
+const ecbTimeoutMs = 12_000;
 const retryAfter = '30';
 const currencies = new Set('AUD BRL CAD CHF CNY CZK DKK EUR GBP HKD HUF IDR ILS INR ISK JPY KRW MXN MYR NOK NZD PHP PLN RON SEK SGD THB TRY USD ZAR'.split(' '));
 const currencyPattern = /^[A-Za-z]{3}$/;
@@ -111,7 +112,7 @@ async function readInput(request) {
 }
 
 async function readObservations(sourceUrl, codes, end) {
-  const response = await fetch(sourceUrl, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+  const response = await fetch(sourceUrl, { redirect: 'manual', signal: AbortSignal.timeout(ecbTimeoutMs) });
   if (!response.ok) throw new Error('ecb_unavailable');
   const [header, ...rows] = (await response.text()).trim().split(/\r?\n/);
   if (header !== 'KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE') {

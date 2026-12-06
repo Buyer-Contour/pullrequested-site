@@ -14,10 +14,11 @@ import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { handleMcp } from './mcp.mjs';
 import { nextRouteDescription } from './next-routes.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
-import { chargeForResult, ledgerExportPath, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
+import { chargeForResult, isRouteHealthProbe, ledgerExportPath, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { createRivalChanges, rivalsExample } from './rival-changes.mjs';
+import { readRouteHealth, routeHealthPath, saveRouteHealth } from './route-health.mjs';
 import { rivalsPath } from './rival-sources.mjs';
 import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
@@ -44,7 +45,7 @@ export { MetWeather } from './weather.mjs';
 export { IpLookupData } from './ip-lookup.mjs';
 export { PayPerCallLedger as UkCompanyResults } from './pay-per-call.mjs';
 
-const handleRivalChanges = createRivalChanges({ charge: chargeForResult });
+const handleRivalChanges = createRivalChanges({ charge: chargeForResult, isReadOnly: isRouteHealthProbe });
 
 function x402Discovery(request, url) {
   const body = JSON.stringify({ version: 1, resources: [
@@ -58,7 +59,7 @@ function x402Discovery(request, url) {
     url.origin + weatherPath + '?' + new URLSearchParams(weatherDiscovery.queryParams),
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
-    url.origin + walletWatchPath,
+    url.origin + walletWatchPath + '?address=' + walletCheckExample,
     url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
     url.origin + baseGasPath + '?' + new URLSearchParams(baseGasExample),
     url.origin + emailCheckPath + '?' + new URLSearchParams({ email: emailCheckExample }),
@@ -155,6 +156,9 @@ async function taggedDiscovery(response, headers, url) {
 }
 
 const site = {
+  async scheduled(_event, env, ctx) {
+    await saveRouteHealth((request) => site.fetch(request, env, ctx), env);
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.hostname === 'www.phantompipe.com') {
@@ -164,19 +168,19 @@ const site = {
       return Response.redirect(url, 308);
     }
     const { pathname } = url;
-    if (pathname === x402CheckPath) {
-      return handleX402Check(request, (target, init) => {
-        const hostname = new URL(target).hostname;
-        // Cloudflare routes do not receive same-zone fetch() subrequests.
-        if (url.hostname === 'phantompipe.com' && (hostname === 'phantompipe.com' || hostname === 'www.phantompipe.com')) {
-          const probe = new Request(target, init);
-          const visitorIp = request.headers.get('CF-Connecting-IP');
-          if (visitorIp) probe.headers.set('CF-Connecting-IP', visitorIp);
-          return site.fetch(probe, env);
-        }
-        return fetch(target, init);
-      });
-    }
+    if (pathname === routeHealthPath) return readRouteHealth(request, env);
+    const fetchForListingCheck = (target, init) => {
+      const hostname = new URL(target).hostname;
+      // Cloudflare routes do not receive same-zone fetch() subrequests.
+      if (url.hostname === 'phantompipe.com' && (hostname === 'phantompipe.com' || hostname === 'www.phantompipe.com')) {
+        const probe = new Request(target, init);
+        const visitorIp = request.headers.get('CF-Connecting-IP');
+        if (visitorIp) probe.headers.set('CF-Connecting-IP', visitorIp);
+        return site.fetch(probe, env);
+      }
+      return fetch(target, init);
+    };
+    if (pathname === x402CheckPath) return handleX402Check(request, fetchForListingCheck);
     if (pathname === ledgerExportPath) return readLedgerExport(request, env);
     if (pathname === followOnStatsPath || pathname === outsidePayerStatsPath) return readPaidRouteStats(request, env);
     if (pathname === companiesPath) return handleUkCompanies(request, env);
@@ -187,7 +191,7 @@ const site = {
     if (pathname === ipLookupPath) return handleIpLookup(request, env);
     if (pathname.startsWith(ipLookupDataPath)) return handleIpLookupData(request, env);
     if (pathname === buyerMapPath) return handleBuyerMap(request, env);
-    if (pathname === listingCheckPath) return handleListingCheck(request, env);
+    if (pathname === listingCheckPath) return handleListingCheck(request, env, fetchForListingCheck);
     if (pathname === listingOrderPath) return handleListingOrder(request, env);
     if (pathname === rivalsPath) return handleRivalChanges(request, env);
     if (pathname === walletCheckPath) return handleWalletCheck(request, env);

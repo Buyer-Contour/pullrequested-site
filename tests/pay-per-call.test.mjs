@@ -54,6 +54,8 @@ import { sanctionsCheckDiscovery, sanctionsCheckExample, sanctionsCheckPath, san
 import { counterpartyCheckDiscovery, counterpartyCheckExample, counterpartyCheckPath, counterpartyCheckPrice, counterpartySources } from '../workers/counterparty-check.mjs';
 import { SanctionsSnapshots, sanctionsSources } from '../workers/sanctions-sources.mjs';
 import { fetchSanctionsTls } from '../workers/sanctions-transport.mjs';
+import { routeHealthPath, runRouteHealth } from '../workers/route-health.mjs';
+import offer from '../public/offer.json' with { type: 'json' };
 
 const origin = 'https://phantompipe.com';
 const tempoRecipient = /^MPP_PAY_TO = "([^"]+)"$/m.exec(readFileSync(new URL('../wrangler.site.toml', import.meta.url), 'utf8'))[1];
@@ -752,6 +754,23 @@ test('FX computes cross rates on the latest common date and charges a normalized
   assert.equal(ledger.get(account).balanceUnits, '1500');
 });
 
+test('FX gives ECB time to return observations for the published weekend example', async (t) => {
+  const { request, dbs } = fixture();
+  const upstreamSignal = new AbortController().signal;
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => upstreamSignal);
+  t.mock.method(globalThis, 'fetch', async (target, init) => {
+    assert.equal(new URL(target).searchParams.get('endPeriod'), '2025-01-05');
+    assert.equal(init.signal, upstreamSignal);
+    return fxCsv(['USD', '2025-01-03', 1.0299]);
+  });
+  const response = await request(fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams));
+  assert.equal(response.status, 402);
+  assert.ok(timeout.mock.calls[0].arguments[0] >= 10_000);
+  const result = dbs.get(Challenge.fromResponse(response).id).kv.get('result').result;
+  assert.equal(result.rate_date, '2025-01-03');
+  assert.equal(result.rate, 1.0299);
+});
+
 test('FX searches earlier ECB observations if the recent currency series do not overlap', async (t) => {
   const { request, dbs } = fixture();
   const fetchRates = t.mock.method(globalThis, 'fetch', async (target) => {
@@ -1295,6 +1314,73 @@ function fixture(baseRail) {
   };
   return { env, dbs, alertJobs, request: (path, init) => site.fetch(new Request(origin + path, init), env) };
 }
+
+test('route health checks real challenges and prepared answers without saving a payment snapshot or activating a watch', async (t) => {
+  const { env, dbs, request } = fixture();
+  const fetcher = (probe) => site.fetch(probe, env);
+  const routes = offer.pay_per_call.filter(({ id }) => ['ip-lookup', 'rival-changes', 'wallet-watch'].includes(id));
+  let hasAsn = true;
+  env.IP_LOOKUP_DATA = {
+    idFromName: (name) => name,
+    get: () => ({ fetch: async () => Response.json({
+      network: hasAsn ? ['', '', 15169, 'US', 'Google'] : null,
+      dbip: ['', '', 'US', 'California', 'Mountain View', 37.4, -122.1],
+      sources: { iptoasn: { source_date: '2026-11-01' }, dbip: { source_date: '2026-12-01' } },
+    }) }),
+  };
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    assert.equal(url, env.BASE_RPC_URL);
+    return walletRpc(init);
+  });
+  const activation = t.mock.fn(() => assert.fail('health probe cannot activate a watch'));
+  env.WALLET_WATCHES = { getByName: activation };
+  const snapshot = { week: '2026-W49', taken_at: '2026-12-06T00:00:00Z',
+    rows: [{ rival: 'milo', field: 'catalog', value: 'test reading', checked_at: '2026-12-06T00:00:00Z', source_url: 'https://example.com' }] };
+  env.RIVAL_SNAPSHOTS = {
+    getByName: () => ({ fetch: async () => Response.json({ snapshot, previous: null }) }),
+  };
+  const first = await runRouteHealth(fetcher, routes);
+  assert.deepEqual(first.routes.map(({ id, status }) => [id, status]),
+    [['rival-changes', 'ok_free'], ['ip-lookup', 'ok'], ['wallet-watch', 'ok']]);
+  assert.ok(first.routes.every(({ bare }) => bare.http_status === 402 && bare.mpp && bare.x402));
+  assert.doesNotMatch(JSON.stringify(first), /test reading|watch_token|Mountain View/);
+  assert.equal(dbs.size, 0);
+  assert.equal(activation.mock.callCount(), 0);
+
+  hasAsn = false;
+  const second = await runRouteHealth(fetcher, routes.filter(({ id }) => id === 'ip-lookup'));
+  assert.equal(second.status, 'broken');
+  assert.deepEqual(second.routes[0].example, {
+    status: 'broken', http_status: 402, note: 'Prepared answer is missing expected content.',
+  });
+  const forged = await request(ipLookupPath + '?ip=8.8.8.8', { headers: { 'X-Route-Health': 'true' } });
+  assert.equal(forged.status, 402);
+  assert.ok(dbs.get(Challenge.fromResponse(forged).id).kv.get('result'));
+});
+
+test('the hourly site handler persists a sanitized report covering every offer route', async (t) => {
+  const { env, request } = fixture();
+  t.mock.method(globalThis, 'fetch', () => new Response(null, { status: 503 }));
+  assert.equal((await request(routeHealthPath)).status, 503);
+  await site.scheduled({}, env);
+  const response = await request(routeHealthPath);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  const report = await response.json();
+  assert.equal(report.status, 'broken');
+  assert.ok(Number.isFinite(Date.parse(report.checked_at)));
+  assert.deepEqual(report.routes.map(({ id }) => id), offer.pay_per_call.map(({ id }) => id));
+  assert.equal(report.routes.find(({ id }) => id === 'fx-rate').example.http_status, 503);
+  assert.equal((await request(routeHealthPath, { method: 'PUT', body: '{}' })).status, 405);
+});
+
+test('route health accepts Base gas estimates with decimal-string prices', async () => {
+  const { env } = fixture();
+  const report = await runRouteHealth((probe) => chargeForResult(probe, env, {
+    scope: baseGasPath, amount: '0.0015', description: 'Base gas estimates', result: baseGasDiscovery.outputExample,
+  }), offer.pay_per_call.filter(({ id }) => id === 'base-gas'));
+  assert.equal(report.routes[0].status, 'ok');
+});
 
 function enableAlerts(env, alerts, recipient = 'dane@phantompipe.com') {
   env.AGENTMAIL_API_KEY = 'test-only AgentMail key';
