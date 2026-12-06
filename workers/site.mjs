@@ -1,6 +1,6 @@
 import serverManifest from '../server.json' with { type: 'json' };
 import { withVariant } from '../lib/variants.mjs';
-import { baseGasExample, baseGasPath, handleBaseGas } from './base-gas.mjs';
+import { baseGasDescription, baseGasPath, handleBaseGas } from './base-gas.mjs';
 import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { counterpartyCheckExample, counterpartyCheckPath, handleCounterpartyCheck } from './counterparty-check.mjs';
 import { emailCheckExample, emailCheckPath, handleEmailCheck } from './email-check.mjs';
@@ -62,7 +62,7 @@ function x402Discovery(request, url) {
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
     url.origin + walletWatchPath + '?address=' + walletCheckExample,
     url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
-    url.origin + baseGasPath + '?' + new URLSearchParams(baseGasExample),
+    url.origin + baseGasPath,
     url.origin + emailCheckPath + '?' + new URLSearchParams({ email: emailCheckExample }),
     url.origin + domainCheckPath + '?domain=' + domainCheckExample,
     url.origin + packageCheckPath + '?' + new URLSearchParams(packageCheckDiscovery.queryParams),
@@ -71,7 +71,7 @@ function x402Discovery(request, url) {
     url.origin + counterpartyCheckPath + '?address=' + counterpartyCheckExample,
     url.origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
-  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice }, paid_answer: nextRouteDescription }, null, 2) + '\n';
+  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
   } });

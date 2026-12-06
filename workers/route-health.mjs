@@ -69,20 +69,20 @@ async function probeExample(fetcher, route, target) {
   } catch { return resultFor('broken', 'Example check could not complete.'); }
 }
 
-async function checkExample(fetcher, route) {
-  return (await probeExample(fetcher, route, route.example_url)).example;
-}
-
 export async function runRouteHealth(fetcher, routes = offer.pay_per_call) {
   const results = [];
   for (const route of routes) {
-    const bare = await checkBare(fetcher, route);
-    const example = await checkExample(fetcher, route);
-    results.push({ route, bare, example });
+    const bare = route.url === route.example_url ? null : await checkBare(fetcher, route);
+    const { challenge, example } = await probeExample(fetcher, route, route.example_url);
+    results.push({ route, bare: bare ?? challenge, example });
   }
   for (const row of results) {
     if (row.bare.example?.http_status === 503) row.bare = await checkBare(fetcher, row.route);
-    if (row.example.http_status === 503) row.example = await checkExample(fetcher, row.route);
+    if (row.example.http_status === 503) {
+      const { challenge, example } = await probeExample(fetcher, row.route, row.route.example_url);
+      row.example = example;
+      if (row.route.url === row.route.example_url) row.bare = challenge;
+    }
   }
   const report = results.map(({ route, bare, example }) => ({
     id: route.id, status: bare.mpp && bare.x402 && (!bare.example || bare.example.status === 'ok') ? example.status : 'broken',

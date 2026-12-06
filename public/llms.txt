@@ -5,7 +5,7 @@
 ## First call
 
 Free hourly route status: [GET /api/health/routes](https://phantompipe.com/api/health/routes). It checks payment challenges and example answers without paying; `ok_free` means the weekly rival report correctly had no paid changes.
-Free grader contracts: [GET /api/health/acceptance](https://phantompipe.com/api/health/acceptance) lists the exact example request and expected delivery schema for each paid route, including the latest-rate table from the bare FX path. Use `?route=<id>` or the route's `acceptance_test` link in `offer.json` for one contract. Reading a contract does not make a paid call.
+Free grader contracts: [GET /api/health/acceptance](https://phantompipe.com/api/health/acceptance) lists the exact example request and expected delivery schema for each paid route, including the payable bare FX and Base gas requests. Use `?route=<id>` or the route's `acceptance_test` link in `offer.json` for one contract. Reading a contract does not make a paid call.
 
 Paid data answers include `next`: optional purchases suggested from the answer, each with `route`, `url` (a prefilled GET), `price` (decimal USD), and `why`. An empty array means no valid follow-on is available. Review the new route's 402 and use a separate payment credential; the previous payment does not cover it. [Next-route contract](https://phantompipe.com/docs/#next-routes).
 
@@ -121,13 +121,15 @@ Pay 0.0015 USDC with a prepaid Bearer key or via Base x402 (service pays gas), o
 
 On Dec. 5, 2026, independent tester Settled paid 0.0015 USDC on Base for wallet-check and received 687 bytes of JSON. Its delivery check reported `as_advertised` (15 of 15 schema fields present). [View Settled’s receipt](https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check).
 
-## Base gas and transfer estimates (pay per call)
+## Poll Base gas before sending a transaction (pay per block)
 
-GET [the latest Base gas snapshot](https://phantompipe.com/api/mpp/base-gas?snapshot=latest), or POST JSON `{"snapshot":"latest"}` to `/api/mpp/base-gas`. A bare GET or empty POST returns a discovery-only 402; do not pay it.
+GET [the latest Base gas snapshot](https://phantompipe.com/api/mpp/base-gas) or send an empty POST. No parameters are needed. The unauthenticated 402 includes schemas and can be paid to fetch the snapshot. Poll before sending Base transactions to decide when to send, set `maxFeePerGas` and `maxPriorityFeePerGas`, and budget for ETH or USDC transfers. Existing `snapshot=latest` requests still work.
+
+Tempo MPP pays for the snapshot prepared with the challenge. Get a fresh challenge for each new poll, and use the original credential when retrying an existing payment.
 
 Returns the Base block and timestamp, base fee in wei, observed priority fee bands (10th/50th/90th percentiles), and Chainlink ETH/USD with its round timestamp. Estimates for a simple ETH transfer (21,000 gas) and a typical USDC transfer (65,000 gas) are in ETH and USD; they cover L2 execution only and exclude L1 data and any operator fees. The result cites both public onchain sources.
 
-Pay 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. The same payer and query on the same UTC snapshot day gets the saved result without another charge. Invalid input is a free 400; source outages are a free 503 with `Retry-After`. Use MCP's `get_base_gas_link` for the URL. [Guide](https://phantompipe.com/docs/#base-gas).
+Pay 0.001 USDC with a prepaid Bearer key or via Base x402, or 0.001 OUSD via Tempo MPP. Each payer is charged once per Base block; a new block can incur a new charge. Invalid input is a free 400; source outages are a free 503 with `Retry-After`. Use MCP's `get_base_gas_link` for the URL. [Guide](https://phantompipe.com/docs/#base-gas).
 
 ## Seven-day Base wallet watch (pay once)
 
