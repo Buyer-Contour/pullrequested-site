@@ -5,6 +5,7 @@ import { recoverMessageAddress } from 'viem';
 import { emailCheckDiscovery, emailCheckPath, emailCheckPrice } from '../workers/email-check.mjs';
 import { fxRateDiscovery, fxRatePath, fxRatePrice } from '../workers/fx-rate.mjs';
 import { ipLookupDiscovery, ipLookupPath, ipLookupPrice } from '../workers/ip-lookup.mjs';
+import { weatherDiscovery, weatherPath, weatherPrice } from '../workers/weather.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site, { QuoteReceipts } from '../workers/site.mjs';
 import { sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsNotice } from '../workers/sanctions-check.mjs';
@@ -366,6 +367,19 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(docsHtml, /id="ip-lookup"/);
   assert.match(docsHtml, /get_ip_lookup_link/);
   assert.ok(docsHtml.includes('<a href="https://db-ip.com">IP Geolocation by DB-IP</a>'));
+
+  const weather = offer.pay_per_call.find(({ id }) => id === 'weather');
+  assert.deepEqual(weather.methods, ['GET']);
+  const weatherPayment = spec.paths[weatherPath].get['x-payment-info'];
+  assert.deepEqual(weatherPayment.prepaid, weather.prepaid);
+  assert.equal(weatherPayment.price.amount, weatherPrice);
+  assert.deepEqual(weatherPayment.charge_once_per, weather.charge_once_per);
+  assert.deepEqual(spec.components.schemas.WeatherQuery, weatherDiscovery.querySchema);
+  assert.deepEqual(spec.components.schemas.Weather, weatherDiscovery.outputSchema);
+  assert.deepEqual(spec.components.responses.WeatherResult.content['application/json'].example, weatherDiscovery.outputExample);
+  assert.ok(docsHtml.includes(weather.example_url.replaceAll('&', '&amp;')));
+  assert.match(docsHtml, /id="weather"/);
+  assert.match(docsHtml, /get_weather_link/);
   const nameLookup = offer.pay_per_call.find(({ id }) => id === 'name-lookup');
   for (const method of nameLookup.methods) {
     const operation = spec.paths['/api/mpp/name-lookup'][method.toLowerCase()];
@@ -660,6 +674,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes?rivals=milo%2Cbotto%2Cinfinite-objects',
     origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
     origin + ipLookupPath + '?' + new URLSearchParams(ipLookupDiscovery.queryParams),
+    origin + weatherPath + '?' + new URLSearchParams(weatherDiscovery.queryParams),
     origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + walletWatchPath,
