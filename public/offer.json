@@ -469,7 +469,7 @@
         "deliverable": "We check up to five paid x402 or MPP routes per seller, provide exact fixes and directory status, register compatible routes, and cover one CDP test settlement on an eligible route. We recheck Coinbase Bazaar, MPPScan and agentic.market 24 hours later; indexing time is directory-controlled.",
         "page_url": "https://phantompipe.com/listing/",
         "pay_url": "https://phantompipe.com/api/mpp/listing-order",
-        "forward_to_human": "Phantom Pipe will help agents find and pay our API. For $1.50 they check up to five x402 or MPP routes, send exact fixes and a report within 24 hours, submit eligible listings, cover one CDP test settlement, and recheck. Pay 1.50 USDC with a funded prepaid key or via Base x402, or 1.50 OUSD via Tempo MPP at https://phantompipe.com/api/mpp/listing-order (details: https://phantompipe.com/listing/). Email the public URLs, example requests, order ID and payment reference to dane@phantompipe.com."
+        "forward_to_human": "Phantom Pipe will help agents find and pay our API. For $1.50 they check up to five x402 or MPP routes, send exact fixes and a report within 24 hours, rewrite route descriptions and metadata for Bazaar search, submit eligible listings, cover one CDP test settlement, and recheck. Pay 1.50 USDC with a funded prepaid key or via Base x402, or 1.50 OUSD via Tempo MPP at https://phantompipe.com/api/mpp/listing-order (details: https://phantompipe.com/listing/). Email the public URLs, example requests, order ID and payment reference to dane@phantompipe.com."
       }
     ]
   },

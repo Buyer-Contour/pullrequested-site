@@ -290,7 +290,7 @@
       "method": "GET",
       "path": "/api/mpp/listing-check",
       "url": "https://phantompipe.com/api/mpp/listing-check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fuk-new-companies%3Fsic%3D62012",
-      "description": "Check listing readiness for one public paid x402 or MPP endpoint. Returns per-check status and exact fixes. Invalid or unreachable URLs are free.",
+      "description": "For paid API sellers: check bare-path 402, x402 and MPP payment challenges, discovery metadata, and Coinbase Bazaar indexing. Get exact fixes for 0.0015 USDC per endpoint.",
       "mimeType": "application/json",
       "payment": {
         "scheme": "exact",

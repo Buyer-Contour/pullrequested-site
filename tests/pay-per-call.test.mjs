@@ -1325,6 +1325,7 @@ test('listing check exposes a bare discovery 402 with both rails and never probe
   assert.equal(Challenge.fromResponse(response).request.amount, '1500');
   const x402 = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
   assert.equal(x402.resource.url, origin + route);
+  assert.match(x402.resource.description, /paid API sellers:.*402.*MPP.*Coinbase Bazaar indexing.*0\.0015 USDC/);
   assert.equal(x402.accepts[0].amount, '1500');
   const bazaar = x402.extensions.bazaar;
   assert.match(bazaar.info.input.queryParams.url, /^https:\/\/phantompipe.com/);
