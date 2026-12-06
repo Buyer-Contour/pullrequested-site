@@ -4053,7 +4053,7 @@ test('Base gas settles x402 once per payer and block and shares the purchase wit
     },
   });
   let block = '0x42';
-  t.mock.method(globalThis, 'fetch', (input, init) => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', (input, init) => {
     assert.equal(new URL(input).origin, env.BASE_RPC_URL);
     return gasRpc(init, { block });
   });
@@ -4093,9 +4093,11 @@ test('Base gas settles x402 once per payer and block and shares the purchase wit
     }) }],
   }, { serializer: Transaction.serialize });
   const authorization = Credential.serialize({ challenge, payload: { type: 'transaction', signature } });
+  const reads = fetchMock.mock.callCount();
   const mpp = await request(baseGasPath, { method: 'POST', headers: { Authorization: authorization } });
   assert.equal(mpp.status, 200, await mpp.clone().text());
   assert.deepEqual(await mpp.json(), result);
+  assert.equal(fetchMock.mock.callCount(), reads);
 });
 
 test('bare wallet watches pass Bazaar validation with two payment headers and never read or charge', async (t) => {

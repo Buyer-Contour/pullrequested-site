@@ -124,6 +124,8 @@ On Dec. 5, 2026, independent tester Settled paid 0.0015 USDC on Base for wallet-
 
 GET [the latest Base gas snapshot](https://phantompipe.com/api/mpp/base-gas) or send an empty POST. No parameters are needed. The unauthenticated 402 includes schemas and can be paid to fetch the snapshot. Poll before sending Base transactions to decide when to send, set `maxFeePerGas` and `maxPriorityFeePerGas`, and budget for ETH or USDC transfers. Existing `snapshot=latest` requests still work.
 
+Tempo MPP pays for the snapshot prepared with the challenge. Get a fresh challenge for each new poll, and use the original credential when retrying an existing payment.
+
 Returns the Base block and timestamp, base fee in wei, observed priority fee bands (10th/50th/90th percentiles), and Chainlink ETH/USD with its round timestamp. Estimates for a simple ETH transfer (21,000 gas) and a typical USDC transfer (65,000 gas) are in ETH and USD; they cover L2 execution only and exclude L1 data and any operator fees. The result cites both public onchain sources.
 
 Pay 0.001 USDC with a prepaid Bearer key or via Base x402, or 0.001 OUSD via Tempo MPP. Each payer is charged once per Base block; a new block can incur a new charge. Invalid input is a free 400; source outages are a free 503 with `Retry-After`. Use MCP's `get_base_gas_link` for the URL. [Guide](https://phantompipe.com/docs/#base-gas).
