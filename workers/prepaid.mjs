@@ -37,7 +37,7 @@ export const prepaidOffer = {
   currency: 'USDC',
   min_deposit_usdc: usdc(firstDepositUnits),
   max_deposit_usdc: usdc(lastDepositUnits),
-  deposit_quote: 'For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.',
+  deposit_quote: 'After your first paid call, try the 0.05 USDC starter credit pack: pass ?amount=0.05 on POST /api/prepaid/keys, or on POST /api/prepaid/top-up with the Bearer key and no body. Credit equals the amount paid; unused credit is refundable. Failed lookups and empty results are not charged. For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.',
   balance_policy: 'Unused balance never expires and is refunded on request to the wallet that paid.',
   refund: {
     request: 'POST /api/prepaid/refund',
@@ -51,7 +51,7 @@ export const prepaidSteps = {
   request_header: 'Authorization: Bearer <key>',
   receipt_header: 'Prepaid-Receipt',
   steps: [
-    'POST /api/prepaid/keys (use ?amount=5.00 for a 5 USDC top-up) and save the key, which is shown once.',
+    'POST /api/prepaid/keys (use ?amount=0.05 for the starter pack) and save the key, which is shown once.',
     'Send the exact deposit.amount_usdc in native Base USDC to deposit.pay_to before deposit.expires_at.',
     'After finalization, POST /api/prepaid/top-up with the Bearer key and JSON {"tx_hash":"0x…"} before deposit.claim_by.',
     'Check GET /api/prepaid/balance and retry the same data URL with the Bearer key.',

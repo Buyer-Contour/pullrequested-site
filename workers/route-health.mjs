@@ -34,30 +34,43 @@ function checkChallenge(response, url) {
 }
 
 async function checkBare(fetcher, route) {
+  if (route.bare_example) {
+    const { challenge, example } = await probeExample(fetcher, route, route.url);
+    return { ...challenge, example };
+  }
   try {
     const { response } = await probePaidRoute(fetcher, route.url, route.method);
     return checkChallenge(response, new URL(route.url).href);
   } catch { return { http_status: null, mpp: false, x402: false }; }
 }
 
-async function checkExample(fetcher, route) {
+async function probeExample(fetcher, route, target) {
+  let challenge = { http_status: null, mpp: false, x402: false };
+  const resultFor = (status, note) => ({
+    challenge, example: { status, http_status: challenge.http_status, ...(note && { note }) },
+  });
   try {
-    const url = new URL(route.example_url);
+    const url = new URL(target);
     const { response, result } = await probePaidRoute(fetcher, url, route.method);
-    const { http_status, mpp, x402 } = checkChallenge(response, url.href);
+    challenge = checkChallenge(response, url.href);
+    const { http_status, mpp, x402 } = challenge;
     const prepared = result ?? (response.ok ? await response.json() : null);
-    const contract = exampleAcceptance(route);
+    const contract = exampleAcceptance(route, url);
     if (http_status === 200 && contract?.free?.accepts(prepared)) {
-      return { status: 'ok_free', http_status, note: 'No changed fields in this week; the report is free.' };
+      return resultFor('ok_free', 'No changed fields in this week; the report is free.');
     }
-    if (http_status !== 402) return { status: 'broken', http_status, note: 'Expected a payable example.' };
-    if (!mpp || !x402) return { status: 'broken', http_status, note: 'Invalid or missing payment challenges.' };
-    if (!contract) return { status: 'broken', http_status, note: 'No content check for this route.' };
+    if (http_status !== 402) return resultFor('broken', 'Expected a payable example.');
+    if (!mpp || !x402) return resultFor('broken', 'Invalid or missing payment challenges.');
+    if (!contract) return resultFor('broken', 'No content check for this route.');
     if (!contract.paid.accepts(prepared)) {
-      return { status: 'broken', http_status, note: 'Prepared answer is missing expected content.' };
+      return resultFor('broken', 'Prepared answer is missing expected content.');
     }
-    return { status: 'ok', http_status };
-  } catch { return { status: 'broken', http_status: null, note: 'Example check could not complete.' }; }
+    return resultFor('ok');
+  } catch { return resultFor('broken', 'Example check could not complete.'); }
+}
+
+async function checkExample(fetcher, route) {
+  return (await probeExample(fetcher, route, route.example_url)).example;
 }
 
 export async function runRouteHealth(fetcher, routes = offer.pay_per_call) {
@@ -68,10 +81,12 @@ export async function runRouteHealth(fetcher, routes = offer.pay_per_call) {
     results.push({ route, bare, example });
   }
   for (const row of results) {
+    if (row.bare.example?.http_status === 503) row.bare = await checkBare(fetcher, row.route);
     if (row.example.http_status === 503) row.example = await checkExample(fetcher, row.route);
   }
   const report = results.map(({ route, bare, example }) => ({
-    id: route.id, status: bare.mpp && bare.x402 ? example.status : 'broken', bare, example,
+    id: route.id, status: bare.mpp && bare.x402 && (!bare.example || bare.example.status === 'ok') ? example.status : 'broken',
+    bare, example,
   }));
   return { checked_at: new Date().toISOString(), status: report.some(({ status }) => status === 'broken') ? 'broken' : 'ok', routes: report };
 }

@@ -7,7 +7,7 @@ import { emailCheckDiscovery, emailCheckDocs, emailCheckPath, emailCheckPrice, n
 import { nextRouteDescription, paidRouteId } from './next-routes.mjs';
 import { domainCheckDiscovery, domainCheckDocs, domainCheckPath, domainCheckPrice, normalizeDomainCheckInput } from './domain-check.mjs';
 import { packageCheckDiscovery, packageCheckDocs, packageCheckPath, packageCheckPrice, parsePackageCheck } from './package-check.mjs';
-import { fxRateDiscovery, fxRateDocs, fxRatePath, fxRatePrice, parseFxRate } from './fx-rate.mjs';
+import { fxRateDocs, fxRatePath, fxRatePrice, fxRateQuerySchema, parseFxRate } from './fx-rate.mjs';
 import { ipLookupChargeOncePer, ipLookupDiscovery, ipLookupDocs, ipLookupPath, ipLookupPrice } from './ip-lookup.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
@@ -36,7 +36,7 @@ const readOnly = { readOnlyHint: true, openWorldHint: false };
 const tools = [
   {
     name: 'list_offers',
-    description: 'List Phantom Pipe services, published prices, samples, and free tools. Paid API offers list refundable prepaid first. Request a 5 USDC top-up in one transfer with POST /api/prepaid/keys?amount=5.00, or request a refund with POST /api/prepaid/refund, over HTTP, not MCP. Scoped work may need a quote. The quote_request details are for direct HTTP intake; use the submit_brief tool schema for MCP inquiries.',
+    description: 'List Phantom Pipe services, published prices, samples, and free tools. Paid API offers list refundable prepaid first. After a first paid call, request the 0.05 USDC starter credit pack with POST /api/prepaid/keys?amount=0.05 over HTTP, not MCP. Credit equals what you pay; use POST /api/prepaid/refund to request unused credit. Failed lookups and empty results are not charged. Scoped work may need a quote. The quote_request details are for direct HTTP intake; use the submit_brief tool schema for MCP inquiries.',
     annotations: readOnly,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
@@ -210,9 +210,9 @@ const tools = [
   },
   {
     name: 'get_fx_rate_link',
-    description: 'Build an ECB reference-rate conversion URL. Supply base, quote, amount and optionally a date. HTTP costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. The underlying rates are free from the ECB. This tool does not fetch rates or pay.',
+    description: 'Build an ECB reference-rate URL for price conversion, invoicing and multi-currency pricing. Omit all fields for the latest rates against EUR, or supply base, quote, amount and optionally a date for a conversion. HTTP costs 0.0015 via prepaid, Base USDC x402, or Tempo MPP. The underlying rates are free from the ECB. This tool does not fetch rates or pay.',
     annotations: readOnly,
-    inputSchema: fxRateDiscovery.querySchema,
+    inputSchema: fxRateQuerySchema,
   },
   {
     name: 'get_ip_lookup_link',
@@ -397,7 +397,6 @@ async function callTool(name, args, siteRequest) {
     let query;
     try { query = parseFxRate(args); }
     catch (error) { return toolResult({ error: error.message }, true); }
-    if (!query) return toolResult({ error: 'conversion_required' }, true);
     const url = new URL(fxRatePath, 'https://phantompipe.com');
     url.search = new URLSearchParams(query).toString();
     return toolResult({ url: url.href, method: 'GET', docs_url: fxRateDocs,

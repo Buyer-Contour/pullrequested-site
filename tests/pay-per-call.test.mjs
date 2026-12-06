@@ -33,7 +33,7 @@ import { outsidePayerStatsPath } from '../workers/outside-payer-stats.mjs';
 import { nextRouteMap, paidNext } from '../workers/next-routes.mjs';
 import { domainCheckDiscovery, domainCheckExample, domainCheckPath } from '../workers/domain-check.mjs';
 import { packageCheckDiscovery, packageCheckPath } from '../workers/package-check.mjs';
-import { fxRateDiscovery, fxRatePath } from '../workers/fx-rate.mjs';
+import { fxLatestDiscovery, fxRateDiscovery, fxRatePath } from '../workers/fx-rate.mjs';
 import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath } from '../workers/ip-lookup.mjs';
 import { MetWeather, parseWeather, weatherDiscovery, weatherPath } from '../workers/weather.mjs';
 import site, { IpLookupData } from '../workers/site.mjs';
@@ -351,16 +351,16 @@ test('the UK companies discovery-only 402 passes the x402 SDK validators', async
   assertPrepaidFirst(await response.json());
 });
 
-test('FX discovery is free on GET and POST and malformed inputs never reach ECB or payment state', async (t) => {
-  const { request, dbs } = fixture();
-  const outbound = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+test('FX latest rates offer payable MPP and x402 challenges on bare GET and POST', async (t) => {
+  const { request } = fixture();
+  t.mock.method(globalThis, 'fetch', () => fxLatestCsv());
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '' }, { method: 'POST', body: '{}' }]) {
     const response = await request(fxRatePath, init);
     assert.equal(response.status, 402);
     const body = await response.json();
     assertPrepaidFirst(body);
-    assert.equal(body.discovery_only, true);
-    assert.deepEqual(body.input_schema, fxRateDiscovery.querySchema);
+    assert.equal(body.discovery_only, undefined);
+    assert.deepEqual(body.input_schema, fxLatestDiscovery.querySchema);
     const { request: { recipient, amount } } = Challenge.fromResponse(response);
     assert.deepEqual({ recipient, amount }, { recipient: basePayTo, amount: '1500' });
     const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
@@ -368,14 +368,43 @@ test('FX discovery is free on GET and POST and malformed inputs never reach ECB 
     const extension = offer.extensions.bazaar;
     assertValidBazaar(extension);
     assert.equal(extension.info.input.method, init.method);
-    assert.deepEqual(extension.schema.properties.output.properties.example, fxRateDiscovery.outputSchema);
+    assert.deepEqual(extension.schema.properties.output.properties.example, fxLatestDiscovery.outputSchema);
     const key = init.method === 'GET' ? 'queryParams' : 'body';
+    assert.deepEqual(extension.info.input[key], {});
+    extension.info.input[key].date = '';
+    assert.equal(validateDiscoveryExtension(extension).valid, false);
+    Object.assign(extension.info.input[key], fxRateDiscovery.queryParams, { date: '' });
+    assert.equal(validateDiscoveryExtension(extension).valid, false);
+    assert.equal((await request(fxRatePath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);
+  }
+});
+
+test('FX conversion Bazaar offers require conversion inputs and describe only conversions', async (t) => {
+  const { request } = fixture();
+  t.mock.method(globalThis, 'fetch', () => fxCsv(['USD', '2025-01-03', 1.0299]));
+  const input = { ...fxRateDiscovery.queryParams, date: '' };
+  for (const [suffix, init, key] of [
+    ['?' + new URLSearchParams(input), { method: 'GET' }, 'queryParams'],
+    ['', { method: 'POST', body: JSON.stringify(input) }, 'body'],
+  ]) {
+    const response = await request(fxRatePath + suffix, init);
+    assert.equal(response.status, 402);
+    const { extensions: { bazaar: extension } } = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(extension.info.input.method, init.method);
+    assert.deepEqual(extension.schema.properties.output.properties.example, fxRateDiscovery.outputSchema);
+    assert.deepEqual(extension.info.input[key], fxRateDiscovery.queryParams);
     extension.info.input[key].date = '';
     assertValidBazaar(extension);
     extension.info.input[key].amount = '00.000';
     assert.equal(validateDiscoveryExtension(extension).valid, false);
-    assert.equal((await request(fxRatePath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);
+    extension.info.input[key] = {};
+    assert.equal(validateDiscoveryExtension(extension).valid, false);
   }
+});
+
+test('malformed FX inputs never reach ECB or payment state', async (t) => {
+  const { request, dbs } = fixture();
+  const outbound = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
   const query = '?base=EUR&quote=USD&amount=100';
   for (const [suffix, init] of [
     ['?base=EUR'], ['?base=USD&quote=XYZ&amount=100'], ['?base=EUR&quote=USD&amount=1e999'],
@@ -703,6 +732,103 @@ function fxCsv(...observations) {
     '',
   ].join('\r\n'));
 }
+
+function fxLatestCsv(date = '2025-01-03') {
+  return fxCsv(...Object.entries(fxLatestDiscovery.outputExample.rates)
+    .filter(([code]) => code !== 'EUR').map(([code, rate]) => [code, date, rate]));
+}
+
+test('FX latest snapshot returns every supported rate and charges an empty GET or POST once per UTC day', async (t) => {
+  const { request, dbs, env } = fixture();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2025-01-05T23:59:30Z') });
+  let unavailable = false;
+  let date = '2025-01-03';
+  let limited = false;
+  const limit = t.mock.fn(async () => ({ success: !limited }));
+  env.UK_COMPANY_LOOKUPS.limit = ({ key }) => key.startsWith('fx-rate:') ? limit() : Promise.resolve({ success: true });
+  t.mock.method(globalThis, 'fetch', (target, init) => {
+    const url = new URL(target);
+    const codes = Object.keys(fxLatestDiscovery.outputExample.rates).filter((code) => code !== 'EUR');
+    assert.equal(url.pathname, '/service/data/EXR/D.' + codes.join('+') + '.EUR.SP00.A');
+    assert.equal(init.redirect, 'manual');
+    return unavailable ? fxCsv(['USD', date, 1.0299]) : fxLatestCsv(date);
+  });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '4500' });
+  const headers = { Authorization: 'Bearer ' + key };
+  const first = await request(fxRatePath, { headers });
+  assert.equal(first.status, 200);
+  const body = await first.json();
+  assert.equal(body.base, 'EUR');
+  assert.deepEqual(body.rates, fxLatestDiscovery.outputExample.rates);
+  assert.deepEqual([body.rate_date, body.source_date, body.snapshot_date], [date, date, '2025-01-05']);
+  assert.equal(body.data_license, fxLatestDiscovery.outputExample.data_license);
+  assert.deepEqual(body.next, []);
+  date = '2025-01-05';
+  limited = true;
+  unavailable = true;
+  const post = () => request(fxRatePath, { method: 'POST', headers, body: '{}' });
+  const repeat = await post();
+  assert.equal(repeat.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(await repeat.json(), body);
+  assert.equal(ledger.get(account).balanceUnits, '3000');
+  assert.equal(limit.mock.callCount(), 1);
+  assert.equal((await request(fxRatePath)).status, 429);
+  t.mock.timers.tick(60_000);
+  assert.equal((await post()).status, 429);
+  limited = false;
+  const failure = await post();
+  assert.equal(failure.status, 503);
+  assert.equal(failure.headers.get('Retry-After'), '30');
+  assert.equal((await failure.json()).charged, false);
+  assert.equal(ledger.get(account).balanceUnits, '3000');
+  unavailable = false;
+  const next = await post();
+  assert.equal(next.status, 200);
+  assert.equal((await next.json()).rate_date, date);
+  assert.equal(ledger.get(account).balanceUnits, '1500');
+});
+
+test('FX x402 replays with the same or a new authorization bypass the fresh lookup limit for the paid wallet only', async (t) => {
+  const { env, request } = fixture();
+  env.CDP_API_KEY_ID = 'test-only';
+  env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const other = privateKeyToAccount('0x' + '3'.repeat(64));
+  let lookups = 0;
+  env.UK_COMPANY_LOOKUPS.limit = async () => ({ success: ++lookups <= 2 });
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256' }));
+  t.mock.method(console, 'info', () => {});
+  const calls = [];
+  const fetcher = t.mock.method(globalThis, 'fetch', (target) => {
+    const url = new URL(target);
+    if (url.hostname === 'data-api.ecb.europa.eu') return fxLatestCsv();
+    assert.ok([cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle'].includes(url.href));
+    calls.push(url.href);
+    return Response.json(url.pathname.endsWith('/verify') ? { isValid: true, payer: payer.address } :
+      { success: true, transaction: tx, network: 'eip155:8453', payer: payer.address });
+  });
+  const quote = await request(fxRatePath);
+  assert.equal(quote.status, 402);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const headers = await signX402V2(payer, offer, 'a', '1500');
+  const paid = await request(fxRatePath, { headers });
+  assert.equal(paid.status, 200);
+  const body = await paid.json();
+  for (const authorization of [headers, await signX402V2(payer, offer, 'b', '1500')]) {
+    const repeat = await request(fxRatePath, { headers: authorization });
+    assert.equal(repeat.status, 200);
+    assert.equal(repeat.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
+    assert.deepEqual(await repeat.json(), body);
+  }
+  assert.equal(lookups, 2);
+  assert.equal((await request(fxRatePath, { headers: await signX402V2(other, offer, 'c', '1500') })).status, 429);
+  assert.deepEqual(calls, [cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle']);
+  assert.equal(fetcher.mock.callCount(), 4);
+});
 
 test('FX computes cross rates on the latest common date and charges a normalized query once per UTC day', async (t) => {
   const { request, dbs } = fixture();
@@ -1397,7 +1523,8 @@ test('route health retries only 503 examples once, after the first sweep', async
       return new Response(null, { status: 503 });
     }
     return chargeForResult(probe, env, {
-      scope: new URL(route.url).pathname, amount: '0.0015', description: 'Example route', result: baseGasDiscovery.outputExample,
+      scope: new URL(route.url).pathname, amount: '0.0015', description: 'Example route',
+      result: route.id === 'fx-rate' ? fxLatestDiscovery.outputExample : baseGasDiscovery.outputExample,
     });
   }, routes);
   assert.deepEqual(requests, [
@@ -1410,6 +1537,34 @@ test('route health retries only 503 examples once, after the first sweep', async
   assert.equal(dbs.size, 0);
 });
 
+test('FX health checks both the payable bare table and the weekend conversion', async (t) => {
+  const { env, dbs } = fixture();
+  const route = offer.pay_per_call.find(({ id }) => id === 'fx-rate');
+  const reads = [];
+  t.mock.method(globalThis, 'fetch', (target) => {
+    const url = new URL(target);
+    const latest = url.pathname.includes('+');
+    reads.push(latest ? 'latest' : 'weekend');
+    if (!latest) return fxCsv(['USD', '2025-01-03', 1.0299]);
+    return reads.length === 1 ? new Response(null, { status: 503 }) : fxLatestCsv();
+  });
+  const report = await runRouteHealth((probe) => site.fetch(probe, env), [route]);
+  assert.deepEqual(reads, ['latest', 'weekend', 'latest']);
+  assert.equal(report.status, 'ok');
+  assert.deepEqual(report.routes[0].bare.example, { status: 'ok', http_status: 402 });
+  assert.deepEqual(report.routes[0].example, { status: 'ok', http_status: 402 });
+  const incomplete = await runRouteHealth((probe) => probe.url === route.url
+    ? chargeForResult(probe, env, { scope: fxRatePath, amount: '0.0015', description: 'Incomplete rates',
+      result: { ...fxLatestDiscovery.outputExample, rates: { EUR: 1, USD: 1.0299 } } })
+    : site.fetch(probe, env), [route]);
+  assert.equal(incomplete.routes[0].status, 'broken');
+  assert.deepEqual(incomplete.routes[0].bare.example, {
+    status: 'broken', http_status: 402, note: 'Prepared answer is missing expected content.',
+  });
+  assert.equal(incomplete.routes[0].example.status, 'ok');
+  assert.equal(dbs.size, 0);
+});
+
 test('the site publishes a free acceptance contract for each exact offer example', async () => {
   const request = (path, init) => site.fetch(new Request(origin + path, init), {});
   const response = await request(routeAcceptancePath);
@@ -1419,6 +1574,12 @@ test('the site publishes a free acceptance contract for each exact offer example
     offer.pay_per_call.map(({ id, method, example_url }) => [id, { method, url: example_url }]));
   assert.ok(routes.every(({ paid }) => paid.http_status === 200 && paid.response_schema.required.includes('source_retrieved_at')));
   const route = (id) => routes.find((contract) => contract.id === id);
+  const fx = route('fx-rate');
+  assert.ok(fx.paid.response_schema.required.includes('converted_amount'));
+  assert.deepEqual(fx.bare_example.request, { method: 'GET', url: origin + fxRatePath });
+  assert.deepEqual(fx.bare_example.paid.response_schema.properties.rates.required,
+    fxLatestDiscovery.outputSchema.properties.rates.required);
+  assert.equal(route('base-gas').bare_example, undefined);
   assert.deepEqual(routes.filter(({ free }) => free).map(({ id }) => id), ['rival-changes']);
   const rival = route('rival-changes').free;
   assert.equal(rival.http_status, 200);

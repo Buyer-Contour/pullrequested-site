@@ -1,4 +1,5 @@
 import offer from '../public/offer.json' with { type: 'json' };
+import { fxLatestDiscovery } from './fx-rate.mjs';
 
 export const routeAcceptancePath = '/api/health/acceptance';
 const dialect = 'https://json-schema.org/draft/2020-12/schema';
@@ -50,6 +51,9 @@ const rivals = (free) => where(object({
 
 const answer = (properties) => object({ ...source, ...properties });
 const gasBand = object({ priority_fee_wei: decimal });
+const latestRates = answer({ base: literal('EUR'), rate_date: date, rates: object(Object.fromEntries(
+  fxLatestDiscovery.outputSchema.properties.rates.required.map((code) => [code, code === 'EUR' ? literal(1) : positive]),
+)) });
 const paid = {
   'uk-new-companies': () => answer({ companies: list(object({ name: text, company_number: text })) }),
   'uk-company': (query) => answer({ company: object({ company_number: literal(query.get('number')), name: text, register_url: text }) }),
@@ -59,7 +63,7 @@ const paid = {
     signals: list(object({ event_date: date })) }),
   'sec-filings': () => answer({ filings: list(object({ accession: text, url: text, filed_date: date })) }),
   'web-read': () => answer({ markdown: text, final_url: text }),
-  'fx-rate': () => answer({ rate: positive, converted_amount: positive, rate_date: date }),
+  'fx-rate': (query) => query.size ? answer({ rate: positive, converted_amount: positive, rate_date: date }) : latestRates,
   'ip-lookup': (query) => answer({ ip: literal(query.get('ip')), asn: positiveInteger, as_owner: text, country: pattern(/^[A-Z]{2}$/) }),
   weather: () => answer({ location: object({ lat: number, lon: number }), current: object({ temperature_c: number }),
     hourly: list(object({ time: date })) }),
@@ -82,20 +86,24 @@ const paid = {
     checks: list(object({ id: text, detail: text }), { contains: object({ id: literal('bare_path_402'), pass: literal(true) }) }) }),
 };
 
-export function exampleAcceptance({ id, example_url }) {
+export function exampleAcceptance({ id, example_url }, url = example_url) {
   if (!Object.hasOwn(paid, id)) return null;
-  const query = new URL(example_url).searchParams;
+  const query = new URL(url).searchParams;
   return { paid: paid[id](query), free: id === 'rival-changes' ? rivals(true) : undefined };
 }
 
 function publicAcceptance(route) {
   const { paid, free } = exampleAcceptance(route);
   const schema = (rule) => ({ $schema: dialect, ...rule.schema });
+  const delivery = (rule) => ({ http_status: 200, response_schema: schema(rule) });
   return {
     id: route.id,
     request: { method: route.method, url: route.example_url },
-    paid: { http_status: 200, response_schema: schema(paid) },
-    ...(free && { free: { http_status: 200, response_schema: schema(free) } }),
+    paid: delivery(paid),
+    ...(free && { free: delivery(free) }),
+    ...(route.bare_example && route.url !== route.example_url && {
+      bare_example: { request: { method: route.method, url: route.url }, paid: delivery(exampleAcceptance(route, route.url).paid) },
+    }),
   };
 }
 

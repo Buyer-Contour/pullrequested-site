@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { recoverMessageAddress } from 'viem';
 import { emailCheckDiscovery, emailCheckPath, emailCheckPrice } from '../workers/email-check.mjs';
-import { fxRateDiscovery, fxRatePath, fxRatePrice } from '../workers/fx-rate.mjs';
+import { fxLatestDiscovery, fxRateDescription, fxRateDiscovery, fxRatePath, fxRatePrice, fxRateQuerySchema } from '../workers/fx-rate.mjs';
 import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath, ipLookupPrice } from '../workers/ip-lookup.mjs';
 import { weatherDiscovery, weatherPath, weatherPrice } from '../workers/weather.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
@@ -361,9 +361,10 @@ test('API and MCP discovery assets agree with the public site routes', async () 
     assert.equal(payment.price.amount, fxRatePrice);
     assert.deepEqual(payment.charge_once_per, fxRate.charge_once_per);
   }
-  const { FxRate, PaidNextLinks: fxNext } = spec.components.schemas;
+  const { FxLatestRates, FxRate, PaidNextLinks: fxNext } = spec.components.schemas;
   assert.deepEqual({ ...FxRate, properties: { ...FxRate.properties, next: fxNext } }, fxRateDiscovery.outputSchema);
-  assert.deepEqual(spec.components.schemas.FxRateQuery, fxRateDiscovery.querySchema);
+  assert.deepEqual({ ...FxLatestRates, properties: { ...FxLatestRates.properties, next: fxNext } }, fxLatestDiscovery.outputSchema);
+  assert.deepEqual(spec.components.schemas.FxRateQuery, fxRateQuerySchema);
   assert.ok(docsHtml.includes(fxRate.example_url.replaceAll('&', '&amp;')));
   assert.match(docsHtml, /id="fx-rate"/);
   assert.match(docsHtml, /get_fx_rate_link/);
@@ -705,7 +706,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + counterpartyCheckPath + '?address=' + counterpartyCheckDiscovery.queryParams.address,
     origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
-  ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice } });
+  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice } });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
 });
