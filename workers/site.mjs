@@ -7,7 +7,7 @@ import { emailCheckExample, emailCheckPath, handleEmailCheck } from './email-che
 import { followOnStatsPath } from './follow-on-stats.mjs';
 import { domainCheckExample, domainCheckPath, handleDomainCheck } from './domain-check.mjs';
 import { handlePackageCheck, packageCheckDiscovery, packageCheckPath } from './package-check.mjs';
-import { fxRateDiscovery, fxRatePath, handleFxRate } from './fx-rate.mjs';
+import { fxRateDescription, fxRateDiscovery, fxRatePath, handleFxRate } from './fx-rate.mjs';
 import { handleIpLookup, handleIpLookupData, ipLookupDataPath, ipLookupExample, ipLookupPath } from './ip-lookup.mjs';
 import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
@@ -70,7 +70,7 @@ function x402Discovery(request, url) {
     url.origin + counterpartyCheckPath + '?address=' + counterpartyCheckExample,
     url.origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
-  ], resource_descriptions: { [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice }, paid_answer: nextRouteDescription }, null, 2) + '\n';
+  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
   } });

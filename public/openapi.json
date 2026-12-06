@@ -4,7 +4,7 @@
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
     "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.0015 per non-empty result with a refundable prepaid Base USDC key, or via x402 (Base USDC) or Tempo MPP; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers ECB FX conversions, buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
-    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For clean markdown from any public URL use GET /api/mpp/web-read?url=https%3A%2F%2Fexample.com%2F. For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas?snapshot=latest. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. For domain registration and email DNS use GET /api/mpp/domain-check?domain=example.com. For npm and PyPI vulnerability checks use GET /api/mpp/package-check?ecosystem=npm&name=lodash&version=4.17.20. For ECB FX conversions use GET /api/mpp/fx-rate?base=EUR&quote=USD&amount=100&date=. For public IP ASN and geolocation use GET /api/mpp/ip-lookup?ip=8.8.8.8. For weather use GET /api/mpp/weather?city=Oslo&country=NO (or lat and lon). Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call For seven days of hourly ETH, Base USDC and ERC-8004 alerts, buy a watch at /api/mpp/wallet-watch with a nonzero address, then poll the returned URL for free using its watch token.",
+    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For clean markdown from any public URL use GET /api/mpp/web-read?url=https%3A%2F%2Fexample.com%2F. For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas?snapshot=latest. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. For domain registration and email DNS use GET /api/mpp/domain-check?domain=example.com. For npm and PyPI vulnerability checks use GET /api/mpp/package-check?ecosystem=npm&name=lodash&version=4.17.20. For the latest ECB rates against EUR use GET /api/mpp/fx-rate without parameters. For a single conversion use GET /api/mpp/fx-rate?base=EUR&quote=USD&amount=100&date=. For public IP ASN and geolocation use GET /api/mpp/ip-lookup?ip=8.8.8.8. For weather use GET /api/mpp/weather?city=Oslo&country=NO (or lat and lon). Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call For seven days of hourly ETH, Base USDC and ERC-8004 alerts, buy a watch at /api/mpp/wallet-watch with a nonzero address, then poll the returned URL for free using its watch token.",
     "contact": {
       "email": "dane@phantompipe.com"
     }
@@ -4726,7 +4726,7 @@
       "get": {
         "operationId": "getFxRate",
         "summary": "Convert currencies at ECB reference rates",
-        "description": "Convert currencies via EUR using ECB reference rates, with the rate, converted amount, actual observation date and source attribution. For weekends or holidays, use the latest common rate on or before the requested date. The underlying rates are available free of charge from the ECB. Supply base, quote and amount, or make a bare request for a discovery-only 402. Repeat with the same payer and normalized query on the same UTC day without another charge.",
+        "description": "Use ECB reference rates for price conversion, invoicing and multi-currency pricing. Convert currencies via EUR, with the rate, converted amount, actual observation date and source attribution. For weekends or holidays, use the latest common rate on or before the requested date. The underlying rates are available free of charge from the ECB. Omit all parameters for the latest complete set of rates against EUR, or supply base, quote and amount for a conversion. Both modes return a payable 402 without payment credentials. Repeat with the same payer and normalized query on the same UTC day without another charge.",
         "security": [
           {},
           {
@@ -4768,7 +4768,7 @@
               "intent": "charge",
               "currency": "0x20c0000000000000000000006a37da5c996874be",
               "amount": "1500",
-              "description": "ECB reference-rate currency conversion. The underlying reference rates are available free of charge from the ECB."
+              "description": "ECB reference rates for price conversion, invoicing and multi-currency pricing. The underlying reference rates are available free of charge from the ECB."
             }
           ],
           "price": {
@@ -4852,7 +4852,7 @@
       "post": {
         "operationId": "postFxRate",
         "summary": "Convert currencies at ECB reference rates",
-        "description": "Same fields and pricing as GET. Put the fields in a JSON body or the query, not both. An empty POST returns a discovery-only 402. The underlying reference rates are available free of charge from the ECB.",
+        "description": "Use ECB reference rates for price conversion, invoicing and multi-currency pricing. Same fields and pricing as GET. Put the fields in a JSON body or the query, not both. An empty POST requests the latest complete set of rates against EUR. Both modes return a payable 402 without payment credentials. The underlying reference rates are available free of charge from the ECB.",
         "security": [
           {},
           {
@@ -4894,7 +4894,7 @@
               "intent": "charge",
               "currency": "0x20c0000000000000000000006a37da5c996874be",
               "amount": "1500",
-              "description": "ECB reference-rate currency conversion. The underlying reference rates are available free of charge from the ECB."
+              "description": "ECB reference rates for price conversion, invoicing and multi-currency pricing. The underlying reference rates are available free of charge from the ECB."
             }
           ],
           "price": {
@@ -8777,11 +8777,14 @@
         }
       },
       "FxRateResult": {
-        "description": "Paid or previously purchased ECB reference-rate conversion.",
+        "description": "Paid or previously purchased ECB reference-rate snapshot or conversion.",
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/FxRate"
+              "oneOf": [
+                { "$ref": "#/components/schemas/FxRate" },
+                { "$ref": "#/components/schemas/FxLatestRates" }
+              ]
             },
             "example": {
               "base": "EUR",
@@ -8805,7 +8808,7 @@
         }
       },
       "FxRatePaymentRequired": {
-        "description": "Discovery-only challenge for a bare request, or payment required for a conversion. Do not pay a response marked discovery_only.",
+        "description": "Payable challenge for the latest rates or a conversion.",
         "headers": {
           "Payment-Required": {
             "schema": {
@@ -10667,13 +10670,227 @@
           }
         ]
       },
-      "FxRateQuery": {
+      "FxLatestRates": {
         "type": "object",
         "required": [
           "base",
-          "quote",
-          "amount"
+          "rates",
+          "rate_date",
+          "source_date",
+          "source_retrieved_at",
+          "snapshot_date",
+          "source_url",
+          "data_source",
+          "data_license",
+          "data_license_url",
+          "data_note",
+          "amount_usd"
         ],
+        "properties": {
+          "base": {
+            "const": "EUR"
+          },
+          "rates": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "AUD",
+              "BRL",
+              "CAD",
+              "CHF",
+              "CNY",
+              "CZK",
+              "DKK",
+              "EUR",
+              "GBP",
+              "HKD",
+              "HUF",
+              "IDR",
+              "ILS",
+              "INR",
+              "ISK",
+              "JPY",
+              "KRW",
+              "MXN",
+              "MYR",
+              "NOK",
+              "NZD",
+              "PHP",
+              "PLN",
+              "RON",
+              "SEK",
+              "SGD",
+              "THB",
+              "TRY",
+              "USD",
+              "ZAR"
+            ],
+            "properties": {
+              "AUD": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "BRL": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "CAD": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "CHF": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "CNY": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "CZK": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "DKK": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "EUR": {
+                "const": 1
+              },
+              "GBP": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "HKD": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "HUF": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "IDR": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "ILS": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "INR": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "ISK": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "JPY": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "KRW": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "MXN": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "MYR": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "NOK": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "NZD": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "PHP": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "PLN": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "RON": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "SEK": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "SGD": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "THB": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "TRY": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "USD": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "ZAR": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          },
+          "rate_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Latest common ECB observation date."
+          },
+          "source_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "source_retrieved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "snapshot_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "source_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "data_source": {
+            "const": "European Central Bank (ECB) euro foreign exchange reference rates"
+          },
+          "data_license": {
+            "const": "ECB copyright terms: free reuse with attribution and disclosure of calculations"
+          },
+          "data_license_url": {
+            "const": "https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html#c"
+          },
+          "data_note": {
+            "const": "The underlying reference rates are available free of charge from the ECB. Rates are currency units per EUR, not transaction rates."
+          },
+          "amount_usd": {
+            "const": "0.0015"
+          },
+          "next": {
+            "$ref": "#/components/schemas/PaidNextLinks"
+          }
+        }
+      },
+      "FxRateQuery": {
+        "type": "object",
+        "required": [],
         "additionalProperties": false,
         "properties": {
           "base": {
@@ -10700,7 +10917,11 @@
             "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
             "description": "YYYY-MM-DD from 1999-01-04 through today (UTC). Omit or leave blank for the latest rate."
           }
-        }
+        },
+        "anyOf": [
+          { "maxProperties": 0 },
+          { "required": ["base", "quote", "amount"] }
+        ]
       },
       "PrepaidRefund": {
         "type": "object",
