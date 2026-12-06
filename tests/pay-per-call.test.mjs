@@ -1500,11 +1500,14 @@ test('the hourly site handler persists a sanitized report covering every offer r
   assert.equal((await request(routeHealthPath, { method: 'PUT', body: '{}' })).status, 405);
 });
 
-test('route health accepts Base gas estimates with decimal-string prices', async () => {
+test('route health accepts a parameterless Base gas example with decimal-string prices', async (t) => {
   const { env } = fixture();
-  const report = await runRouteHealth((probe) => chargeForResult(probe, env, {
-    scope: baseGasPath, amount: '0.0015', description: 'Base gas estimates', result: baseGasDiscovery.outputExample,
-  }), offer.pay_per_call.filter(({ id }) => id === 'base-gas'));
+  t.mock.method(globalThis, 'fetch', (input, init) => {
+    assert.equal(new URL(input).origin, env.BASE_RPC_URL);
+    return gasRpc(init);
+  });
+  const report = await runRouteHealth((probe) => site.fetch(probe, env),
+    offer.pay_per_call.filter(({ id }) => id === 'base-gas'));
   assert.equal(report.routes[0].status, 'ok');
 });
 
