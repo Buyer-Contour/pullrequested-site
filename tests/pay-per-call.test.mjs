@@ -738,10 +738,13 @@ function fxLatestCsv(date = '2025-01-03') {
 }
 
 test('FX latest snapshot returns every supported rate and charges an empty GET or POST once per UTC day', async (t) => {
-  const { request, dbs } = fixture();
+  const { request, dbs, env } = fixture();
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2025-01-05T23:59:30Z') });
   let unavailable = false;
   let date = '2025-01-03';
+  let limited = false;
+  const limit = t.mock.fn(async () => ({ success: !limited }));
+  env.UK_COMPANY_LOOKUPS.limit = ({ key }) => key.startsWith('fx-rate:') ? limit() : Promise.resolve({ success: true });
   t.mock.method(globalThis, 'fetch', (target, init) => {
     const url = new URL(target);
     const codes = Object.keys(fxLatestDiscovery.outputExample.rates).filter((code) => code !== 'EUR');
@@ -763,13 +766,18 @@ test('FX latest snapshot returns every supported rate and charges an empty GET o
   assert.equal(body.data_license, fxLatestDiscovery.outputExample.data_license);
   assert.deepEqual(body.next, []);
   date = '2025-01-05';
+  limited = true;
+  unavailable = true;
   const post = () => request(fxRatePath, { method: 'POST', headers, body: '{}' });
   const repeat = await post();
   assert.equal(repeat.headers.get('Prepaid-Receipt'), first.headers.get('Prepaid-Receipt'));
   assert.deepEqual(await repeat.json(), body);
   assert.equal(ledger.get(account).balanceUnits, '3000');
+  assert.equal(limit.mock.callCount(), 1);
+  assert.equal((await request(fxRatePath)).status, 429);
   t.mock.timers.tick(60_000);
-  unavailable = true;
+  assert.equal((await post()).status, 429);
+  limited = false;
   const failure = await post();
   assert.equal(failure.status, 503);
   assert.equal(failure.headers.get('Retry-After'), '30');
@@ -780,6 +788,45 @@ test('FX latest snapshot returns every supported rate and charges an empty GET o
   assert.equal(next.status, 200);
   assert.equal((await next.json()).rate_date, date);
   assert.equal(ledger.get(account).balanceUnits, '1500');
+});
+
+test('FX x402 replays with the same or a new authorization bypass the fresh lookup limit for the paid wallet only', async (t) => {
+  const { env, request } = fixture();
+  env.CDP_API_KEY_ID = 'test-only';
+  env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const other = privateKeyToAccount('0x' + '3'.repeat(64));
+  let lookups = 0;
+  env.UK_COMPANY_LOOKUPS.limit = async () => ({ success: ++lookups <= 2 });
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256' }));
+  t.mock.method(console, 'info', () => {});
+  const calls = [];
+  const fetcher = t.mock.method(globalThis, 'fetch', (target) => {
+    const url = new URL(target);
+    if (url.hostname === 'data-api.ecb.europa.eu') return fxLatestCsv();
+    assert.ok([cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle'].includes(url.href));
+    calls.push(url.href);
+    return Response.json(url.pathname.endsWith('/verify') ? { isValid: true, payer: payer.address } :
+      { success: true, transaction: tx, network: 'eip155:8453', payer: payer.address });
+  });
+  const quote = await request(fxRatePath);
+  assert.equal(quote.status, 402);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const headers = await signX402V2(payer, offer, 'a', '1500');
+  const paid = await request(fxRatePath, { headers });
+  assert.equal(paid.status, 200);
+  const body = await paid.json();
+  for (const authorization of [headers, await signX402V2(payer, offer, 'b', '1500')]) {
+    const repeat = await request(fxRatePath, { headers: authorization });
+    assert.equal(repeat.status, 200);
+    assert.equal(repeat.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
+    assert.deepEqual(await repeat.json(), body);
+  }
+  assert.equal(lookups, 2);
+  assert.equal((await request(fxRatePath, { headers: await signX402V2(other, offer, 'c', '1500') })).status, 429);
+  assert.deepEqual(calls, [cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle']);
+  assert.equal(fetcher.mock.callCount(), 4);
 });
 
 test('FX computes cross rates on the latest common date and charges a normalized query once per UTC day', async (t) => {

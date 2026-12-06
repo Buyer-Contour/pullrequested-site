@@ -230,7 +230,7 @@ export async function handleFxRate(request, env) {
   let query;
   try { query = parseFxRate(await readInput(request), today); }
   catch (error) { return fail(error.message, 400); }
-  const prepare = async () => {
+  const result = async () => {
     try {
       const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
       if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'fx-rate:' + ip })).success) {
@@ -242,8 +242,7 @@ export async function handleFxRate(request, env) {
         503, { 'Retry-After': retryAfter });
     }
   };
-  const result = query ? await prepare() : prepare;
-  if (result instanceof Response) return result;
   return chargeForResult(request, env, { ...terms, scope: fxRatePath + ':' + new URLSearchParams(query),
-    ...(query ? {} : { discovery: fxLatestDiscovery, exposeInputSchema: true }), result, free: false });
+    ...(query ? {} : { discovery: fxLatestDiscovery, exposeInputSchema: true }),
+    result, free: false, recoverX402: true, replaySnapshot: today });
 }

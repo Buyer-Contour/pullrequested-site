@@ -170,6 +170,7 @@ function settle(env, input) {
 }
 
 const orderKey = (scope) => 'purchase:order::' + scope;
+const dailyPurchaseKey = (payer, snapshot, scope) => 'purchase:' + payer + ':' + snapshot + ':' + scope;
 
 function paidOrderResponse(paid, version = paid.version) {
   const headers = paid.prepaidReceipt ? { 'Prepaid-Receipt': paid.prepaidReceipt }
@@ -221,7 +222,7 @@ async function charge(request, env, {
   amount, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
   sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
   oncePerOrder = false, perPayment = false,
-  recoverX402 = false,
+  recoverX402 = false, replaySnapshot,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -250,6 +251,10 @@ async function charge(request, env, {
     const keyHash = bearer ? await prepaidKeyHash(authorization) : null;
     if (bearer && !keyHash) return fail('invalid_prepaid_key', 401);
     if (sample && !keyHash) return fail('sample_requires_prepaid_key', 401);
+    if (bearer && replaySnapshot) {
+      const existing = await prepaidRequest(env, '/prepaid/paid-purchase', { keyHash, scope, snapshot: replaySnapshot });
+      if (existing.status !== 404) return existing;
+    }
     if (authorization !== null && !bearer && free !== true) {
       const units = usdUnits(amount);
       const { config, payment } = createPayment(env, pullOnly);
@@ -349,7 +354,7 @@ async function charge(request, env, {
       proof = await parseX402(legacyX402 ?? modernX402, version);
       if (!proof || proof.units !== usdUnits(amount)) return fail('invalid_x402_credential', 400);
       const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'base:' + proof.nonce,
-        baseAttempt: { amount, proof, version, perPayment, recoverX402 } });
+        baseAttempt: { amount, proof, version, perPayment, recoverX402 }, snapshot: replaySnapshot });
       if (existing.status !== 404) return existing;
     }
     if (discoveryOnly) result = {};
@@ -523,13 +528,17 @@ export class PayPerCallLedger {
       return paid?.paid ? paidOrderResponse(paid) : new Response(null, { status: 404 });
     }
     if (request.method === 'POST' && path === '/paid-payment') {
-      const { scope, payer, identity, baseAttempt } = await request.json();
+      const { scope, payer, identity, baseAttempt, snapshot } = await request.json();
       return this.queuePayment(() => {
         const mapped = this.storage.kv.get('nonce:' + payer + ':' + identity);
         if (mapped && mapped.scope !== scope) return failure('payment_query_mismatch', 400);
         const saved = mapped && this.storage.kv.get(mapped.key);
         if (saved?.paid) return paidOrderResponse({ ...saved, payer }, baseAttempt?.version);
         if (saved?.version && baseAttempt) return this.settlePayment({ ...baseAttempt, scope, result: saved.result });
+        if (!mapped && snapshot && baseAttempt) {
+          const daily = this.storage.kv.get(dailyPurchaseKey(payer, snapshot, scope));
+          if (daily?.paid) return this.settlePayment({ ...baseAttempt, scope, result: daily.result });
+        }
         return new Response(null, { status: 404 });
       });
     }
@@ -649,7 +658,7 @@ export class PayPerCallLedger {
     const identity = version ? 'base:' + proof.nonce : 'tempo:' + proof.hash;
     const snapshot = result.snapshot_date ?? sourceAt?.slice(0, 10) ?? '';
     const key = oncePerOrder ? orderKey(scope)
-      : 'purchase:' + proof.payer + ':' + (perPayment ? identity.replace(':', '-') : snapshot) + ':' + scope;
+      : dailyPurchaseKey(proof.payer, perPayment ? identity.replace(':', '-') : snapshot, scope);
     const nonceKey = 'nonce:' + proof.payer + ':' + identity;
     const paymentIdentity = oncePerOrder ? proof.payer + ':' + identity : identity;
     const mapped = this.storage.kv.get(nonceKey);
