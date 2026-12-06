@@ -70,7 +70,7 @@ function checkBazaarMetadata(status, header) {
 }
 
 export function createListingCheck({ probe = runX402Checks, charge = chargeForResult } = {}) {
-  return async function listingCheck(request, env) {
+  return async function listingCheck(request, env, fetcher = fetch) {
     if (request.method !== 'GET') {
       const response = fail('method_not_allowed', 405, { Allow: 'GET' });
       return request.method === 'HEAD' ? new Response(null, response) : response;
@@ -95,7 +95,7 @@ export function createListingCheck({ probe = runX402Checks, charge = chargeForRe
         let paymentHeader;
         const { bare_path: bare, checks } = await probe(url, {
           async fetcher(resource, init) {
-            const response = await fetch(resource, init);
+            const response = await fetcher(resource, init);
             if (resource === url && response.status === 402) {
               const header = response.headers.get('Payment-Required');
               if (header?.length <= 32 * 1024) paymentHeader = header;
