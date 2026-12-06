@@ -188,6 +188,10 @@ async function fingerprint(authorization) {
   return Buffer.from(hash).toString('hex');
 }
 
+export function isRouteHealthProbe(request) {
+  return routeHealthProbes.has(request);
+}
+
 export async function probePaidRoute(fetcher, url, method) {
   const request = new Request(url, { method, headers: { Accept: 'application/json' } });
   const probe = {};

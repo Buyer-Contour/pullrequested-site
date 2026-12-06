@@ -14,7 +14,7 @@ import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { handleMcp } from './mcp.mjs';
 import { nextRouteDescription } from './next-routes.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
-import { chargeForResult, ledgerExportPath, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
+import { chargeForResult, isRouteHealthProbe, ledgerExportPath, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { createRivalChanges, rivalsExample } from './rival-changes.mjs';
@@ -45,7 +45,7 @@ export { MetWeather } from './weather.mjs';
 export { IpLookupData } from './ip-lookup.mjs';
 export { PayPerCallLedger as UkCompanyResults } from './pay-per-call.mjs';
 
-const handleRivalChanges = createRivalChanges({ charge: chargeForResult });
+const handleRivalChanges = createRivalChanges({ charge: chargeForResult, isReadOnly: isRouteHealthProbe });
 
 function x402Discovery(request, url) {
   const body = JSON.stringify({ version: 1, resources: [

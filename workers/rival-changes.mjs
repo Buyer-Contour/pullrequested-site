@@ -191,7 +191,7 @@ async function readParams(request) {
 const terms = { description: 'Weekly rival changes, ' + fieldPrice + ' per changed field',
   docsUrl: 'https://phantompipe.com/docs/#rival-changes', source: rivalsSource, discovery: rivalsDiscovery };
 
-export function createRivalChanges({ charge, check = checkRivals, now = Date.now }) {
+export function createRivalChanges({ charge, check = checkRivals, now = Date.now, isReadOnly = () => false }) {
   return async function handleRivalChanges(request, env) {
     let sourceAt = null;
     let filter = null;
@@ -225,18 +225,22 @@ export function createRivalChanges({ charge, check = checkRivals, now = Date.now
 
     try {
       const store = env.RIVAL_SNAPSHOTS.getByName('rival-weeks');
-      let { snapshot, previous } = await (await store.fetch('https://rivals.internal/week?week=' + week)).json();
+      const readOnly = isReadOnly(request);
+      const weekUrl = 'https://rivals.internal/week?week=' + week + (readOnly ? '&read_only=1' : '');
+      let { snapshot, previous } = await (await store.fetch(weekUrl)).json();
       if (!snapshot) {
         if (week !== current) return failure('week_not_tracked', 404, 'Omit week for the current UTC week or provide a tracked week.');
         const checked = await check(fetch, now());
         sourceAt = checked[0]?.checked_at ?? null;
         if (checked.every((row) => row.value === null)) return failure('rival_sources_unavailable', 502, 'Retry later; no payment was attempted.');
-        const saved = await store.fetch('https://rivals.internal/week', {
-          method: 'POST',
-          body: JSON.stringify({ week, taken_at: sourceAt, rows: carryForward(checked, previous) }),
-        });
-        if (!saved.ok) return failure('rival_changes_unavailable', 503, 'Retry later; no payment was attempted.');
-        ({ snapshot, previous } = await saved.json());
+        snapshot = { week, taken_at: sourceAt, rows: carryForward(checked, previous) };
+        if (!readOnly) {
+          const saved = await store.fetch('https://rivals.internal/week', {
+            method: 'POST', body: JSON.stringify(snapshot),
+          });
+          if (!saved.ok) return failure('rival_changes_unavailable', 503, 'Retry later; no payment was attempted.');
+          ({ snapshot, previous } = await saved.json());
+        }
       }
       const result = weeklyReport(snapshot, previous, selected);
       sourceAt = result.source_retrieved_at;
@@ -261,23 +265,29 @@ export class RivalSnapshots {
     this.kv = ctx.storage.kv;
   }
 
-  weeks(week) {
-    if (!this.kv.get('seeded')) {
+  weeks(week, readOnly = false) {
+    const unseeded = !this.kv.get('seeded');
+    if (unseeded && !readOnly) {
       this.kv.put('week:' + seedWeek.week, seedWeek);
       this.kv.put('seeded', true);
     }
-    const snapshot = this.kv.get('week:' + week) ?? null;
+    const virtualSeed = readOnly && unseeded ? seedWeek : null;
+    const snapshot = this.kv.get('week:' + week) ?? (virtualSeed?.week === week ? virtualSeed : null);
     if (snapshot && 'compared_with' in snapshot) {
       return { snapshot, previous: snapshot.compared_with ? this.kv.get('week:' + snapshot.compared_with) ?? null : null };
     }
     const [before] = [...this.kv.list({ prefix: 'week:', end: 'week:' + week, reverse: true, limit: 1 })];
-    return { snapshot, previous: before?.[1] ?? null };
+    const previous = before?.[1];
+    return { snapshot, previous: virtualSeed && virtualSeed.week < week && (!previous || previous.week < virtualSeed.week)
+      ? virtualSeed : previous ?? null };
   }
 
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname !== '/week') return new Response(null, { status: 404 });
-    if (request.method === 'GET') return Response.json(this.weeks(url.searchParams.get('week')));
+    if (request.method === 'GET') {
+      return Response.json(this.weeks(url.searchParams.get('week'), url.searchParams.get('read_only') === '1'));
+    }
     if (request.method !== 'POST') return new Response(null, { status: 405 });
     const input = await request.json();
     if (!weekPattern.test(input.week) || !Array.isArray(input.rows)) return new Response(null, { status: 400 });
