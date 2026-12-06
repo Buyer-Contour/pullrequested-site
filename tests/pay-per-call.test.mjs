@@ -54,6 +54,7 @@ import { sanctionsCheckDiscovery, sanctionsCheckExample, sanctionsCheckPath, san
 import { counterpartyCheckDiscovery, counterpartyCheckExample, counterpartyCheckPath, counterpartyCheckPrice, counterpartySources } from '../workers/counterparty-check.mjs';
 import { SanctionsSnapshots, sanctionsSources } from '../workers/sanctions-sources.mjs';
 import { fetchSanctionsTls } from '../workers/sanctions-transport.mjs';
+import { exampleAcceptance, routeAcceptancePath } from '../workers/route-acceptance.mjs';
 import { routeHealthPath, runRouteHealth } from '../workers/route-health.mjs';
 import offer from '../public/offer.json' with { type: 'json' };
 
@@ -1502,13 +1503,150 @@ test('the hourly site handler persists a sanitized report covering every offer r
 
 test('route health accepts a parameterless Base gas example with decimal-string prices', async (t) => {
   const { env } = fixture();
+  const requests = [];
   t.mock.method(globalThis, 'fetch', (input, init) => {
     assert.equal(new URL(input).origin, env.BASE_RPC_URL);
     return gasRpc(init);
   });
-  const report = await runRouteHealth((probe) => site.fetch(probe, env),
+  const report = await runRouteHealth((probe) => {
+    requests.push(probe.url);
+    return site.fetch(probe, env);
+  },
     offer.pay_per_call.filter(({ id }) => id === 'base-gas'));
+  assert.deepEqual(requests, [origin + baseGasPath]);
   assert.equal(report.routes[0].status, 'ok');
+  assert.deepEqual(report.routes[0].bare, { http_status: 402, mpp: true, x402: true });
+  assert.deepEqual(report.routes[0].example, { status: 'ok', http_status: 402 });
+});
+
+test('route health retries only 503 examples once, after the first sweep', async () => {
+  const { env, dbs } = fixture();
+  const routes = offer.pay_per_call.filter(({ id }) => ['fx-rate', 'base-gas', 'weather'].includes(id));
+  const requests = [];
+  const report = await runRouteHealth((probe) => {
+    requests.push(probe.url);
+    const route = routes.find(({ url }) => probe.url.split('?')[0] === url);
+    const example = probe.url === route.example_url;
+    if (example && route.id === 'fx-rate') return new Response(null, { status: 503 });
+    if (example && route.id === 'weather') return new Response(null, { status: 400 });
+    if (example && requests.filter((url) => url === probe.url).length === 1) {
+      return new Response(null, { status: 503 });
+    }
+    return chargeForResult(probe, env, {
+      scope: new URL(route.url).pathname, amount: '0.0015', description: 'Example route',
+      result: route.id === 'fx-rate' ? fxLatestDiscovery.outputExample : baseGasDiscovery.outputExample,
+    });
+  }, routes);
+  assert.deepEqual(requests, [
+    ...routes.flatMap(({ url, example_url }) => url === example_url ? [url] : [url, example_url]),
+    ...routes.filter(({ id }) => id !== 'weather').map(({ example_url }) => example_url),
+  ]);
+  assert.deepEqual(report.routes.map(({ id, status, example }) => [id, status, example.http_status]), [
+    ['fx-rate', 'broken', 503], ['weather', 'broken', 400], ['base-gas', 'ok', 402],
+  ]);
+  assert.equal(dbs.size, 0);
+});
+
+test('FX health checks both the payable bare table and the weekend conversion', async (t) => {
+  const { env, dbs } = fixture();
+  const route = offer.pay_per_call.find(({ id }) => id === 'fx-rate');
+  const reads = [];
+  t.mock.method(globalThis, 'fetch', (target) => {
+    const url = new URL(target);
+    const latest = url.pathname.includes('+');
+    reads.push(latest ? 'latest' : 'weekend');
+    if (!latest) return fxCsv(['USD', '2025-01-03', 1.0299]);
+    return reads.length === 1 ? new Response(null, { status: 503 }) : fxLatestCsv();
+  });
+  const report = await runRouteHealth((probe) => site.fetch(probe, env), [route]);
+  assert.deepEqual(reads, ['latest', 'weekend', 'latest']);
+  assert.equal(report.status, 'ok');
+  assert.deepEqual(report.routes[0].bare.example, { status: 'ok', http_status: 402 });
+  assert.deepEqual(report.routes[0].example, { status: 'ok', http_status: 402 });
+  const incomplete = await runRouteHealth((probe) => probe.url === route.url
+    ? chargeForResult(probe, env, { scope: fxRatePath, amount: '0.0015', description: 'Incomplete rates',
+      result: { ...fxLatestDiscovery.outputExample, rates: { EUR: 1, USD: 1.0299 } } })
+    : site.fetch(probe, env), [route]);
+  assert.equal(incomplete.routes[0].status, 'broken');
+  assert.deepEqual(incomplete.routes[0].bare.example, {
+    status: 'broken', http_status: 402, note: 'Prepared answer is missing expected content.',
+  });
+  assert.equal(incomplete.routes[0].example.status, 'ok');
+  assert.equal(dbs.size, 0);
+});
+
+test('the site publishes a free acceptance contract for each exact offer example', async () => {
+  const request = (path, init) => site.fetch(new Request(origin + path, init), {});
+  const response = await request(routeAcceptancePath);
+  assert.equal(response.status, 200);
+  const { routes } = await response.json();
+  assert.deepEqual(routes.map(({ id, request }) => [id, request]),
+    offer.pay_per_call.map(({ id, method, example_url }) => [id, { method, url: example_url }]));
+  assert.ok(routes.every(({ paid }) => paid.http_status === 200 && paid.response_schema.required.includes('source_retrieved_at')));
+  const route = (id) => routes.find((contract) => contract.id === id);
+  const fx = route('fx-rate');
+  assert.ok(fx.paid.response_schema.required.includes('converted_amount'));
+  assert.deepEqual(fx.bare_example.request, { method: 'GET', url: origin + fxRatePath });
+  assert.deepEqual(fx.bare_example.paid.response_schema.properties.rates.required,
+    fxLatestDiscovery.outputSchema.properties.rates.required);
+  const gas = route('base-gas');
+  assert.deepEqual(gas.request, { method: 'GET', url: origin + baseGasPath });
+  assert.ok(gas.paid.response_schema.required.includes('bands'));
+  assert.equal(gas.bare_example, undefined);
+  assert.deepEqual(routes.filter(({ free }) => free).map(({ id }) => id), ['rival-changes']);
+  const rival = route('rival-changes').free;
+  assert.equal(rival.http_status, 200);
+  assert.equal(rival.response_schema.properties.changed_fields.const, 0);
+  assert.equal(rival.response_schema.properties.amount_usd.const, '0.00');
+  const ip = route('ip-lookup');
+  assert.deepEqual(ip.paid.response_schema.required, ['source_retrieved_at', 'ip', 'asn', 'as_owner', 'country']);
+  assert.equal(ip.paid.response_schema.properties.ip.const, '8.8.8.8');
+  assert.equal(ip.paid.response_schema.properties.asn.minimum, 1);
+  const { acceptance_test } = offer.pay_per_call.find(({ id }) => id === ip.id);
+  assert.equal(acceptance_test, origin + routeAcceptancePath + '?route=ip-lookup');
+  const single = await site.fetch(new Request(acceptance_test), {});
+  assert.deepEqual(await single.json(), ip);
+  assert.equal((await request(routeAcceptancePath + '?route=listing-order')).status, 404);
+  assert.equal((await request(routeAcceptancePath, { method: 'POST' })).status, 405);
+});
+
+test('published acceptance schemas reject contradictory sanctions and rival reports', async () => {
+  const response = await site.fetch(new Request(origin + routeAcceptancePath), {});
+  const { routes } = await response.json();
+  const contract = (id) => routes.find((route) => route.id === id);
+  const internal = (id) => exampleAcceptance(offer.pay_per_call.find((route) => route.id === id));
+  const valid = (schema, info) => validateDiscoveryExtension({ schema, info }).valid;
+  const source_retrieved_at = '2026-12-06T00:00:00Z';
+  const sanctions = { source_retrieved_at, list_dates: { ofac_sdn: '2026-12-06', uk_sanctions_list: '2026-12-06' } };
+  const matches = [{ name: 'example' }];
+  for (const [match, rows, expected] of [[true, matches, true], [true, [], false], [false, matches, false], [false, [], true]]) {
+    const result = { ...sanctions, match, matches: rows };
+    assert.equal(valid(contract('sanctions-check').paid.response_schema, result), expected);
+    assert.equal(internal('sanctions-check').paid.accepts(result), expected);
+    const example = counterpartyCheckDiscovery.outputExample;
+    const counterparty = { ...example, wallet_check: { ...example.wallet_check, block_number: 123 }, sanctions_check: result };
+    assert.equal(valid(contract('counterparty-check').paid.response_schema, counterparty), expected);
+    assert.equal(internal('counterparty-check').paid.accepts(counterparty), expected);
+  }
+
+  const baseline = { source_url: 'https://example.com', status: 'baseline', value: 'example' };
+  const changed = { ...baseline, status: 'changed' };
+  const free = { week: '2026-W49', source_retrieved_at, changed_fields: 0, amount_usd: '0.00', rows: [baseline] };
+  const rival = contract('rival-changes');
+  const predicate = internal('rival-changes');
+  for (const [kind, result, expected] of [
+    ['free', free, true],
+    ['free', { ...free, rows: [baseline, changed] }, false],
+    ['paid', { ...free, changed_fields: 1, rows: [baseline, changed] }, true],
+    ['paid', { ...free, changed_fields: 1 }, false],
+  ]) {
+    assert.equal(valid(rival[kind].response_schema, result), expected);
+    assert.equal(predicate[kind].accepts(result), expected);
+  }
+  const inconsistentCount = { ...free, changed_fields: 2, rows: [baseline, changed] };
+  assert.equal(valid(rival.paid.response_schema, inconsistentCount), true);
+  assert.equal(predicate.paid.accepts(inconsistentCount), false);
+  assert.deepEqual(rival.paid.rules, ['changed_fields must equal the number of rows with status "changed".']);
 });
 
 function enableAlerts(env, alerts, recipient = 'dane@phantompipe.com') {
@@ -6172,11 +6310,15 @@ test('counterparty-check bundles wallet-check, name-lookup and sanctions-check w
   } };
   const snapshots = new SanctionsSnapshots({ storage: { sql, transactionSync: (fn) => fn() } });
   env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: (url, init) => snapshots.fetch(new Request(url, init)) }) };
+  const chainReads = [];
   const counterpartyFetch = async (url, init) => {
     assert.equal(init.redirect, 'manual');
     if (sanctionsFeeds.has(url)) return new Response(sanctionsFeeds.get(url));
     const parsed = JSON.parse(init.body);
-    if (ethRpcOrigins.includes(new URL(url).origin)) return nameRpc(url, init);
+    if (ethRpcOrigins.includes(new URL(url).origin)) {
+      chainReads.push('name:' + parsed.method);
+      return nameRpc(url, init);
+    }
     if (parsed.method === 'eth_call' && [
       '0xB94704422c2a1E396835A571837Aa5AE53285a95',
       '0x0000000000D8e504002cC26E3Ec46D81971C1664',
@@ -6185,6 +6327,7 @@ test('counterparty-check bundles wallet-check, name-lookup and sanctions-check w
     const normalizedBody = parsed.method === 'eth_call'
       ? init.body.replace(new RegExp(sanctionsAddress.slice(2), 'gi'), counterpartyCheckExample.slice(2).toLowerCase())
       : init.body.replace(new RegExp(sanctionsAddress.slice(2), 'gi'), counterpartyCheckExample.slice(2));
+    chainReads.push('wallet:' + parsed.method);
     return walletRpc({ ...init, body: normalizedBody });
   };
   t.mock.method(globalThis, 'fetch', counterpartyFetch);
@@ -6192,6 +6335,9 @@ test('counterparty-check bundles wallet-check, name-lookup and sanctions-check w
   // Unpaid valid request returns payable 402 at 0.004
   const unpaid = await request(counterpartyCheckPath + '?address=' + counterpartyCheckExample);
   assert.equal(unpaid.status, 402);
+  const firstNameRead = chainReads.findIndex((read) => read.startsWith('name:'));
+  const lastWalletRead = chainReads.lastIndexOf('wallet:eth_getTransactionCount');
+  assert.ok(lastWalletRead >= 0 && firstNameRead > lastWalletRead, 'finish the wallet read before starting name RPC calls');
   const unpaidOffer = JSON.parse(Buffer.from(unpaid.headers.get('Payment-Required'), 'base64'));
   assert.equal(unpaidOffer.accepts[0].amount, '4000');
   assert.equal(unpaidOffer.accepts[0].payTo, basePayTo);

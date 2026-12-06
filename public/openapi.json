@@ -34,6 +34,44 @@
     }
   },
   "paths": {
+    "/api/health/acceptance": {
+      "get": {
+        "operationId": "getRouteAcceptance",
+        "summary": "Read the paid route example acceptance contracts",
+        "description": "Free to read. Each contract gives the exact published request and JSON Schema for its successful delivery, plus an alternative free delivery or payable bare-path example where applicable.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "route",
+            "in": "query",
+            "description": "An offer.json pay_per_call route ID. Omit it to list all contracts.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One contract when route is specified; otherwise all contracts in routes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    { "$ref": "#/components/schemas/RouteAcceptance" },
+                    {
+                      "type": "object",
+                      "required": ["routes"],
+                      "properties": {
+                        "routes": { "type": "array", "items": { "$ref": "#/components/schemas/RouteAcceptance" } }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": { "description": "Unknown paid route ID." }
+        }
+      }
+    },
     "/api/prepaid/keys": {
       "post": {
         "summary": "Create a prepaid buyer account and key",
@@ -9554,6 +9592,44 @@
       }
     },
     "schemas": {
+      "RouteAcceptance": {
+        "type": "object",
+        "required": ["id", "request", "paid"],
+        "properties": {
+          "id": { "type": "string" },
+          "request": {
+            "type": "object",
+            "required": ["method", "url"],
+            "properties": {
+              "method": { "type": "string" },
+              "url": { "type": "string", "format": "uri" }
+            }
+          },
+          "paid": { "$ref": "#/components/schemas/RouteAcceptanceDelivery" },
+          "free": { "$ref": "#/components/schemas/RouteAcceptanceDelivery" },
+          "bare_example": {
+            "type": "object",
+            "required": ["request", "paid"],
+            "properties": {
+              "request": { "$ref": "#/components/schemas/RouteAcceptance/properties/request" },
+              "paid": { "$ref": "#/components/schemas/RouteAcceptanceDelivery" }
+            }
+          }
+        }
+      },
+      "RouteAcceptanceDelivery": {
+        "type": "object",
+        "required": ["http_status", "response_schema"],
+        "properties": {
+          "http_status": { "const": 200 },
+          "response_schema": { "type": "object", "description": "JSON Schema 2020-12 for the successful delivery body." },
+          "rules": {
+            "type": "array",
+            "description": "Additional acceptance rules that cannot be expressed by the response schema.",
+            "items": { "type": "string" }
+          }
+        }
+      },
       "IpLookupQuery": {
         "type": "object",
         "required": [
