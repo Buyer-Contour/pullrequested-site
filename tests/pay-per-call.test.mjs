@@ -55,7 +55,7 @@ import { counterpartyCheckDiscovery, counterpartyCheckExample, counterpartyCheck
 import { SanctionsSnapshots, sanctionsSources } from '../workers/sanctions-sources.mjs';
 import { fetchSanctionsTls } from '../workers/sanctions-transport.mjs';
 import { exampleAcceptance, routeAcceptancePath } from '../workers/route-acceptance.mjs';
-import { routeHealthPath, runRouteHealth } from '../workers/route-health.mjs';
+import { routeHealthPath, routeHealthRunPath, runRouteHealth } from '../workers/route-health.mjs';
 import offer from '../public/offer.json' with { type: 'json' };
 
 const origin = 'https://phantompipe.com';
@@ -1501,6 +1501,41 @@ test('the hourly site handler persists a sanitized report covering every offer r
   assert.equal((await request(routeHealthPath, { method: 'PUT', body: '{}' })).status, 405);
 });
 
+test('only an authorized POST can run the route health sweep and return its persisted report', async (t) => {
+  const { env, request } = fixture();
+  const upstream = t.mock.method(globalThis, 'fetch', () => new Response(null, { status: 503 }));
+  const logs = t.mock.method(console, 'info', () => {});
+  const waitUntil = t.mock.fn();
+  const ctx = { waitUntil };
+  const trigger = (method, authorization) => {
+    const headers = authorization ? { Authorization: authorization } : {};
+    const req = Object.assign(new Request(origin + routeHealthRunPath, { method, headers }), { cf: { colo: 'IAD' } });
+    return site.fetch(req, env, ctx);
+  };
+  assert.equal((await trigger('POST', 'Bearer route-health-test')).status, 404);
+  env.LEDGER_EXPORT_TOKEN = 'route-health-test';
+  assert.equal((await trigger('POST')).status, 401);
+  assert.equal((await trigger('POST', 'Bearer wrong')).status, 401);
+  const wrongMethod = await trigger('GET', 'Bearer route-health-test');
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.headers.get('Allow'), 'POST');
+  assert.equal(upstream.mock.callCount(), 0);
+  assert.equal(waitUntil.mock.callCount(), 0);
+  assert.equal(logs.mock.callCount(), 0);
+
+  const completed = await trigger('POST', 'Bearer route-health-test');
+  assert.equal(completed.status, 200);
+  assert.equal(completed.headers.get('Cache-Control'), 'no-store');
+  assert.equal(waitUntil.mock.callCount(), 0);
+  assert.deepEqual(logs.mock.calls[0].arguments, ['route_health_manual_start', { colo: 'IAD' }]);
+  const response = await request(routeHealthPath);
+  assert.equal(response.status, 200);
+  const report = await response.json();
+  assert.deepEqual(await completed.json(), report);
+  assert.deepEqual(report.routes.map(({ id }) => id), offer.pay_per_call.map(({ id }) => id));
+  assert.equal(report.routes.find(({ id }) => id === 'fx-rate').example.http_status, 503);
+});
+
 test('route health accepts a parameterless Base gas example with decimal-string prices', async (t) => {
   const { env } = fixture();
   const requests = [];
@@ -1573,6 +1608,37 @@ test('FX health checks both the payable bare table and the weekend conversion', 
   });
   assert.equal(incomplete.routes[0].example.status, 'ok');
   assert.equal(dbs.size, 0);
+});
+
+test('health probes log sanitized FX and counterparty upstream failure reasons', async (t) => {
+  const { env, request } = fixture();
+  const diagnostics = t.mock.method(console, 'warn', () => {});
+  t.mock.method(console, 'error', () => {});
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: async () => Response.json({ matches: [] }) }) };
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    if (url.hostname === 'data-api.ecb.europa.eu') {
+      if (url.pathname.includes('+')) throw new Error('Too many subrequests.');
+      return new Response(null, { status: 503, headers: { 'CF-Ray': 'a1b2c3d4e5f6abcd-FRA' } });
+    }
+    if (url.origin === env.BASE_RPC_URL) throw new DOMException('RPC detail not logged', 'TimeoutError');
+    throw new Error('RPC detail not logged');
+  });
+  assert.equal((await request(fxRatePath, { headers: { 'X-Route-Health': 'true' } })).status, 503);
+  assert.equal((await request(counterpartyCheckPath + '?address=' + counterpartyCheckExample)).status, 503);
+  assert.deepEqual(diagnostics.mock.calls, []);
+  const routes = offer.pay_per_call.filter(({ id }) => ['fx-rate', 'counterparty-check'].includes(id));
+  const report = await runRouteHealth((probe) => site.fetch(probe, env), routes);
+  assert.deepEqual(report.routes.map(({ example }) => example.http_status), [503, 503]);
+  assert.deepEqual(new Set(diagnostics.mock.calls.map(({ arguments: [event, { stage, reason }] }) => event + ':' + stage + ':' + reason)), new Set([
+    'route_health_upstream_failure:fx-rate:latest:subrequest_limit',
+    'route_health_upstream_failure:fx-rate:conversion:upstream_http_503',
+    'route_health_upstream_failure:counterparty-check:wallet-rpc:timeout_or_abort',
+    'route_health_upstream_failure:counterparty-check:wallet-rpc:other',
+  ]));
+  const conversion = diagnostics.mock.calls.find(({ arguments: [, diagnostic] }) => diagnostic.stage === 'fx-rate:conversion');
+  assert.equal(conversion.arguments[1].upstream_ray, 'a1b2c3d4e5f6abcd-FRA');
+  assert.doesNotMatch(JSON.stringify(diagnostics.mock.calls.map(({ arguments: args }) => args)), /detail not logged|https:\/\//);
 });
 
 test('the site publishes a free acceptance contract for each exact offer example', async () => {

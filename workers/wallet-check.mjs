@@ -119,10 +119,11 @@ async function readSnapshot(url, address, watchOnly = false) {
       method: 'POST', redirect: 'manual', signal, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }),
     });
-    if (!response.ok) throw new Error('base_rpc_unavailable');
+    const cause = { upstreamStatus: response.status, upstreamRay: response.headers.get('CF-Ray') };
+    if (!response.ok) throw new Error('base_rpc_unavailable', { cause });
     const data = await response.json();
     if (data?.jsonrpc !== '2.0' || data.id !== requestId || data.error || !Object.hasOwn(data, 'result')) {
-      throw new Error('invalid_rpc_response');
+      throw new Error('invalid_rpc_response', { cause });
     }
     return data.result;
   }
@@ -167,10 +168,10 @@ const fail = (error, status, headers) => failure(error, status, null, headers, s
 const terms = { amount: walletCheckPrice, description: 'Base wallet and ERC-8004 agent registration check',
   docsUrl: walletCheckDocs, source, discovery: walletCheckDiscovery };
 
-export async function runWalletCheck(env, address) {
+export async function runWalletCheck(env, address, onRpcFailure) {
   for (const url of new Set([env.BASE_RPC_URL?.trim(), defaultRpc, fallbackRpc].filter(Boolean))) {
     try { return await readSnapshot(url, address); }
-    catch {}
+    catch (error) { onRpcFailure?.(error); }
   }
   throw new Error('source_unavailable');
 }

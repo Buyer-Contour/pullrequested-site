@@ -1,5 +1,5 @@
 import { nextLinksSchema } from './next-routes.mjs';
-import { chargeForResult, failure } from './pay-per-call.mjs';
+import { chargeForResult, failure, logRouteHealthFailure } from './pay-per-call.mjs';
 
 export const fxRatePath = '/api/mpp/fx-rate';
 export const fxRateDocs = 'https://phantompipe.com/docs/#fx-rate';
@@ -153,10 +153,11 @@ async function readInput(request) {
 
 async function readObservations(sourceUrl, codes, end) {
   const response = await fetch(sourceUrl, { redirect: 'manual', signal: AbortSignal.timeout(ecbTimeoutMs) });
-  if (!response.ok) throw new Error('ecb_unavailable');
+  const cause = { upstreamStatus: response.status, upstreamRay: response.headers.get('CF-Ray') };
+  if (!response.ok) throw new Error('ecb_unavailable', { cause });
   const [header, ...rows] = (await response.text()).trim().split(/\r?\n/);
   if (header !== 'KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE') {
-    throw new Error('invalid_ecb_csv');
+    throw new Error('invalid_ecb_csv', { cause });
   }
   const observations = new Map();
   for (const row of rows) {
@@ -164,14 +165,14 @@ async function readObservations(sourceUrl, codes, end) {
     if (!codes.includes(code) || key !== `EXR.D.${code}.EUR.SP00.A` || freq !== 'D' || denom !== 'EUR' ||
         type !== 'SP00' || suffix !== 'A' || !isDate(day) || day < earliestDate || day > end ||
         value === undefined || extra.length) {
-      throw new Error('invalid_ecb_observation');
+      throw new Error('invalid_ecb_observation', { cause });
     }
     if (!amountPattern.test(value)) continue;
     const rate = Number(value);
-    if (!Number.isFinite(rate) || rate <= 0) throw new Error('invalid_ecb_observation');
+    if (!Number.isFinite(rate) || rate <= 0) throw new Error('invalid_ecb_observation', { cause });
     if (!observations.has(day)) observations.set(day, new Map());
     const rates = observations.get(day);
-    if (rates.has(code)) throw new Error('duplicate_ecb_observation');
+    if (rates.has(code)) throw new Error('duplicate_ecb_observation', { cause });
     rates.set(code, rate);
   }
   let rateDate;
@@ -237,7 +238,8 @@ export async function handleFxRate(request, env) {
         return fail('fx_rate_rate_limited', 429, { 'Retry-After': '60' });
       }
       return query ? await readRate(query, today) : await readLatestRates(today);
-    } catch {
+    } catch (error) {
+      logRouteHealthFailure(request, query ? 'fx-rate:conversion' : 'fx-rate:latest', error);
       return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
         503, { 'Retry-After': retryAfter });
     }

@@ -1,11 +1,12 @@
 import { Buffer } from 'node:buffer';
 import { Challenge } from 'mppx';
 import offer from '../public/offer.json' with { type: 'json' };
-import { probePaidRoute, routeHealthStoragePath } from './pay-per-call.mjs';
+import { ledgerTokenError, probePaidRoute, routeHealthStoragePath } from './pay-per-call.mjs';
 import { baseNetwork, basePayTo, baseUsdc } from './pay-per-call-x402.mjs';
 import { exampleAcceptance } from './route-acceptance.mjs';
 
 export const routeHealthPath = '/api/health/routes';
+export const routeHealthRunPath = '/api/internal/route-health/run';
 const storageUrl = 'https://results.internal' + routeHealthStoragePath;
 const hasText = (value) => typeof value === 'string' && value.trim().length > 0;
 const positive = (value) => Number.isFinite(value) && value > 0;
@@ -96,6 +97,19 @@ export async function saveRouteHealth(fetcher, env) {
   const store = env.PAY_PER_CALL_STATE.getByName('route-health');
   const saved = await store.fetch(storageUrl, { method: 'PUT', body: JSON.stringify(report) });
   if (!saved.ok) throw new Error('Could not save route health');
+  return report;
+}
+
+export async function startRouteHealth(request, env, fetcher) {
+  const denied = ledgerTokenError(request, env);
+  if (denied) return denied;
+  const headers = { 'Cache-Control': 'no-store' };
+  if (request.method !== 'POST') {
+    return Response.json({ error: 'method_not_allowed' }, { status: 405, headers: { ...headers, Allow: 'POST' } });
+  }
+  const colo = request.cf?.colo;
+  console.info('route_health_manual_start', { colo: /^[A-Z]{3}$/.test(colo ?? '') ? colo : null });
+  return Response.json(await saveRouteHealth(fetcher, env), { headers });
 }
 
 export async function readRouteHealth(request, env) {
