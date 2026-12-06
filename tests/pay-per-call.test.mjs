@@ -54,6 +54,7 @@ import { sanctionsCheckDiscovery, sanctionsCheckExample, sanctionsCheckPath, san
 import { counterpartyCheckDiscovery, counterpartyCheckExample, counterpartyCheckPath, counterpartyCheckPrice, counterpartySources } from '../workers/counterparty-check.mjs';
 import { SanctionsSnapshots, sanctionsSources } from '../workers/sanctions-sources.mjs';
 import { fetchSanctionsTls } from '../workers/sanctions-transport.mjs';
+import { routeAcceptancePath } from '../workers/route-acceptance.mjs';
 import { routeHealthPath, runRouteHealth } from '../workers/route-health.mjs';
 import offer from '../public/offer.json' with { type: 'json' };
 
@@ -1380,6 +1381,32 @@ test('route health accepts Base gas estimates with decimal-string prices', async
     scope: baseGasPath, amount: '0.0015', description: 'Base gas estimates', result: baseGasDiscovery.outputExample,
   }), offer.pay_per_call.filter(({ id }) => id === 'base-gas'));
   assert.equal(report.routes[0].status, 'ok');
+});
+
+test('the site publishes a free acceptance contract for each exact offer example', async () => {
+  const request = (path, init) => site.fetch(new Request(origin + path, init), {});
+  const response = await request(routeAcceptancePath);
+  assert.equal(response.status, 200);
+  const { routes } = await response.json();
+  assert.deepEqual(routes.map(({ id, request }) => [id, request]),
+    offer.pay_per_call.map(({ id, method, example_url }) => [id, { method, url: example_url }]));
+  assert.ok(routes.every(({ paid }) => paid.http_status === 200 && paid.response_schema.required.includes('source_retrieved_at')));
+  const route = (id) => routes.find((contract) => contract.id === id);
+  assert.deepEqual(routes.filter(({ free }) => free).map(({ id }) => id), ['rival-changes']);
+  const rival = route('rival-changes').free;
+  assert.equal(rival.http_status, 200);
+  assert.equal(rival.response_schema.properties.changed_fields.const, 0);
+  assert.equal(rival.response_schema.properties.amount_usd.const, '0.00');
+  const ip = route('ip-lookup');
+  assert.deepEqual(ip.paid.response_schema.required, ['source_retrieved_at', 'ip', 'asn', 'as_owner', 'country']);
+  assert.equal(ip.paid.response_schema.properties.ip.const, '8.8.8.8');
+  assert.equal(ip.paid.response_schema.properties.asn.minimum, 1);
+  const { acceptance_test } = offer.pay_per_call.find(({ id }) => id === ip.id);
+  assert.equal(acceptance_test, origin + routeAcceptancePath + '?route=ip-lookup');
+  const single = await site.fetch(new Request(acceptance_test), {});
+  assert.deepEqual(await single.json(), ip);
+  assert.equal((await request(routeAcceptancePath + '?route=listing-order')).status, 404);
+  assert.equal((await request(routeAcceptancePath, { method: 'POST' })).status, 405);
 });
 
 function enableAlerts(env, alerts, recipient = 'dane@phantompipe.com') {

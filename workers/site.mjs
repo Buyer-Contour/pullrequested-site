@@ -18,6 +18,7 @@ import { chargeForResult, isRouteHealthProbe, ledgerExportPath, readLedgerExport
 import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { createRivalChanges, rivalsExample } from './rival-changes.mjs';
+import { readRouteAcceptance, routeAcceptancePath } from './route-acceptance.mjs';
 import { readRouteHealth, routeHealthPath, saveRouteHealth } from './route-health.mjs';
 import { rivalsPath } from './rival-sources.mjs';
 import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
@@ -168,6 +169,7 @@ const site = {
       return Response.redirect(url, 308);
     }
     const { pathname } = url;
+    if (pathname === routeAcceptancePath) return readRouteAcceptance(request);
     if (pathname === routeHealthPath) return readRouteHealth(request, env);
     const fetchForListingCheck = (target, init) => {
       const hostname = new URL(target).hostname;

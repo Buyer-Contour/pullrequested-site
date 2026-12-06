@@ -3,59 +3,12 @@ import { Challenge } from 'mppx';
 import offer from '../public/offer.json' with { type: 'json' };
 import { probePaidRoute, routeHealthStoragePath } from './pay-per-call.mjs';
 import { baseNetwork, basePayTo, baseUsdc } from './pay-per-call-x402.mjs';
+import { exampleAcceptance } from './route-acceptance.mjs';
 
 export const routeHealthPath = '/api/health/routes';
 const storageUrl = 'https://results.internal' + routeHealthStoragePath;
 const hasText = (value) => typeof value === 'string' && value.trim().length > 0;
-const hasDate = (value) => hasText(value) && Number.isFinite(Date.parse(value));
 const positive = (value) => Number.isFinite(value) && value > 0;
-const decimal = (value) => typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value);
-const address = (value) => typeof value === 'string' && /^0x[0-9a-f]{40}$/i.test(value);
-const arrayOf = (value, predicate) => Array.isArray(value) && value.length > 0 && value.every(predicate);
-const wallet = (r) => address(r?.address) && positive(r.block_number) && hasText(r.eth_balance) &&
-  hasText(r.usdc_balance) && typeof r.erc8004_registered === 'boolean';
-const sanctions = (r) => typeof r?.match === 'boolean' && Array.isArray(r.matches) &&
-  r.match === (r.matches.length > 0) && hasDate(r.list_dates?.ofac_sdn) && hasDate(r.list_dates?.uk_sanctions_list);
-const rivalReport = (r) => hasText(r.week) && arrayOf(r.rows, (row) => hasText(row?.source_url) &&
-  ['baseline', 'changed', 'unchanged', 'unavailable'].includes(row.status)) &&
-  r.rows.some((row) => row.status !== 'unavailable' && hasText(row.value)) &&
-  r.changed_fields === r.rows.filter((row) => row.status === 'changed').length;
-
-const content = {
-  'uk-new-companies': (r) => arrayOf(r.companies, (row) => hasText(row?.name) && hasText(row.company_number)),
-  'uk-company': (r, query) => r.company?.company_number === query.get('number') &&
-    hasText(r.company?.name) && hasText(r.company.register_url),
-  'us-new-businesses': (r) => arrayOf(r.businesses, (row) => hasText(row?.name) && hasText(row.filing_id) && hasDate(row.filed_on)),
-  'rival-changes': rivalReport,
-  'buyer-map': (r) => hasText(r.account?.name) && arrayOf(r.buyer_roles, (role) => hasText(role?.evidence)) &&
-    arrayOf(r.signals, (signal) => hasDate(signal?.event_date)),
-  'sec-filings': (r) => arrayOf(r.filings, (item) => hasText(item?.accession) && hasText(item.url) && hasDate(item.filed_date)),
-  'web-read': (r) => hasText(r.markdown) && hasText(r.final_url),
-  'fx-rate': (r) => positive(r.rate) && positive(r.converted_amount) && hasDate(r.rate_date),
-  'ip-lookup': (r, query) => r.ip === query.get('ip') && Number.isInteger(r.asn) && r.asn > 0 &&
-    hasText(r.as_owner) && typeof r.country === 'string' && /^[A-Z]{2}$/.test(r.country),
-  weather: (r) => Number.isFinite(r.location?.lat) && Number.isFinite(r.location?.lon) &&
-    Number.isFinite(r.current?.temperature_c) && arrayOf(r.hourly, (hour) => hasDate(hour?.time)),
-  'wallet-check': wallet,
-  'wallet-watch': (r) => hasText(r.watch_id) && hasText(r.watch_token) && hasText(r.poll_url) &&
-    positive(r.baseline?.block_number) && hasText(r.baseline.eth_balance) && hasText(r.baseline.usdc_balance) &&
-    r.check_interval_seconds === 3600 && hasDate(r.expires_at),
-  'token-check': (r) => r.is_contract === true && hasText(r.name) && hasText(r.symbol) &&
-    Number.isInteger(r.decimals) && hasText(r.total_supply_raw),
-  'base-gas': (r) => positive(r.block_number) && decimal(r.eth_usd) && positive(Number(r.eth_usd)) &&
-    decimal(r.base_fee_wei) && ['low', 'standard', 'high'].every((band) => decimal(r.bands?.[band]?.priority_fee_wei)),
-  'email-check': (r) => r.syntax_valid === true && r.domain_exists === true && hasText(r.verdict) &&
-    arrayOf(r.mx_records, (record) => hasText(record?.exchange)),
-  'domain-check': (r) => hasDate(r.created) && hasText(r.registrar) && arrayOf(r.nameservers, hasText),
-  'package-check': (r) => r.vulnerable === true && hasText(r.latest_version) && arrayOf(r.advisories, (a) => hasText(a?.id)),
-  'name-lookup': (r) => r.resolved === true && address(r.address) && arrayOf(r.chains, (chain) => positive(chain?.block_number)),
-  'sanctions-check': sanctions,
-  'counterparty-check': (r) => address(r.summary?.address) && wallet(r.wallet_check) && sanctions(r.sanctions_check) &&
-    typeof r.name_lookup?.resolved === 'boolean' && hasText(r.name_lookup.query),
-  'listing-check': (r) => hasText(r.url) && hasText(r.fix_offer_url) &&
-    arrayOf(r.checks, (check) => hasText(check?.id) && hasText(check.detail)) &&
-    r.checks.some((check) => check.id === 'bare_path_402' && check.pass === true),
-};
 
 function checkChallenge(response, url) {
   let mpp = false;
@@ -93,14 +46,14 @@ async function checkExample(fetcher, route) {
     const { response, result } = await probePaidRoute(fetcher, url, route.method);
     const { http_status, mpp, x402 } = checkChallenge(response, url.href);
     const prepared = result ?? (response.ok ? await response.json() : null);
-    if (route.id === 'rival-changes' && http_status === 200 && prepared?.changed_fields === 0 &&
-        prepared.amount_usd === '0.00' && rivalReport(prepared)) {
+    const contract = exampleAcceptance(route);
+    if (http_status === 200 && contract?.free?.accepts(prepared)) {
       return { status: 'ok_free', http_status, note: 'No changed fields in this week; the report is free.' };
     }
     if (http_status !== 402) return { status: 'broken', http_status, note: 'Expected a payable example.' };
     if (!mpp || !x402) return { status: 'broken', http_status, note: 'Invalid or missing payment challenges.' };
-    if (!Object.hasOwn(content, route.id)) return { status: 'broken', http_status, note: 'No content check for this route.' };
-    if (!prepared || !hasDate(prepared.source_retrieved_at) || !content[route.id](prepared, url.searchParams)) {
+    if (!contract) return { status: 'broken', http_status, note: 'No content check for this route.' };
+    if (!contract.paid.accepts(prepared)) {
       return { status: 'broken', http_status, note: 'Prepared answer is missing expected content.' };
     }
     return { status: 'ok', http_status };
