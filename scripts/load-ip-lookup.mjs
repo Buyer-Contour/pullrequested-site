@@ -1,21 +1,21 @@
-import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, createReadStream, createWriteStream, openSync, writeSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createGunzip, gzipSync } from 'node:zlib';
-import { packedFamilies, packedName, packedSources, parseIp } from '../lib/ip-lookup-data.mjs';
+import { maxIpBatchBytes, maxIpChunkBytes, maxIpChunksPerBatch,
+  packedFamilies, packedName, packedSources, parseIp } from '../lib/ip-lookup-data.mjs';
 
 const iptoasnUrl = 'https://iptoasn.com/data/ip2asn-combined.tsv.gz';
 const dbipUrl = (month) => `https://download.db-ip.com/free/dbip-city-lite-${month}.csv.gz`;
 const chunkLimit = 192 * 1024;
-const uploadLimit = 300 * 1024 * 1024;
-const siteConfig = fileURLToPath(new URL('../wrangler.site.toml', import.meta.url));
+const defaultUrl = 'https://phantompipe.com';
 
 function csvFields(line) {
   const fields = [];
@@ -59,7 +59,7 @@ async function appendSource(source, input, versionDir, index) {
   function flush(state) {
     if (!state.rows.length) return;
     const payload = gzipSync('[' + state.rows.join(',') + ']');
-    if (state.offset + payload.length >= uploadLimit) throw new Error(`${state.path} exceeds Wrangler's upload limit`);
+    if (payload.length > maxIpChunkBytes) throw new Error(`${state.path} exceeds the IP lookup chunk limit`);
     state.chunks.push([state.first, state.offset, payload.length]);
     if (writeSync(state.fd, payload) !== payload.length) throw new Error('Incomplete chunk write');
     state.offset += payload.length;
@@ -145,34 +145,91 @@ async function downloadDbip(directory, now = new Date()) {
   return download(dbipUrl(previous), file, previous + '-01');
 }
 
-function upload(bucket, outDir, version, stagedManifest) {
-  const prefix = 'v/' + version + '/';
-  const keys = packedSources.flatMap((source) => packedFamilies.map((family) => prefix + packedName(source, family) + '.gzchunks'));
-  for (const key of [...keys, prefix + 'index.json', 'manifest.json']) {
-    const result = spawnSync('npx', ['--yes', 'wrangler@4', 'r2', 'object', 'put', bucket + '/' + key,
-      '--file', key === 'manifest.json' ? stagedManifest : join(outDir, key), '--remote', '--config', siteConfig],
-    { stdio: 'inherit' });
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`Upload failed for ${key} (${result.signal ?? result.status})`);
+function uploadOrigin(url) {
+  const origin = new URL(url);
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
+  if (origin.username || origin.password || (origin.protocol !== 'https:' && !(loopback && origin.protocol === 'http:'))) {
+    throw new Error('IP lookup upload URL must use HTTPS (HTTP is allowed only on loopback)');
   }
+  return origin;
+}
+
+async function post(origin, action, token, data) {
+  const url = new URL('/api/internal/ip-lookup-data/' + action, origin);
+  const body = JSON.stringify(data);
+  for (let attempt = 0; ; attempt++) {
+    let response;
+    try {
+      response = await fetch(url, { method: 'POST', redirect: 'manual', body, signal: AbortSignal.timeout(60_000),
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } });
+      await response.body?.cancel();
+    } catch {
+      if (attempt === 3) throw new Error(`Upload failed for ${action} (network error)`);
+    }
+    if (response?.ok) return;
+    if (response && (response.status < 500 || attempt === 3)) {
+      throw new Error(`Upload failed for ${action} (HTTP ${response.status})`);
+    }
+    await delay(250 * 2 ** attempt);
+  }
+}
+
+export async function uploadPackedIpData({ url = defaultUrl, token, outDir, manifest }) {
+  if (!token) throw new Error('IP lookup load token is required');
+  const origin = uploadOrigin(url);
+  const { version, sources } = manifest;
+  const directory = join(outDir, 'v', version);
+  const index = JSON.parse(await readFile(join(directory, 'index.json'), 'utf8'));
+  for (const name of packedSources.flatMap((source) => packedFamilies.map((family) => packedName(source, family)))) {
+    const file = await open(join(directory, name + '.gzchunks'));
+    try {
+      let chunks = [], size = 0;
+      for (const [start, offset, length] of index[name]) {
+        if (chunks.length === maxIpChunksPerBatch || size + length > maxIpBatchBytes) {
+          await post(origin, 'chunks', token, { version, name, chunks });
+          chunks = [];
+          size = 0;
+        }
+        const payload = Buffer.alloc(length);
+        let filled = 0;
+        while (filled < length) {
+          const { bytesRead } = await file.read(payload, filled, length - filled, offset + filled);
+          if (!bytesRead) throw new Error('Incomplete packed IP chunk: ' + name);
+          filled += bytesRead;
+        }
+        chunks.push({ start, data_b64: payload.toString('base64') });
+        size += length;
+      }
+      if (chunks.length) await post(origin, 'chunks', token, { version, name, chunks });
+    } finally {
+      await file.close();
+    }
+  }
+  await post(origin, 'activate', token, { version, sources });
 }
 
 async function main() {
   const { values } = parseArgs({ options: {
     'iptoasn-file': { type: 'string' }, 'dbip-file': { type: 'string' },
     'out-dir': { type: 'string', default: 'dist/ip-lookup' },
-    bucket: { type: 'string', default: 'phantompipe-ip-lookup' },
+    url: { type: 'string' }, 'token-env': { type: 'string', default: 'IP_LOOKUP_LOAD_TOKEN' },
     upload: { type: 'boolean' }, help: { type: 'boolean' },
   } });
   if (values.help) {
     console.log(`Usage: node scripts/load-ip-lookup.mjs [--iptoasn-file PATH] [--dbip-file PATH]
-       [--out-dir PATH] [--bucket NAME] [--upload] [--help]
+       [--out-dir PATH] [--upload] [--url URL] [--token-env NAME] [--help]
 
 Downloads both sources unless a local gzip or plain-text file is supplied.
-Defaults: --out-dir dist/ip-lookup --bucket phantompipe-ip-lookup
-With --upload, puts the versioned objects in R2, then activates the manifest.`);
+Defaults: --out-dir dist/ip-lookup, upload URL https://phantompipe.com
+Builds locally unless --upload or --url is supplied. Uploads packed batches by
+HTTP using the IP_LOOKUP_LOAD_TOKEN environment variable (or --token-env NAME),
+then activates the complete version.`);
     return;
   }
+  const shouldUpload = values.upload || values.url !== undefined;
+  const token = shouldUpload ? process.env[values['token-env']] : undefined;
+  if (shouldUpload && !token) throw new Error('Set ' + values['token-env'] + ' before uploading IP lookup data');
+  if (shouldUpload) uploadOrigin(values.url ?? defaultUrl);
   const outDir = resolve(values['out-dir']);
   await mkdir(outDir, { recursive: true });
   const directory = await mkdtemp(join(outDir, '.downloads-'));
@@ -181,11 +238,7 @@ With --upload, puts the versioned objects in R2, then activates the manifest.`);
       : await download(iptoasnUrl, join(directory, 'iptoasn.tsv.gz'));
     const dbip = values['dbip-file'] ? { file: values['dbip-file'] } : await downloadDbip(directory);
     const manifest = await buildPackedIpData({ iptoasn, dbip, outDir });
-    if (values.upload) {
-      const stagedManifest = join(directory, 'manifest.json');
-      await writeFile(stagedManifest, JSON.stringify(manifest) + '\n');
-      upload(values.bucket, outDir, manifest.version, stagedManifest);
-    }
+    if (shouldUpload) await uploadPackedIpData({ url: values.url, token, outDir, manifest });
     console.log(JSON.stringify(manifest));
   } finally {
     await rm(directory, { recursive: true, force: true });

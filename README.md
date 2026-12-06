@@ -70,17 +70,18 @@ For the [Base counterparty check bundle](https://phantompipe.com/docs/#counterpa
 
 For [ECB FX conversions](https://phantompipe.com/docs/#fx-rate), deploy only the site Worker: `npx wrangler@4 deploy --config wrangler.site.toml`. The ECB charges nothing for the underlying data; the 0.0015 price covers the conversion service. No new secret, migration or payments Worker deploy is required. After deployment, confirm bare GET and POST at `https://phantompipe.com/api/mpp/fx-rate` return a discovery-only 402; `?base=EUR&quote=USD&amount=100&date=` should return a payable 402.
 
-For [public IP lookups](https://phantompipe.com/docs/#ip-lookup), DANE runs these commands from the repository root with the existing Cloudflare credentials and R2 bucket/object write permission:
+For [public IP lookups](https://phantompipe.com/docs/#ip-lookup), DANE runs these commands from the repository root with the existing Cloudflare credentials:
 
 ```sh
-npx wrangler@4 r2 bucket create phantompipe-ip-lookup --config wrangler.site.toml
-node scripts/load-ip-lookup.mjs --bucket phantompipe-ip-lookup --upload
 npx wrangler@4 deploy --config wrangler.site.toml
+export IP_LOOKUP_LOAD_TOKEN="$(openssl rand -hex 32)"
+printf '%s' "$IP_LOOKUP_LOAD_TOKEN" | npx wrangler@4 secret put IP_LOOKUP_LOAD_TOKEN --config wrangler.site.toml
+node scripts/load-ip-lookup.mjs --upload --url https://phantompipe.com
 ```
 
-Create the private R2 bucket once. The loader downloads the IPtoASN TSV and DB-IP City Lite CSV, builds the packed data and activates it by uploading `manifest.json` last. To refresh the data, repeat only the loader command; the Worker can use the previous version for up to five minutes, so keep the previous version through that cache window. To build offline, pass `--iptoasn-file PATH --dbip-file PATH --out-dir PATH` without `--upload`; local source dates default to the files' modification dates. Deploy only the `phantompipe-site` Worker; no new Worker secret, Durable Object migration, or payments Worker deploy is required.
+Deploy only `phantompipe-site`; the deploy creates the SQLite Durable Object via the `ip-lookup-v1` migration. No R2 or payments Worker deploy is needed. Save the dedicated load token in your secret manager and run `unset IP_LOOKUP_LOAD_TOKEN` when finished. The loader downloads IPtoASN and DB-IP City Lite, uploads packed chunks, then atomically activates the new version and prunes older versions. Refreshing only requires the loader command with the existing token in the environment. Run one loader at a time. To build offline, pass `--iptoasn-file PATH --dbip-file PATH --out-dir PATH` without `--upload` or `--url`; local source dates default to the files' modification dates.
 
-After deploy, verify `curl -i https://phantompipe.com/api/mpp/ip-lookup` and `curl -i -X POST https://phantompipe.com/api/mpp/ip-lookup` return discovery-only 402s, and `curl -i 'https://phantompipe.com/api/mpp/ip-lookup?ip=8.8.8.8'` gives a payable 402, not 503.
+After loading, verify `curl -i https://phantompipe.com/api/mpp/ip-lookup` and `curl -i -X POST https://phantompipe.com/api/mpp/ip-lookup` return discovery-only 402s, and `curl -i 'https://phantompipe.com/api/mpp/ip-lookup?ip=8.8.8.8'` gives a payable 402, not 503.
 
 
 For [weather forecasts](https://phantompipe.com/docs/#weather), deploy only the site Worker: `npx wrangler@4 deploy --config wrangler.site.toml`. This applies the `weather-v1` migration for the MET Norway forecast cache and shared upstream rate limiter; no new secret or payments Worker deploy is required. Bare GET and POST at `/api/mpp/weather` return discovery-only 402s; GET with `?city=Oslo&country=NO` or `?lat=59.9127&lon=10.7461` returns a payable challenge when the source is available. Price: 0.0015 USDC prepaid or Base x402, or 0.0015 OUSD on Tempo MPP. The data is licensed for reuse (MET Norway: NLOD 2.0 and CC BY 4.0; GeoNames: CC BY 4.0). To refresh the city index, download and unzip [GeoNames cities15000](https://download.geonames.org/export/dump/cities15000.zip) and run `node scripts/build-weather-cities.mjs /path/to/cities15000.txt`.
