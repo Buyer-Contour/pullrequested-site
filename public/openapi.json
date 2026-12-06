@@ -4,7 +4,7 @@
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
     "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.0015 per non-empty result with a refundable prepaid Base USDC key, or via x402 (Base USDC) or Tempo MPP; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers ECB FX conversions, buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
-    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For clean markdown from any public URL use GET /api/mpp/web-read?url=https%3A%2F%2Fexample.com%2F. For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas?snapshot=latest. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. For domain registration and email DNS use GET /api/mpp/domain-check?domain=example.com. For npm and PyPI vulnerability checks use GET /api/mpp/package-check?ecosystem=npm&name=lodash&version=4.17.20. For the latest ECB rates against EUR use GET /api/mpp/fx-rate without parameters. For a single conversion use GET /api/mpp/fx-rate?base=EUR&quote=USD&amount=100&date=. For public IP ASN and geolocation use GET /api/mpp/ip-lookup?ip=8.8.8.8. For weather use GET /api/mpp/weather?city=Oslo&country=NO (or lat and lon). Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call For seven days of hourly ETH, Base USDC and ERC-8004 alerts, buy a watch at /api/mpp/wallet-watch with a nonzero address, then poll the returned URL for free using its watch token.",
+    "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For clean markdown from any public URL use GET /api/mpp/web-read?url=https%3A%2F%2Fexample.com%2F. For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. For domain registration and email DNS use GET /api/mpp/domain-check?domain=example.com. For npm and PyPI vulnerability checks use GET /api/mpp/package-check?ecosystem=npm&name=lodash&version=4.17.20. For the latest ECB rates against EUR use GET /api/mpp/fx-rate without parameters. For a single conversion use GET /api/mpp/fx-rate?base=EUR&quote=USD&amount=100&date=. For public IP ASN and geolocation use GET /api/mpp/ip-lookup?ip=8.8.8.8. For weather use GET /api/mpp/weather?city=Oslo&country=NO (or lat and lon). Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call For seven days of hourly ETH, Base USDC and ERC-8004 alerts, buy a watch at /api/mpp/wallet-watch with a nonzero address, then poll the returned URL for free using its watch token.",
     "contact": {
       "email": "dane@phantompipe.com"
     }
@@ -5734,8 +5734,8 @@
     "/api/mpp/base-gas": {
       "get": {
         "operationId": "getBaseGas",
-        "summary": "Get Base gas fees and transfer cost estimates",
-        "description": "Read the Base block and timestamp, base fee, 10th/50th/90th percentile priority fees, and Chainlink ETH/USD with its source date. ETH and USDC transfer cost estimates cover L2 execution only, excluding L1 data and any operator fees. Supply snapshot=latest for a payable request. A bare GET returns a discovery-only 402. Costs 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD via Tempo MPP. The same payer and query on the same UTC snapshot date get the saved result without a second charge.",
+        "summary": "Poll Base gas before sending a transaction",
+        "description": "Poll before sending Base transactions to decide when to send, set maxFeePerGas and priority fees, and budget ETH or USDC transfer costs. Returns the latest Base block, base fee, 10th/50th/90th percentile priority fees, and Chainlink ETH/USD with its source date. Transfer estimates cover L2 execution, not L1 data or operator fees. No parameters needed. An unpaid GET returns a payable 402 with discovery schemas. Costs 0.001 USDC with prepaid or Base x402, or 0.001 OUSD via Tempo MPP. Each payer is charged once per Base block.",
         "security": [
           {},
           {
@@ -5757,7 +5757,7 @@
             "scheme": "Bearer",
             "network": "eip155:8453",
             "currency": "USDC",
-            "amount": "0.0015",
+            "amount": "0.001",
             "create_key": "/api/prepaid/keys",
             "claim_top_up": "/api/prepaid/top-up",
             "balance": "/api/prepaid/balance",
@@ -5776,14 +5776,14 @@
               "method": "tempo",
               "intent": "charge",
               "currency": "0x20c0000000000000000000006a37da5c996874be",
-              "amount": "1500",
-              "description": "Base gas fees and ETH and USDC transfer estimates"
+              "amount": "1000",
+              "description": "Poll before sending Base transactions to decide when to send, set maxFeePerGas and priority fees, and budget ETH or USDC transfer costs."
             }
           ],
           "price": {
             "mode": "fixed",
             "currency": "USD",
-            "amount": "0.0015"
+            "amount": "0.001"
           },
           "protocols": [
             {
@@ -5799,15 +5799,14 @@
           ],
           "charge_once_per": [
             "payer",
-            "normalized_query",
-            "utc_source_snapshot_date"
+            "block_number"
           ]
         },
         "parameters": [
           {
             "name": "snapshot",
             "in": "query",
-            "description": "Required for a payable query unless supplied in the POST JSON.",
+            "description": "Optional legacy selector; omit to poll the latest block.",
             "schema": {
               "type": "string",
               "const": "latest"
@@ -5838,8 +5837,8 @@
       },
       "post": {
         "operationId": "postBaseGas",
-        "summary": "Get Base gas fees and transfer cost estimates",
-        "description": "Read the Base block and timestamp, base fee, 10th/50th/90th percentile priority fees, and Chainlink ETH/USD with its source date. ETH and USDC transfer cost estimates cover L2 execution only, excluding L1 data and any operator fees. Same pricing and result as GET. Pass snapshot=latest in the query or JSON, not both. An empty POST returns a discovery-only 402. Costs 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD via Tempo MPP. The same payer and query on the same UTC snapshot date get the saved result without a second charge.",
+        "summary": "Poll Base gas before sending a transaction",
+        "description": "Poll before sending Base transactions to decide when to send, set maxFeePerGas and priority fees, and budget ETH or USDC transfer costs. Returns the latest Base block, base fee, 10th/50th/90th percentile priority fees, and Chainlink ETH/USD with its source date. Transfer estimates cover L2 execution, not L1 data or operator fees. No body needed. An unpaid POST returns a payable 402 with discovery schemas. Costs 0.001 USDC with prepaid or Base x402, or 0.001 OUSD via Tempo MPP. Each payer is charged once per Base block.",
         "security": [
           {},
           {
@@ -5861,7 +5860,7 @@
             "scheme": "Bearer",
             "network": "eip155:8453",
             "currency": "USDC",
-            "amount": "0.0015",
+            "amount": "0.001",
             "create_key": "/api/prepaid/keys",
             "claim_top_up": "/api/prepaid/top-up",
             "balance": "/api/prepaid/balance",
@@ -5880,14 +5879,14 @@
               "method": "tempo",
               "intent": "charge",
               "currency": "0x20c0000000000000000000006a37da5c996874be",
-              "amount": "1500",
-              "description": "Base gas fees and ETH and USDC transfer estimates"
+              "amount": "1000",
+              "description": "Poll before sending Base transactions to decide when to send, set maxFeePerGas and priority fees, and budget ETH or USDC transfer costs."
             }
           ],
           "price": {
             "mode": "fixed",
             "currency": "USD",
-            "amount": "0.0015"
+            "amount": "0.001"
           },
           "protocols": [
             {
@@ -5903,15 +5902,14 @@
           ],
           "charge_once_per": [
             "payer",
-            "normalized_query",
-            "utc_source_snapshot_date"
+            "block_number"
           ]
         },
         "parameters": [
           {
             "name": "snapshot",
             "in": "query",
-            "description": "Required for a payable query unless supplied in the POST JSON.",
+            "description": "Optional legacy selector; omit to poll the latest block.",
             "schema": {
               "type": "string",
               "const": "latest"
@@ -5925,9 +5923,7 @@
               "schema": {
                 "$ref": "#/components/schemas/BaseGasQuery"
               },
-              "example": {
-                "snapshot": "latest"
-              }
+              "example": {}
             }
           }
         },
@@ -9355,13 +9351,13 @@
                 "https://docs.base.org/base-chain/api-reference/ethereum-json-rpc-api/eth_feeHistory",
                 "https://data.chain.link/feeds/base/base/eth-usd"
               ],
-              "amount_usd": "0.0015"
+              "amount_usd": "0.001"
             }
           }
         }
       },
       "BaseGasPaymentRequired": {
-        "description": "Discovery-only challenge for a bare request, or payment required after a successful source read. Do not pay a response marked discovery_only.",
+        "description": "Payment required for the latest Base gas snapshot. Both bare and parameterized requests advertise payable challenges with discovery schemas.",
         "headers": {
           "WWW-Authenticate": {
             "description": "Tempo MPP challenge.",
@@ -9765,9 +9761,7 @@
       },
       "BaseGasQuery": {
         "type": "object",
-        "required": [
-          "snapshot"
-        ],
+        "required": [],
         "additionalProperties": false,
         "properties": {
           "snapshot": {
@@ -10049,7 +10043,7 @@
           },
           "amount_usd": {
             "type": "string",
-            "const": "0.0015"
+            "const": "0.001"
           },
           "next": {
             "$ref": "#/components/schemas/PaidNextLinks"

@@ -869,7 +869,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.equal(observed.status, 400);
   const recovery = await observed.json();
   assert.equal(recovery.error, 'fresh_x402_authorization_required');
-  assert.match(recovery.next_step, /only if the original UTC snapshot date.*new charge.*original Base transaction hash/);
+  assert.match(recovery.next_step, /only if the same snapshot is still current.*new charge.*original Base transaction hash/);
   const challenge = Challenge.fromResponse(await call(filter));
   const signature = await account.signTransaction({
     type: 'tempo', chainId: 4217, nonce: 0, validBefore: blockTime + 20, gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
