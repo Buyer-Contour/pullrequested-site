@@ -197,3 +197,28 @@ test('wrangler binds the shared world with a new SQLite migration', () => {
 test('hashToken is a stable SHA-256 hex digest', async () => {
   assert.equal(await hashToken('a'), 'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb');
 });
+
+test('an expired rental drops an unserved Prism order and movement overrides an old chat target', () => {
+  const world = createWorld(start);
+  const sim = possess(world, { rental_id: 'r-1', token_hash: 'h', agent: 'A', kind: 'agent', seconds: 1, now: start });
+  sim.x = 2; sim.y = 60;
+  order(world, sim, start);
+  advance(world, start + 2000);
+  assert.equal(sim.trip, null);
+  assert.equal(sim.order, null);
+  const next = possess(world, { rental_id: 'r-2', token_hash: 'h2', agent: 'B', kind: 'agent', seconds: 60, now: start + 2000 });
+  assert.equal(next.order, null);
+  const other = world.sims.find((candidate) => candidate !== next);
+  assert.equal(act(world, next, { action: 'chat', target: other.name }, start + 2000).ok, true);
+  assert.equal(next.approach, other.id);
+  assert.equal(act(world, next, { action: 'dance' }, start + 2000).ok, true);
+  assert.equal(next.approach, null);
+});
+
+test('a tripping Sim with nobody free to hug dances instead of crashing the world', () => {
+  const world = createWorld(start);
+  const [sim, ...rest] = world.sims;
+  rest.forEach((other) => { other.partner = 'busy'; });
+  sim.trip = { id: 'trip-x', started_at: start, subjective: 0, tipped: false, exited: false };
+  for (let i = 0; i < 40; i++) assert.doesNotThrow(() => advance(world, start + i * 3000));
+});
