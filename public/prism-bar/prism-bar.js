@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('world');
 const labels = $('world-labels');
 const effectNames = ['euphoria', 'synesthesia', 'sensory_gain', 'flow', 'empathy', 'time_dilation', 'wonder', 'calm'];
-const effectMax = { sensory_gain: 2.5, time_dilation: 4 };
+const effectMax = { sensory_gain: 3.5, time_dilation: 5 };
 const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 const ASSETS = '/prism-bar/assets/';
 const SPRITES = ['stand', 'graze', 'graze2', 'graze3', 'sit', 'sit2', 'lie', 'bliss', 'rest', 'sleep', 'curl'];
@@ -33,7 +33,7 @@ async function poll() {
     for (const event of next.events) addEvent(event);
     render();
     const tripping = next.capybaras.filter((capy) => capy.trip).length;
-    text($('world-status'), `Live · ${next.capybaras.length} capybaras · ${tripping} on Prism · ${next.rented}/${next.capacity} bodies rented`);
+    text($('world-status'), `${renderer ? 'Live' : 'Live (3D view needs WebGL 2)'} · ${next.capybaras.length} capybaras · ${tripping} on Prism · ${next.rented}/${next.capacity} bodies rented`);
   } catch {
     failures += 1;
     text($('world-status'), failures > 2 ? 'World unavailable, retrying…' : 'Reconnecting…');
@@ -134,8 +134,8 @@ if (renderer) {
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x07060c);
 scene.fog = new THREE.FogExp2(0x0b0912, 0.022);
-const camera = new THREE.PerspectiveCamera(37, 100 / 64, 0.1, 120);
-const cameraHome = new THREE.Vector3(0, 8.6, 11.6);
+const camera = new THREE.PerspectiveCamera(42, 100 / 64, 0.1, 120);
+const cameraHome = new THREE.Vector3(0, 9.2, 12.6);
 const cameraTarget = new THREE.Vector3(0, 0.9, -1.6);
 camera.position.copy(cameraHome);
 camera.lookAt(cameraTarget);
@@ -550,6 +550,10 @@ function ensureRigs() {
   for (const [id, rig] of rigs) {
     if (!world.capybaras.some((capy) => capy.id === id)) {
       scene.remove(rig.group);
+      rig.group.traverse((node) => {
+        node.geometry?.dispose();
+        for (const material of [node.material, node.customDepthMaterial]) material?.dispose();
+      });
       rig.tag.remove();
       rig.bubble.remove();
       rigs.delete(id);
@@ -663,6 +667,8 @@ function placeLabels(entries, now) {
   const sorted = entries.sort((a, b) => b.screen.y - a.screen.y);
   for (const entry of sorted) {
     const { rig, screen } = entry;
+    rig.tag.hidden = !screen.onStage;
+    if (!screen.onStage) continue;
     if (!rig.tagW) { rig.tagW = rig.tag.offsetWidth || 80; rig.tagH = rig.tag.offsetHeight || 20; }
     let x = Math.max(4, Math.min(width - rig.tagW - 4, screen.x - rig.tagW / 2));
     let y = Math.max(4, Math.min(height - rig.tagH - 4, screen.y - rig.tagH - 6));
@@ -671,7 +677,7 @@ function placeLabels(entries, now) {
     rig.tag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
     entry.tagY = y;
   }
-  const talkers = sorted.filter(({ rig }) => rig.thought && now - rig.thoughtAt < 7000).sort((a, b) => b.rig.thoughtAt - a.rig.thoughtAt).slice(0, 3);
+  const talkers = sorted.filter(({ rig, screen }) => screen.onStage && rig.thought && now - rig.thoughtAt < 7000).sort((a, b) => b.rig.thoughtAt - a.rig.thoughtAt).slice(0, 3);
   for (const { rig } of sorted) if (!talkers.some((entry) => entry.rig === rig)) rig.bubble.hidden = true;
   for (const entry of talkers) {
     const { rig, screen } = entry;
@@ -744,7 +750,7 @@ function adapt(dt) {
   perf.spent = 0;
   if (avg < 0.034) return;
   perf.level += 1;
-  if (perf.level === 1) { renderer.setPixelRatio(1); renderer.shadowMap.enabled = false; scene.traverse((node) => { if (node.material) node.material.needsUpdate = true; }); }
+  if (perf.level === 1) { renderer.setPixelRatio(1); composer.setPixelRatio(1); renderer.shadowMap.enabled = false; scene.traverse((node) => { if (node.material) node.material.needsUpdate = true; }); }
   if (perf.level === 2) bloom.enabled = false;
   canvas.width = 0;
 }
@@ -775,12 +781,12 @@ function frame(now) {
       tripMax = Math.max(tripMax, rig.uniforms.uTrip.value);
       if (capy.activity === 'dancing') dancers += 1;
       tmp.set(rig.x, top + 0.15, rig.z).project(camera);
-      entries.push({ rig, screen: { x: (tmp.x * 0.5 + 0.5) * labels.clientWidth, y: (-tmp.y * 0.5 + 0.5) * labels.clientHeight } });
+      entries.push({ rig, screen: { x: (tmp.x * 0.5 + 0.5) * labels.clientWidth, y: (-tmp.y * 0.5 + 0.5) * labels.clientHeight, onStage: Math.abs(tmp.x) < 1.02 && tmp.y < 1.05 && tmp.z < 1 } });
     }
     const jtop = updateJuniper(dt, t, now);
     if (juniper && jtop) {
       tmp.set(juniper.x, jtop + 0.15, -5.25).project(camera);
-      entries.push({ rig: juniper, screen: { x: (tmp.x * 0.5 + 0.5) * labels.clientWidth, y: (-tmp.y * 0.5 + 0.5) * labels.clientHeight } });
+      entries.push({ rig: juniper, screen: { x: (tmp.x * 0.5 + 0.5) * labels.clientWidth, y: (-tmp.y * 0.5 + 0.5) * labels.clientHeight, onStage: true } });
     }
   }
   placeLabels(entries, now);
