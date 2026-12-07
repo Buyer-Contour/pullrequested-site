@@ -130,6 +130,7 @@ function goTo(sim, x, y, place = null) {
   sim.place = place;
   sim.activity = 'walking';
   sim.partner = null;
+  sim.approach = null;
 }
 
 function placeSpot(world, key) {
@@ -173,8 +174,9 @@ function chooseActivity(world, sim, now) {
       const other = nearest(world, sim, (candidate) => !candidate.partner);
       if (other) return startApproach(sim, other);
     }
-    const spot = placeSpot(world, choice);
-    return goTo(sim, spot.x, spot.y, choice);
+    const place = choice === 'hug' ? 'dance' : choice;
+    const spot = placeSpot(world, place);
+    return goTo(sim, spot.x, spot.y, place);
   }
   const [need] = Object.entries(sim.needs).sort((a, b) => a[1] - b[1])[0];
   if (need === 'social') {
@@ -308,6 +310,7 @@ function expireRentals(world, now) {
       agent: control.agent, lastTrip: sim.lastTrip ?? null, tips_usd: '0' };
     sim.controller = null;
     sim.command = null;
+    sim.order = null;
     if (!sim.resident) sim.retire = true;
   }
   world.sims = world.sims.filter((sim) => !sim.retire);
@@ -347,6 +350,7 @@ export function possess(world, { rental_id, token_hash, agent, kind, seconds, no
   }
   sim.controller = { rental_id, token_hash, agent, kind, started_at: now, expires_at: now + seconds * 1000, calls: 0 };
   sim.command = null;
+  sim.order = null;
   sim.lastTrip = null;
   sim.last_command_at = now;
   addEvent(world, 'rental', sim, kind === 'demo'
