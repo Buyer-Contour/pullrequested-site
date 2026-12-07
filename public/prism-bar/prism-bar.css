@@ -12,6 +12,7 @@
 .world-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .capy-tag, .capy-thought { position: absolute; left: 0; top: 0; will-change: transform; }
 .capy-tag { display: flex; align-items: center; gap: .3rem; padding: .12rem .45rem; border-radius: 999px; background: #0b0a10c4; color: #f4efe6; font: 600 .66rem/1.3 var(--mono); white-space: nowrap; backdrop-filter: blur(4px); box-shadow: 0 2px 8px #0006; }
+.capy-tag[hidden], .capy-thought[hidden] { display: none; }
 .capy-tag i { width: .45rem; height: .45rem; border-radius: 50%; }
 .capy-tag.is-tripping { background: linear-gradient(90deg, #ff5fa2cc, #c77dffcc, #6ea8ffcc); color: #fff; }
 .capy-tag.is-bartender { background: #3b2312d9; color: #ffd9a6; }
