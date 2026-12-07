@@ -1647,6 +1647,29 @@ test('FX health checks both the payable bare table and the weekend conversion', 
   assert.equal(dbs.size, 0);
 });
 
+test('route health retries a 503 on a distinct bare path exactly once', async (t) => {
+  const { env } = fixture();
+  const route = offer.pay_per_call.find(({ id }) => id === 'wallet-check');
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    assert.equal(url, env.BASE_RPC_URL);
+    return walletRpc(init);
+  });
+  for (const [failures, status, bareStatus] of [[1, 'ok', 402], [2, 'broken', 503]]) {
+    const requests = [];
+    let bareAttempts = 0;
+    const report = await runRouteHealth((probe) => {
+      requests.push(probe.url);
+      if (probe.url === route.url && ++bareAttempts <= failures) return new Response(null, { status: 503 });
+      return site.fetch(probe, env);
+    }, [route]);
+    assert.deepEqual(requests, [route.url, route.example_url, route.url]);
+    assert.equal(report.status, status);
+    assert.equal(report.routes[0].status, status);
+    assert.equal(report.routes[0].bare.http_status, bareStatus);
+    assert.deepEqual(report.routes[0].example, { status: 'ok', http_status: 402 });
+  }
+});
+
 test('health probes log sanitized FX and counterparty upstream failure reasons', async (t) => {
   const { env, request } = fixture();
   const diagnostics = t.mock.method(console, 'warn', () => {});
