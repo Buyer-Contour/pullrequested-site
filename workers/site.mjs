@@ -14,6 +14,8 @@ import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { handleMcp } from './mcp.mjs';
 import { nextRouteDescription } from './next-routes.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
+import { handlePayerCheck, payerCheckDescription, payerCheckPath } from './payer-check.mjs';
+import { payerCheckExample } from './payer-classifications.mjs';
 import { chargeForResult, isRouteHealthProbe, ledgerExportPath, PayPerCallLedger, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
@@ -59,6 +61,7 @@ function x402Discovery(request, url) {
     url.origin + weatherPath + '?' + new URLSearchParams(weatherDiscovery.queryParams),
     url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
     url.origin + walletCheckPath + '?address=' + walletCheckExample,
+    url.origin + payerCheckPath + '?address=' + payerCheckExample,
     url.origin + walletWatchPath + '?address=' + walletCheckExample,
     url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
     url.origin + baseGasPath,
@@ -70,7 +73,7 @@ function x402Discovery(request, url) {
     url.origin + counterpartyCheckPath + '?address=' + counterpartyCheckExample,
     url.origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
-  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice }, paid_answer: nextRouteDescription }, null, 2) + '\n';
+  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
   } });
@@ -197,6 +200,7 @@ const site = {
     if (pathname === listingOrderPath) return handleListingOrder(request, env);
     if (pathname === rivalsPath) return handleRivalChanges(request, env);
     if (pathname === walletCheckPath) return handleWalletCheck(request, env);
+    if (pathname === payerCheckPath) return handlePayerCheck(request, env);
     if (pathname.startsWith(walletCheckReportPath)) return handleWalletCheckReport(request, env, pathname);
     if (pathname === walletWatchPath) return handleWalletWatch(request, env, ctx);
     if (pathname.startsWith(walletWatchPath + '/')) return pollWalletWatch(request, env, pathname.slice(walletWatchPath.length + 1));

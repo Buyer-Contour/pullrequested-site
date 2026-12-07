@@ -63,6 +63,7 @@ export const nextRouteMap = {
     spec('token-check', 'address', wallet(result), 'If this is a token contract, inspect its ERC-20 metadata.'),
     sanctionsAddress(wallet(result)),
   ],
+  'payer-check': () => [],
   'token-check': (result) => [
     spec('wallet-check', 'address', wallet(result), 'Inspect Base contract status and balances at this address.'),
     spec('name-lookup', 'address', wallet(result), 'Check whether the address has a verified Basename or ENS primary name.'),

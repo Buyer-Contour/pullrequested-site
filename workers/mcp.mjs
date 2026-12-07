@@ -21,6 +21,7 @@ import { nameLookupDiscovery, nameLookupDocs, nameLookupPath, nameLookupPrice, p
 import { parseSecFilings, secFilingsDiscovery, secFilingsDocs, secFilingsPath, secFilingsPrice } from './sec-filings.mjs';
 import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } from './sanctions-check.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
+import { normalizePayerCheckQuery, payerCheckDiscovery, payerCheckDocs, payerCheckPath, payerCheckPrice } from './payer-check.mjs';
 import { walletWatchDiscovery, walletWatchDocs, walletWatchPath, walletWatchPrice } from './wallet-watch.mjs';
 import { parseWebRead, webReadDiscovery, webReadDocs, webReadPath, webReadPrice } from './web-read.mjs';
 import { parseWeather, weatherDiscovery, weatherDocs, weatherPath, weatherPrice } from './weather.mjs';
@@ -135,6 +136,12 @@ const tools = [
     description: 'Build a Base wallet and ERC-8004 agent check URL. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP. This tool does not read the chain or pay.',
     annotations: readOnly,
     inputSchema: walletCheckDiscovery.querySchema,
+  },
+  {
+    name: 'get_payer_check_link',
+    description: 'Build a Base payer classification URL for observed x402 graders, canaries, points farmers or self-funded traffic. Pay 0.0015 over HTTP; this tool does not perform the lookup or pay.',
+    annotations: readOnly,
+    inputSchema: payerCheckDiscovery.querySchema,
   },
   {
     name: 'get_wallet_watch_link',
@@ -333,6 +340,17 @@ async function callTool(name, args, siteRequest) {
       alternative_payment: 'Base USDC x402', amount_usdc: ukCompanyPrice,
       payment: 'Tempo MPP', amount_ousd: ukCompanyPrice,
       charge_once_per: ['payer', 'normalized_company_number', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_payer_check_link') {
+    let query;
+    try { query = normalizePayerCheckQuery(args); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    const url = new URL(payerCheckPath, 'https://phantompipe.com');
+    url.search = new URLSearchParams(query).toString();
+    return toolResult({ url: url.href, method: 'GET', docs_url: payerCheckDocs,
+      prepaid: { ...prepaidOffer, amount: payerCheckPrice }, alternative_payment: 'Base USDC x402',
+      amount_usdc: payerCheckPrice, payment: 'Tempo MPP', amount_ousd: payerCheckPrice,
+      charge_once_per: ['payer', 'normalized_query', 'utc_day'] });
   }
   if (name === 'get_wallet_check_link') {
     let address;

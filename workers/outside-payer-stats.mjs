@@ -3,6 +3,7 @@ import offer from '../public/offer.json' with { type: 'json' };
 import { listDailyCounts } from './follow-on-stats.mjs';
 import { paidRouteId } from './next-routes.mjs';
 import { ignoredPaymentPayers } from './payment-alerts.mjs';
+import { classifyPayer } from './payer-classifications.mjs';
 
 export const outsidePayerStatsPath = '/api/internal/outside-payer-stats';
 const dayMs = 86_400_000;
@@ -105,15 +106,50 @@ export function expireOutsidePayers(storage, now = Date.now()) {
   return next;
 }
 
+function classificationsFor({ payer, funding_wallets }) {
+  return (funding_wallets ?? (payer ? [payer] : [])).flatMap((address) => {
+    const match = classifyPayer(address);
+    return match ? [{ address, ...match }] : [];
+  });
+}
+
+async function classifiedCounts(storage, counts) {
+  const countsByDay = Map.groupBy(counts, ({ day }) => day);
+  const split = await Promise.all([...countsByDay].map(async ([date, dailyCounts]) => {
+    const rows = new Map(dailyCounts.map(({ route }) => [route, {
+      classified: { paid_calls: 0, payers: new Set() }, unlisted: { paid_calls: 0, payers: new Set() },
+    }]));
+    for (const call of (await storage.list({ prefix: callPrefix + date + ':' })).values()) {
+      if (!call.outside || !rows.has(call.route)) continue;
+      const group = classificationsFor(call).length ? 'classified' : 'unlisted';
+      const row = rows.get(call.route)[group];
+      row.paid_calls++;
+      row.payers.add(call.buyer_id ?? call.payer);
+    }
+    return dailyCounts.map(({ day, route, paid_calls }) => {
+      const { classified, unlisted } = rows.get(route);
+      return { day, route,
+        classified_paid_calls: classified.paid_calls, unlisted_paid_calls: unlisted.paid_calls,
+        classified_payers: classified.payers.size, unlisted_payers: unlisted.payers.size,
+        unclassifiable_paid_calls: paid_calls - classified.paid_calls - unlisted.paid_calls,
+      };
+    });
+  }));
+  return split.flat();
+}
+
 export async function listOutsidePayers(request, storage) {
   const response = await listDailyCounts(request, storage, countPrefix);
+  if (!response.ok) return response;
   const params = new URL(request.url).searchParams;
-  if (!response.ok || params.get('include') !== 'calls') return response;
   const counts = await response.json();
+  const headers = { 'Cache-Control': 'no-store' };
+  if (params.get('include') !== 'calls') {
+    return Response.json({ ...counts, classified_counts: await classifiedCounts(storage, counts.counts) }, { headers });
+  }
   const cursor = params.get('cursor');
   const startAfter = cursor === null ? undefined : Buffer.from(cursor, 'base64url').toString('utf8');
   const cursorDay = startAfter?.slice(callPrefix.length, callPrefix.length + 10);
-  const headers = { 'Cache-Control': 'no-store' };
   if (startAfter !== undefined && (!startAfter.startsWith(callPrefix) || cursorDay < counts.from ||
       cursorDay > counts.through || Buffer.from(startAfter).toString('base64url') !== cursor)) {
     return Response.json({ error: 'invalid_cursor' }, { status: 400, headers });
@@ -124,7 +160,7 @@ export async function listOutsidePayers(request, storage) {
     page.push(...await storage.list({ prefix: callPrefix + day(time) + ':',
       startAfter: day(time) === cursorDay ? startAfter : undefined, limit: callPageSize + 1 - page.length }));
   }
-  const calls = page.slice(0, callPageSize).map(([, call]) => call);
+  const calls = page.slice(0, callPageSize).map(([, call]) => ({ ...call, payer_classifications: classificationsFor(call) }));
   const next_cursor = page.length > callPageSize ? Buffer.from(page[callPageSize - 1][0]).toString('base64url') : null;
-  return Response.json({ ...counts, calls, next_cursor }, { headers });
+  return Response.json({ ...counts, classified_counts: await classifiedCounts(storage, counts.counts), calls, next_cursor }, { headers });
 }
