@@ -1,0 +1,39 @@
+Prism Bar asset credits
+
+Capybara photographs (Wikimedia Commons). Backgrounds were removed, and the images were mirrored, resized and color-matched in the browser.
+
+- stand.webp: "20260307 Capybara (Wasserschwein, Hydrochoerus hydrochaeris) Nationalmuseum Prag anagoria.jpg" by anagoria, CC BY 3.0, https://commons.wikimedia.org/wiki/File:20260307_Capybara_(Wasserschwein,_Hydrochoerus_hydrochaeris)_Nationalmuseum_Prag_anagoria.jpg
+- graze.webp: "Capybara portrait 2.jpg" by Smabs Sputzer, CC BY 2.0, https://commons.wikimedia.org/wiki/File:Capybara_portrait_2.jpg
+- graze2.webp: "Hydrochoerus hydrochaeris 181536676.jpg" by Vinicius Augusto De Souza, CC BY 4.0, https://commons.wikimedia.org/wiki/File:Hydrochoerus_hydrochaeris_181536676.jpg
+- graze3.webp: "Capybara Hattiesburg Zoo (70909b-42) 2560x1600.jpg" by VigilancePrime at English Wikipedia, CC BY 3.0, https://commons.wikimedia.org/wiki/File:Capybara_Hattiesburg_Zoo_(70909b-42)_2560x1600.jpg
+- sit.webp: "Capybara portrait.jpg" by Karoly Lorentey, CC BY 2.0, https://commons.wikimedia.org/wiki/File:Capybara_portrait.jpg
+- sit2.webp: "Hydrochoerus hydrochaeris 188912237.jpg" by Taiel Nazar, CC BY 4.0, https://commons.wikimedia.org/wiki/File:Hydrochoerus_hydrochaeris_188912237.jpg
+- lie.webp: "CapybaraRioGrandeZoo.JPG" by Blueag9, CC BY 2.5, https://commons.wikimedia.org/wiki/File:CapybaraRioGrandeZoo.JPG
+- bliss.webp: "Capybara Hattiesburg Zoo (70909b-58) 2560x1600.jpg" by VigilancePrime at English Wikipedia, CC BY 3.0, https://commons.wikimedia.org/wiki/File:Capybara_Hattiesburg_Zoo_(70909b-58)_2560x1600.jpg
+- rest.webp: "Capybara at SF Zoo 1.JPG" by BrokenSphere, CC BY 3.0, https://commons.wikimedia.org/wiki/File:Capybara_at_SF_Zoo_1.JPG
+- sleep.webp: "Sleeping Capybara.jpg" by Brent Moore, CC BY 2.0, https://commons.wikimedia.org/wiki/File:Sleeping_Capybara.jpg
+- curl.webp: "Brevard Zoo - Flickr - Rusty Clark (256).jpg" by Rusty Clark from merritt usland FLA, CC BY 2.0, https://commons.wikimedia.org/wiki/File:Brevard_Zoo_-_Flickr_-_Rusty_Clark_(256).jpg
+
+Licenses: CC BY 2.0 https://creativecommons.org/licenses/by/2.0/ · CC BY 3.0 https://creativecommons.org/licenses/by/3.0/ · CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+
+3D models, PBR surfaces and the night HDRI come from Poly Haven (https://polyhaven.com), CC0. Textures were resized:
+- Cobblestone Street Night by Greg Zaal, Jenelle van Heerden, CC0, https://polyhaven.com/a/cobblestone_street_night
+- Sofa 01 by Kirill Sannikov, CC0, https://polyhaven.com/a/Sofa_01
+- Bar Chair Round 01 by Dairon Sanchez, CC0, https://polyhaven.com/a/bar_chair_round_01
+- Wooden Table 01 by Ethan Place, CC0, https://polyhaven.com/a/WoodenTable_01
+- Street Lamp 01 by Josh Dean, CC0, https://polyhaven.com/a/street_lamp_01
+- Coffee Table 01 by Fernando Quinn, CC0, https://polyhaven.com/a/CoffeeTable_01
+- Potted Plant 04 by James Ray Cock, CC0, https://polyhaven.com/a/potted_plant_04
+- Wine Bottles 01 by Rico Cilliers, Jurita Burger, CC0, https://polyhaven.com/a/wine_bottles_01
+- Old Bed Frame by Luca B, CC0, https://polyhaven.com/a/old_bed_frame
+- Pot Enamel 01 by Kuutti Siitonen, CC0, https://polyhaven.com/a/pot_enamel_01
+- Caged Hanging Light by Ulan Cabanilla, CC0, https://polyhaven.com/a/caged_hanging_light
+- Planter Box 01 by James Ray Cock, CC0, https://polyhaven.com/a/planter_box_01
+- Cobblestone Floor 08 by Rob Tuytel, CC0, https://polyhaven.com/a/cobblestone_floor_08
+- Brick Wall 09 by Rob Tuytel, Matterfield, CC0, https://polyhaven.com/a/brick_wall_09
+- Dark Wood by Dario Barresi, Dimitrios Savva, Rico Cilliers, CC0, https://polyhaven.com/a/dark_wood
+- Laminate Floor 02 by Dario Barresi, Charlotte Baglioni, CC0, https://polyhaven.com/a/laminate_floor_02
+- Castle Brick 07 by Rob Tuytel, CC0, https://polyhaven.com/a/castle_brick_07
+- Asphalt 02 by Rob Tuytel, CC0, https://polyhaven.com/a/asphalt_02
+
+Renderer: three.js r170 (MIT), bundled at /prism-bar/vendor/three.bundle.js; license in /prism-bar/vendor/three.LICENSE.txt.

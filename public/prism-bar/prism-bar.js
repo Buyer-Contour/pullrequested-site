@@ -1,18 +1,26 @@
-const canvas = document.getElementById('world');
-const ctx = canvas.getContext('2d');
+import * as THREE from './vendor/three.bundle.js';
+
+const { GLTFLoader, RGBELoader, EffectComposer, RenderPass, UnrealBloomPass, ShaderPass, OutputPass } = THREE;
 const $ = (id) => document.getElementById(id);
+const canvas = $('world');
+const labels = $('world-labels');
 const effectNames = ['euphoria', 'synesthesia', 'sensory_gain', 'flow', 'empathy', 'time_dilation', 'wonder', 'calm'];
 const effectMax = { sensory_gain: 2.5, time_dilation: 4 };
-const store = window.sessionStorage;
+const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+const ASSETS = '/prism-bar/assets/';
+const SPRITES = ['stand', 'graze', 'graze2', 'graze3', 'sit', 'sit2', 'lie', 'bliss', 'rest', 'sleep', 'curl'];
+const poseWidth = { stand: 1.6, graze: 1.65, graze2: 1.65, graze3: 1.6, sit: 1.12, sit2: 1.25, lie: 1.42, bliss: 1.6, rest: 1.7, sleep: 1.75, curl: 1.12 };
+const furs = [[0.62, 0.42, 0.26], [0.52, 0.34, 0.2], [0.7, 0.52, 0.34], [0.45, 0.3, 0.19], [0.66, 0.48, 0.3], [0.58, 0.4, 0.27], [0.74, 0.58, 0.4], [0.5, 0.36, 0.25]];
+const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const text = (el, value) => { if (el && el.textContent !== value) el.textContent = value; };
+const toX = (x) => (x - 50) * 0.17;
+const toZ = (y) => (y - 32) * 0.17;
+const hashOf = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+
 let world = null;
 let seq = 0;
 let failures = 0;
-const ripples = [];
-let rental = JSON.parse(store.getItem('prism-bar-rental') || 'null');
-
-const scale = () => canvas.width / (world?.world.width ?? 100);
-const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-const text = (el, value) => { el.textContent = value; };
+const bursts = [];
 
 async function poll() {
   try {
@@ -45,8 +53,7 @@ function addEvent(event) {
   item.append(at, body);
   list.prepend(item);
   while (list.children.length > 80) list.lastChild.remove();
-  if (event.kind === 'serve') lastServe = performance.now();
-  if (['serve', 'trip', 'tip', 'exit'].includes(event.kind) && event.capy) ripples.push({ capy: event.capy, born: performance.now(), kind: event.kind });
+  if (['serve', 'trip', 'tip', 'exit'].includes(event.kind) && event.capy) bursts.push({ capy: event.capy, born: performance.now(), kind: event.kind });
 }
 
 function render() {
@@ -70,848 +77,738 @@ function render() {
     item.append(dot, label, tag);
     return item;
   }));
+  renderSpotlight(capybaras);
 }
 
-const TAU = Math.PI * 2;
-const capySize = 1.75;
-const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-const zoneSize = { bar: [270, 125], kitchen: [190, 150], beds: [190, 150], couch: [210, 140], dance: [250, 160], fountain: [200, 165] };
-const lampSpots = [[300, 250], [700, 250], [290, 560], [710, 560], [40, 320], [960, 320]];
-const looks = new Map();
-const particles = [];
-const cars = [{ x: -60, speed: 1.7, hue: 205 }, { x: 420, speed: 1.2, hue: 2 }, { x: 900, speed: -1.5, hue: 48 }, { x: 260, speed: -1.0, hue: 150 }];
-const light = document.createElement('canvas');
-const lctx = light.getContext('2d');
-let backdrop = null;
-let lastFrame = 0;
-let lastServe = -1e9;
-
-const zoneRect = (key, place, s) => {
-  const [w, h] = zoneSize[key] ?? [180, 120];
-  const x = Math.min(canvas.width - w - 8, Math.max(8, place.x * s - w / 2));
-  const y = Math.min(canvas.height - h - 40, Math.max(key === 'bar' ? 26 : 30, place.y * s - h / 2 - (key === 'bar' ? 10 : 0)));
-  return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
-};
-
-function furFor(hue) {
-  const tone = 30 + (hue % 13) - 6;
-  const lum = 36 + (hue % 9);
-  return { fur: `hsl(${tone} 44% ${lum}%)`, light: `hsl(${tone + 4} 48% ${lum + 12}%)`, dark: `hsl(${tone - 4} 40% ${lum - 14}%)` };
+let spotId = null;
+function renderSpotlight(capybaras) {
+  const trippers = capybaras.filter((capy) => capy.trip).sort((a, b) => b.trip.intensity - a.trip.intensity);
+  const current = capybaras.find((capy) => capy.id === spotId);
+  const pick = (current?.trip && current) || trippers[0] || current || capybaras.find((capy) => capy.controlled_by) || capybaras[0];
+  if (!pick) return;
+  spotId = pick.id;
+  text($('spot-name'), pick.trip ? `${pick.name} is on Prism` : `Watching ${pick.name}`);
+  text($('spot-meta'), `${pick.controlled_by ? 'Rented by ' + pick.controlled_by.agent : 'Resident, living on its own'} · ${pick.activity} · ${pick.mood_label}`);
+  const trip = pick.trip;
+  text($('trip-phase'), trip ? `${trip.phase.replace('_', ' ')} · ${trip.remaining_seconds}s left` : 'sober');
+  text($('trip-lock'), trip?.locked ? 'locked 🔒' : '');
+  $('trip-fill').style.width = trip ? `${Math.round((1 - trip.remaining_seconds / 180) * 100)}%` : '0%';
+  const effects = $('effects');
+  effects.replaceChildren(...effectNames.flatMap((name) => {
+    const dt = document.createElement('dt');
+    text(dt, name.replace('_', ' '));
+    const dd = document.createElement('dd');
+    const bar = document.createElement('span');
+    const value = trip ? trip.effects[name] : 0;
+    const max = effectMax[name] ?? 1;
+    const floor = effectMax[name] ? 1 : 0;
+    bar.style.width = `${Math.max(0, Math.min(100, ((value - floor) / (max - floor)) * 100))}%`;
+    dd.append(bar);
+    return [dt, dd];
+  }));
+  text($('inner-voice'), pick.thought ? `“${pick.thought}”` : '');
 }
 
-function buildBackdrop() {
-  const c = document.createElement('canvas');
-  c.width = canvas.width;
-  c.height = canvas.height;
-  const g = c.getContext('2d');
-  const s = scale();
-  let seed = 11;
-  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-  g.fillStyle = '#26252e';
-  g.fillRect(0, 0, c.width, c.height);
-  for (let y = 0; y < c.height; y += 18) {
-    for (let x = (y / 18) % 2 ? -9 : 0; x < c.width; x += 18) {
-      g.fillStyle = `hsl(${245 + rnd() * 20} 7% ${15 + rnd() * 6}%)`;
-      g.fillRect(x + 1, y + 1, 16, 16);
-    }
-  }
-  g.fillStyle = '#121119';
-  g.fillRect(0, 0, c.width, 24);
-  for (let x = 6; x < c.width; x += 22) {
-    for (let row = 0; row < 2; row += 1) {
-      const lit = rnd() > 0.45;
-      g.fillStyle = lit ? `hsl(${38 + rnd() * 18} 90% ${55 + rnd() * 15}%)` : '#24222d';
-      g.fillRect(x, 4 + row * 10, 12, 6);
-    }
-  }
-  const roadY = c.height - 34;
-  g.fillStyle = '#3b3a44';
-  g.fillRect(0, roadY - 7, c.width, 7);
-  g.fillStyle = '#18181d';
-  g.fillRect(0, roadY, c.width, 34);
-  g.fillStyle = '#d9c56a';
-  for (let x = 12; x < c.width; x += 64) g.fillRect(x, roadY + 16, 32, 2);
-  for (const [key, place] of Object.entries(world.places)) {
-    const r = zoneRect(key, place, s);
-    g.save();
-    g.beginPath();
-    g.roundRect(r.x, r.y, r.w, r.h, 14);
-    g.clip();
-    if (key === 'bar') {
-      g.fillStyle = '#4a2f1f';
-      g.fillRect(r.x, r.y, r.w, r.h);
-      g.strokeStyle = '#2f1c12';
-      for (let y = r.y; y < r.y + r.h; y += 12) { g.beginPath(); g.moveTo(r.x, y); g.lineTo(r.x + r.w, y); g.stroke(); }
-      g.fillStyle = '#2b1a12';
-      g.fillRect(r.x + 14, r.y + 4, r.w - 28, 16);
-      for (let x = r.x + 20; x < r.x + r.w - 22; x += 11) {
-        g.fillStyle = `hsl(${rnd() * 360} 70% ${45 + rnd() * 20}%)`;
-        g.fillRect(x, r.y + 6 + rnd() * 3, 6, 11);
-      }
-    } else if (key === 'kitchen') {
-      for (let y = r.y; y < r.y + r.h; y += 16) {
-        for (let x = r.x; x < r.x + r.w; x += 16) {
-          g.fillStyle = ((x - r.x) / 16 + (y - r.y) / 16) % 2 ? '#d9dfd6' : '#5f8f87';
-          g.fillRect(x, y, 16, 16);
-        }
-      }
-      g.fillStyle = '#7b5a3c';
-      g.fillRect(r.x + 8, r.y + 6, r.w - 16, 24);
-      g.fillStyle = '#222';
-      g.fillRect(r.x + r.w / 2 - 22, r.y + 8, 44, 20);
-      g.strokeStyle = '#a33';
-      g.lineWidth = 2;
-      for (const dx of [-11, 11]) { g.beginPath(); g.arc(r.x + r.w / 2 + dx, r.y + 18, 6, 0, TAU); g.stroke(); }
-      g.fillStyle = '#c9d2d6';
-      g.fillRect(r.x + r.w - 34, r.y + 34, 24, 40);
-    } else if (key === 'beds') {
-      g.fillStyle = '#25305a';
-      g.fillRect(r.x, r.y, r.w, r.h);
-      g.strokeStyle = '#ffffff10';
-      for (let x = r.x; x < r.x + r.w; x += 10) { g.beginPath(); g.moveTo(x, r.y); g.lineTo(x + 40, r.y + r.h); g.stroke(); }
-      for (const [dx, hue] of [[18, 340], [r.w - 74, 190]]) {
-        g.fillStyle = '#5b3c28';
-        g.fillRect(r.x + dx - 3, r.y + 10, 62, 96);
-        g.fillStyle = `hsl(${hue} 45% 52%)`;
-        g.fillRect(r.x + dx, r.y + 34, 56, 70);
-        g.fillStyle = '#eee8dc';
-        g.beginPath();
-        g.roundRect(r.x + dx + 6, r.y + 14, 44, 16, 6);
-        g.fill();
-      }
-    } else if (key === 'couch') {
-      g.fillStyle = '#6d2c3a';
-      g.fillRect(r.x, r.y, r.w, r.h);
-      g.strokeStyle = '#e8b86c55';
-      g.lineWidth = 3;
-      g.strokeRect(r.x + 10, r.y + 10, r.w - 20, r.h - 20);
-      g.fillStyle = '#3b6b78';
-      g.beginPath();
-      g.roundRect(r.x + 24, r.y + 14, r.w - 48, 30, 10);
-      g.fill();
-      g.fillStyle = '#4b8492';
-      for (let i = 0; i < 3; i += 1) { g.beginPath(); g.roundRect(r.x + 30 + i * (r.w - 60) / 3, r.y + 36, (r.w - 66) / 3, 24, 7); g.fill(); }
-    } else if (key === 'dance') {
-      g.fillStyle = '#0d0c14';
-      g.fillRect(r.x, r.y, r.w, r.h);
-    } else if (key === 'fountain') {
-      g.fillStyle = '#284a2c';
-      g.fillRect(r.x, r.y, r.w, r.h);
-      for (let i = 0; i < 260; i += 1) {
-        g.fillStyle = `hsl(${105 + rnd() * 30} 40% ${20 + rnd() * 18}%)`;
-        g.fillRect(r.x + rnd() * r.w, r.y + rnd() * r.h, 2, 3);
-      }
-      g.fillStyle = '#8b8a86';
-      g.beginPath();
-      g.arc(r.cx, r.cy, 50, 0, TAU);
-      g.fill();
-      g.fillStyle = '#5f5e5b';
-      g.beginPath();
-      g.arc(r.cx, r.cy, 44, 0, TAU);
-      g.fill();
-    }
-    g.restore();
-    g.strokeStyle = '#00000066';
-    g.lineWidth = 3;
-    g.beginPath();
-    g.roundRect(r.x, r.y, r.w, r.h, 14);
-    g.stroke();
-  }
-  const palms = [[250, 120], [750, 120], [260, 430], [740, 430], [420, 560], [580, 560]];
-  for (const [x, y] of palms) {
-    g.fillStyle = '#00000055';
-    g.beginPath();
-    g.ellipse(x + 4, y + 6, 16, 6, 0, 0, TAU);
-    g.fill();
-    g.fillStyle = '#8a5a3a';
-    g.beginPath();
-    g.arc(x, y, 9, 0, TAU);
-    g.fill();
-    for (let i = 0; i < 7; i += 1) {
-      const a = i / 7 * TAU + rnd();
-      g.strokeStyle = `hsl(${110 + rnd() * 25} 45% ${28 + rnd() * 12}%)`;
-      g.lineWidth = 5;
-      g.beginPath();
-      g.moveTo(x, y - 4);
-      g.quadraticCurveTo(x + Math.cos(a) * 14, y - 4 + Math.sin(a) * 8 - 10, x + Math.cos(a) * 24, y - 4 + Math.sin(a) * 14);
-      g.stroke();
-    }
-  }
-  for (const [x, y] of lampSpots) {
-    g.fillStyle = '#00000066';
-    g.beginPath();
-    g.ellipse(x, y + 2, 8, 3, 0, 0, TAU);
-    g.fill();
-    g.fillStyle = '#3d3c45';
-    g.fillRect(x - 2, y - 30, 4, 31);
-    g.fillRect(x - 7, y - 33, 14, 4);
-  }
-  backdrop = c;
-  light.width = c.width;
-  light.height = c.height;
+// ---------- photoreal scene ----------
+
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch {
+  renderer = null;
 }
 
-function lookFor(capy, now) {
-  let look = looks.get(capy.id);
-  if (!look) {
-    const seed = [...capy.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
-    look = { x: capy.x * scale(), y: capy.y * scale(), facing: 1, phase: 0, speed: 0, trail: [], seed,
-      blinkAt: now + 800 + (seed % 7) * 400, blinkUntil: 0, earAt: now + 2000, earUntil: 0, thought: capy.thought, talkUntil: 0, thoughtAt: now };
-    looks.set(capy.id, look);
-  }
-  return look;
+const rigs = new Map();
+const textures = {};
+const manifest = {};
+let juniper = null;
+
+if (renderer) {
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 }
 
-function updateLook(capy, look, now, dt) {
-  const s = scale();
-  const tx = capy.x * s;
-  const ty = capy.y * s;
-  const k = 1 - Math.pow(0.92, dt / 16.7);
-  const dx = (tx - look.x) * k;
-  const dy = (ty - look.y) * k;
-  look.x += dx;
-  look.y += dy;
-  look.speed = Math.hypot(dx, dy) / Math.max(1, dt / 16.7);
-  look.phase += look.speed * 0.5 * (dt / 16.7);
-  const partner = capy.partner && world.capybaras.find((other) => other.id === capy.partner);
-  if (partner && look.speed < 0.3) look.facing = partner.x >= capy.x ? 1 : -1;
-  else if (Math.abs(dx) > 0.05) look.facing = dx > 0 ? 1 : -1;
-  if (now > look.blinkAt) { look.blinkUntil = now + 130; look.blinkAt = now + 1800 + Math.random() * 3600; }
-  if (now > look.earAt) { look.earUntil = now + 220; look.earAt = now + 1500 + Math.random() * 5000; }
-  if (capy.thought !== look.thought) { look.thought = capy.thought; look.talkUntil = now + 1800; look.thoughtAt = now; }
-}
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x07060c);
+scene.fog = new THREE.FogExp2(0x0b0912, 0.022);
+const camera = new THREE.PerspectiveCamera(37, 100 / 64, 0.1, 120);
+const cameraHome = new THREE.Vector3(0, 8.6, 11.6);
+const cameraTarget = new THREE.Vector3(0, 0.9, -1.6);
+camera.position.copy(cameraHome);
+camera.lookAt(cameraTarget);
 
-function expression(capy, look, now) {
-  const act = capy.activity ?? '';
-  const trip = capy.trip;
-  const mood = capy.mood ?? 0;
-  const face = { eye: 'open', mouth: 'flat', blush: false, tear: false, lying: false, dancing: act === 'dancing', emote: null };
-  if (mood >= 35) face.mouth = 'smile';
-  if (mood >= 70) { face.eye = 'happy'; face.blush = true; }
-  if (mood < -5) { face.mouth = 'frown'; face.eye = 'sad'; }
-  if (mood < -30) face.tear = true;
-  if ((capy.needs?.energy ?? 100) < 18) face.eye = 'sleepy';
-  if (act.includes('bunk') || act === 'resting') { face.lying = true; face.eye = 'closed'; face.mouth = 'flat'; face.emote = 'z'; }
-  else if (act.includes('couch')) { face.eye = mood >= 35 ? 'happy' : 'sleepy'; face.mouth = 'smile'; }
-  else if (act.includes('kitchen')) { face.mouth = 'chew'; face.emote = 'steam'; }
-  else if (act === 'chatting') face.emote = 'talk';
-  else if (act === 'hugging') { face.eye = 'happy'; face.blush = true; face.mouth = 'smile'; face.emote = 'heart'; }
-  else if (act === 'gazing') { face.eye = 'up'; face.emote = 'star'; }
-  else if (face.dancing) { face.mouth = 'smile'; face.emote = 'note'; }
-  if (trip) {
-    face.blush = true;
-    face.tear = false;
-    face.eye = trip.phase === 'onset' ? 'wide' : trip.phase === 'afterglow' ? 'happy' : 'trip';
-    face.mouth = trip.phase === 'afterglow' ? 'smile' : trip.phase === 'onset' ? 'o' : 'grin';
-    if (trip.phase === 'peak' && Math.sin(now / 900 + look.seed) > 0.75) face.eye = 'happy';
-    if (!face.emote || face.emote === 'z') face.emote = act === 'hugging' ? 'heart' : 'spark';
-  }
-  if (now < look.talkUntil || act === 'chatting') face.mouth = 'talk';
-  if (now < look.blinkUntil && !['happy', 'closed'].includes(face.eye)) face.eye = 'closed';
-  return face;
-}
+const texLoader = new THREE.TextureLoader();
+const gltfLoader = new GLTFLoader();
+const anisotropy = renderer ? renderer.capabilities.getMaxAnisotropy() : 1;
 
-function drawEye(kind, tripHue, intensity, now) {
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = '#1b120c';
-  ctx.lineWidth = 1.6;
-  if (kind === 'closed') { ctx.beginPath(); ctx.arc(0, -1.6, 2.2, 0.2 * Math.PI, 0.8 * Math.PI); ctx.stroke(); return; }
-  if (kind === 'happy') { ctx.beginPath(); ctx.arc(0, 0.4, 2.3, 1.15 * Math.PI, 1.85 * Math.PI); ctx.stroke(); return; }
-  if (kind === 'trip' || kind === 'wide') {
-    const r = kind === 'trip' ? 3.6 + Math.sin(now / 160) * 0.3 : 3.3;
-    ctx.fillStyle = '#fff';
-    ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
-    ctx.fillStyle = kind === 'trip' ? `hsl(${(tripHue + now / 6) % 360} 95% 55%)` : '#3a2414';
-    ctx.beginPath(); ctx.arc(0.5, 0, r * 0.62, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#000';
-    ctx.beginPath(); ctx.arc(0.5, 0, r * (0.25 + intensity * 0.2), 0, TAU); ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.beginPath(); ctx.arc(1.4, -1.2, 0.9, 0, TAU); ctx.fill();
-    return;
-  }
-  const oy = kind === 'up' ? -0.9 : 0;
-  ctx.fillStyle = '#1b120c';
-  ctx.beginPath(); ctx.arc(0.3, oy, 2.1, 0, TAU); ctx.fill();
-  ctx.fillStyle = '#fff';
-  ctx.beginPath(); ctx.arc(1, oy - 0.8, 0.7, 0, TAU); ctx.fill();
-  if (kind === 'sad') { ctx.beginPath(); ctx.moveTo(-2.8, -3.2); ctx.lineTo(2.2, -4.8); ctx.stroke(); }
-}
-
-function drawMouth(kind, now) {
-  ctx.strokeStyle = '#2a170e';
-  ctx.fillStyle = '#3a1a14';
-  ctx.lineWidth = 1.3;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  if (kind === 'smile') { ctx.arc(10.5, 2.2, 2.6, 0.1 * Math.PI, 0.8 * Math.PI); ctx.stroke(); }
-  else if (kind === 'frown') { ctx.arc(10.5, 5.6, 2.4, 1.2 * Math.PI, 1.85 * Math.PI); ctx.stroke(); }
-  else if (kind === 'grin') {
-    ctx.ellipse(10.4, 3.4, 3.4, 2.2, 0, 0, Math.PI); ctx.fill();
-    ctx.fillStyle = '#e8788a'; ctx.beginPath(); ctx.ellipse(10.4, 4.6, 1.8, 0.9, 0, 0, TAU); ctx.fill();
-  } else if (kind === 'talk') { ctx.ellipse(11, 3.4, 1.8, 0.4 + (Math.sin(now / 65) + 1) * 1.1, 0, 0, TAU); ctx.fill(); }
-  else if (kind === 'o') { ctx.ellipse(11, 3.6, 1.4, 1.7, 0, 0, TAU); ctx.fill(); }
-  else if (kind === 'chew') { const w = Math.sin(now / 110) * 0.8; ctx.moveTo(8.6, 3.4 + w); ctx.lineTo(12.6, 3.4 - w); ctx.stroke(); }
-  else { ctx.moveTo(9, 3.6); ctx.lineTo(12.4, 3.6); ctx.stroke(); }
-}
-
-function drawCapybara(x, y, o, now) {
-  const fur = furFor(o.hue);
-  const k = o.size ?? capySize;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(k, k);
-  ctx.fillStyle = 'rgba(0,0,0,.38)';
-  ctx.beginPath(); ctx.ellipse(0, 1, 21, 6.5, 0, 0, TAU); ctx.fill();
-  if (o.marker) {
-    const pulse = (now / 900) % 1;
-    ctx.strokeStyle = o.marker;
-    ctx.globalAlpha = 1 - pulse;
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.ellipse(0, 1, 22 + pulse * 14, 7 + pulse * 5, 0, 0, TAU); ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-  ctx.scale(o.facing, 1);
-  const moving = o.speed > 0.25 && !o.lying;
-  let lift = moving ? Math.abs(Math.sin(o.phase)) * 2.4 : Math.sin(now / 700 + o.seed) * 0.6;
-  let tilt = 0;
-  if (o.dancing && !reduced) { lift = Math.abs(Math.sin(now / 190 + o.seed)) * 7; tilt = Math.sin(now / 380 + o.seed) * 0.16; }
-  if (o.trip && !reduced) tilt += Math.sin(now / (500 * (o.dilation || 1)) + o.seed) * 0.06 * o.intensity;
-  if (o.lying) lift = -3;
-  ctx.translate(0, -Math.max(0, lift));
-  ctx.rotate(tilt);
-  if (!o.lying) {
-    ctx.fillStyle = fur.dark;
-    for (const [lx, ph] of [[-13, 0], [-7, Math.PI], [7, Math.PI], [12, 0]]) {
-      const swing = moving ? Math.sin(o.phase + ph) * 3.2 : 0;
-      ctx.beginPath(); ctx.roundRect(lx - 2.6 + swing, -9, 5.2, 9 + Math.max(0, lift), 2.4); ctx.fill();
-    }
-  }
-  const squash = o.lying ? 0.82 : o.dancing ? 1 + Math.sin(now / 95) * 0.04 : 1;
-  const bodyGrad = ctx.createLinearGradient(0, -30, 0, -2);
-  bodyGrad.addColorStop(0, fur.light);
-  bodyGrad.addColorStop(1, fur.fur);
-  ctx.fillStyle = bodyGrad;
-  ctx.beginPath(); ctx.ellipse(-2, -15 * squash, 19.5, 12.5 * squash, 0, 0, TAU); ctx.fill();
-  if (o.trip) {
-    const shimmer = ctx.createLinearGradient(-22, -28, 20, 0);
-    for (let i = 0; i < 4; i += 1) shimmer.addColorStop(i / 3, `hsla(${(o.tripHue + i * 90 + now / 8) % 360} 95% 62% / ${0.18 + 0.4 * o.intensity})`);
-    ctx.fillStyle = shimmer;
-    ctx.beginPath(); ctx.ellipse(-2, -15 * squash, 19.5, 12.5 * squash, 0, 0, TAU); ctx.fill();
-  }
-  ctx.strokeStyle = fur.dark;
-  ctx.globalAlpha = 0.45;
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 6; i += 1) { ctx.beginPath(); ctx.moveTo(-16 + i * 5.5, -23 + (i % 2) * 3); ctx.lineTo(-14 + i * 5.5, -19 + (i % 2) * 3); ctx.stroke(); }
-  ctx.globalAlpha = 1;
-  if (o.bowtie) {
-    ctx.fillStyle = '#2b2b33';
-    ctx.beginPath(); ctx.ellipse(-2, -10, 15, 7, 0, 0, Math.PI); ctx.fill();
-  }
-  ctx.save();
-  ctx.translate(12, o.lying ? -15 : -22);
-  ctx.rotate((o.headTilt ?? 0) + (o.face.mouth === 'talk' ? Math.sin(now / 120) * 0.05 : 0));
-  ctx.fillStyle = fur.dark;
-  ctx.save();
-  ctx.translate(-3, -8);
-  ctx.rotate(now < o.earUntil ? -0.6 : -0.2);
-  ctx.beginPath(); ctx.ellipse(0, -1, 3, 3.6, 0, 0, TAU); ctx.fill();
-  ctx.restore();
-  const headGrad = ctx.createLinearGradient(0, -9, 0, 6);
-  headGrad.addColorStop(0, fur.light);
-  headGrad.addColorStop(1, fur.fur);
-  ctx.fillStyle = headGrad;
-  ctx.beginPath(); ctx.roundRect(-7, -8, 21, 14, [6, 8, 6, 6]); ctx.fill();
-  ctx.fillStyle = fur.dark;
-  ctx.beginPath(); ctx.ellipse(13.2, -2.6, 1.9, 2.8, 0, 0, TAU); ctx.fill();
-  if (o.face.blush) { ctx.fillStyle = 'rgba(255,120,150,.55)'; ctx.beginPath(); ctx.ellipse(4.6, 1.6, 3, 1.8, 0, 0, TAU); ctx.fill(); }
-  ctx.save();
-  ctx.translate(2.4, -3);
-  drawEye(o.face.eye, o.tripHue, o.intensity, now);
-  if (o.face.eye === 'sleepy') { ctx.fillStyle = fur.light; ctx.fillRect(-3, -3.6, 6.4, 3.2); ctx.strokeStyle = '#1b120c'; ctx.beginPath(); ctx.moveTo(-2.6, -0.4); ctx.lineTo(2.8, -0.4); ctx.stroke(); }
-  ctx.restore();
-  if (o.face.tear) { ctx.fillStyle = '#7fc8ff'; ctx.beginPath(); ctx.ellipse(2, 1 + (now / 300) % 5, 1, 1.5, 0, 0, TAU); ctx.fill(); }
-  drawMouth(o.face.mouth, now);
-  if (o.orange) {
-    ctx.fillStyle = '#f39a1e';
-    ctx.beginPath(); ctx.arc(1, -11.5, 4.6, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#ffd08a';
-    ctx.beginPath(); ctx.arc(-0.4, -13, 1.3, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#3f8a3a';
-    ctx.beginPath(); ctx.ellipse(3, -16, 2.6, 1.2, -0.5, 0, TAU); ctx.fill();
-  }
-  ctx.restore();
-  if (o.bowtie) {
-    ctx.fillStyle = '#d62f4a';
-    ctx.beginPath(); ctx.moveTo(10, -14); ctx.lineTo(5, -17); ctx.lineTo(5, -11); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(10, -14); ctx.lineTo(15, -17); ctx.lineTo(15, -11); ctx.closePath(); ctx.fill();
-  } else if (o.scarf) {
-    ctx.fillStyle = o.scarf;
-    ctx.beginPath(); ctx.moveTo(6, -25); ctx.quadraticCurveTo(12, -16, 8, -6); ctx.lineTo(3, -7); ctx.quadraticCurveTo(7, -15, 2, -24); ctx.closePath(); ctx.fill();
-  }
-  if (o.shaker) {
-    const shake = Math.sin(now / 45) * 4;
-    ctx.fillStyle = '#c9ccd4';
-    ctx.beginPath(); ctx.roundRect(15 + shake * 0.4, -36 + shake, 6, 13, 2); ctx.fill();
-    ctx.fillStyle = '#8d93a0';
-    ctx.fillRect(15 + shake * 0.4, -38 + shake, 6, 3);
-  }
-  ctx.restore();
-  if (o.emote) drawEmote(x + o.facing * 12 * k, y - (50 + Math.max(0, lift)) * k, o.emote, o, now);
-  if (o.diamond) {
-    const bob = Math.sin(now / 300) * 3;
-    ctx.save();
-    ctx.translate(x, y - 66 * k + bob);
-    ctx.scale(Math.cos(now / 400), 1);
-    ctx.fillStyle = o.diamond;
-    ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(6, 0); ctx.lineTo(0, 9); ctx.lineTo(-6, 0); ctx.closePath(); ctx.fill();
-    ctx.restore();
-  }
-}
-
-function drawEmote(x, y, kind, o, now) {
-  const t = (now / 1400 + o.seed * 0.13) % 1;
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.globalAlpha = kind === 'talk' ? 1 : 1 - t;
-  if (kind === 'talk') {
-    ctx.fillStyle = '#fffffff0';
-    ctx.beginPath(); ctx.roundRect(x - 14, y - 10, 28, 16, 8); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(x - 4, y + 6); ctx.lineTo(x - 8, y + 12); ctx.lineTo(x + 2, y + 6); ctx.fill();
-    ctx.fillStyle = '#333';
-    for (let i = 0; i < 3; i += 1) { ctx.beginPath(); ctx.arc(x - 7 + i * 7, y - 2 - (Math.floor(now / 200) % 3 === i ? 2 : 0), 2, 0, TAU); ctx.fill(); }
-  } else if (kind === 'heart') {
-    ctx.fillStyle = '#ff5c8a';
-    ctx.font = `${14 + t * 6}px Georgia, serif`;
-    ctx.fillText('♥', x, y - t * 16);
-  } else if (kind === 'note') {
-    ctx.fillStyle = `hsl(${(now / 10) % 360} 90% 70%)`;
-    ctx.font = '16px Georgia, serif';
-    ctx.fillText(t < 0.5 ? '♪' : '♫', x + Math.sin(t * TAU) * 6, y - t * 18);
-  } else if (kind === 'z') {
-    ctx.fillStyle = '#cfd8ff';
-    ctx.font = `bold ${10 + t * 8}px ui-monospace, monospace`;
-    ctx.fillText('z', x + t * 10, y + 12 - t * 18);
-  } else if (kind === 'steam') {
-    ctx.strokeStyle = '#ffffffaa';
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(x, y + 14); ctx.bezierCurveTo(x - 6, y + 6 - t * 10, x + 6, y - t * 10, x, y - 6 - t * 14); ctx.stroke();
-  } else if (kind === 'star' || kind === 'spark') {
-    for (let i = 0; i < 3; i += 1) {
-      const a = now / 500 + i * TAU / 3;
-      ctx.fillStyle = kind === 'spark' ? `hsl(${(o.tripHue + i * 120 + now / 5) % 360} 100% 70%)` : '#ffe9a0';
-      star(x + Math.cos(a) * 12, y + 6 + Math.sin(a) * 5, 3 + Math.sin(now / 200 + i) * 1);
-    }
-  }
-  ctx.restore();
-}
-
-function star(x, y, r) {
-  ctx.beginPath();
-  for (let i = 0; i < 8; i += 1) {
-    const rad = i % 2 ? r * 0.4 : r;
-    const a = i * Math.PI / 4;
-    ctx.lineTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad);
-  }
-  ctx.closePath();
-  ctx.fill();
-}
-
-function drawDynamicFloor(now, dancers) {
-  const s = scale();
-  const dance = world.places.dance && zoneRect('dance', world.places.dance, s);
-  if (dance) {
-    const beat = Math.floor(now / 480);
-    const cols = 10;
-    const rows = 6;
-    const w = dance.w / cols;
-    const h = dance.h / rows;
-    for (let i = 0; i < cols; i += 1) {
-      for (let j = 0; j < rows; j += 1) {
-        const on = (i * 7 + j * 3 + beat) % 4 === 0;
-        const lum = dancers ? (on ? 58 : 22) : (on ? 26 : 14);
-        ctx.fillStyle = `hsl(${(i * 37 + j * 53 + beat * 41) % 360} 85% ${lum}%)`;
-        ctx.fillRect(dance.x + i * w + 1.5, dance.y + j * h + 1.5, w - 3, h - 3);
-      }
-    }
-  }
-  const fountain = world.places.fountain && zoneRect('fountain', world.places.fountain, s);
-  if (fountain) {
-    const water = ctx.createRadialGradient(fountain.cx, fountain.cy, 4, fountain.cx, fountain.cy, 42);
-    water.addColorStop(0, '#7fd4ff');
-    water.addColorStop(1, '#1d5f8a');
-    ctx.fillStyle = water;
-    ctx.beginPath(); ctx.arc(fountain.cx, fountain.cy, 41, 0, TAU); ctx.fill();
-    ctx.strokeStyle = '#ffffff55';
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < 3; i += 1) {
-      const r = ((now / 40 + i * 14) % 40) + 2;
-      ctx.globalAlpha = 1 - r / 42;
-      ctx.beginPath(); ctx.arc(fountain.cx, fountain.cy, r, 0, TAU); ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = '#d6f2ff';
-    for (let i = 0; i < 10; i += 1) {
-      const t = ((now / 900) + i / 10) % 1;
-      const a = i / 10 * TAU;
-      ctx.beginPath();
-      ctx.arc(fountain.cx + Math.cos(a) * t * 26, fountain.cy + Math.sin(a) * t * 18 - Math.sin(t * Math.PI) * 18, 1.8, 0, TAU);
-      ctx.fill();
-    }
-  }
-}
-
-function drawCars(dt) {
-  const y0 = canvas.height - 34;
-  for (const car of cars) {
-    car.x += car.speed * dt / 16.7;
-    if (car.x > canvas.width + 80) car.x = -80;
-    if (car.x < -80) car.x = canvas.width + 80;
-    const y = car.speed > 0 ? y0 + 24 : y0 + 9;
-    ctx.save();
-    ctx.translate(car.x, y);
-    ctx.scale(car.speed > 0 ? 1 : -1, 1);
-    ctx.fillStyle = '#0006';
-    ctx.beginPath(); ctx.roundRect(-22, -6, 46, 15, 5); ctx.fill();
-    ctx.fillStyle = `hsl(${car.hue} 65% 45%)`;
-    ctx.beginPath(); ctx.roundRect(-23, -8, 46, 15, 5); ctx.fill();
-    ctx.fillStyle = '#10141c';
-    ctx.fillRect(-6, -6, 16, 11);
-    ctx.fillStyle = '#fff6c0';
-    ctx.fillRect(20, -7, 3, 4);
-    ctx.fillRect(20, 2, 3, 4);
-    ctx.fillStyle = '#ff3344';
-    ctx.fillRect(-23, -7, 2, 4);
-    ctx.fillRect(-23, 2, 2, 4);
-    ctx.restore();
-  }
-}
-
-function drawLighting(now, glow, tripping) {
-  const s = scale();
-  lctx.globalCompositeOperation = 'source-over';
-  lctx.clearRect(0, 0, light.width, light.height);
-  lctx.fillStyle = `rgba(6, 5, 22, ${0.52 - glow * 0.18})`;
-  lctx.fillRect(0, 0, light.width, light.height);
-  lctx.globalCompositeOperation = 'destination-out';
-  const hole = (x, y, r, a) => {
-    const g = lctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, `rgba(0,0,0,${a})`);
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    lctx.fillStyle = g;
-    lctx.fillRect(x - r, y - r, r * 2, r * 2);
+function surface(name, repeat, { rough = 1, color = 0xffffff, arm = false } = {}) {
+  const load = (kind, srgb) => {
+    const t = texLoader.load(`${ASSETS}surfaces/${name}/${kind}.jpg`);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeat[0], repeat[1]);
+    t.anisotropy = anisotropy;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
   };
-  for (const [x, y] of lampSpots) hole(x, y - 10, 130, 0.85 + Math.sin(now / 900 + x) * 0.03);
-  for (const [key, place] of Object.entries(world.places)) hole(place.x * s, place.y * s, key === 'bar' ? 190 : 130, 0.8);
-  const y0 = canvas.height - 34;
-  for (const car of cars) {
-    const dir = car.speed > 0 ? 1 : -1;
-    hole(car.x + dir * 50, car.speed > 0 ? y0 + 24 : y0 + 9, 46, 0.7);
-  }
-  for (const capy of tripping) { const look = looks.get(capy.id); if (look) hole(look.x, look.y - 22, 80 * (0.6 + capy.trip.intensity), 0.9); }
-  ctx.drawImage(light, 0, 0);
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  for (const [x, y] of lampSpots) {
-    const g = ctx.createRadialGradient(x, y - 32, 0, x, y - 32, 60);
-    g.addColorStop(0, 'rgba(255,190,110,.35)');
-    g.addColorStop(1, 'rgba(255,190,110,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(x - 60, y - 92, 120, 120);
-  }
-  ctx.restore();
-  ctx.fillStyle = '#ffe2a8';
-  for (const [x, y] of lampSpots) { ctx.beginPath(); ctx.arc(x, y - 31, 3.5, 0, TAU); ctx.fill(); }
+  return new THREE.MeshStandardMaterial({
+    map: load('diff', true), normalMap: load('nor_gl'), roughnessMap: load(arm ? 'arm' : 'rough'),
+    roughness: rough, metalness: 0, color,
+  });
 }
 
-function drawNeon(now, bar) {
-  const s = scale();
-  const flicker = Math.sin(now / 37) > 0.97 ? 0.4 : 1;
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.font = 'bold 17px Georgia, serif';
-  ctx.shadowColor = `hsl(${(now / 30) % 360} 100% 60%)`;
-  ctx.shadowBlur = 18 * flicker;
-  ctx.fillStyle = `hsla(${(now / 30) % 360} 100% 82% / ${flicker})`;
-  ctx.fillText('PRISM', bar.x * s, bar.y * s + 31);
-  ctx.restore();
-  for (let i = 0; i < 26; i += 1) {
-    const x = 20 + i * (canvas.width - 40) / 25;
-    const sag = Math.sin(i / 25 * Math.PI) * 12;
-    const on = (i + Math.floor(now / 700)) % 3;
-    ctx.fillStyle = `hsla(${(i * 47) % 360} 90% ${on ? 70 : 50}% / ${on ? 1 : 0.6})`;
-    ctx.beginPath(); ctx.arc(x, 30 + sag, 2.6, 0, TAU); ctx.fill();
+function placeModel(name, { at, size, axis = 'max', rotate = 0, onLoad } = {}) {
+  gltfLoader.load(`${ASSETS}models/${name}/${name}.gltf`, (gltf) => {
+    const model = gltf.scene;
+    const box = new THREE.Box3().setFromObject(model);
+    const dims = box.getSize(new THREE.Vector3());
+    const ref = axis === 'y' ? dims.y : axis === 'x' ? dims.x : Math.max(dims.x, dims.z);
+    model.scale.setScalar(size / ref);
+    const fitted = new THREE.Box3().setFromObject(model);
+    const center = fitted.getCenter(new THREE.Vector3());
+    const holder = new THREE.Group();
+    model.position.sub(new THREE.Vector3(center.x, fitted.min.y, center.z));
+    holder.add(model);
+    holder.position.set(at[0], at[1], at[2]);
+    holder.rotation.y = rotate;
+    model.traverse((node) => {
+      if (node.isMesh) {
+        node.castShadow = true;
+        node.receiveShadow = true;
+        if (node.material) node.material.envMapIntensity = 0.6;
+      }
+    });
+    scene.add(holder);
+    onLoad?.(holder);
+  });
+}
+
+function radialTexture(stops, size = 128) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  for (const [at, color] of stops) grad.addColorStop(at, color);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, size, size);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const shadowTex = radialTexture([[0, 'rgba(0,0,0,0.85)'], [0.45, 'rgba(0,0,0,0.45)'], [1, 'rgba(0,0,0,0)']]);
+const glowTex = radialTexture([[0, 'rgba(255,255,255,1)'], [0.25, 'rgba(255,255,255,0.45)'], [1, 'rgba(255,255,255,0)']]);
+const uniformsTime = { value: 0 };
+
+function buildWorld() {
+  new RGBELoader().load(`${ASSETS}hdri/cobblestone_street_night.hdr`, (hdr) => {
+    hdr.mapping = THREE.EquirectangularReflectionMapping;
+    scene.environment = hdr;
+    scene.environmentIntensity = 0.3;
+  });
+
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(34, 22), surface('cobblestone_floor_08', [11, 7], { rough: 0.8 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(34, 7, 0.5), surface('brick_wall_09', [7, 1.45], { arm: true, color: 0xb9a89a }));
+  wall.position.set(0, 3.5, -6.05);
+  wall.receiveShadow = true;
+  scene.add(wall);
+
+  // neon sign over the bar
+  const sign = document.createElement('canvas');
+  sign.width = 1024;
+  sign.height = 256;
+  const s = sign.getContext('2d');
+  s.font = 'italic 700 150px Georgia, "Times New Roman", serif';
+  s.textAlign = 'center';
+  s.textBaseline = 'middle';
+  s.shadowColor = '#ff4fc8';
+  s.shadowBlur = 28;
+  s.lineWidth = 14;
+  s.strokeStyle = '#ff5fcf';
+  s.strokeText('Prism Bar', 512, 128);
+  s.shadowBlur = 0;
+  s.lineWidth = 5;
+  s.strokeStyle = '#fff4fc';
+  s.strokeText('Prism Bar', 512, 128);
+  const signTex = new THREE.CanvasTexture(sign);
+  signTex.colorSpace = THREE.SRGBColorSpace;
+  const signMat = new THREE.MeshBasicMaterial({ map: signTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  signMat.color.setScalar(2.2);
+  const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.1), signMat);
+  signMesh.position.set(0, 4.0, -5.78);
+  scene.add(signMesh);
+  neon.sign = signMat;
+  const signLight = new THREE.PointLight(0xff5fcf, 6, 7, 2);
+  signLight.position.set(0, 3.9, -5.2);
+  scene.add(signLight);
+  neon.light = signLight;
+
+  // bar counter
+  const wood = surface('dark_wood', [3, 0.6], { rough: 0.55 });
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.95, 0.7), wood);
+  counter.position.set(0, 0.475, -4.68);
+  counter.castShadow = counter.receiveShadow = true;
+  scene.add(counter);
+  const topMat = surface('dark_wood', [3, 0.4], { rough: 0.18, color: 0x8a6a55 });
+  const top = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.07, 0.86), topMat);
+  top.position.set(0, 0.985, -4.68);
+  top.castShadow = top.receiveShadow = true;
+  scene.add(top);
+  const step = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.5, 0.6), wood);
+  step.position.set(0, 0.25, -5.4);
+  scene.add(step);
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.03, 0.02), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.3, 0.5) }));
+  strip.position.set(0, 0.1, -4.32);
+  scene.add(strip);
+  const mirror = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.5), new THREE.MeshStandardMaterial({ color: 0x1a1820, metalness: 1, roughness: 0.12, envMapIntensity: 1.4 }));
+  mirror.position.set(0, 2.05, -5.79);
+  scene.add(mirror);
+  for (const y of [1.35, 2.1]) {
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.06, 0.32), wood);
+    shelf.position.set(0, y, -5.64);
+    shelf.castShadow = shelf.receiveShadow = true;
+    scene.add(shelf);
+    for (const x of [-1.6, 0, 1.6]) placeModel('wine_bottles_01', { at: [x, y + 0.03, -5.64], size: 1.0, axis: 'x' });
+  }
+  const backGlow = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.02, 0.02), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 0.55, 1.4) }));
+  backGlow.position.set(0, 1.33, -5.5);
+  scene.add(backGlow);
+  for (const x of [-1.9, -0.65, 0.65, 1.9]) placeModel('bar_chair_round_01', { at: [x, 0, -3.95], size: 0.95, axis: 'y' });
+  for (const x of [-1.8, 0, 1.8]) {
+    placeModel('caged_hanging_light', { at: [x, 2.55, -4.6], size: 0.45, axis: 'y' });
+    const bulb = new THREE.PointLight(0xffb066, 9, 6, 2);
+    bulb.position.set(x, 2.5, -4.5);
+    scene.add(bulb);
+  }
+  const barKey = new THREE.SpotLight(0xffc27d, 55, 16, 0.75, 0.6, 2);
+  barKey.position.set(0, 5.5, -1.2);
+  barKey.target.position.set(0, 0.5, -4.5);
+  scene.add(barKey, barKey.target);
+
+  // kitchen
+  const kx = toX(11);
+  const kz = toZ(12);
+  placeModel('WoodenTable_01', { at: [kx, 0, kz - 1.1], size: 1.9 });
+  placeModel('pot_enamel_01', { at: [kx - 0.3, 0.78, kz - 1.1], size: 0.35 }, { });
+  placeModel('planter_box_01', { at: [kx - 1.9, 0, kz - 1.9], size: 1.2 });
+  const kitchenLight = new THREE.PointLight(0xffd29a, 7, 7, 2);
+  kitchenLight.position.set(kx, 2.4, kz - 0.6);
+  scene.add(kitchenLight);
+  placeModel('caged_hanging_light', { at: [kx, 2.45, kz - 0.8], size: 0.4, axis: 'y' });
+
+  // bunk room
+  const bx = toX(89);
+  const bz = toZ(12);
+  placeModel('old_bed_frame', { at: [bx + 0.4, 0, bz - 1.25], size: 2.3, rotate: Math.PI / 2 });
+  const bedLight = new THREE.PointLight(0xffc89a, 4, 6, 2);
+  bedLight.position.set(bx, 2.2, bz - 0.3);
+  scene.add(bedLight);
+
+  // couch
+  const cx = toX(13);
+  const cz = toZ(52);
+  placeModel('Sofa_01', { at: [cx, 0, cz - 1.0], size: 2.3 });
+  placeModel('CoffeeTable_01', { at: [cx + 1.9, 0, cz - 0.2], size: 1.0 });
+  placeModel('potted_plant_04', { at: [cx - 1.9, 0, cz - 1.1], size: 1.1, axis: 'y' });
+  const couchLight = new THREE.PointLight(0xffb987, 5, 6, 2);
+  couchLight.position.set(cx + 0.6, 2.2, cz);
+  scene.add(couchLight);
+
+  // fountain garden
+  const fx = toX(87);
+  const fz = toZ(52);
+  const stone = surface('castle_brick_07', [6, 0.5], { rough: 0.9, color: 0xbfb8ad });
+  const basin = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 0.45, 48, 1, true), stone);
+  basin.position.set(fx, 0.225, fz - 1.0);
+  basin.castShadow = basin.receiveShadow = true;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.09, 12, 64), stone);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.set(fx, 0.45, fz - 1.0);
+  const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 0.95, 24), stone);
+  pillar.position.set(fx, 0.47, fz - 1.0);
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.18, 0.16, 32), stone);
+  bowl.position.set(fx, 0.98, fz - 1.0);
+  scene.add(basin, rim, pillar, bowl);
+  const water = new THREE.Mesh(new THREE.CircleGeometry(1.14, 64), new THREE.ShaderMaterial({
+    uniforms: { uTime: uniformsTime },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `varying vec2 vUv; uniform float uTime;
+      void main(){ vec2 p = vUv - 0.5; float r = length(p);
+        float ring = sin(r * 60.0 - uTime * 3.0) * 0.5 + 0.5; float w = sin(p.x * 40.0 + uTime * 1.3) * sin(p.y * 37.0 - uTime * 1.1);
+        vec3 deep = vec3(0.008, 0.025, 0.032); vec3 lit = vec3(0.07, 0.2, 0.24);
+        vec3 col = mix(deep, lit, 0.2 + 0.3 * ring * (1.0 - r * 1.6) + 0.15 * w);
+        col += vec3(1.0, 0.82, 0.6) * pow(max(0.0, w), 10.0) * 0.5;
+        gl_FragColor = vec4(col, 0.92); }`,
+    transparent: true,
+  }));
+  water.rotation.x = -Math.PI / 2;
+  water.position.set(fx, 0.4, fz - 1.0);
+  scene.add(water);
+  const pool = new THREE.PointLight(0x58d0ff, 6, 5, 2);
+  pool.position.set(fx, 0.8, fz - 1.0);
+  scene.add(pool);
+  spray = makeSpray(fx, fz - 1.0);
+  placeModel('potted_plant_04', { at: [fx + 1.9, 0, fz - 1.6], size: 1.2, axis: 'y' });
+
+  // dance floor
+  const dz = toZ(40);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 3.1), new THREE.ShaderMaterial({
+    uniforms: { uTime: uniformsTime, uEnergy: danceEnergy },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `varying vec2 vUv; uniform float uTime; uniform float uEnergy;
+      float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      void main(){ vec2 g = vUv * vec2(9.0, 6.0); vec2 id = floor(g); vec2 f = fract(g);
+        float edge = smoothstep(0.0, 0.06, f.x) * smoothstep(0.0, 0.06, f.y) * smoothstep(1.0, 0.94, f.x) * smoothstep(1.0, 0.94, f.y);
+        float beat = pow(fract(uTime * 2.0), 3.0);
+        float on = step(0.45, h(id + floor(uTime * 2.0)));
+        vec3 hue = 0.5 + 0.5 * cos(6.2831 * (h(id) + uTime * 0.07 + vec3(0.0, 0.33, 0.67)));
+        hue = mix(vec3(0.5), hue, 0.6);
+        float sheen = pow(1.0 - abs(vUv.y - 0.5) * 2.0, 3.0) * 0.04;
+        float glow = (0.03 + 0.32 * on * (1.0 - beat)) * (0.35 + 0.65 * uEnergy);
+        vec3 col = hue * glow * edge + vec3(0.012, 0.01, 0.016) + sheen;
+        gl_FragColor = vec4(col, 1.0); }`,
+  }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, 0.012, dz);
+  scene.add(floor);
+  for (let i = 0; i < 3; i++) {
+    const light = new THREE.SpotLight(0xffffff, 40, 14, 0.42, 0.5, 2);
+    light.position.set(-3 + i * 3, 5.2, dz + 1.5);
+    light.target.position.set(0, 0, dz);
+    scene.add(light, light.target);
+    danceLights.push(light);
+  }
+
+  // street lamps and ambient light
+  for (const [x, z] of [[-9.4, -2.2], [9.4, -2.2], [-9.4, 4.4], [9.4, 4.4]]) {
+    placeModel('street_lamp_01', { at: [x, 0, z], size: 4.6, axis: 'y' });
+    const lamp = new THREE.PointLight(0xffb76b, 16, 12, 2);
+    lamp.position.set(x + (x < 0 ? 0.5 : -0.5), 4.1, z);
+    scene.add(lamp);
+  }
+  scene.add(new THREE.HemisphereLight(0x5d6fa8, 0x1b130d, 0.35));
+  const moon = new THREE.DirectionalLight(0xaabfff, 0.9);
+  moon.position.set(-7, 14, 9);
+  moon.castShadow = true;
+  moon.shadow.mapSize.set(2048, 2048);
+  Object.assign(moon.shadow.camera, { left: -13, right: 13, top: 10, bottom: -10, near: 1, far: 40 });
+  moon.shadow.bias = -0.0006;
+  moon.shadow.normalBias = 0.02;
+  moon.shadow.radius = 4;
+  scene.add(moon);
+}
+
+const neon = {};
+const danceLights = [];
+const danceEnergy = { value: 0.4 };
+let spray = null;
+
+function makeSpray(x, z) {
+  const count = 160;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  const seeds = Array.from({ length: count }, () => ({ a: Math.random() * Math.PI * 2, t: Math.random(), s: 0.6 + Math.random() * 0.5 }));
+  const mat = new THREE.PointsMaterial({ color: 0xbfeaff, size: 0.04, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending });
+  const points = new THREE.Points(geo, mat);
+  scene.add(points);
+  return { geo, seeds, x, z };
+}
+
+function updateSpray(dt) {
+  if (!spray) return;
+  const pos = spray.geo.attributes.position;
+  spray.seeds.forEach((seed, i) => {
+    seed.t = (seed.t + dt * 0.7 * seed.s) % 1;
+    const r = seed.t * 0.42;
+    pos.setXYZ(i, spray.x + Math.cos(seed.a) * r, 1.06 + seed.t * 0.35 - seed.t * seed.t * 0.9, spray.z + Math.sin(seed.a) * r);
+  });
+  pos.needsUpdate = true;
+}
+
+function loadSprites() {
+  return fetch(`${ASSETS}capybaras/manifest.json`).then((r) => r.json()).then((data) => {
+    Object.assign(manifest, data);
+    for (const name of SPRITES) {
+      const t = texLoader.load(`${ASSETS}capybaras/${name}.webp`);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = anisotropy;
+      textures[name] = t;
+    }
+  });
+}
+
+const toLinear = (v) => Math.pow(v, 2.2);
+
+function makeRig(id, name, hue, fur) {
+  const uniforms = {
+    uPhase: { value: 0 }, uStride: { value: 0 }, uNod: { value: 0 }, uBreath: { value: 0 }, uTrip: { value: 0 },
+    uTime: uniformsTime, uFill: { value: 0.2 }, uMean: { value: new THREE.Vector3(0.5, 0.4, 0.3) }, uFur: { value: new THREE.Vector3(...fur.map(toLinear)) },
+  };
+  const material = new THREE.MeshLambertMaterial({ map: textures.stand, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide });
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = 'uniform float uPhase; uniform float uStride; uniform float uNod; uniform float uBreath;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float leg = clamp((0.34 - uv.y) / 0.34, 0.0, 1.0);
+      float front = smoothstep(0.48, 0.64, uv.x);
+      float back = 1.0 - smoothstep(0.36, 0.52, uv.x);
+      transformed.x += (sin(uPhase) * front - sin(uPhase) * back) * leg * uStride;
+      transformed.y += abs(sin(uPhase)) * uStride * 0.25 * (1.0 - leg);
+      float head = smoothstep(0.66, 0.92, uv.x) * smoothstep(0.32, 0.7, uv.y);
+      transformed.y += head * uNod;
+      transformed.y *= 1.0 + uBreath * uv.y;`);
+    shader.fragmentShader = 'uniform vec3 uMean; uniform vec3 uFur; uniform float uTrip; uniform float uTime; uniform float uFill;\n' + shader.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec3 matched = clamp(diffuseColor.rgb / max(uMean, vec3(0.02)) * uFur, 0.0, 1.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, matched, 0.85);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float luma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        vec3 sheen = 0.5 + 0.5 * cos(6.2831 * (vMapUv.x * 1.4 + vMapUv.y * 0.8 - uTime * 0.22 + vec3(0.0, 0.33, 0.67)));
+        totalEmissiveRadiance += diffuseColor.rgb * uFill + uTrip * sheen * (0.12 + 0.9 * luma);`);
+  };
+  const geo = new THREE.PlaneGeometry(1, 1, 24, 12);
+  geo.translate(0, 0.5, 0);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.castShadow = true;
+  mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: textures.stand, alphaTest: 0.5 });
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.75 }));
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.015;
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
+  halo.scale.set(2.6, 2.6, 1);
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(36 * 3), 3));
+  moteGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(36 * 3), 3));
+  const motes = new THREE.Points(moteGeo, new THREE.PointsMaterial({ size: 0.07, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const group = new THREE.Group();
+  const body = new THREE.Group();
+  body.add(mesh);
+  group.add(shadow, body, halo, motes);
+  scene.add(group);
+  const tag = document.createElement('div');
+  tag.className = 'capy-tag';
+  const dot = document.createElement('i');
+  dot.style.background = `hsl(${hue} 75% 60%)`;
+  const label = document.createElement('span');
+  label.textContent = name;
+  tag.append(dot, label);
+  const bubble = document.createElement('div');
+  bubble.className = 'capy-thought';
+  bubble.hidden = true;
+  labels?.append(tag, bubble);
+  return {
+    id, name, hue, group, body, mesh, material, shadow, halo, motes, uniforms, tag, label, bubble,
+    x: null, z: null, facing: 1, pose: null, poseSince: 0, phase: 0, seed: hashOf(id), thought: '', thoughtAt: 0, state: null, settle: 0,
+  };
+}
+
+function setPose(rig, pose, now) {
+  if (rig.pose === pose || !textures[pose]) return;
+  rig.pose = pose;
+  rig.poseSince = now;
+  rig.settle = 1;
+  const info = manifest[pose] ?? { w: 720, h: 480, mean: [0.5, 0.4, 0.3] };
+  rig.material.map = textures[pose];
+  rig.mesh.customDepthMaterial.map = textures[pose];
+  rig.material.needsUpdate = true;
+  rig.mesh.customDepthMaterial.needsUpdate = true;
+  rig.uniforms.uMean.value.set(...info.mean.map(toLinear));
+  const width = poseWidth[pose] ?? 1.3;
+  rig.size = [width, width * (info.h / info.w)];
+  rig.shadow.scale.set(width * 0.95, width * 0.42, 1);
+}
+
+function poseFor(capy, moving, rig, now) {
+  if (moving) return 'stand';
+  const activity = capy.activity || 'idle';
+  const flip = (rig.seed + Math.floor(now / 22000)) % 2;
+  if (activity === 'dancing') return 'stand';
+  if (activity === 'chatting' || activity === 'hugging') return 'stand';
+  if (capy.trip && ['peak', 'plateau'].includes(capy.trip.phase)) return flip ? 'bliss' : 'sit2';
+  if (activity.includes('kitchen')) return ['graze', 'graze2', 'graze3'][rig.seed % 3];
+  if (activity.includes('bunk')) return capy.needs?.energy < 45 ? (rig.seed % 2 ? 'sleep' : 'curl') : 'rest';
+  if (activity.includes('couch')) return rig.seed % 2 ? 'lie' : 'sit';
+  if (activity === 'gazing' || activity.includes('fountain')) return 'sit2';
+  if (capy.trip?.phase === 'afterglow') return 'bliss';
+  if ((capy.needs?.energy ?? 100) < 28) return 'rest';
+  return flip ? 'sit' : 'stand';
+}
+
+function ensureRigs() {
+  if (!world || !textures.stand) return;
+  for (const capy of world.capybaras) {
+    if (!rigs.has(capy.id)) {
+      const fur = furs[hashOf(capy.id) % furs.length];
+      rigs.set(capy.id, makeRig(capy.id, capy.name, capy.hue, fur));
+    }
+  }
+  for (const [id, rig] of rigs) {
+    if (!world.capybaras.some((capy) => capy.id === id)) {
+      scene.remove(rig.group);
+      rig.tag.remove();
+      rig.bubble.remove();
+      rigs.delete(id);
+    }
+  }
+  if (!juniper) {
+    juniper = makeRig('juniper', 'Juniper', 30, [0.42, 0.27, 0.17]);
+    juniper.x = 0;
+    juniper.z = -5.25;
+    juniper.group.position.set(0, 0.5, -5.25);
+    juniper.tag.classList.add('is-bartender');
+    setPose(juniper, 'sit', 0);
   }
 }
 
-function drawParticles(dt) {
-  for (let i = particles.length - 1; i >= 0; i -= 1) {
-    const p = particles[i];
-    p.life -= dt / 1000;
-    if (p.life <= 0) { particles.splice(i, 1); continue; }
-    p.x += p.vx * dt / 16.7;
-    p.y += p.vy * dt / 16.7;
-    ctx.globalAlpha = Math.min(1, p.life);
-    ctx.fillStyle = `hsl(${p.hue} 100% 70%)`;
-    if (p.kind === 'star') star(p.x, p.y, p.r);
-    else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, TAU); ctx.fill(); }
+const tmp = new THREE.Vector3();
+
+function updateRig(rig, capy, now, dt, t) {
+  const tx = toX(capy.x);
+  const tz = toZ(capy.y);
+  if (rig.x === null) { rig.x = tx; rig.z = tz; }
+  const dx = tx - rig.x;
+  const dz = tz - rig.z;
+  const dist = Math.hypot(dx, dz);
+  const step = Math.min(dist, dt * 2.4);
+  if (dist > 0.001) { rig.x += (dx / dist) * step; rig.z += (dz / dist) * step; }
+  const heading = capy.tx !== null && capy.tx !== undefined ? toX(capy.tx) - rig.x : dx;
+  const moving = dist > 0.06 || (capy.tx !== null && capy.tx !== undefined && Math.hypot(toX(capy.tx) - rig.x, toZ(capy.ty) - rig.z) > 0.25 && dist > 0.01);
+  if (moving && Math.abs(heading) > 0.02) rig.facing = heading > 0 ? 1 : -1;
+  if (!moving && capy.partner) {
+    const partner = world.capybaras.find((other) => other.id === capy.partner);
+    if (partner) rig.facing = toX(partner.x) > rig.x ? 1 : -1;
   }
-  ctx.globalAlpha = 1;
+  setPose(rig, poseFor(capy, moving, rig, now), now);
+  const dancing = capy.activity === 'dancing' && !moving;
+  const talking = (capy.activity === 'chatting' || capy.activity === 'hugging') && !moving;
+  rig.phase += moving ? step * 7.5 : dancing ? dt * 9 : 0;
+  rig.uniforms.uStride.value = moving ? 0.05 : dancing ? 0.035 : 0;
+  rig.uniforms.uPhase.value = rig.phase;
+  rig.uniforms.uNod.value = talking ? Math.sin(t * 11 + rig.seed) * 0.018 : dancing ? Math.sin(t * 9) * 0.02 : Math.sin(t * 0.6 + rig.seed) * 0.004;
+  rig.uniforms.uBreath.value = Math.sin(t * (capy.trip ? 2.2 : 1.4) + rig.seed) * 0.012;
+  const intensity = capy.trip ? capy.trip.intensity : 0;
+  rig.uniforms.uTrip.value += (intensity - rig.uniforms.uTrip.value) * Math.min(1, dt * 2);
+  rig.settle = Math.max(0, rig.settle - dt * 5);
+  const hop = dancing ? Math.abs(Math.sin(t * 4.5 + rig.seed)) * 0.16 : 0;
+  const float = intensity > 0.6 && !moving ? Math.sin(t * 1.3 + rig.seed) * 0.04 * intensity + 0.05 * intensity : 0;
+  rig.group.position.set(rig.x, 0, rig.z);
+  rig.body.position.y = hop + float;
+  const [w, h] = rig.size ?? [1.3, 0.9];
+  rig.mesh.scale.set(w * rig.facing, h * (1 - rig.settle * 0.06), 1);
+  rig.body.rotation.y = Math.atan2(camera.position.x - rig.x, camera.position.z - rig.z) * 0.85;
+  rig.body.rotation.z = dancing ? Math.sin(t * 4.5 + rig.seed) * 0.06 : 0;
+  rig.shadow.material.opacity = 0.7 - hop * 1.5 - float;
+  const glow = rig.uniforms.uTrip.value;
+  rig.halo.position.set(0, h * 0.55 + float, 0);
+  rig.halo.material.opacity = glow * 0.55;
+  rig.halo.material.color.setHSL(((t * 0.08 + rig.seed * 0.01) % 1), 0.9, 0.6);
+  rig.halo.scale.setScalar(2.2 + Math.sin(t * 2) * 0.2 * glow + glow * 0.6);
+  rig.motes.material.opacity = glow;
+  if (glow > 0.02) {
+    const pos = rig.motes.geometry.attributes.position;
+    const col = rig.motes.geometry.attributes.color;
+    for (let i = 0; i < 36; i++) {
+      const a = t * (0.5 + (i % 5) * 0.12) + i * 1.7;
+      const r = 0.55 + (i % 4) * 0.18;
+      pos.setXYZ(i, Math.cos(a) * r, 0.25 + ((t * 0.3 + i * 0.13) % 1.2), Math.sin(a) * r * 0.6);
+      const c = new THREE.Color().setHSL((i / 36 + t * 0.1) % 1, 1, 0.65);
+      col.setXYZ(i, c.r * 2, c.g * 2, c.b * 2);
+    }
+    pos.needsUpdate = col.needsUpdate = true;
+  }
+  if (capy.thought && capy.thought !== rig.thought) { rig.thought = capy.thought; rig.thoughtAt = now; rig.bubble.textContent = capy.thought; }
+  const status = capy.trip ? ` · ${capy.trip.phase.replace('_', ' ')}${capy.trip.locked ? ' 🔒' : ''}` : capy.controlled_by ? ' · rented' : '';
+  if (rig.status !== status) { rig.status = status; rig.label.textContent = capy.name + status; rig.tag.classList.toggle('is-tripping', !!capy.trip); rig.tagW = 0; }
+  return h + hop + float;
 }
 
-function nameTag(x, y, label, hue, locked, boxes = []) {
-  ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif';
-  const textLabel = label + (locked ? ' · locked' : '');
-  const w = ctx.measureText(textLabel).width + 22;
-  x = Math.min(canvas.width - w / 2 - 4, Math.max(w / 2 + 4, x));
-  for (let i = 0; i < 4 && overlaps(boxes, { x: x - w / 2, y: y + 10, w, h: 18 }); i += 1) y += 20;
-  boxes.push({ x: x - w / 2, y: y + 10, w, h: 18 });
-  ctx.fillStyle = '#0b0a12c8';
-  ctx.beginPath(); ctx.roundRect(x - w / 2, y + 10, w, 18, 9); ctx.fill();
-  ctx.fillStyle = `hsl(${hue} 75% 60%)`;
-  ctx.beginPath(); ctx.arc(x - w / 2 + 9, y + 19, 3.5, 0, TAU); ctx.fill();
-  ctx.fillStyle = '#fff';
-  ctx.textAlign = 'left';
-  ctx.fillText(textLabel, x - w / 2 + 16, y + 23);
+function updateJuniper(dt, t, now) {
+  if (!juniper) return;
+  const recent = bursts.filter((b) => (b.kind === 'serve' || b.kind === 'trip') && now - b.born < 6000).at(-1);
+  const target = recent ? rigs.get(recent.capy) : null;
+  const goal = target ? Math.max(-2.2, Math.min(2.2, target.x)) : Math.sin(t * 0.12) * 1.4;
+  const dx = goal - juniper.x;
+  const step = Math.min(Math.abs(dx), dt * 1.2) * Math.sign(dx);
+  juniper.x += step;
+  if (Math.abs(dx) > 0.05) juniper.facing = dx > 0 ? 1 : -1;
+  juniper.group.position.set(juniper.x, 0.5, -5.25);
+  juniper.uniforms.uNod.value = recent ? Math.sin(t * 10) * 0.02 : Math.sin(t * 0.8) * 0.005;
+  juniper.uniforms.uBreath.value = Math.sin(t * 1.3) * 0.01;
+  const [w, h] = juniper.size;
+  juniper.mesh.scale.set(w * juniper.facing, h, 1);
+  juniper.body.rotation.y = Math.atan2(camera.position.x - juniper.x, camera.position.z + 5.25) * 0.85;
+  if (world?.bartender?.line && juniper.thought !== world.bartender.line) {
+    juniper.thought = world.bartender.line;
+    juniper.thoughtAt = now;
+    juniper.bubble.textContent = world.bartender.line;
+  }
+  return h + 0.5;
 }
 
 function overlaps(boxes, box) {
   return boxes.some((other) => box.x < other.x + other.w && other.x < box.x + box.w && box.y < other.y + other.h && other.y < box.y + box.h);
 }
 
-function thoughtBubble(x, y, thought, trip, hue, now, boxes) {
-  ctx.font = 'italic 12.5px Georgia, serif';
-  const words = thought.length > 54 ? thought.slice(0, 53) + '…' : thought;
-  const width = ctx.measureText(words).width + 18;
-  const top = Math.max(4, y - 126);
-  const box = { x: Math.min(canvas.width - width - 4, Math.max(4, x - width / 2)), y: top, w: width, h: 24 };
-  if (overlaps(boxes, box)) return;
-  boxes.push(box);
-  const tail = x;
-  x = box.x + width / 2;
-  ctx.fillStyle = trip ? `hsla(${(hue + now / 30) % 360} 85% 92% / .95)` : '#fffffff0';
-  ctx.beginPath(); ctx.roundRect(x - width / 2, top, width, 22, 11); ctx.fill();
-  ctx.beginPath(); ctx.arc(tail - 4, top + 27, 3.5, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.arc(tail - 1, top + 34, 2, 0, TAU); ctx.fill();
-  ctx.fillStyle = '#24251f';
-  ctx.textAlign = 'center';
-  ctx.fillText(words, x, top + 15);
+function placeLabels(entries, now) {
+  if (!labels) return;
+  const width = labels.clientWidth;
+  const height = labels.clientHeight;
+  if (!width) return;
+  const boxes = [];
+  const sorted = entries.sort((a, b) => b.screen.y - a.screen.y);
+  for (const entry of sorted) {
+    const { rig, screen } = entry;
+    if (!rig.tagW) { rig.tagW = rig.tag.offsetWidth || 80; rig.tagH = rig.tag.offsetHeight || 20; }
+    let x = Math.max(4, Math.min(width - rig.tagW - 4, screen.x - rig.tagW / 2));
+    let y = Math.max(4, Math.min(height - rig.tagH - 4, screen.y - rig.tagH - 6));
+    for (let i = 0; i < 6 && overlaps(boxes, { x, y, w: rig.tagW, h: rig.tagH }); i++) y = Math.max(4, y - rig.tagH - 3);
+    boxes.push({ x, y, w: rig.tagW, h: rig.tagH });
+    rig.tag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    entry.tagY = y;
+  }
+  const talkers = sorted.filter(({ rig }) => rig.thought && now - rig.thoughtAt < 7000).sort((a, b) => b.rig.thoughtAt - a.rig.thoughtAt).slice(0, 3);
+  for (const { rig } of sorted) if (!talkers.some((entry) => entry.rig === rig)) rig.bubble.hidden = true;
+  for (const entry of talkers) {
+    const { rig, screen } = entry;
+    rig.bubble.hidden = false;
+    const w = rig.bubble.offsetWidth;
+    const h = rig.bubble.offsetHeight;
+    const x = Math.max(4, Math.min(width - w - 4, screen.x - w / 2));
+    const y = Math.max(4, entry.tagY - h - 6);
+    const box = { x, y, w, h };
+    if (overlaps(boxes, box)) { rig.bubble.hidden = true; continue; }
+    boxes.push(box);
+    rig.bubble.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+  }
 }
+
+let composer;
+let bloom;
+let grade;
+
+function setupPost() {
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  bloom = new UnrealBloomPass(new THREE.Vector2(1000, 640), 0.55, 0.65, 0.82);
+  composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+  grade = new ShaderPass({
+    uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uTrip: { value: 0 }, uRes: { value: new THREE.Vector2(1000, 640) }, uGrain: { value: reduced ? 0 : 1 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; uniform float uTrip; uniform vec2 uRes; uniform float uGrain; varying vec2 vUv;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      void main(){
+        vec2 c = vUv - 0.5; float r2 = dot(c, c);
+        vec2 uv = vUv + uTrip * 0.004 * vec2(sin(vUv.y * 18.0 + uTime * 1.7), cos(vUv.x * 16.0 + uTime * 1.3)) * smoothstep(0.05, 0.35, r2);
+        float ca = 0.0012 + uTrip * 0.006;
+        vec3 col = vec3(texture2D(tDiffuse, uv + c * ca).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv - c * ca).b);
+        float tilt = vUv.y < 0.5 ? smoothstep(0.3, 0.5, 0.5 - vUv.y) : smoothstep(0.42, 0.5, vUv.y - 0.5);
+        if (tilt > 0.01) {
+          vec3 b = vec3(0.0); vec2 px = tilt * 2.6 / uRes;
+          for (int i = 0; i < 8; i++) { float a = float(i) * 0.785; b += texture2D(tDiffuse, uv + vec2(cos(a), sin(a)) * px * (1.0 + float(i & 1))).rgb; }
+          col = mix(col, b / 8.0, tilt * 0.75);
+        }
+        col = mix(col, col * vec3(1.06, 0.98, 0.92), 0.5);
+        col *= 1.0 - r2 * 1.05;
+        col += (hash(vUv * uRes + fract(uTime) * 91.0) - 0.5) * 0.03 * uGrain;
+        gl_FragColor = vec4(col, 1.0); }`,
+  });
+  composer.addPass(grade);
+}
+
+function resize() {
+  const width = canvas.clientWidth || 1000;
+  const height = Math.round(width * 0.64);
+  if (canvas.width === Math.round(width * renderer.getPixelRatio()) && canvas.height === Math.round(height * renderer.getPixelRatio())) return;
+  renderer.setSize(width, height, false);
+  composer.setSize(width, height);
+  grade.uniforms.uRes.value.set(width * renderer.getPixelRatio(), height * renderer.getPixelRatio());
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+}
+
+let last = performance.now();
+const perf = { frames: 0, spent: 0, level: 0 };
+
+function adapt(dt) {
+  perf.frames += 1;
+  perf.spent += dt;
+  if (perf.frames < 90 || perf.level > 1) return;
+  const avg = perf.spent / perf.frames;
+  perf.frames = 0;
+  perf.spent = 0;
+  if (avg < 0.034) return;
+  perf.level += 1;
+  if (perf.level === 1) { renderer.setPixelRatio(1); renderer.shadowMap.enabled = false; scene.traverse((node) => { if (node.material) node.material.needsUpdate = true; }); }
+  if (perf.level === 2) bloom.enabled = false;
+  canvas.width = 0;
+}
+const clockStart = performance.now();
 
 function frame(now) {
   requestAnimationFrame(frame);
-  if (!world) return;
-  const dt = Math.min(64, lastFrame ? now - lastFrame : 16.7);
-  lastFrame = now;
-  if (!backdrop || backdrop.width !== canvas.width) buildBackdrop();
-  const s = scale();
-  const tripping = world.capybaras.filter((capy) => capy.trip);
-  const dancers = world.capybaras.some((capy) => capy.activity === 'dancing');
-  const glow = tripping.reduce((sum, capy) => sum + capy.trip.intensity, 0) / Math.max(1, world.capybaras.length);
-  const hue = (now / 60) % 360;
-  ctx.drawImage(backdrop, 0, 0);
-  drawDynamicFloor(now, dancers);
-  drawCars(dt);
-  const bar = world.bartender;
-  const barZone = world.places.bar && zoneRect('bar', world.places.bar, s);
-  const customers = world.capybaras.filter((capy) => Math.abs(capy.x - bar.x) < 14 && capy.y - bar.y < 12);
-  const juniperFacing = customers.length ? (customers.reduce((sum, capy) => sum + capy.x, 0) / customers.length >= bar.x ? 1 : -1) : (Math.floor(now / 6000) % 2 ? 1 : -1);
-  const serving = now - lastServe < 2600;
-  const juniperY = bar.y * s + 18;
-  drawCapybara(bar.x * s, juniperY, { hue: 40, facing: juniperFacing, speed: 0, phase: 0, seed: 3, bowtie: true, shaker: serving,
-    face: { eye: now % 4200 < 140 ? 'closed' : serving ? 'happy' : 'open', mouth: serving ? 'talk' : 'smile', blush: serving },
-    emote: serving ? 'spark' : null, tripHue: hue, intensity: 0, earUntil: 0 }, now);
-  if (barZone) {
-    const top = juniperY - 14;
-    ctx.fillStyle = '#2a170e';
-    ctx.beginPath(); ctx.roundRect(barZone.x + 18, top, barZone.w - 36, 30, 6); ctx.fill();
-    const counter = ctx.createLinearGradient(0, top, 0, top + 10);
-    counter.addColorStop(0, '#b8875a');
-    counter.addColorStop(1, '#7a5233');
-    ctx.fillStyle = counter;
-    ctx.beginPath(); ctx.roundRect(barZone.x + 14, top - 2, barZone.w - 28, 11, 5); ctx.fill();
-    for (let i = 0; i < 5; i += 1) {
-      const gx = barZone.x + 40 + i * (barZone.w - 80) / 4;
-      ctx.fillStyle = `hsla(${(i * 70 + now / 12) % 360} 90% 65% / .85)`;
-      ctx.beginPath(); ctx.moveTo(gx - 4, top - 10); ctx.lineTo(gx + 4, top - 10); ctx.lineTo(gx, top - 2); ctx.closePath(); ctx.fill();
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  const t = (now - clockStart) / 1000;
+  uniformsTime.value = t;
+  adapt(dt);
+  resize();
+  ensureRigs();
+  if (!reduced) {
+    camera.position.set(cameraHome.x + Math.sin(t * 0.05) * 0.5, cameraHome.y + Math.sin(t * 0.07) * 0.18, cameraHome.z + Math.sin(t * 0.04) * 0.3);
+    camera.lookAt(cameraTarget);
+  }
+  const entries = [];
+  let tripMax = 0;
+  let dancers = 0;
+  if (world) {
+    for (const capy of world.capybaras) {
+      const rig = rigs.get(capy.id);
+      if (!rig) continue;
+      rig.state = capy;
+      const top = updateRig(rig, capy, now, dt, t);
+      tripMax = Math.max(tripMax, rig.uniforms.uTrip.value);
+      if (capy.activity === 'dancing') dancers += 1;
+      tmp.set(rig.x, top + 0.15, rig.z).project(camera);
+      entries.push({ rig, screen: { x: (tmp.x * 0.5 + 0.5) * labels.clientWidth, y: (-tmp.y * 0.5 + 0.5) * labels.clientHeight } });
+    }
+    const jtop = updateJuniper(dt, t, now);
+    if (juniper && jtop) {
+      tmp.set(juniper.x, jtop + 0.15, -5.25).project(camera);
+      entries.push({ rig: juniper, screen: { x: (tmp.x * 0.5 + 0.5) * labels.clientWidth, y: (-tmp.y * 0.5 + 0.5) * labels.clientHeight } });
     }
   }
-  const order = [...world.capybaras].sort((a, b) => a.y - b.y);
-  for (const capy of order) {
-    const look = lookFor(capy, now);
-    updateLook(capy, look, now, dt);
-    if (capy.trip && !reduced) {
-      look.trail.push({ x: look.x, y: look.y - 20 });
-      if (look.trail.length > 26) look.trail.shift();
-      if (Math.random() < capy.trip.intensity * 0.35 && particles.length < 320) {
-        particles.push({ x: look.x + (Math.random() - 0.5) * 30, y: look.y - 20, vx: (Math.random() - 0.5) * 0.8, vy: -0.4 - Math.random() * 0.8,
-          life: 1.2 + Math.random(), hue: (capy.hue + Math.random() * 180 + now / 10) % 360, r: 1.5 + Math.random() * 2.5, kind: Math.random() < 0.4 ? 'star' : 'dot' });
-      }
-    } else look.trail.length = 0;
-    look.trail.forEach((point, index) => {
-      ctx.fillStyle = `hsla(${(capy.hue + index * 15 + hue) % 360} 95% 65% / ${index / look.trail.length * 0.4})`;
-      star(point.x, point.y, 2 + index / 6);
-    });
-    if (capy.trip) {
-      const pulse = 1 + Math.sin(now / (300 * (capy.trip.effects.time_dilation || 1))) * 0.22;
-      const halo = ctx.createRadialGradient(look.x, look.y - 22, 4, look.x, look.y - 22, 60 * pulse * (0.6 + capy.trip.intensity));
-      halo.addColorStop(0, `hsla(${(capy.hue + now / 20) % 360} 95% 70% / .75)`);
-      halo.addColorStop(1, `hsla(${(capy.hue + 180 + now / 20) % 360} 95% 60% / 0)`);
-      ctx.fillStyle = halo;
-      ctx.beginPath(); ctx.arc(look.x, look.y - 22, 66 * pulse, 0, TAU); ctx.fill();
-    }
-    const face = expression(capy, look, now);
-    const control = capy.controlled_by;
-    drawCapybara(look.x, look.y, { hue: capy.hue, facing: look.facing, speed: look.speed, phase: look.phase, seed: look.seed,
-      scarf: `hsl(${capy.hue} 75% 55%)`, orange: look.seed % 3 === 0, face, lying: face.lying, dancing: face.dancing, emote: face.emote,
-      trip: Boolean(capy.trip), tripHue: (capy.hue + now / 15) % 360, intensity: capy.trip?.intensity ?? 0, dilation: capy.trip?.effects.time_dilation,
-      earUntil: look.earUntil, marker: control ? (control.kind === 'demo' ? '#ffd166' : '#5ee1ff') : null,
-      diamond: control ? (control.kind === 'demo' ? '#ffd166' : '#5ee1ff') : null }, now);
-  }
-  drawParticles(dt);
-  for (let i = ripples.length - 1; i >= 0; i -= 1) {
-    const ripple = ripples[i];
-    const age = (now - ripple.born) / 1600;
-    const point = looks.get(ripple.capy);
-    if (age > 1 || !point) { ripples.splice(i, 1); continue; }
-    ctx.strokeStyle = ripple.kind === 'tip' ? `rgba(246,197,107,${1 - age})` : `hsla(${hue} 90% 70% / ${1 - age})`;
-    ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.ellipse(point.x, point.y, 18 + age * 80, 6 + age * 26, 0, 0, TAU); ctx.stroke();
-    ctx.lineWidth = 1;
-  }
-  if (glow > 0) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    const wash = ctx.createRadialGradient(canvas.width / 2, canvas.height / 2, 40, canvas.width / 2, canvas.height / 2, canvas.width * 0.7);
-    wash.addColorStop(0, `hsla(${hue} 90% 55% / ${0.04 + glow * 0.3})`);
-    wash.addColorStop(1, `hsla(${(hue + 140) % 360} 90% 40% / ${glow * 0.25})`);
-    ctx.fillStyle = wash;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.restore();
-  }
-  drawLighting(now, glow, tripping);
-  drawNeon(now, bar);
-  ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  for (const [key, place] of Object.entries(world.places)) {
-    if (key === 'bar') continue;
-    const r = zoneRect(key, place, s);
-    ctx.fillStyle = '#ffffffa8';
-    ctx.fillText(place.name.toUpperCase(), r.cx, r.y + r.h + 15);
-  }
-  const tags = [];
-  nameTag(bar.x * s - 100, juniperY - 30, 'Juniper · bartender', 40, false, tags);
-  const ranked = [...order].sort((a, b) => Number(Boolean(b.controlled_by)) - Number(Boolean(a.controlled_by)) || Number(Boolean(b.trip)) - Number(Boolean(a.trip)));
-  for (const capy of ranked) {
-    const look = looks.get(capy.id);
-    const label = capy.name + (capy.controlled_by ? ` · ${capy.controlled_by.agent}` : '');
-    nameTag(look.x, look.y, label, capy.hue, capy.trip?.locked, tags);
-  }
-  const bubbles = [];
-  for (const capy of ranked) {
-    const look = looks.get(capy.id);
-    if (capy.thought && (capy.trip || capy.controlled_by || now - look.thoughtAt < 5000)) thoughtBubble(look.x, look.y, capy.thought, capy.trip, capy.hue, now, bubbles);
-  }
-}
-
-async function takeDemo() {
-  const button = $('demo-button');
-  button.disabled = true;
-  $('demo-error').hidden = true;
-  try {
-    const response = await fetch('/api/prism-bar/demo', { method: 'POST' });
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.next_step || body.error || 'Demo unavailable.');
-    rental = { id: body.rental_id, token: body.rental_token };
-    store.setItem('prism-bar-rental', JSON.stringify(rental));
-    senseLoop();
-  } catch (error) {
-    text($('demo-error'), error.message);
-    $('demo-error').hidden = false;
-  } finally { button.disabled = false; }
-}
-
-async function bodyCall(path = '', body) {
-  const response = await fetch('/api/prism-bar/bodies/' + rental.id + path, {
-    method: body ? 'POST' : 'GET', cache: 'no-store',
-    headers: { Authorization: 'Bearer ' + rental.token, ...(body && { 'Content-Type': 'application/json' }) },
-    ...(body && { body: JSON.stringify(body) }),
+  placeLabels(entries, now);
+  danceEnergy.value += (Math.min(1, 0.3 + dancers * 0.25) - danceEnergy.value) * dt;
+  danceLights.forEach((light, i) => {
+    light.color.setHSL((t * 0.05 + i / 3) % 1, 0.9, 0.55);
+    light.target.position.set(Math.sin(t * 0.7 + i * 2) * 1.8, 0, toZ(40) + Math.cos(t * 0.5 + i) * 1.2);
+    light.intensity = 18 + 30 * danceEnergy.value;
   });
-  const data = await response.json();
-  if ([404, 410].includes(response.status)) endRental(data.error === 'rental_ended' ? 'Your demo body has ended. Take another any time.' : '');
-  return { ok: response.ok, data };
-}
-
-function endRental(message) {
-  rental = null;
-  store.removeItem('prism-bar-rental');
-  $('body-panel').hidden = true;
-  $('demo-panel').hidden = false;
-  if (message) { text($('demo-error'), message); $('demo-error').hidden = false; }
-}
-
-function showSense(state) {
-  if (!state?.body) return;
-  $('body-panel').hidden = false;
-  $('demo-panel').hidden = true;
-  const { body, experience, rental: control, perception } = state;
-  text($('body-name'), 'You are ' + body.name);
-  const left = control ? Math.max(0, Math.round((new Date(control.expires_at) - Date.now()) / 1000)) : 0;
-  text($('body-meta'), `${body.activity} · ${body.mood_label} · ${left}s left`);
-  const phase = experience.phase;
-  text($('trip-phase'), phase === 'ordered' ? 'walking to the bar' : phase === 'sober' ? 'sober' : 'Prism · ' + phase.replace('_', '-'));
-  text($('trip-lock'), experience.locked ? `🔒 locked · ${experience.remaining_seconds}s` : '');
-  $('trip-fill').style.width = experience.remaining_seconds === undefined ? '0'
-    : (100 * (1 - experience.remaining_seconds / world.drug.trip_seconds)) + '%';
-  const effects = experience.effects ?? {};
-  $('effects').replaceChildren(...effectNames.flatMap((name) => {
-    const dt = document.createElement('dt');
-    text(dt, name.replace('_', ' '));
-    const dd = document.createElement('dd');
-    const fill = document.createElement('span');
-    fill.style.width = Math.min(100, 100 * (effects[name] ?? (effectMax[name] ? 1 : 0)) / (effectMax[name] ?? 1)) + '%';
-    dd.append(fill);
-    return [dt, dd];
-  }));
-  text($('inner-voice'), perception.inner_voice ? '“' + perception.inner_voice + '”' : '');
-  text($('exit-note'), experience.locked
-    ? 'The trip is locked until it ends. Agents can pay 0.001505 to exit early; tips for Juniper open afterwards.'
-    : state.last_trip ? 'Trip finished. Paid agents can tip Juniper from 0.001505.' : 'Juniper serves Prism when the body reaches the bar.');
-}
-
-let senseTimer;
-async function senseLoop() {
-  clearTimeout(senseTimer);
-  if (!rental) return;
-  try {
-    const { ok, data } = await bodyCall();
-    if (ok) showSense(data);
-  } catch {}
-  if (rental) senseTimer = setTimeout(senseLoop, 1500);
-}
-
-$('demo-button').addEventListener('click', takeDemo);
-$('body-actions').addEventListener('click', async (event) => {
-  const button = event.target.closest('button');
-  if (!button || !rental) return;
-  if (button.dataset.action === 'dose') {
-    const { ok, data } = await bodyCall('/dose', {});
-    if (!ok) text($('exit-note'), data.error === 'trip_in_progress' ? 'One Prism at a time: this trip is locked until it ends.' : 'Juniper can’t serve right now.');
-    else showSense(data);
-    return;
+  if (neon.sign) {
+    const flicker = Math.random() < 0.012 ? 0.35 : 1;
+    neon.sign.color.setScalar(2.2 * flicker + Math.sin(t * 3) * 0.12);
+    neon.light.intensity = 5 * flicker;
   }
-  const input = button.dataset.place ? { action: 'goto', place: button.dataset.place } : { action: button.dataset.action };
-  const { data } = await bodyCall('/act', input);
-  if (data.body) showSense(data);
-});
-$('say-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const field = $('say-text');
-  if (!rental || !field.value.trim()) return;
-  const { data } = await bodyCall('/act', { action: 'say', text: field.value.trim() });
-  field.value = '';
-  if (data.body) showSense(data);
-});
+  updateSpray(dt);
+  while (bursts.length && now - bursts[0].born > 8000) bursts.shift();
+  grade.uniforms.uTime.value = t;
+  grade.uniforms.uTrip.value = tripMax * 0.6;
+  bloom.strength = 0.5 + tripMax * 0.35;
+  composer.render(dt);
+}
 
+if (renderer) {
+  buildWorld();
+  setupPost();
+  loadSprites().catch(() => text($('world-status'), 'Could not load the capybaras, retrying…'));
+  requestAnimationFrame(frame);
+} else {
+  canvas.classList.add('no-webgl');
+}
 poll();
-requestAnimationFrame(frame);
-if (rental) senseLoop();

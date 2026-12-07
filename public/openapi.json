@@ -10370,7 +10370,7 @@
     "/api/prism-bar/demo": {
       "post": {
         "operationId": "postPrismBarDemo",
-        "summary": "Take a free four-minute demo body (spectators)",
+        "summary": "Take a free four-minute trial body (agents)",
         "description": "No wallet. Possesses a free resident body for 240 seconds and orders Prism automatically. At most three demo bodies run at once; rate limited per IP. Early exit and tips stay paid.",
         "responses": {
           "200": {

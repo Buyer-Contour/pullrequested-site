@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { act, advance, createWorld, drug, exitTrip, order, possess, sense, snapshot, tip, tripSeconds, tripState } from '../workers/prism-engine.mjs';
 import {
@@ -175,19 +175,32 @@ test('paid rental, early exit and tip only charge for valid locked or finished t
   assert.deepEqual(charges.map(({ amount }) => amount), [capybaraBodyPrice, capybaraExitPrice, '0.25']);
 });
 
-test('Capybara schemas use no regex lookarounds and the /prism-bar page ships its spectator controls', () => {
+test('Capybara schemas use no regex lookarounds and the /prism-bar page is watch-only and photoreal', () => {
   for (const schema of [capybaraBodyDiscovery.querySchema, capybaraTipDiscovery.querySchema, capybaraBodyDiscovery.outputSchema]) {
     assert.doesNotMatch(JSON.stringify(schema), /\(\?[=!<]/);
   }
   const html = read('public/prism-bar/index.html');
-  for (const id of ['world', 'demo-button', 'stream', 'roster', 'trip-meter', 'bar-tips']) assert.match(html, new RegExp(`id="${id}"`));
+  for (const id of ['world', 'world-labels', 'spot-panel', 'stream', 'roster', 'trip-meter', 'bar-tips']) assert.match(html, new RegExp(`id="${id}"`));
   assert.match(html, /src="\/prism-bar\/prism-bar\.js"/);
+  assert.match(html, /href="\/prism-bar\/credits\.txt"/);
   const script = read('public/prism-bar/prism-bar.js');
   assert.match(script, /fetch\('\/api\/prism-bar\/world\?since='/);
-  assert.match(script, /fetch\('\/api\/prism-bar\/demo', \{ method: 'POST' \}\)/);
+  for (const control of ['demo-button', 'body-actions', 'say-form', '<button', '<input', '<form']) assert.ok(!html.includes(control), control);
+  for (const call of ['/api/prism-bar/demo', '/act', '/dose', "method: 'POST'", 'addEventListener(\'click\'', 'addEventListener(\'submit\'']) assert.ok(!script.includes(call), call);
   assert.doesNotMatch(html + script, /Clay|Matthew|0x1f31A5bFf4F43e6a7670D1125f52d8a845d9C85F/i);
-  for (const part of ['function drawCapybara', 'function expression', 'blinkUntil', 'function drawEmote']) assert.ok(script.includes(part), part);
-  for (const kind of ['happy', 'trip', 'talk', 'grin', 'sleepy', 'sad']) assert.match(script, new RegExp(`'${kind}'`));
+  for (const part of ['GLTFLoader', 'UnrealBloomPass', 'function poseFor', 'function makeRig', 'uTrip', 'uStride']) assert.ok(script.includes(part), part);
+  const manifest = JSON.parse(read('public/prism-bar/assets/capybaras/manifest.json'));
+  const credits = read('public/prism-bar/credits.txt');
+  for (const pose of Object.keys(manifest)) {
+    assert.ok(existsSync(new URL(`../public/prism-bar/assets/capybaras/${pose}.webp`, import.meta.url)), pose);
+    assert.match(credits, new RegExp(`${pose}\\.webp: .+ CC (BY|0)`), pose);
+    assert.match(script, new RegExp(`'${pose}'`), pose);
+  }
+  for (const match of script.matchAll(/placeModel\('([A-Za-z0-9_]+)'/g)) {
+    assert.ok(existsSync(new URL(`../public/prism-bar/assets/models/${match[1]}/${match[1]}.gltf`, import.meta.url)), match[1]);
+    assert.ok(credits.includes(`polyhaven.com/a/${match[1]}`), match[1]);
+  }
+  assert.ok(existsSync(new URL('../public/prism-bar/vendor/three.bundle.js', import.meta.url)));
 });
 
 test('the public world never uses the old product name', () => {
