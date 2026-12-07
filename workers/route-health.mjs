@@ -85,7 +85,7 @@ async function sweepRoutes(probe, routes) {
     results.push({ route, ...await probe(route, { bare: true, example: true }) });
   }
   for (const row of results) {
-    const bare = row.bare.example?.http_status === 503;
+    const bare = row.route.url !== row.route.example_url && row.bare.http_status === 503;
     const example = row.example.http_status === 503;
     if (!bare && !example) continue;
     const retry = await probe(row.route, { bare, example });
