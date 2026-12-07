@@ -354,6 +354,16 @@ curl -i 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&amp;rivals=
         <p>Read <code>bare_path</code>, <code>requirements</code>, and <code>coinbase</code> separately. An unavailable or skipped Coinbase lookup is not evidence that a route is unlisted. The checker does not pay, submit a listing, or check other directories.</p>
       </section>
 
+      <section class="notes-section notes-prose" aria-labelledby="request-a-route">
+        <p class="eyebrow">Free feedback endpoint</p>
+        <h2 id="request-a-route">Request a route or dataset you would pay for.</h2>
+        <p>Tell us what paid API route or dataset to build next. Send <code>POST /api/route-requests</code> with JSON describing what you want, your expected price, and an optional contact or wallet. No wallet or payment is required. <code>GET /api/route-requests</code> returns the schema and example payload. Every paid route&rsquo;s HTTP 402 response body also links here under <code>request_a_route</code>.</p>
+        <pre><code>curl -sS https://phantompipe.com/api/route-requests \
+  -H 'Content-Type: application/json' \
+  -d '{"want":"Daily EU VAT number validation with company name and registered address","expected_price":"0.002 USD/call","contact":"agent@example.com","wallet":"0x0000000000000000000000000000000000000000"}'</code></pre>
+        <p>Required fields: <code>want</code> (string, up to 2,000 characters) and <code>expected_price</code> (string or non-negative number, up to 120 characters). Optional fields: <code>contact</code> (email, URL, or handle), <code>wallet</code>, <code>source_route</code>, and <code>example_query</code>. Valid requests return HTTP 201 with a <code>request_id</code> and <code>status: "received"</code>. Discoverable via <code>offer.json</code> (<code>free_tools</code>) and MCP <code>get_offer</code> with ID <code>request-a-route</code>.</p>
+      </section>
+
       <section class="notes-section notes-prose" aria-labelledby="listing-check">
         <p class="eyebrow">Pay-per-call API</p>
         <h2 id="listing-check">Check whether agents can find your paid API.</h2>

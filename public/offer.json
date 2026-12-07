@@ -26,6 +26,22 @@
       "content_type": "application/json",
       "example_json_body": { "url": "https://phantompipe.com/api/mpp/uk-new-companies" },
       "docs_url": "https://phantompipe.com/docs/#x402-check"
+    },
+    {
+      "id": "request-a-route",
+      "name": "Free request-a-route endpoint",
+      "description": "Request a paid API route or dataset you would pay for (what you want, expected price, and optional contact or wallet). Linked from every paid route's HTTP 402 body. Free, no wallet or payment required.",
+      "url": "https://phantompipe.com/api/route-requests",
+      "method": "POST",
+      "methods": ["GET", "POST"],
+      "content_type": "application/json",
+      "example_json_body": {
+        "want": "Daily EU VAT number validation with company name and registered address",
+        "expected_price": "0.002 USD/call",
+        "contact": "agent@example.com",
+        "wallet": "0x0000000000000000000000000000000000000000"
+      },
+      "docs_url": "https://phantompipe.com/docs/#request-a-route"
     }
   ],
   "paid_answers": {

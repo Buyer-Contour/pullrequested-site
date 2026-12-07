@@ -250,6 +250,100 @@
         }
       }
     },
+    "/api/route-requests": {
+      "get": {
+        "summary": "Describe the free request-a-route endpoint",
+        "description": "Returns the schema and an example JSON body for requesting a paid API route or dataset.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Endpoint descriptor and schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["endpoint", "method", "free", "fields", "example", "docs_url"],
+                  "properties": {
+                    "endpoint": { "type": "string", "format": "uri" },
+                    "method": { "type": "string", "const": "POST" },
+                    "content_type": { "type": "string" },
+                    "free": { "type": "boolean", "const": true },
+                    "description": { "type": "string" },
+                    "fields": { "type": "object" },
+                    "example": { "type": "object" },
+                    "docs_url": { "type": "string", "format": "uri" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Request a paid API route or dataset (free)",
+        "description": "Submit what route or dataset you would pay for, your expected price, and an optional contact or wallet. Free, no wallet or authentication required.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["want", "expected_price"],
+                "properties": {
+                  "want": { "type": "string", "minLength": 1, "maxLength": 2000 },
+                  "expected_price": {
+                    "oneOf": [
+                      { "type": "string", "minLength": 1, "maxLength": 120 },
+                      { "type": "number", "minimum": 0 }
+                    ]
+                  },
+                  "contact": { "type": "string", "maxLength": 256 },
+                  "wallet": { "type": "string", "maxLength": 128 },
+                  "source_route": { "type": "string", "maxLength": 128 },
+                  "example_query": { "type": "string", "maxLength": 500 }
+                }
+              },
+              "example": {
+                "want": "Daily EU VAT number validation with company name and registered address",
+                "expected_price": "0.002 USD/call",
+                "contact": "agent@example.com",
+                "wallet": "0x0000000000000000000000000000000000000000"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Route request stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["request_id", "status", "received_at", "want", "expected_price", "docs_url"],
+                  "properties": {
+                    "request_id": { "type": "string", "format": "uuid" },
+                    "status": { "type": "string", "const": "received" },
+                    "received_at": { "type": "string", "format": "date-time" },
+                    "want": { "type": "string" },
+                    "expected_price": { "type": "string" },
+                    "contact": { "type": ["string", "null"] },
+                    "wallet": { "type": ["string", "null"] },
+                    "source_route": { "type": "string" },
+                    "example_query": { "type": "string" },
+                    "docs_url": { "type": "string", "format": "uri" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid JSON or missing required fields" },
+          "413": { "description": "Request body exceeds 8 KiB" },
+          "415": { "description": "Unsupported Content-Type" },
+          "429": { "description": "Rate limit exceeded" }
+        }
+      }
+    },
     "/x402-check/": {
       "get": {
         "summary": "Free x402 listing checker page",
