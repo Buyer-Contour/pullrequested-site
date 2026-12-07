@@ -53,8 +53,8 @@ const round = (value, digits = 2) => Math.round(value * 10 ** digits) / 10 ** di
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const iso = (ms) => new Date(ms).toISOString();
 
-function newSim(world, name, hue, now) {
-  const id = 'sim-' + (world.nextSim++);
+function newCapybara(world, name, hue, now) {
+  const id = 'capy-' + (world.nextCapybara++);
   return {
     id, name, hue, x: 20 + rng(world) * 60, y: 18 + rng(world) * 32, tx: null, ty: null, place: null, activity: 'idle',
     needs: Object.fromEntries(needNames.map((need) => [need, Math.round(45 + rng(world) * 45)])),
@@ -64,16 +64,16 @@ function newSim(world, name, hue, now) {
 }
 
 export function createWorld(now = Date.now(), seed = 0x5eed) {
-  const world = { version: 1, seed, seq: 0, nextSim: 1, nextTrip: 1, clock: now, created_at: now, sims: [], events: [],
+  const world = { version: 1, seed, seq: 0, nextCapybara: 1, nextTrip: 1, clock: now, created_at: now, capybaras: [], events: [],
     bartender: { name: 'Juniper', x: places.bar.x, y: places.bar.y - 4, line: 'Only one thing on the menu tonight.', tips_usd: '0', served: 0 } };
-  for (const [name, hue] of residents) world.sims.push(newSim(world, name, hue, now));
-  for (const sim of world.sims) sim.mood = moodOf(sim);
+  for (const [name, hue] of residents) world.capybaras.push(newCapybara(world, name, hue, now));
+  for (const capy of world.capybaras) capy.mood = moodOf(capy);
   return world;
 }
 
-export function addEvent(world, kind, sim, text, at = world.clock) {
+export function addEvent(world, kind, capy, text, at = world.clock) {
   world.seq += 1;
-  world.events.push({ seq: world.seq, at: iso(at), kind, ...(sim && { sim: sim.id, name: sim.name }), text });
+  world.events.push({ seq: world.seq, at: iso(at), kind, ...(capy && { capy: capy.id, name: capy.name }), text });
   if (world.events.length > eventLimit) world.events.splice(0, world.events.length - eventLimit);
 }
 
@@ -108,11 +108,11 @@ export function tripState(trip, now) {
   };
 }
 
-export function moodOf(sim, now) {
-  const values = Object.values(sim.needs);
+export function moodOf(capy, now) {
+  const values = Object.values(capy.needs);
   const base = values.reduce((sum, value) => sum + value, 0) / values.length;
   const low = Math.min(...values);
-  const trip = sim.trip && tripState(sim.trip, now);
+  const trip = capy.trip && tripState(capy.trip, now);
   return Math.round(clamp((base - 50) * 1.6 - Math.max(0, 25 - low) * 1.2 + (trip ? trip.effects.euphoria * 70 : 0), -100, 100));
 }
 
@@ -124,13 +124,13 @@ export function moodLabel(mood) {
   return 'miserable';
 }
 
-function goTo(sim, x, y, place = null) {
-  sim.tx = clamp(x, 2, worldSize.width - 2);
-  sim.ty = clamp(y, 4, worldSize.height - 2);
-  sim.place = place;
-  sim.activity = 'walking';
-  sim.partner = null;
-  sim.approach = null;
+function goTo(capy, x, y, place = null) {
+  capy.tx = clamp(x, 2, worldSize.width - 2);
+  capy.ty = clamp(y, 4, worldSize.height - 2);
+  capy.place = place;
+  capy.activity = 'walking';
+  capy.partner = null;
+  capy.approach = null;
 }
 
 function placeSpot(world, key) {
@@ -140,9 +140,9 @@ function placeSpot(world, key) {
 
 const synesthete = (world, sound) => `${sound[0].toUpperCase()}${sound.slice(1)} tastes like ${pick(world, colors)} ${pick(world, textures)}.`;
 
-function tripThought(world, sim, state) {
-  const nearby = world.sims.filter((other) => other !== sim && distance(other, sim) < 14);
-  const place = sim.place && places[sim.place];
+function tripThought(world, capy, state) {
+  const nearby = world.capybaras.filter((other) => other !== capy && distance(other, capy) < 14);
+  const place = capy.place && places[capy.place];
   const options = {
     onset: ['Something warm is unfolding behind my eyes.', 'The lights just got a little kinder.', 'I can feel the room breathing.'],
     come_up: ['Every color has a sound now.', 'My thoughts line up like dominoes falling the right way.', 'Hello, everyone. I mean it.'],
@@ -157,52 +157,52 @@ function tripThought(world, sim, state) {
   return pick(world, options[state.phase] ?? options.afterglow);
 }
 
-function soberThought(sim) {
-  const [need] = Object.entries(sim.needs).sort((a, b) => a[1] - b[1])[0];
+function soberThought(capy) {
+  const [need] = Object.entries(capy.needs).sort((a, b) => a[1] - b[1])[0];
   return {
     energy: 'Running on fumes; a bunk sounds perfect.', hunger: 'Stomach is talking. Kitchen time.', social: 'Need to talk to someone.',
     fun: 'Bored. Somebody start the music.', comfort: 'I want somewhere soft to sit.',
   }[need];
 }
 
-function chooseActivity(world, sim, now) {
-  const trip = sim.trip && tripState(sim.trip, now);
+function chooseActivity(world, capy, now) {
+  const trip = capy.trip && tripState(capy.trip, now);
   if (trip && trip.phase !== 'complete') {
     const options = trip.phase === 'peak' ? ['dance', 'fountain', 'hug', 'dance'] : ['fountain', 'couch', 'hug', 'dance', 'bar'];
     const choice = pick(world, options);
     if (choice === 'hug') {
-      const other = nearest(world, sim, (candidate) => !candidate.partner);
-      if (other) return startApproach(sim, other);
+      const other = nearest(world, capy, (candidate) => !candidate.partner);
+      if (other) return startApproach(capy, other);
     }
     const place = choice === 'hug' ? 'dance' : choice;
     const spot = placeSpot(world, place);
-    return goTo(sim, spot.x, spot.y, place);
+    return goTo(capy, spot.x, spot.y, place);
   }
-  const [need] = Object.entries(sim.needs).sort((a, b) => a[1] - b[1])[0];
+  const [need] = Object.entries(capy.needs).sort((a, b) => a[1] - b[1])[0];
   if (need === 'social') {
-    const other = nearest(world, sim, (candidate) => !candidate.partner);
-    if (other && rng(world) < 0.7) return startApproach(sim, other);
+    const other = nearest(world, capy, (candidate) => !candidate.partner);
+    if (other && rng(world) < 0.7) return startApproach(capy, other);
   }
   const keys = Object.keys(places).filter((key) => places[key].need === need);
   const key = keys.length ? pick(world, keys) : pick(world, Object.keys(places));
   const spot = placeSpot(world, key);
-  goTo(sim, spot.x, spot.y, key);
-  sim.thought = soberThought(sim);
+  goTo(capy, spot.x, spot.y, key);
+  capy.thought = soberThought(capy);
 }
 
-function nearest(world, sim, filter = () => true) {
-  return world.sims.filter((other) => other !== sim && filter(other))
-    .sort((a, b) => distance(a, sim) - distance(b, sim))[0] ?? null;
+function nearest(world, capy, filter = () => true) {
+  return world.capybaras.filter((other) => other !== capy && filter(other))
+    .sort((a, b) => distance(a, capy) - distance(b, capy))[0] ?? null;
 }
 
-function startApproach(sim, other) {
-  goTo(sim, other.x + 2, other.y);
-  sim.approach = other.id;
+function startApproach(capy, other) {
+  goTo(capy, other.x + 2, other.y);
+  capy.approach = other.id;
 }
 
-function beginChat(world, sim, other, now) {
-  const tripping = [sim, other].some((body) => body.trip && tripState(body.trip, now).phase !== 'complete');
-  for (const [a, b] of [[sim, other], [other, sim]]) {
+function beginChat(world, capy, other, now) {
+  const tripping = [capy, other].some((body) => body.trip && tripState(body.trip, now).phase !== 'complete');
+  for (const [a, b] of [[capy, other], [other, capy]]) {
     a.partner = b.id;
     a.activity = tripping ? 'hugging' : 'chatting';
     a.busy_until = now + chatSeconds * 1000;
@@ -211,109 +211,109 @@ function beginChat(world, sim, other, now) {
     a.approach = null;
   }
   const lines = tripping
-    ? [`${sim.name} hugs ${other.name} and says the music looks beautiful.`, `${sim.name} tells ${other.name} everything is going to be okay.`,
-      `${sim.name} and ${other.name} trade synesthetic colors for each other's voices.`]
-    : [`${sim.name} chats with ${other.name} about the dance floor.`, `${sim.name} asks ${other.name} how their day went.`,
-      `${sim.name} and ${other.name} swap gossip about the bar.`];
-  addEvent(world, 'social', sim, pick(world, lines), now);
+    ? [`${capy.name} hugs ${other.name} and says the music looks beautiful.`, `${capy.name} tells ${other.name} everything is going to be okay.`,
+      `${capy.name} and ${other.name} trade synesthetic colors for each other's voices.`]
+    : [`${capy.name} chats with ${other.name} about the dance floor.`, `${capy.name} asks ${other.name} how their day went.`,
+      `${capy.name} and ${other.name} swap gossip about the bar.`];
+  addEvent(world, 'social', capy, pick(world, lines), now);
 }
 
-function startTrip(world, sim, now) {
-  sim.trip = { id: 'trip-' + (world.nextTrip++), started_at: now, subjective: 0, tipped: false, exited: false };
-  sim.order = null;
-  sim.trips += 1;
+function startTrip(world, capy, now) {
+  capy.trip = { id: 'trip-' + (world.nextTrip++), started_at: now, subjective: 0, tipped: false, exited: false };
+  capy.order = null;
+  capy.trips += 1;
   world.bartender.served += 1;
-  world.bartender.line = `One Prism for ${sim.name}. Enjoy the whole ride.`;
-  sim.thought = 'Juniper slides the Prism over. There is no going back now.';
-  addEvent(world, 'trip', sim, `${world.bartender.name} serves ${sim.name} a Prism. The trip is locked in for ${tripSeconds} seconds.`, now);
+  world.bartender.line = `One Prism for ${capy.name}. Enjoy the whole ride.`;
+  capy.thought = 'Juniper slides the Prism over. There is no going back now.';
+  addEvent(world, 'trip', capy, `${world.bartender.name} serves ${capy.name} a Prism. The trip is locked in for ${tripSeconds} seconds.`, now);
 }
 
-function endTrip(world, sim, now, early) {
-  const trip = sim.trip;
-  sim.lastTrip = { id: trip.id, started_at: trip.started_at, ended_at: now, early, subjective: round(trip.subjective, 1), tipped: false };
-  sim.trip = null;
-  sim.thought = early ? 'Paid to leave early. The colors drain out at once.' : 'Back to baseline. Everything still feels a little golden.';
-  addEvent(world, 'trip', sim, early ? `${sim.name} pays for an early exit and the trip ends.` : `${sim.name}'s trip ends gently. No comedown.`, now);
+function endTrip(world, capy, now, early) {
+  const trip = capy.trip;
+  capy.lastTrip = { id: trip.id, started_at: trip.started_at, ended_at: now, early, subjective: round(trip.subjective, 1), tipped: false };
+  capy.trip = null;
+  capy.thought = early ? 'Paid to leave early. The colors drain out at once.' : 'Back to baseline. Everything still feels a little golden.';
+  addEvent(world, 'trip', capy, early ? `${capy.name} pays for an early exit and the trip ends.` : `${capy.name}'s trip ends gently. No comedown.`, now);
 }
 
-function stepSim(world, sim, now, dt) {
-  const trip = sim.trip && tripState(sim.trip, now);
+function stepCapybara(world, capy, now, dt) {
+  const trip = capy.trip && tripState(capy.trip, now);
   const active = trip && trip.phase !== 'complete';
-  if (sim.trip && !active) endTrip(world, sim, now, false);
-  if (active) sim.trip.subjective += dt * trip.effects.time_dilation;
-  for (const need of needNames) sim.needs[need] = clamp(sim.needs[need] - decay[need] * dt * (active ? 0.25 : 1));
+  if (capy.trip && !active) endTrip(world, capy, now, false);
+  if (active) capy.trip.subjective += dt * trip.effects.time_dilation;
+  for (const need of needNames) capy.needs[need] = clamp(capy.needs[need] - decay[need] * dt * (active ? 0.25 : 1));
   if (active) {
-    sim.needs.fun = clamp(sim.needs.fun + trip.effects.euphoria * 2 * dt);
-    sim.needs.social = clamp(sim.needs.social + trip.effects.empathy * dt);
-    for (const other of world.sims) {
-      if (other !== sim && distance(other, sim) < 10) {
+    capy.needs.fun = clamp(capy.needs.fun + trip.effects.euphoria * 2 * dt);
+    capy.needs.social = clamp(capy.needs.social + trip.effects.empathy * dt);
+    for (const other of world.capybaras) {
+      if (other !== capy && distance(other, capy) < 10) {
         other.needs.social = clamp(other.needs.social + trip.effects.empathy * 0.6 * dt);
         other.needs.comfort = clamp(other.needs.comfort + trip.effects.empathy * 0.3 * dt);
       }
     }
   }
-  if (sim.order && (distance(sim, { x: places.bar.x, y: places.bar.y + 4 }) < 4 || now - sim.order.ordered_at > 12_000)) {
-    startTrip(world, sim, now);
+  if (capy.order && (distance(capy, { x: places.bar.x, y: places.bar.y + 4 }) < 4 || now - capy.order.ordered_at > 12_000)) {
+    startTrip(world, capy, now);
   }
-  if (sim.tx !== null) {
-    if (sim.approach) {
-      const other = world.sims.find(({ id }) => id === sim.approach);
-      if (!other || other.partner) sim.approach = null;
-      else if (distance(sim, other) < 3.2) { beginChat(world, sim, other, now); return; }
-      else { sim.tx = other.x + 2; sim.ty = other.y; }
+  if (capy.tx !== null) {
+    if (capy.approach) {
+      const other = world.capybaras.find(({ id }) => id === capy.approach);
+      if (!other || other.partner) capy.approach = null;
+      else if (distance(capy, other) < 3.2) { beginChat(world, capy, other, now); return; }
+      else { capy.tx = other.x + 2; capy.ty = other.y; }
     }
-    const dx = sim.tx - sim.x;
-    const dy = sim.ty - sim.y;
+    const dx = capy.tx - capy.x;
+    const dy = capy.ty - capy.y;
     const gap = Math.hypot(dx, dy);
     const step = speed * dt * (active ? 0.8 : 1);
     if (gap <= step) {
-      sim.x = sim.tx; sim.y = sim.ty; sim.tx = null; sim.ty = null;
-      sim.activity = sim.place ? (sim.place === 'dance' ? 'dancing' : sim.place === 'fountain' && active ? 'gazing' : 'using ' + places[sim.place].name.toLowerCase()) : 'idle';
-      sim.busy_until = now + (6 + rng(world) * 6) * 1000;
+      capy.x = capy.tx; capy.y = capy.ty; capy.tx = null; capy.ty = null;
+      capy.activity = capy.place ? (capy.place === 'dance' ? 'dancing' : capy.place === 'fountain' && active ? 'gazing' : 'using ' + places[capy.place].name.toLowerCase()) : 'idle';
+      capy.busy_until = now + (6 + rng(world) * 6) * 1000;
     } else {
-      sim.x += (dx / gap) * step;
-      sim.y += (dy / gap) * step;
+      capy.x += (dx / gap) * step;
+      capy.y += (dy / gap) * step;
     }
-  } else if (sim.partner) {
-    const other = world.sims.find(({ id }) => id === sim.partner);
-    if (other) sim.needs.social = clamp(sim.needs.social + 6 * dt);
-    if (!other || now >= sim.busy_until) { sim.partner = null; sim.activity = 'idle'; sim.busy_until = 0; }
-  } else if (sim.place && now < sim.busy_until) {
-    for (const [need, amount] of Object.entries(restoring[sim.place] ?? {})) sim.needs[need] = clamp(sim.needs[need] + amount * dt);
+  } else if (capy.partner) {
+    const other = world.capybaras.find(({ id }) => id === capy.partner);
+    if (other) capy.needs.social = clamp(capy.needs.social + 6 * dt);
+    if (!other || now >= capy.busy_until) { capy.partner = null; capy.activity = 'idle'; capy.busy_until = 0; }
+  } else if (capy.place && now < capy.busy_until) {
+    for (const [need, amount] of Object.entries(restoring[capy.place] ?? {})) capy.needs[need] = clamp(capy.needs[need] + amount * dt);
   } else {
-    sim.place = null;
-    const autopilot = !sim.controller || now - sim.last_command_at > 20_000;
-    if (autopilot && !sim.order) chooseActivity(world, sim, now);
-    else if (sim.activity !== 'walking') sim.activity = 'idle';
+    capy.place = null;
+    const autopilot = !capy.controller || now - capy.last_command_at > 20_000;
+    if (autopilot && !capy.order) chooseActivity(world, capy, now);
+    else if (capy.activity !== 'walking') capy.activity = 'idle';
   }
   if (active && rng(world) < dt / 7) {
-    sim.thought = tripThought(world, sim, trip);
-    addEvent(world, 'thought', sim, sim.thought, now);
+    capy.thought = tripThought(world, capy, trip);
+    addEvent(world, 'thought', capy, capy.thought, now);
   } else if (!active && rng(world) < dt / 40) {
-    sim.thought = soberThought(sim);
-    addEvent(world, 'thought', sim, sim.thought, now);
+    capy.thought = soberThought(capy);
+    addEvent(world, 'thought', capy, capy.thought, now);
   }
-  sim.mood = moodOf(sim, now);
+  capy.mood = moodOf(capy, now);
 }
 
 function expireRentals(world, now) {
-  for (const sim of world.sims) {
-    const control = sim.controller;
+  for (const capy of world.capybaras) {
+    const control = capy.controller;
     if (!control || now < control.expires_at) continue;
-    if (sim.trip && tripState(sim.trip, now).phase !== 'complete') {
-      control.expires_at = sim.trip.started_at + tripSeconds * 1000;
+    if (capy.trip && tripState(capy.trip, now).phase !== 'complete') {
+      control.expires_at = capy.trip.started_at + tripSeconds * 1000;
       continue;
     }
-    addEvent(world, 'rental', sim, `${control.agent} leaves ${sim.name}'s body. ${sim.name} is autonomous again.`, now);
+    addEvent(world, 'rental', capy, `${control.agent} leaves ${capy.name}'s body. ${capy.name} is autonomous again.`, now);
     world.ended ??= {};
-    world.ended[control.rental_id] = { ended_at: now, id: sim.id, name: sim.name, token_hash: control.token_hash,
-      agent: control.agent, lastTrip: sim.lastTrip ?? null, tips_usd: '0' };
-    sim.controller = null;
-    sim.command = null;
-    sim.order = null;
-    if (!sim.resident) sim.retire = true;
+    world.ended[control.rental_id] = { ended_at: now, id: capy.id, name: capy.name, token_hash: control.token_hash,
+      agent: control.agent, lastTrip: capy.lastTrip ?? null, tips_usd: '0' };
+    capy.controller = null;
+    capy.command = null;
+    capy.order = null;
+    if (!capy.resident) capy.retire = true;
   }
-  world.sims = world.sims.filter((sim) => !sim.retire);
+  world.capybaras = world.capybaras.filter((capy) => !capy.retire);
   if (world.ended) {
     for (const [id, { ended_at }] of Object.entries(world.ended)) if (now - ended_at > 24 * 3600 * 1000) delete world.ended[id];
   }
@@ -328,7 +328,7 @@ export function advance(world, now) {
     const dt = Math.min(tickSeconds, remaining);
     world.clock += dt * 1000;
     remaining -= dt;
-    for (const sim of world.sims) stepSim(world, sim, world.clock, dt);
+    for (const capy of world.capybaras) stepCapybara(world, capy, world.clock, dt);
   }
   world.clock = now;
   expireRentals(world, now);
@@ -336,73 +336,73 @@ export function advance(world, now) {
 }
 
 export function possess(world, { rental_id, token_hash, agent, kind, seconds, now }) {
-  const existing = world.sims.find((sim) => sim.controller?.rental_id === rental_id);
+  const existing = world.capybaras.find((capy) => capy.controller?.rental_id === rental_id);
   if (existing) return existing;
   if (world.ended?.[rental_id]) return null;
-  let sim = world.sims.find((candidate) => candidate.resident && !candidate.controller && !candidate.trip);
-  if (!sim) {
-    if (world.sims.length >= maxBodies + 4) return null;
-    const used = new Set(world.sims.map(({ name }) => name));
-    sim = newSim(world, visitorNames.find((name) => !used.has(name)) ?? 'Visitor ' + world.nextSim, Math.floor(rng(world) * 360), now);
-    sim.resident = false;
-    sim.x = 50; sim.y = 60;
-    world.sims.push(sim);
+  let capy = world.capybaras.find((candidate) => candidate.resident && !candidate.controller && !candidate.trip);
+  if (!capy) {
+    if (world.capybaras.length >= maxBodies + 4) return null;
+    const used = new Set(world.capybaras.map(({ name }) => name));
+    capy = newCapybara(world, visitorNames.find((name) => !used.has(name)) ?? 'Visitor ' + world.nextCapybara, Math.floor(rng(world) * 360), now);
+    capy.resident = false;
+    capy.x = 50; capy.y = 60;
+    world.capybaras.push(capy);
   }
-  sim.controller = { rental_id, token_hash, agent, kind, started_at: now, expires_at: now + seconds * 1000, calls: 0 };
-  sim.command = null;
-  sim.order = null;
-  sim.lastTrip = null;
-  sim.last_command_at = now;
-  addEvent(world, 'rental', sim, kind === 'demo'
-    ? `A spectator takes ${sim.name} for a free ${Math.round(seconds / 60)}-minute demo.`
-    : `${agent} rents ${sim.name}'s body for ${Math.round(seconds / 60)} minutes.`, now);
-  return sim;
+  capy.controller = { rental_id, token_hash, agent, kind, started_at: now, expires_at: now + seconds * 1000, calls: 0 };
+  capy.command = null;
+  capy.order = null;
+  capy.lastTrip = null;
+  capy.last_command_at = now;
+  addEvent(world, 'rental', capy, kind === 'demo'
+    ? `A spectator takes ${capy.name} for a free ${Math.round(seconds / 60)}-minute demo.`
+    : `${agent} rents ${capy.name}'s body for ${Math.round(seconds / 60)} minutes.`, now);
+  return capy;
 }
 
 export function rentedBodies(world) {
-  return world.sims.filter((sim) => sim.controller).length;
+  return world.capybaras.filter((capy) => capy.controller).length;
 }
 
-export function order(world, sim, now) {
-  if (sim.trip) return { error: 'trip_in_progress', status: 409 };
-  if (sim.order) return { ok: true, already: true };
-  sim.order = { ordered_at: now };
-  goTo(sim, places.bar.x + (rng(world) - 0.5) * 6, places.bar.y + 4, 'bar');
-  sim.thought = 'Walking up to the bar. Only one thing on the menu.';
-  sim.last_command_at = now;
-  addEvent(world, 'trip', sim, `${sim.name} walks up to the bar and orders the only drug on the menu.`, now);
+export function order(world, capy, now) {
+  if (capy.trip) return { error: 'trip_in_progress', status: 409 };
+  if (capy.order) return { ok: true, already: true };
+  capy.order = { ordered_at: now };
+  goTo(capy, places.bar.x + (rng(world) - 0.5) * 6, places.bar.y + 4, 'bar');
+  capy.thought = 'Walking up to the bar. Only one thing on the menu.';
+  capy.last_command_at = now;
+  addEvent(world, 'trip', capy, `${capy.name} walks up to the bar and orders the only drug on the menu.`, now);
   return { ok: true };
 }
 
-export function exitTrip(world, sim, tripId, now) {
-  if (!sim.trip || sim.trip.id !== tripId) return { error: 'trip_not_active', status: 409 };
-  sim.trip.exited = true;
-  endTrip(world, sim, now, true);
+export function exitTrip(world, capy, tripId, now) {
+  if (!capy.trip || capy.trip.id !== tripId) return { error: 'trip_not_active', status: 409 };
+  capy.trip.exited = true;
+  endTrip(world, capy, now, true);
   return { ok: true };
 }
 
-export function tip(world, sim, tripId, amount, note, now) {
-  if (!sim.lastTrip || sim.lastTrip.id !== tripId) return { error: 'trip_not_finished', status: 409 };
-  if (sim.lastTrip.tipped) return { ok: true, already: true };
-  sim.lastTrip.tipped = amount;
+export function tip(world, capy, tripId, amount, note, now) {
+  if (!capy.lastTrip || capy.lastTrip.id !== tripId) return { error: 'trip_not_finished', status: 409 };
+  if (capy.lastTrip.tipped) return { ok: true, already: true };
+  capy.lastTrip.tipped = amount;
   const add = (a, b) => (Number(a) + Number(b)).toFixed(6).replace(/\.?0+$/, '');
   world.bartender.tips_usd = add(world.bartender.tips_usd, amount);
-  sim.tips_usd = add(sim.tips_usd, amount);
-  world.bartender.line = `Thanks for the ${amount} USDC, ${sim.name}.`;
-  addEvent(world, 'tip', sim, `${sim.name} tips ${world.bartender.name} ${amount} USDC` + (note ? `: “${note}”` : '.'), now);
+  capy.tips_usd = add(capy.tips_usd, amount);
+  world.bartender.line = `Thanks for the ${amount} USDC, ${capy.name}.`;
+  addEvent(world, 'tip', capy, `${capy.name} tips ${world.bartender.name} ${amount} USDC` + (note ? `: “${note}”` : '.'), now);
   return { ok: true };
 }
 
 export const actions = ['goto', 'move', 'say', 'chat', 'dance', 'rest', 'autopilot'];
 
-export function act(world, sim, input, now) {
+export function act(world, capy, input, now) {
   const { action } = input;
-  sim.last_command_at = now;
-  if (sim.order && ['goto', 'move', 'chat', 'dance', 'rest'].includes(action)) return { error: 'walking_to_bar', status: 409 };
+  capy.last_command_at = now;
+  if (capy.order && ['goto', 'move', 'chat', 'dance', 'rest'].includes(action)) return { error: 'walking_to_bar', status: 409 };
   if (action === 'goto') {
     if (!Object.hasOwn(places, input.place)) return { error: 'invalid_place', status: 400 };
     const spot = placeSpot(world, input.place);
-    goTo(sim, spot.x, spot.y, input.place);
+    goTo(capy, spot.x, spot.y, input.place);
     return { ok: true, detail: `Walking to ${places[input.place].name}.` };
   }
   if (action === 'move') {
@@ -411,52 +411,52 @@ export function act(world, sim, input, now) {
     if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > worldSize.width || y > worldSize.height) {
       return { error: 'invalid_position', status: 400 };
     }
-    goTo(sim, x, y);
+    goTo(capy, x, y);
     return { ok: true, detail: 'Walking.' };
   }
   if (action === 'dance') {
     const spot = placeSpot(world, 'dance');
-    goTo(sim, spot.x, spot.y, 'dance');
+    goTo(capy, spot.x, spot.y, 'dance');
     return { ok: true, detail: 'Heading to the dance floor.' };
   }
   if (action === 'rest') {
     const spot = placeSpot(world, 'couch');
-    goTo(sim, spot.x, spot.y, 'couch');
+    goTo(capy, spot.x, spot.y, 'couch');
     return { ok: true, detail: 'Heading to the couch.' };
   }
   if (action === 'chat') {
-    const target = input.target ? world.sims.find(({ id, name }) => id === input.target || name.toLowerCase() === String(input.target).toLowerCase()) : nearest(world, sim);
-    if (!target || target === sim) return { error: 'invalid_target', status: 400 };
-    startApproach(sim, target);
+    const target = input.target ? world.capybaras.find(({ id, name }) => id === input.target || name.toLowerCase() === String(input.target).toLowerCase()) : nearest(world, capy);
+    if (!target || target === capy) return { error: 'invalid_target', status: 400 };
+    startApproach(capy, target);
     return { ok: true, detail: `Walking over to ${target.name}.` };
   }
   if (action === 'say') {
     const text = typeof input.text === 'string' ? input.text.replace(/\s+/g, ' ').trim().slice(0, 140) : '';
     if (!text) return { error: 'invalid_text', status: 400 };
-    sim.thought = text;
-    addEvent(world, 'say', sim, `${sim.name} says: “${text}”`, now);
+    capy.thought = text;
+    addEvent(world, 'say', capy, `${capy.name} says: “${text}”`, now);
     return { ok: true, detail: 'Said.' };
   }
   if (action === 'autopilot') {
-    sim.last_command_at = 0;
+    capy.last_command_at = 0;
     return { ok: true, detail: 'The body follows its own needs until your next command.' };
   }
   return { error: 'invalid_action', status: 400 };
 }
 
-function publicSim(sim, now) {
-  const trip = sim.trip ? tripState(sim.trip, now) : null;
+function publicCapybara(capy, now) {
+  const trip = capy.trip ? tripState(capy.trip, now) : null;
   return {
-    id: sim.id, name: sim.name, hue: sim.hue, x: round(sim.x), y: round(sim.y),
-    tx: sim.tx === null ? null : round(sim.tx), ty: sim.ty === null ? null : round(sim.ty),
-    activity: sim.order ? 'walking to the bar' : sim.activity, place: sim.place, partner: sim.partner,
-    needs: Object.fromEntries(Object.entries(sim.needs).map(([key, value]) => [key, Math.round(value)])),
-    mood: sim.mood, mood_label: moodLabel(sim.mood), thought: sim.thought,
-    controlled_by: sim.controller ? { kind: sim.controller.kind, agent: sim.controller.kind === 'demo' ? 'Spectator demo' : sim.controller.agent,
-      expires_at: iso(sim.controller.expires_at) } : null,
+    id: capy.id, name: capy.name, hue: capy.hue, x: round(capy.x), y: round(capy.y),
+    tx: capy.tx === null ? null : round(capy.tx), ty: capy.ty === null ? null : round(capy.ty),
+    activity: capy.order ? 'walking to the bar' : capy.activity, place: capy.place, partner: capy.partner,
+    needs: Object.fromEntries(Object.entries(capy.needs).map(([key, value]) => [key, Math.round(value)])),
+    mood: capy.mood, mood_label: moodLabel(capy.mood), thought: capy.thought,
+    controlled_by: capy.controller ? { kind: capy.controller.kind, agent: capy.controller.kind === 'demo' ? 'Spectator demo' : capy.controller.agent,
+      expires_at: iso(capy.controller.expires_at) } : null,
     trip: trip && { trip_id: trip.trip_id, phase: trip.phase, intensity: trip.intensity, remaining_seconds: trip.remaining_seconds,
       effects: trip.effects, locked: trip.locked },
-    trips: sim.trips, tips_usd: sim.tips_usd,
+    trips: capy.trips, tips_usd: capy.tips_usd,
   };
 }
 
@@ -464,45 +464,45 @@ export function snapshot(world, now, since = 0) {
   return {
     world: { width: worldSize.width, height: worldSize.height, clock: iso(now) },
     drug, places, bartender: world.bartender,
-    sims: world.sims.map((sim) => publicSim(sim, now)),
+    capybaras: world.capybaras.map((capy) => publicCapybara(capy, now)),
     rented: rentedBodies(world), capacity: maxBodies,
     events: world.events.filter(({ seq }) => seq > since), seq: world.seq,
   };
 }
 
-export function sense(world, sim, now) {
-  const trip = sim.trip ? tripState(sim.trip, now) : null;
+export function sense(world, capy, now) {
+  const trip = capy.trip ? tripState(capy.trip, now) : null;
   const gain = trip ? trip.effects.sensory_gain : 1;
   const radius = 22 * gain;
-  const seen = world.sims.filter((other) => other !== sim && distance(other, sim) <= radius)
-    .sort((a, b) => distance(a, sim) - distance(b, sim))
-    .map((other) => ({ id: other.id, name: other.name, distance: round(distance(other, sim), 1), activity: other.activity,
+  const seen = world.capybaras.filter((other) => other !== capy && distance(other, capy) <= radius)
+    .sort((a, b) => distance(a, capy) - distance(b, capy))
+    .map((other) => ({ id: other.id, name: other.name, distance: round(distance(other, capy), 1), activity: other.activity,
       mood_label: moodLabel(other.mood), tripping: !!other.trip,
       felt: trip ? (trip.effects.empathy > 0.5 ? `You can feel ${other.name} is ${moodLabel(other.mood)}, and you care about them deeply.` : `${other.name} seems ${moodLabel(other.mood)}.`) : null }));
-  const sounds = Object.entries(places).map(([key, place]) => ({ key, distance: round(distance(place, sim), 1), ...place }))
+  const sounds = Object.entries(places).map(([key, place]) => ({ key, distance: round(distance(place, capy), 1), ...place }))
     .filter(({ distance: d }) => d <= radius * 1.4).sort((a, b) => a.distance - b.distance)
     .map(({ key, name, sound, distance: d }) => ({
       source: key, name, distance: d, sound, loudness: round(Math.min(1, gain * 6 / (d + 6)), 3),
       ...(trip && trip.effects.synesthesia > 0.2 && { synesthesia: { color: colors[(key.length + Math.floor(now / 7000)) % colors.length],
         texture: textures[(key.charCodeAt(0) + Math.floor(now / 9000)) % textures.length], strength: trip.effects.synesthesia } }),
     }));
-  const control = sim.controller;
-  const lastTrip = sim.lastTrip && { trip_id: sim.lastTrip.id, ended_at: iso(sim.lastTrip.ended_at), early_exit: sim.lastTrip.early,
-    subjective_seconds: sim.lastTrip.subjective, tipped: sim.lastTrip.tipped || false };
+  const control = capy.controller;
+  const lastTrip = capy.lastTrip && { trip_id: capy.lastTrip.id, ended_at: iso(capy.lastTrip.ended_at), early_exit: capy.lastTrip.early,
+    subjective_seconds: capy.lastTrip.subjective, tipped: capy.lastTrip.tipped || false };
   return {
-    body: publicSim(sim, now),
-    position: { x: round(sim.x), y: round(sim.y), place: sim.place, walking_to: sim.tx === null ? null : { x: round(sim.tx), y: round(sim.ty) } },
+    body: publicCapybara(capy, now),
+    position: { x: round(capy.x), y: round(capy.y), place: capy.place, walking_to: capy.tx === null ? null : { x: round(capy.tx), y: round(capy.ty) } },
     perception: {
       radius: round(radius, 1), sensory_gain: gain, nearby_sims: seen, sounds,
       light: trip ? `Colors are saturated ×${gain.toFixed(1)}; edges shimmer and trail.` : 'Warm house lights.',
       body_feel: trip ? (trip.effects.euphoria > 0.6 ? 'Weightless, warm, buzzing with joy.' : 'Relaxed and glowing.') : 'Ordinary.',
-      inner_voice: sim.thought,
+      inner_voice: capy.thought,
     },
-    experience: trip ?? { drug: drug.name, phase: sim.order ? 'ordered' : 'sober', intensity: 0, locked: false },
+    experience: trip ?? { drug: drug.name, phase: capy.order ? 'ordered' : 'sober', intensity: 0, locked: false },
     last_trip: lastTrip ?? null,
     rental: control ? { rental_id: control.rental_id, kind: control.kind, agent: control.agent, started_at: iso(control.started_at),
       expires_at: iso(control.expires_at), calls: control.calls, locked_until: trip?.locked ? trip.ends_at : null } : null,
     actions, places: Object.keys(places),
-    events: world.events.filter((event) => event.sim === sim.id).slice(-12),
+    events: world.events.filter((event) => event.capy === capy.id).slice(-12),
   };
 }

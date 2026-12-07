@@ -59,7 +59,7 @@ import { SanctionsSnapshots, sanctionsSources } from '../workers/sanctions-sourc
 import { fetchSanctionsTls } from '../workers/sanctions-transport.mjs';
 import { exampleAcceptance, routeAcceptancePath } from '../workers/route-acceptance.mjs';
 import { routeHealthPath, routeHealthProbePath, routeHealthRunPath, runRouteHealth } from '../workers/route-health.mjs';
-import { SimWorld, simBodyDiscovery, simBodyPath, simExitDiscovery, simExitPath, simTipDiscovery, simTipPath } from '../workers/sims.mjs';
+import { PrismWorld, capybaraBodyDiscovery, capybaraBodyPath, capybaraExitDiscovery, capybaraExitPath, capybaraTipDiscovery, capybaraTipPath } from '../workers/prism-bar.mjs';
 import offer from '../public/offer.json' with { type: 'json' };
 
 const origin = 'https://phantompipe.com';
@@ -2124,9 +2124,9 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
     'sanctions-check': [{ query: { address } }, [['wallet-check', 'address', address], ['name-lookup', 'address', address]]],
     'counterparty-check': [{ address }, [['token-check', 'address', address]]],
     'listing-order': [{ order_id: 'test' }, []],
-    'sim-body': [{ rental_id: 'test' }, []],
-    'sim-exit': [{ rental_id: 'test' }, []],
-    'sim-tip': [{ rental_id: 'test' }, []],
+    'capybara-body': [{ rental_id: 'test' }, []],
+    'capybara-exit': [{ rental_id: 'test' }, []],
+    'capybara-tip': [{ rental_id: 'test' }, []],
   };
   for (const { id } of offers) assert.ok(Object.hasOwn(cases, id) && Object.hasOwn(nextRouteMap, id), id);
   for (const [id, [answer, expected]] of Object.entries(cases)) {
@@ -6725,14 +6725,14 @@ test('counterparty-check returns free 503 with Retry-After and never charges whe
   assert.equal(ledger.get(accountKey).balanceUnits, '10000');
 });
 
-test('Sim body, early exit and tip routes publish discovery-only 402s and charge a prepaid rental once', async (t) => {
+test('Capybara body, early exit and tip routes publish discovery-only 402s and charge a prepaid rental once', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-07T22:00:00Z') });
   const { env, request, dbs } = fixture();
   const values = new Map();
-  const world = new SimWorld({ storage: { kv: { get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)) } } }, env);
-  env.SIM_WORLD = { getByName: () => ({ fetch: (url, init) => world.fetch(new Request(url, init)) }) };
+  const world = new PrismWorld({ storage: { kv: { get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)) } } }, env);
+  env.PRISM_WORLD = { getByName: () => ({ fetch: (url, init) => world.fetch(new Request(url, init)) }) };
   t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
-  for (const [route, discovery, units] of [[simBodyPath, simBodyDiscovery, '3541'], [simExitPath, simExitDiscovery, '1505'], [simTipPath, simTipDiscovery, '1505']]) {
+  for (const [route, discovery, units] of [[capybaraBodyPath, capybaraBodyDiscovery, '3541'], [capybaraExitPath, capybaraExitDiscovery, '1505'], [capybaraTipPath, capybaraTipDiscovery, '1505']]) {
     for (const method of ['GET', 'POST']) {
       const response = await request(route, { method });
       assert.equal(response.status, 402, route + ' ' + method);
@@ -6750,7 +6750,7 @@ test('Sim body, early exit and tip routes publish discovery-only 402s and charge
       assert.doesNotMatch(JSON.stringify(body) + response.headers.get('WWW-Authenticate'), /0x1f31A5bFf4F43e6a7670D1125f52d8a845d9C85F/i);
     }
   }
-  const quote = await request(simBodyPath + '?agent=tester');
+  const quote = await request(capybaraBodyPath + '?agent=tester');
   assert.equal(quote.status, 402);
   assert.notEqual((await quote.json()).discovery_only, true);
   const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
@@ -6758,30 +6758,30 @@ test('Sim body, early exit and tip routes publish discovery-only 402s and charge
   const accountKey = 'prepaid:account:' + buyer_id;
   ledger.put(accountKey, { ...ledger.get(accountKey), balanceUnits: '50000' });
   const headers = { Authorization: 'Bearer ' + key };
-  const first = await request(simBodyPath + '?agent=tester', { headers });
+  const first = await request(capybaraBodyPath + '?agent=tester', { headers });
   assert.equal(first.status, 200);
   const rental = await first.json();
   assert.equal(rental.drug.name, 'Prism');
   assert.deepEqual(rental.next, []);
-  const again = await (await request(simBodyPath + '?agent=tester', { headers })).json();
+  const again = await (await request(capybaraBodyPath + '?agent=tester', { headers })).json();
   assert.equal(again.rental_id, rental.rental_id);
   assert.equal(ledger.get(accountKey).balanceUnits, String(50000 - 3541));
-  const sensed = await request('/api/sims/bodies/' + rental.rental_id, { headers: { Authorization: 'Bearer ' + rental.rental_token } });
+  const sensed = await request('/api/prism-bar/bodies/' + rental.rental_id, { headers: { Authorization: 'Bearer ' + rental.rental_token } });
   assert.equal(sensed.status, 200);
   assert.equal((await sensed.json()).rental.agent, 'tester');
-  const exit = await request(simExitPath + `?rental_id=${rental.rental_id}&rental_token=${rental.rental_token}`, { headers });
+  const exit = await request(capybaraExitPath + `?rental_id=${rental.rental_id}&rental_token=${rental.rental_token}`, { headers });
   assert.equal(exit.status, 409);
   assert.equal(ledger.get(accountKey).balanceUnits, String(50000 - 3541));
 });
 
-test('route health probes the Sim routes with prepared answers and never touches the world', async (t) => {
+test('route health probes the Capybara routes with prepared answers and never touches the world', async (t) => {
   const { env, dbs } = fixture();
-  const activation = t.mock.fn(() => assert.fail('health probe cannot reach the Sim world'));
-  env.SIM_WORLD = { getByName: activation };
+  const activation = t.mock.fn(() => assert.fail('health probe cannot reach the Capybara world'));
+  env.PRISM_WORLD = { getByName: activation };
   t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
-  const routes = offer.pay_per_call.filter(({ id }) => id.startsWith('sim-'));
+  const routes = offer.pay_per_call.filter(({ id }) => id.startsWith('capybara-'));
   const report = await runRouteHealth((probe) => site.fetch(probe, env), routes);
-  assert.deepEqual(report.routes.map(({ id, status }) => [id, status]), [['sim-body', 'ok'], ['sim-exit', 'ok'], ['sim-tip', 'ok']]);
+  assert.deepEqual(report.routes.map(({ id, status }) => [id, status]), [['capybara-body', 'ok'], ['capybara-exit', 'ok'], ['capybara-tip', 'ok']]);
   assert.ok(report.routes.every(({ bare }) => bare.http_status === 402 && bare.mpp && bare.x402));
   assert.doesNotMatch(JSON.stringify(report), /rental_token/);
   assert.equal(activation.mock.callCount(), 0);

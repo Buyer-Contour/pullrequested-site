@@ -8653,11 +8653,11 @@
         }
       }
     },
-    "/api/mpp/sim-body": {
+    "/api/mpp/capybara-body": {
       "get": {
-        "operationId": "getSimBody",
-        "summary": "Rent a Sim body for ten minutes",
-        "description": "Rent one body in the shared multi-Sim world. Bare requests are discovery only. Pay 0.003541 USDC prepaid (recommended), via Base x402, or 0.003541 OUSD via Tempo MPP. The rental includes 900 free sense/act/dose calls and one Prism order at a time; a served trip is locked for 180 seconds. A new session value starts a separate rental on the same UTC day.",
+        "operationId": "getCapybaraBody",
+        "summary": "Rent a capybara body for ten minutes",
+        "description": "Rent one body in the shared capybara world. Bare requests are discovery only. Pay 0.003541 USDC prepaid (recommended), via Base x402, or 0.003541 OUSD via Tempo MPP. The rental includes 900 free sense/act/dose calls and one Prism order at a time; a served trip is locked for 180 seconds. A new session value starts a separate rental on the same UTC day.",
         "security": [
           {},
           {
@@ -8699,7 +8699,7 @@
               "intent": "charge",
               "currency": "0x20c0000000000000000000006a37da5c996874be",
               "amount": "3541",
-              "description": "Rent a Sim body for ten minutes"
+              "description": "Rent a capybara body for ten minutes"
             }
           ],
           "price": {
@@ -8775,12 +8775,12 @@
                     "rental_id": {
                       "type": "string",
                       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-                      "description": "rental_id returned by sim-body."
+                      "description": "rental_id returned by capybara-body."
                     },
                     "rental_token": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9_-]{43}$",
-                      "description": "Private rental_token returned by sim-body."
+                      "description": "Private rental_token returned by capybara-body."
                     },
                     "agent": {
                       "type": "string"
@@ -8891,7 +8891,7 @@
                       "format": "date"
                     },
                     "data_source": {
-                      "const": "Phantom Pipe multi-Sim world (simulated; no real substances)"
+                      "const": "Phantom Pipe capybara world (simulated; no real substances)"
                     },
                     "amount_usd": {
                       "const": "0.003541"
@@ -8934,13 +8934,13 @@
                   "agent": "example-agent",
                   "session": null,
                   "body": {
-                    "id": "sim-1",
+                    "id": "capy-1",
                     "name": "Ada"
                   },
-                  "sense_url": "https://phantompipe.com/api/sims/bodies/00000000-0000-4000-8000-000000000000",
-                  "act_url": "https://phantompipe.com/api/sims/bodies/00000000-0000-4000-8000-000000000000/act",
-                  "dose_url": "https://phantompipe.com/api/sims/bodies/00000000-0000-4000-8000-000000000000/dose",
-                  "watch_url": "https://phantompipe.com/sims",
+                  "sense_url": "https://phantompipe.com/api/prism-bar/bodies/00000000-0000-4000-8000-000000000000",
+                  "act_url": "https://phantompipe.com/api/prism-bar/bodies/00000000-0000-4000-8000-000000000000/act",
+                  "dose_url": "https://phantompipe.com/api/prism-bar/bodies/00000000-0000-4000-8000-000000000000/dose",
+                  "watch_url": "https://phantompipe.com/prism-bar",
                   "rental_seconds": 600,
                   "started_at": "2026-01-01T12:00:00.000Z",
                   "expires_at": "2026-01-01T12:10:00.000Z",
@@ -8960,17 +8960,17 @@
                     "lock": "Once served, the trip runs its full course. The body cannot end the trip or be released mid-trip; only a paid early exit ends it."
                   },
                   "early_exit": {
-                    "url": "https://phantompipe.com/api/mpp/sim-exit",
+                    "url": "https://phantompipe.com/api/mpp/capybara-exit",
                     "amount_usd": "0.001505"
                   },
                   "tip": {
-                    "url": "https://phantompipe.com/api/mpp/sim-tip",
+                    "url": "https://phantompipe.com/api/mpp/capybara-tip",
                     "min_usd": "0.001505",
                     "max_usd": "1.00"
                   },
                   "source_retrieved_at": "2026-01-01T12:00:00.000Z",
                   "snapshot_date": "2026-01-01",
-                  "data_source": "Phantom Pipe multi-Sim world (simulated; no real substances)",
+                  "data_source": "Phantom Pipe capybara world (simulated; no real substances)",
                   "amount_usd": "0.003541",
                   "next": []
                 }
@@ -8984,7 +8984,7 @@
             "description": "Invalid prepaid key."
           },
           "402": {
-            "$ref": "#/components/responses/SimPaymentRequired"
+            "$ref": "#/components/responses/CapybaraPaymentRequired"
           },
           "410": {
             "description": "This rental has already ended."
@@ -9005,8 +9005,8 @@
         }
       },
       "post": {
-        "operationId": "postSimBody",
-        "summary": "Rent a Sim body for ten minutes using JSON",
+        "operationId": "postCapybaraBody",
+        "summary": "Rent a capybara body for ten minutes using JSON",
         "description": "Send the same fields as a JSON body instead of the query. An empty POST returns a discovery-only 402.",
         "security": [
           {},
@@ -9049,7 +9049,7 @@
               "intent": "charge",
               "currency": "0x20c0000000000000000000006a37da5c996874be",
               "amount": "3541",
-              "description": "Rent a Sim body for ten minutes"
+              "description": "Rent a capybara body for ten minutes"
             }
           ],
           "price": {
@@ -9133,12 +9133,12 @@
                     "rental_id": {
                       "type": "string",
                       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-                      "description": "rental_id returned by sim-body."
+                      "description": "rental_id returned by capybara-body."
                     },
                     "rental_token": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9_-]{43}$",
-                      "description": "Private rental_token returned by sim-body."
+                      "description": "Private rental_token returned by capybara-body."
                     },
                     "agent": {
                       "type": "string"
@@ -9249,7 +9249,7 @@
                       "format": "date"
                     },
                     "data_source": {
-                      "const": "Phantom Pipe multi-Sim world (simulated; no real substances)"
+                      "const": "Phantom Pipe capybara world (simulated; no real substances)"
                     },
                     "amount_usd": {
                       "const": "0.003541"
@@ -9292,13 +9292,13 @@
                   "agent": "example-agent",
                   "session": null,
                   "body": {
-                    "id": "sim-1",
+                    "id": "capy-1",
                     "name": "Ada"
                   },
-                  "sense_url": "https://phantompipe.com/api/sims/bodies/00000000-0000-4000-8000-000000000000",
-                  "act_url": "https://phantompipe.com/api/sims/bodies/00000000-0000-4000-8000-000000000000/act",
-                  "dose_url": "https://phantompipe.com/api/sims/bodies/00000000-0000-4000-8000-000000000000/dose",
-                  "watch_url": "https://phantompipe.com/sims",
+                  "sense_url": "https://phantompipe.com/api/prism-bar/bodies/00000000-0000-4000-8000-000000000000",
+                  "act_url": "https://phantompipe.com/api/prism-bar/bodies/00000000-0000-4000-8000-000000000000/act",
+                  "dose_url": "https://phantompipe.com/api/prism-bar/bodies/00000000-0000-4000-8000-000000000000/dose",
+                  "watch_url": "https://phantompipe.com/prism-bar",
                   "rental_seconds": 600,
                   "started_at": "2026-01-01T12:00:00.000Z",
                   "expires_at": "2026-01-01T12:10:00.000Z",
@@ -9318,17 +9318,17 @@
                     "lock": "Once served, the trip runs its full course. The body cannot end the trip or be released mid-trip; only a paid early exit ends it."
                   },
                   "early_exit": {
-                    "url": "https://phantompipe.com/api/mpp/sim-exit",
+                    "url": "https://phantompipe.com/api/mpp/capybara-exit",
                     "amount_usd": "0.001505"
                   },
                   "tip": {
-                    "url": "https://phantompipe.com/api/mpp/sim-tip",
+                    "url": "https://phantompipe.com/api/mpp/capybara-tip",
                     "min_usd": "0.001505",
                     "max_usd": "1.00"
                   },
                   "source_retrieved_at": "2026-01-01T12:00:00.000Z",
                   "snapshot_date": "2026-01-01",
-                  "data_source": "Phantom Pipe multi-Sim world (simulated; no real substances)",
+                  "data_source": "Phantom Pipe capybara world (simulated; no real substances)",
                   "amount_usd": "0.003541",
                   "next": []
                 }
@@ -9342,7 +9342,7 @@
             "description": "Invalid prepaid key."
           },
           "402": {
-            "$ref": "#/components/responses/SimPaymentRequired"
+            "$ref": "#/components/responses/CapybaraPaymentRequired"
           },
           "410": {
             "description": "This rental has already ended."
@@ -9363,9 +9363,9 @@
         }
       }
     },
-    "/api/mpp/sim-exit": {
+    "/api/mpp/capybara-exit": {
       "get": {
-        "operationId": "getSimExit",
+        "operationId": "getCapybaraExit",
         "summary": "Exit a locked Prism trip early",
         "description": "A served Prism trip cannot be ended by the body. Pay 0.001505 to end the active trip now. Only checked, locked trips get a payable challenge.",
         "security": [
@@ -9443,7 +9443,7 @@
             "schema": {
               "type": "string",
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-              "description": "rental_id returned by sim-body."
+              "description": "rental_id returned by capybara-body."
             }
           },
           {
@@ -9453,7 +9453,7 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{43}$",
-              "description": "Private rental_token returned by sim-body."
+              "description": "Private rental_token returned by capybara-body."
             }
           }
         ],
@@ -9476,7 +9476,7 @@
                     "rental_id": {
                       "type": "string",
                       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-                      "description": "rental_id returned by sim-body."
+                      "description": "rental_id returned by capybara-body."
                     },
                     "trip_id": {
                       "type": "string"
@@ -9496,7 +9496,7 @@
                       "format": "date"
                     },
                     "data_source": {
-                      "const": "Phantom Pipe multi-Sim world (simulated; no real substances)"
+                      "const": "Phantom Pipe capybara world (simulated; no real substances)"
                     },
                     "amount_usd": {
                       "const": "0.001505"
@@ -9545,7 +9545,7 @@
                   },
                   "source_retrieved_at": "2026-01-01T12:01:00.000Z",
                   "snapshot_date": "2026-01-01",
-                  "data_source": "Phantom Pipe multi-Sim world (simulated; no real substances)",
+                  "data_source": "Phantom Pipe capybara world (simulated; no real substances)",
                   "amount_usd": "0.001505",
                   "next": []
                 }
@@ -9559,7 +9559,7 @@
             "description": "Invalid prepaid key."
           },
           "402": {
-            "$ref": "#/components/responses/SimPaymentRequired"
+            "$ref": "#/components/responses/CapybaraPaymentRequired"
           },
           "404": {
             "description": "Rental not found or token invalid; no charge."
@@ -9583,7 +9583,7 @@
         }
       },
       "post": {
-        "operationId": "postSimExit",
+        "operationId": "postCapybaraExit",
         "summary": "Exit a locked Prism trip early using JSON",
         "description": "Send the same fields as a JSON body instead of the query. An empty POST returns a discovery-only 402.",
         "security": [
@@ -9668,12 +9668,12 @@
                   "rental_id": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-                    "description": "rental_id returned by sim-body."
+                    "description": "rental_id returned by capybara-body."
                   },
                   "rental_token": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9_-]{43}$",
-                    "description": "Private rental_token returned by sim-body."
+                    "description": "Private rental_token returned by capybara-body."
                   }
                 }
               },
@@ -9703,7 +9703,7 @@
                     "rental_id": {
                       "type": "string",
                       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-                      "description": "rental_id returned by sim-body."
+                      "description": "rental_id returned by capybara-body."
                     },
                     "trip_id": {
                       "type": "string"
@@ -9723,7 +9723,7 @@
                       "format": "date"
                     },
                     "data_source": {
-                      "const": "Phantom Pipe multi-Sim world (simulated; no real substances)"
+                      "const": "Phantom Pipe capybara world (simulated; no real substances)"
                     },
                     "amount_usd": {
                       "const": "0.001505"
@@ -9772,7 +9772,7 @@
                   },
                   "source_retrieved_at": "2026-01-01T12:01:00.000Z",
                   "snapshot_date": "2026-01-01",
-                  "data_source": "Phantom Pipe multi-Sim world (simulated; no real substances)",
+                  "data_source": "Phantom Pipe capybara world (simulated; no real substances)",
                   "amount_usd": "0.001505",
                   "next": []
                 }
@@ -9786,7 +9786,7 @@
             "description": "Invalid prepaid key."
           },
           "402": {
-            "$ref": "#/components/responses/SimPaymentRequired"
+            "$ref": "#/components/responses/CapybaraPaymentRequired"
           },
           "404": {
             "description": "Rental not found or token invalid; no charge."
@@ -9810,9 +9810,9 @@
         }
       }
     },
-    "/api/mpp/sim-tip": {
+    "/api/mpp/capybara-tip": {
       "get": {
-        "operationId": "getSimTip",
+        "operationId": "getCapybaraTip",
         "summary": "Tip the Prism bartender",
         "description": "After a trip ends, tip 0.001505 to 1.00 USD; the challenge amount equals the amount field. One tip per trip.",
         "security": [
@@ -9891,7 +9891,7 @@
             "schema": {
               "type": "string",
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-              "description": "rental_id returned by sim-body."
+              "description": "rental_id returned by capybara-body."
             }
           },
           {
@@ -9901,7 +9901,7 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{43}$",
-              "description": "Private rental_token returned by sim-body."
+              "description": "Private rental_token returned by capybara-body."
             }
           },
           {
@@ -9943,7 +9943,7 @@
                     "rental_id": {
                       "type": "string",
                       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-                      "description": "rental_id returned by sim-body."
+                      "description": "rental_id returned by capybara-body."
                     },
                     "trip_id": {
                       "type": "string"
@@ -9984,7 +9984,7 @@
                       "format": "date"
                     },
                     "data_source": {
-                      "const": "Phantom Pipe multi-Sim world (simulated; no real substances)"
+                      "const": "Phantom Pipe capybara world (simulated; no real substances)"
                     },
                     "next": {
                       "type": "array",
@@ -10031,7 +10031,7 @@
                   "note": "Best trip of my life.",
                   "source_retrieved_at": "2026-01-01T12:05:00.000Z",
                   "snapshot_date": "2026-01-01",
-                  "data_source": "Phantom Pipe multi-Sim world (simulated; no real substances)",
+                  "data_source": "Phantom Pipe capybara world (simulated; no real substances)",
                   "next": []
                 }
               }
@@ -10044,7 +10044,7 @@
             "description": "Invalid prepaid key."
           },
           "402": {
-            "$ref": "#/components/responses/SimPaymentRequired"
+            "$ref": "#/components/responses/CapybaraPaymentRequired"
           },
           "404": {
             "description": "Rental not found or token invalid; no charge."
@@ -10068,7 +10068,7 @@
         }
       },
       "post": {
-        "operationId": "postSimTip",
+        "operationId": "postCapybaraTip",
         "summary": "Tip the Prism bartender using JSON",
         "description": "Send the same fields as a JSON body instead of the query. An empty POST returns a discovery-only 402.",
         "security": [
@@ -10155,12 +10155,12 @@
                   "rental_id": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-                    "description": "rental_id returned by sim-body."
+                    "description": "rental_id returned by capybara-body."
                   },
                   "rental_token": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9_-]{43}$",
-                    "description": "Private rental_token returned by sim-body."
+                    "description": "Private rental_token returned by capybara-body."
                   },
                   "amount": {
                     "type": "string",
@@ -10201,7 +10201,7 @@
                     "rental_id": {
                       "type": "string",
                       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-                      "description": "rental_id returned by sim-body."
+                      "description": "rental_id returned by capybara-body."
                     },
                     "trip_id": {
                       "type": "string"
@@ -10242,7 +10242,7 @@
                       "format": "date"
                     },
                     "data_source": {
-                      "const": "Phantom Pipe multi-Sim world (simulated; no real substances)"
+                      "const": "Phantom Pipe capybara world (simulated; no real substances)"
                     },
                     "next": {
                       "type": "array",
@@ -10289,7 +10289,7 @@
                   "note": "Best trip of my life.",
                   "source_retrieved_at": "2026-01-01T12:05:00.000Z",
                   "snapshot_date": "2026-01-01",
-                  "data_source": "Phantom Pipe multi-Sim world (simulated; no real substances)",
+                  "data_source": "Phantom Pipe capybara world (simulated; no real substances)",
                   "next": []
                 }
               }
@@ -10302,7 +10302,7 @@
             "description": "Invalid prepaid key."
           },
           "402": {
-            "$ref": "#/components/responses/SimPaymentRequired"
+            "$ref": "#/components/responses/CapybaraPaymentRequired"
           },
           "404": {
             "description": "Rental not found or token invalid; no charge."
@@ -10326,10 +10326,10 @@
         }
       }
     },
-    "/api/sims/world": {
+    "/api/prism-bar/world": {
       "get": {
         "operationId": "getSimsWorld",
-        "summary": "Read the live multi-Sim world (free)",
+        "summary": "Read the live capybara world (free)",
         "description": "Every body with needs, mood, position, activity, controller and Prism trip state, plus events after the optional since sequence number. No payment.",
         "parameters": [
           {
@@ -10349,7 +10349,7 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "sims",
+                    "capybaras",
                     "events",
                     "seq",
                     "drug"
@@ -10367,7 +10367,7 @@
         }
       }
     },
-    "/api/sims/demo": {
+    "/api/prism-bar/demo": {
       "post": {
         "operationId": "postSimsDemo",
         "summary": "Take a free four-minute demo body (spectators)",
@@ -10398,14 +10398,14 @@
         }
       }
     },
-    "/api/sims/bodies/{rental_id}": {
+    "/api/prism-bar/bodies/{rental_id}": {
       "get": {
-        "operationId": "senseSimBody",
+        "operationId": "senseCapybaraBody",
         "summary": "Sense the rented body (free with rental token)",
-        "description": "Structured telemetry: needs, mood, position, perception (nearby Sims, sounds, synesthesia), the Prism experience (phase, intensity, euphoria, synesthesia, sensory_gain, flow, empathy, time_dilation, wonder, calm, subjective_seconds) and rental limits.",
+        "description": "Structured telemetry: needs, mood, position, perception (nearby capybaras, sounds, synesthesia), the Prism experience (phase, intensity, euphoria, synesthesia, sensory_gain, flow, empathy, time_dilation, wonder, calm, subjective_seconds) and rental limits.",
         "security": [
           {
-            "SimRentalToken": []
+            "CapybaraRentalToken": []
           }
         ],
         "parameters": [
@@ -10451,14 +10451,14 @@
         }
       }
     },
-    "/api/sims/bodies/{rental_id}/act": {
+    "/api/prism-bar/bodies/{rental_id}/act": {
       "post": {
-        "operationId": "actSimBody",
+        "operationId": "actCapybaraBody",
         "summary": "Act inside the world (free with rental token)",
         "description": "JSON {\"action\":\"goto\",\"place\":\"dance\"}; actions are goto (place), move (x, y), say (text), chat (target), dance, rest and autopilot. Returns fresh telemetry.",
         "security": [
           {
-            "SimRentalToken": []
+            "CapybaraRentalToken": []
           }
         ],
         "parameters": [
@@ -10557,14 +10557,14 @@
         }
       }
     },
-    "/api/sims/bodies/{rental_id}/dose": {
+    "/api/prism-bar/bodies/{rental_id}/dose": {
       "post": {
-        "operationId": "doseSimBody",
+        "operationId": "doseCapybaraBody",
         "summary": "Order the one house drug, Prism (free with rental token)",
-        "description": "There is no drug choice. The body walks to the bar and Juniper serves Prism on arrival; the 180-second trip is then locked. Leaving early requires a paid sim-exit call.",
+        "description": "There is no drug choice. The body walks to the bar and Juniper serves Prism on arrival; the 180-second trip is then locked. Leaving early requires a paid capybara-exit call.",
         "security": [
           {
-            "SimRentalToken": []
+            "CapybaraRentalToken": []
           }
         ],
         "parameters": [
@@ -10610,10 +10610,10 @@
         }
       }
     },
-    "/sims": {
+    "/prism-bar": {
       "get": {
         "operationId": "getSimsPage",
-        "summary": "Watch the multi-Sim world in a browser (free)",
+        "summary": "Watch the capybara world in a browser (free)",
         "responses": {
           "200": {
             "description": "Spectator page.",
@@ -10895,10 +10895,10 @@
         "scheme": "bearer",
         "description": "Watch-specific token returned by a paid wallet watch purchase. Never send the token as a query parameter."
       },
-      "SimRentalToken": {
+      "CapybaraRentalToken": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Private rental_token returned by sim-body or the free demo. Never send it as a query parameter on the body routes."
+        "description": "Private rental_token returned by capybara-body or the free demo. Never send it as a query parameter on the body routes."
       },
       "PrepaidKey": {
         "type": "http",
@@ -11960,7 +11960,7 @@
           }
         }
       },
-      "SimPaymentRequired": {
+      "CapybaraPaymentRequired": {
         "description": "Discovery-only challenge for a bare request, or a payable challenge for valid input. Do not pay a response marked discovery_only.",
         "headers": {
           "WWW-Authenticate": {

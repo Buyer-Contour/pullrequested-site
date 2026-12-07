@@ -106,10 +106,10 @@ const paid = {
   'sanctions-check': () => sanctions(source),
   'counterparty-check': () => answer({ summary: object({ address }), wallet_check: object(walletFields), sanctions_check: sanctions(),
     name_lookup: object({ resolved: bool, query: text }) }),
-  'sim-body': () => answer({ rental_id: text, rental_token: text, sense_url: text, rental_seconds: literal(600),
+  'capybara-body': () => answer({ rental_id: text, rental_token: text, sense_url: text, rental_seconds: literal(600),
     drug: object({ name: literal('Prism'), trip_seconds: literal(180) }) }),
-  'sim-exit': () => answer({ rental_id: text, trip_id: text, exited: literal(true) }),
-  'sim-tip': () => answer({ rental_id: text, trip_id: text, tipped: literal(true), amount_usd: positiveDecimal }),
+  'capybara-exit': () => answer({ rental_id: text, trip_id: text, exited: literal(true) }),
+  'capybara-tip': () => answer({ rental_id: text, trip_id: text, tipped: literal(true), amount_usd: positiveDecimal }),
   'listing-check': () => answer({ url: text, fix_offer_url: text,
     checks: list(object({ id: text, detail: text }), { contains: object({ id: literal('bare_path_402'), pass: literal(true) }) }) }),
 };
