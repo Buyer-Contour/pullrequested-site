@@ -19,6 +19,7 @@ import { domainCheckDiscovery, domainCheckPath, domainCheckPrice } from '../work
 import { packageCheckDiscovery, packageCheckPath, packageCheckPrice } from '../workers/package-check.mjs';
 import { ukCompanyDiscovery, ukCompanyPath, ukCompanyPrice } from '../workers/uk-company-profile.mjs';
 import { walletCheckDiscovery, walletCheckPath } from '../workers/wallet-check.mjs';
+import { payerCheckDescription, payerCheckDiscovery, payerCheckPath } from '../workers/payer-check.mjs';
 import { walletWatchDiscovery, walletWatchPath, walletWatchPrice } from '../workers/wallet-watch.mjs';
 
 const origin = 'https://phantompipe.com';
@@ -225,6 +226,12 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.includes(walletCheck.example_url));
   assert.match(docsHtml, /id="wallet-check"/);
   assert.match(docsHtml, /get_wallet_check_link/);
+  const payerCheck = offer.pay_per_call.find(({ id }) => id === 'payer-check');
+  const payerOperation = spec.paths[payerCheckPath].get;
+  assert.deepEqual(payerOperation.responses[200].content['application/json'].schema, payerCheckDiscovery.outputSchema);
+  assert.deepEqual(payerOperation['x-payment-info'].charge_once_per, payerCheck.charge_once_per);
+  assert.equal(payerOperation['x-payment-info'].price.amount, payerCheck.payment.amount);
+  assert.ok(docsHtml.includes(payerCheck.example_url));
   const walletWatch = offer.pay_per_call.find(({ id }) => id === 'wallet-watch');
   for (const method of walletWatch.methods) {
     const operation = spec.paths[walletWatchPath][method.toLowerCase()];
@@ -699,6 +706,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + weatherPath + '?' + new URLSearchParams(weatherDiscovery.queryParams),
     origin + '/api/mpp/buyer-map?domain=cloudflare.com',
     origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
+    origin + payerCheckPath + '?address=' + payerCheckDiscovery.queryParams.address,
     origin + walletWatchPath + '?address=' + walletCheckDiscovery.queryParams.address,
     origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
     origin + baseGasPath,
@@ -710,7 +718,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + counterpartyCheckPath + '?address=' + counterpartyCheckDiscovery.queryParams.address,
     origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
-  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice } });
+  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription } });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
 });

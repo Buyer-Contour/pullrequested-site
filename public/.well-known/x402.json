@@ -138,6 +138,21 @@
     },
     {
       "method": "GET",
+      "path": "/api/mpp/payer-check",
+      "url": "https://phantompipe.com/api/mpp/payer-check?address=0xa1d1c0cf717402ff3651aa4873ccf96410b01978",
+      "description": "Look up observed x402 grader, canary, points-farming or self-funded traffic for a Base wallet.",
+      "mimeType": "application/json",
+      "payment": {
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "payTo": "0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765",
+        "amount": "1500",
+        "amount_usdc": "0.0015"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/api/mpp/wallet-watch",
       "url": "https://phantompipe.com/api/mpp/wallet-watch?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
       "description": "Buy a seven-day finalized Base wallet watch for ETH, USDC and ERC-8004 alerts via free polling. Supply a Base address to buy; bare discovery returns the Bazaar schema.",

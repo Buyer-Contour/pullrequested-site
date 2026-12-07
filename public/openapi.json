@@ -5247,6 +5247,332 @@
         }
       }
     },
+    "/api/mpp/payer-check": {
+      "get": {
+        "operationId": "getPayerCheck",
+        "summary": "Check a Base wallet for observed x402 payer activity",
+        "description": "Read the Phantom Pipe payer census. Unlisted does not mean organic. An optional User-Agent is a separate, unauthenticated signal. Listed and unlisted results cost 0.0015; same payer and normalized query are charged once per UTC day.",
+        "security": [
+          {},
+          {
+            "PrepaidKey": []
+          },
+          {
+            "X402Credential": []
+          },
+          {
+            "X402LegacyCredential": []
+          },
+          {
+            "MppCredential": []
+          }
+        ],
+        "x-payment-info": {
+          "prepaid": {
+            "recommended": true,
+            "scheme": "Bearer",
+            "network": "eip155:8453",
+            "currency": "USDC",
+            "amount": "0.0015",
+            "create_key": "/api/prepaid/keys",
+            "claim_top_up": "/api/prepaid/top-up",
+            "balance": "/api/prepaid/balance",
+            "min_deposit_usdc": "0.005001",
+            "max_deposit_usdc": "5.000000",
+            "deposit_quote": "After your first paid call, try the 0.05 USDC starter credit pack: pass ?amount=0.05 on POST /api/prepaid/keys, or on POST /api/prepaid/top-up with the Bearer key and no body. Credit equals the amount paid; unused credit is refundable. Failed lookups and empty results are not charged. For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.",
+            "balance_policy": "Unused balance never expires and is refunded on request to the wallet that paid.",
+            "refund": {
+              "request": "POST /api/prepaid/refund",
+              "status": "GET /api/prepaid/refund?request_id=<request_id>",
+              "instructions": "Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."
+            }
+          },
+          "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": "0.0015"
+          },
+          "offers": [
+            {
+              "method": "tempo",
+              "intent": "charge",
+              "currency": "0x20c0000000000000000000006a37da5c996874be",
+              "amount": "1500",
+              "description": "Base x402 payer classification"
+            }
+          ],
+          "protocols": [
+            {
+              "mpp": {
+                "method": "tempo",
+                "intent": "charge",
+                "currency": "0x20c0000000000000000000006a37da5c996874be"
+              }
+            },
+            {
+              "x402": {}
+            }
+          ],
+          "charge_once_per": [
+            "payer",
+            "normalized_query",
+            "utc_day"
+          ]
+        },
+        "parameters": [
+          {
+            "name": "address",
+            "in": "query",
+            "description": "Required for a lookup. Bare GET returns a discovery-only 402.",
+            "schema": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{40}$",
+              "not": {
+                "const": "0x0000000000000000000000000000000000000000"
+              },
+              "description": "A nonzero Base wallet address."
+            },
+            "example": "0xa1d1c0cf717402ff3651aa4873ccf96410b01978"
+          },
+          {
+            "name": "ua",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[ -~]{1,512}$",
+              "description": "Optional HTTP User-Agent string to check separately from the wallet."
+            },
+            "example": "SettledScout/0.1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paid payer classification.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "gaps",
+                    "address",
+                    "chain",
+                    "known",
+                    "category",
+                    "label",
+                    "operator",
+                    "confidence",
+                    "evidence_links",
+                    "user_agent_match",
+                    "data_source",
+                    "source_retrieved_at",
+                    "snapshot_date",
+                    "amount_usd",
+                    "next"
+                  ],
+                  "properties": {
+                    "gaps": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "address": {
+                      "type": "string",
+                      "pattern": "^0x[0-9a-fA-F]{40}$",
+                      "not": {
+                        "const": "0x0000000000000000000000000000000000000000"
+                      },
+                      "description": "A nonzero Base wallet address."
+                    },
+                    "chain": {
+                      "const": "eip155:8453"
+                    },
+                    "known": {
+                      "type": "boolean",
+                      "description": "True if the address itself appears in the list, including tentative labels."
+                    },
+                    "category": {
+                      "enum": [
+                        "grader",
+                        "canary",
+                        "points_farmer",
+                        "self_traffic",
+                        null
+                      ]
+                    },
+                    "label": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "operator": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "confidence": {
+                      "enum": [
+                        "high",
+                        "medium",
+                        "low",
+                        null
+                      ]
+                    },
+                    "evidence_links": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uri"
+                      }
+                    },
+                    "user_agent_match": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "category",
+                        "label",
+                        "operator",
+                        "confidence",
+                        "evidence_links"
+                      ],
+                      "properties": {
+                        "category": {
+                          "enum": [
+                            "grader",
+                            "canary",
+                            "points_farmer",
+                            "self_traffic",
+                            null
+                          ]
+                        },
+                        "label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "operator": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "confidence": {
+                          "enum": [
+                            "high",
+                            "medium",
+                            "low",
+                            null
+                          ]
+                        },
+                        "evidence_links": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uri"
+                          }
+                        }
+                      }
+                    },
+                    "data_source": {
+                      "const": "Phantom Pipe payer census and published x402 probe identities"
+                    },
+                    "source_retrieved_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "snapshot_date": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "amount_usd": {
+                      "const": "0.0015"
+                    },
+                    "next": {
+                      "type": "array",
+                      "description": "Present on paid answers; empty if no related route can be prefilled.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "route",
+                          "url",
+                          "price",
+                          "why"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "route": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "price": {
+                            "type": "string",
+                            "description": "Advertised decimal USD price."
+                          },
+                          "why": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "gaps": [
+                    "Labels describe observed activity, not wallet ownership, all activity, or reputation. An unlisted wallet is not necessarily an organic buyer.",
+                    "User-agent matches are unauthenticated hints and never classify an address. Generic Node traffic cannot identify a probe."
+                  ],
+                  "address": "0xa1d1c0cf717402ff3651aa4873ccf96410b01978",
+                  "chain": "eip155:8453",
+                  "known": true,
+                  "category": "canary",
+                  "label": "SettledScout",
+                  "operator": "Settled",
+                  "confidence": "high",
+                  "evidence_links": [
+                    "https://settled.tools/bot",
+                    "https://basescan.org/tx/0xeff8b7993cc9ff7a70ec73080c0577b70c87d7b1b9b44fe055087730b3b7cfba"
+                  ],
+                  "user_agent_match": null,
+                  "data_source": "Phantom Pipe payer census and published x402 probe identities",
+                  "source_retrieved_at": "2026-12-07T12:00:00.000Z",
+                  "snapshot_date": "2026-12-07",
+                  "amount_usd": "0.0015",
+                  "next": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query, payment credential or attempt to pay discovery-only challenge."
+          },
+          "401": {
+            "description": "Invalid prepaid key."
+          },
+          "402": {
+            "description": "Payment required. Do not pay a bare request marked discovery_only.",
+            "headers": {
+              "WWW-Authenticate": {
+                "$ref": "#/components/responses/WalletCheckPaymentRequired/headers/WWW-Authenticate"
+              },
+              "Payment-Required": {
+                "$ref": "#/components/responses/WalletCheckPaymentRequired/headers/Payment-Required"
+              }
+            }
+          },
+          "503": {
+            "description": "Payment service unavailable."
+          }
+        }
+      }
+    },
     "/api/mpp/wallet-watch": {
       "get": {
         "operationId": "getWalletWatch",

@@ -312,6 +312,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { buyerMapPath, buyerMapPrice } = await import('../workers/buyer-map.mjs');
   const { usBusinessesPath, usBusinessesPrice } = await import('../workers/us-business-query.mjs');
   const { walletCheckPath, walletCheckPrice } = await import('../workers/wallet-check.mjs');
+  const { payerCheckPath, payerCheckPrice } = await import('../workers/payer-check.mjs');
   const { walletWatchPath, walletWatchPrice } = await import('../workers/wallet-watch.mjs');
   const { tokenCheckPath, tokenCheckPrice } = await import('../workers/token-check.mjs');
   const { baseGasPath, baseGasPrice } = await import('../workers/base-gas.mjs');
@@ -346,6 +347,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', '/api/mpp/rival-changes'],
     ['GET', buyerMapPath],
     ['GET', walletCheckPath],
+    ['GET', payerCheckPath],
     ['GET', walletWatchPath],
     ['GET', tokenCheckPath],
     ['GET', baseGasPath],
@@ -361,6 +363,8 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', '/quote/'],
   ]);
   const [paid] = manifest.resources;
+  const payerCheck = manifest.resources.find(({ path }) => path === payerCheckPath);
+  assert.deepEqual(payerCheck.payment, { ...paid.payment, amount: usdUnits(payerCheckPrice), amount_usdc: payerCheckPrice });
   const map = manifest.resources.find(({ path }) => path === buyerMapPath);
   const free = manifest.resources.filter(({ path }) => path === '/offer.json' || path === '/quote/');
   assert.equal(paid.url, offer.url.replace(/\/$/, '') + companiesPath + '?sic=62012');

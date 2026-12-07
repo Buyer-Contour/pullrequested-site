@@ -49,6 +49,8 @@ import { webReadDiscovery, webReadExample, webReadPath } from '../workers/web-re
 import { ukCompanyDiscovery, ukCompanyExample, ukCompanyPath } from '../workers/uk-company-profile.mjs';
 import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../workers/wallet-check.mjs';
+import { payerCheckDiscovery, payerCheckPath } from '../workers/payer-check.mjs';
+import { payerCheckExample } from '../workers/payer-classifications.mjs';
 import { WalletWatches, walletWatchDiscovery, walletWatchPath, walletWatchPrice } from '../workers/wallet-watch.mjs';
 import { nameLookupDiscovery, nameLookupExample, nameLookupPath } from '../workers/name-lookup.mjs';
 import { sanctionsCheckDiscovery, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from '../workers/sanctions-check.mjs';
@@ -2114,6 +2116,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
     'listing-check': [{ url: 'https://example.com/api/pay' }, [['domain-check', 'domain', 'example.com'], ['buyer-map', 'domain', 'example.com']]],
     'web-read': [{ final_url: 'https://example.com/article' }, [['domain-check', 'domain', 'example.com'], ['buyer-map', 'domain', 'example.com']]],
     'wallet-check': [{ address }, [['name-lookup', 'address', address], ['token-check', 'address', address], ['sanctions-check', 'address', address]]],
+    'payer-check': [{ address }, []],
     'wallet-watch': [{ address }, [['wallet-check', 'address', address]]],
     'token-check': [{ address }, [['wallet-check', 'address', address], ['name-lookup', 'address', address], ['sanctions-check', 'address', address]]],
     'name-lookup': [{ address }, [['wallet-check', 'address', address], ['token-check', 'address', address], ['sanctions-check', 'address', address]]],
@@ -2229,7 +2232,9 @@ test('outside payer stats count distinct payers and repeats per route and expire
   const response = await request(outsidePayerStatsPath + '?from=2026-01-01&through=2026-01-16', { headers });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
-  assert.deepEqual(await response.json(), { from: '2026-01-01', through: '2026-01-16', counts: [
+  const { classified_counts, ...aggregate } = await response.json();
+  assert.equal(classified_counts.find(({ day }) => day === '2026-01-01').unlisted_payers, 2);
+  assert.deepEqual(aggregate, { from: '2026-01-01', through: '2026-01-16', counts: [
     { day: '2026-01-01', route: 'wallet-check', outside_payers: 2, paid_calls: 2, repeat_payers: 0, repeat_calls: 0 },
     { day: '2026-01-08', route: 'wallet-check', outside_payers: 1, paid_calls: 2, repeat_payers: 1, repeat_calls: 2 },
     { day: '2026-01-08', route: 'wallet-watch', outside_payers: 1, paid_calls: 1, repeat_payers: 0, repeat_calls: 0 },
@@ -2249,7 +2254,9 @@ test('outside payer stats count distinct payers and repeats per route and expire
   t.mock.timers.tick(3_600_000);
   await new PayPerCallLedger({ storage: db }, env).alarm();
   assert.ok(seen().every(([key]) => !key.includes('2026-01-01') && !key.includes('2026-01-08')));
-  assert.deepEqual((await (await callStats()).json()).calls.map(({ ts }) => ts.slice(0, 10)), ['2026-01-09', '2026-01-16']);
+  const expired = await (await callStats()).json();
+  assert.deepEqual(expired.calls.map(({ ts }) => ts.slice(0, 10)), ['2026-01-09', '2026-01-16']);
+  assert.equal(expired.classified_counts.find(({ day }) => day === '2026-01-01').unclassifiable_paid_calls, 2);
   assert.equal(await db.getAlarm(), Date.parse('2026-01-17T01:00:00Z'));
   assert.equal((await request(outsidePayerStatsPath + '?from=2026-02-30', { headers })).status, 400);
 });
@@ -3870,10 +3877,103 @@ test('wallet POST settles x402 through CDP only after a complete fallback snapsh
   assert.equal(next_cursor, null);
   assert.deepEqual(calls[0], {
     route: 'wallet-check', payer: payer.address.toLowerCase(), query_hash: createHash('sha256')
-      .update(walletCheckExample.toLowerCase()).digest('hex'), ts: calls[0].ts, outside: true, tx,
+      .update(walletCheckExample.toLowerCase()).digest('hex'), ts: calls[0].ts, outside: true, tx, payer_classifications: [],
   });
   assert.equal(new Date(calls[0].ts).toISOString(), calls[0].ts);
   assert.equal((await request(outsidePayerStatsPath + '?include=calls')).status, 401);
+});
+
+test('payer check advertises both rails, settles on CDP once per lookup, and keeps UA hints separate', async (t) => {
+  const { env, request } = fixture();
+  env.CDP_API_KEY_ID = 'test-only';
+  env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256' }));
+  t.mock.method(console, 'info', () => {});
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.ok([cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle'].includes(input.toString()));
+    assertValidBazaar(JSON.parse(init.body).paymentPayload.extensions.bazaar);
+    return Response.json(input.toString().endsWith('/verify') ? { isValid: true, payer: payer.address } :
+      { success: true, transaction: tx, network: 'eip155:8453', payer: payer.address });
+  });
+  const bare = await request(payerCheckPath);
+  assert.equal(bare.status, 402);
+  assert.equal(Challenge.fromResponse(bare).request.amount, '1500');
+  const bareBody = await bare.json();
+  assert.equal(bareBody.discovery_only, true);
+  assert.equal(bareBody.accepts[0].maxAmountRequired, '1500');
+  const quoteFrom = (res) => JSON.parse(Buffer.from(res.headers.get('Payment-Required'), 'base64'));
+  const discovery = quoteFrom(bare).extensions.bazaar;
+  assertValidBazaar(discovery);
+  assert.deepEqual(discovery.info.input.queryParams, payerCheckDiscovery.queryParams);
+  assert.equal((await request(payerCheckPath, { headers: { 'Payment-Signature': 'test' } })).status, 400);
+  for (const query of ['?address=bad', '?address=' + zeroAddress, '?address=' + payerCheckExample + '&ua=node&ua=node', '?ua=node']) {
+    assert.equal((await request(payerCheckPath + query)).status, 400);
+  }
+  assert.equal((await request(payerCheckPath, { method: 'POST' })).status, 405);
+  assert.equal(fetchMock.mock.callCount(), 0);
+  const exampleUrl = payerCheckPath + '?address=' + payerCheckExample;
+  const payable = await request(exampleUrl);
+  const challenge = Challenge.fromResponse(payable);
+  const quote = quoteFrom(payable);
+  const buy = async (path, quote, nonce) =>
+    request(path, { headers: await signX402V2(payer, quote, nonce, '1500', { includeExtensions: true }) });
+  const first = await buy(exampleUrl, quote, 'a');
+  assert.equal(first.status, 200);
+  const classified = await first.json();
+  const payerOffer = offer.pay_per_call.find(({ id }) => id === 'payer-check');
+  assert.equal(exampleAcceptance(payerOffer).paid.accepts(classified), true);
+  assert.equal(classified.category, 'canary');
+  assert.equal(classified.label, 'SettledScout');
+  const repeat = await buy(payerCheckPath + '?address=0x' + payerCheckExample.slice(2).toUpperCase(), quote, 'b');
+  assert.equal(repeat.headers.get('Payment-Response'), first.headers.get('Payment-Response'));
+  assert.deepEqual(await repeat.json(), classified);
+  const signature = await payer.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: Math.floor(Date.now() / 1000) + 60,
+    gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({
+      abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+      args: [basePayTo, 1500n, Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm })],
+    }) }],
+  }, { serializer: Transaction.serialize });
+  const tempo = await request(exampleUrl, { headers: {
+    Authorization: Credential.serialize({ challenge, payload: { type: 'transaction', signature } }),
+  } });
+  assert.equal(tempo.status, 200);
+  assert.deepEqual(await tempo.json(), classified);
+  assert.equal(fetchMock.mock.callCount(), 2);
+  const unlistedUrl = payerCheckPath + '?address=' + payer.address + '&ua=Node';
+  const unmatched = await buy(unlistedUrl, quoteFrom(await request(unlistedUrl)), 'c');
+  assert.equal(unmatched.status, 200);
+  const unlisted = await unmatched.json();
+  assert.equal(unlisted.known, false);
+  assert.equal(unlisted.category, null);
+  assert.deepEqual(unlisted.evidence_links, []);
+  assert.equal(unlisted.user_agent_match.category, null);
+  assert.match(unlisted.user_agent_match.label, /shared by ordinary Node clients/);
+  assert.equal(fetchMock.mock.callCount(), 4);
+});
+
+test('outside payer stats classify already recorded calls and separate classified and unlisted totals', async () => {
+  const { env, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const ledger = env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  for (const payer of [payerCheckExample, payerCheckExample.toUpperCase(), from, internalPayer]) {
+    const res = await ledger.fetch('https://results.internal' + legacyFollowOnPath, {
+      method: 'POST', body: JSON.stringify({ scope: payerCheckPath + ':private input', payer, receipt: crypto.randomUUID() }),
+    });
+    assert.equal(res.status, 204);
+  }
+  const stats = await request(outsidePayerStatsPath + '?include=calls', { headers: { Authorization: 'Bearer test-export-token' } });
+  const { classified_counts, calls } = await stats.json();
+  const [{ day, ...split }] = classified_counts;
+  assert.match(day, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(split, { route: 'payer-check', classified_paid_calls: 2, unlisted_paid_calls: 1,
+    classified_payers: 1, unlisted_payers: 1, unclassifiable_paid_calls: 0 });
+  assert.equal(calls.find(({ payer }) => payer === payerCheckExample).payer_classifications[0].category, 'canary');
+  assert.deepEqual(calls.find(({ payer }) => payer === from).payer_classifications, []);
+  assert.equal(calls.find(({ payer }) => payer === internalPayer).payer_classifications[0].category, 'self_traffic');
 });
 
 test('free wallet report uses a stable opaque URL and updates only after another paid check', async (t) => {

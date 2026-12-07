@@ -195,6 +195,13 @@ curl -i 'https://phantompipe.com/api/mpp/ip-lookup' -H 'Content-Type: applicatio
         <p>Pay 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD with Tempo MPP. The same payer and normalized IP are charged once per UTC day. Invalid and reserved addresses return a free 400; unavailable datasets return a free 503 with <code>Retry-After</code>.</p>
       </section>
 
+      <section class="notes-section notes-prose" aria-labelledby="payer-check">
+        <h2 id="payer-check">Check a Base x402 payer.</h2>
+        <p>Send one nonzero Base wallet address. The response reports whether that wallet appears in our census as a grader, canary, points farmer, or source of self-funded traffic. It includes a label, operator when known, confidence, and evidence links. Labels describe observed activity, not wallet ownership or reputation; <code>known:false</code> means unlisted, not verified organic. Optional <code>ua</code> checks an HTTP User-Agent separately. Generic <code>node</code> traffic is not attribution.</p>
+        <pre><code>curl -i 'https://phantompipe.com/api/mpp/payer-check?address=0xa1d1c0cf717402ff3651aa4873ccf96410b01978'</code></pre>
+        <p>Do not pay a bare discovery-only 402. With an address, retry the same URL using the <a href="#first-call">payment credentials</a> from its payable challenge. Listed and unlisted results both cost <strong>0.0015 USDC</strong> on Base x402 or prepaid, or <strong>0.0015 OUSD</strong> via Tempo MPP. The same payer and normalized query are charged once per UTC day. Price is based on CDP's metered $0.001 settlement fee plus 50%; Worker and storage costs reduce that margin if metered. See the <a href="/api/health/acceptance?route=payer-check">acceptance contract</a>.</p>
+      </section>
+
       <section class="notes-section notes-prose" aria-labelledby="wallet-check">
         <h2 id="wallet-check">Check a Base wallet or agent address.</h2>
         <p>On Dec. 5, 2026, independent tester Settled paid 0.0015 USDC on Base for wallet-check and received 687 bytes of JSON. Its delivery check reported <code>as_advertised</code> (15 of 15 schema fields present). <a href="https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check">View Settled’s receipt</a>.</p>
@@ -407,6 +414,7 @@ mcp_post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_ri
           <li><code>get_us_new_businesses_link</code>: build a <a href="#us-new-businesses">US filings URL</a> with optional <code>state</code>, <code>days</code>, <code>entity_type</code> and <code>keyword</code> strings. This tool does not fetch filings or collect payment.</li>
           <li><code>get_buyer_map_link</code>: supply a company <code>domain</code> and optionally <code>sample</code> as the string <code>true</code> to build a <a href="#buyer-map">buyer-map URL</a>. Fetch the report or pay over HTTP, outside MCP.</li>
           <li><code>get_wallet_check_link</code>: supply a Base <code>address</code> to build a <a href="#wallet-check">wallet-check URL</a>. Fetch the snapshot or pay over HTTP, outside MCP.</li>
+          <li><code>get_payer_check_link</code>: supply a Base <code>address</code> and optional <code>ua</code> to build a <a href="#payer-check">payer-check URL</a>. Look up the result and pay over HTTP, outside MCP.</li>
           <li><code>get_wallet_watch_link</code>: supply a Base <code>address</code> to build a <a href="#wallet-watch">wallet-watch URL</a>. Purchase and poll over HTTP, outside MCP.</li>
           <li><code>get_token_check_link</code>: supply a Base token <code>address</code> to build a <a href="#token-check">token-check URL</a>. Fetch the snapshot or pay over HTTP, outside MCP.</li>
           <li><code>get_base_gas_link</code>: takes no arguments and returns the <a href="#base-gas">Base gas snapshot URL</a>. Fetch or pay over HTTP, outside MCP.</li>

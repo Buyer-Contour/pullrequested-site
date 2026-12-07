@@ -1,5 +1,6 @@
 import offer from '../public/offer.json' with { type: 'json' };
 import { fxLatestDiscovery } from './fx-rate.mjs';
+import { classifyPayer, payerConfidences } from './payer-classifications.mjs';
 
 export const routeAcceptancePath = '/api/health/acceptance';
 const dialect = 'https://json-schema.org/draft/2020-12/schema';
@@ -82,6 +83,15 @@ const paid = {
   weather: () => answer({ location: object({ lat: number, lon: number }), current: object({ temperature_c: number }),
     hourly: list(object({ time: date })) }),
   'wallet-check': () => answer(walletFields),
+  'payer-check': (query) => {
+    const address = query.get('address')?.toLowerCase();
+    const match = classifyPayer(address);
+    return answer({ address: literal(address), chain: literal('eip155:8453'), known: literal(match !== null),
+      category: literal(match?.category ?? null), label: match ? text : literal(null),
+      operator: match?.operator ? text : literal(null), confidence: match ? oneOf(...payerConfidences) : literal(null),
+      evidence_links: match ? list(pattern(/^https:\/\//)) : field({ const: [] }, (value) => Array.isArray(value) && !value.length),
+      amount_usd: literal('0.0015'), snapshot_date: date });
+  },
   'wallet-watch': () => answer({ watch_id: text, watch_token: text, poll_url: text,
     baseline: object({ block_number: positive, eth_balance: text, usdc_balance: text }),
     check_interval_seconds: literal(3600), expires_at: date }),

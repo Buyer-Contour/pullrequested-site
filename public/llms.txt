@@ -131,6 +131,12 @@ Returns the Base block and timestamp, base fee in wei, observed priority fee ban
 
 Pay 0.001 USDC with a prepaid Bearer key or via Base x402, or 0.001 OUSD via Tempo MPP. Each payer is charged once per Base block; a new block can incur a new charge. Invalid input is a free 400; source outages are a free 503 with `Retry-After`. Use MCP's `get_base_gas_link` for the URL. [Guide](https://phantompipe.com/docs/#base-gas).
 
+## Base x402 payer classification (pay per call)
+
+GET [a payer check](https://phantompipe.com/api/mpp/payer-check?address=0xa1d1c0cf717402ff3651aa4873ccf96410b01978) to look up one Base wallet in the Phantom Pipe payer census. Returns `known`, category (grader, canary, points farmer or self-traffic), label, operator when known, confidence and evidence links. `known:false` means unlisted, not verified organic. Optional `ua` checks a separate User-Agent signal; a generic `node` fingerprint is not attribution.
+
+Bare GET returns a discovery-only 402; submit an address without credentials for a payable challenge. Listed and unlisted results cost 0.0015 USDC via Base x402 or prepaid, or 0.0015 OUSD via Tempo MPP. Same payer and normalized query are charged once per UTC day. MCP's `get_payer_check_link` builds the URL. [Guide](https://phantompipe.com/docs/#payer-check) · [Acceptance contract](https://phantompipe.com/api/health/acceptance?route=payer-check).
+
 ## Seven-day Base wallet watch (pay once)
 
 GET [a wallet watch](https://phantompipe.com/api/mpp/wallet-watch?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913) or POST JSON `{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}` to /api/mpp/wallet-watch. Bare GET and POST are discovery-only 402s; do not pay them. Pay 0.009948 USDC with a prepaid Bearer key (recommended), or via Base x402, or 0.009948 OUSD via Tempo MPP. A repeat by the same payer for the same normalized address on the same UTC snapshot date returns the same watch without charge. Invalid input is a free 400 and a failed baseline read is a free 503 with `Retry-After`.
