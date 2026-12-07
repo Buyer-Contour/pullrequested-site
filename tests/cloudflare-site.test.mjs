@@ -61,6 +61,32 @@ test('IP dataset load routes require a dedicated write token before accessing st
   }
 });
 
+test('the Capybaras spectator page, catalog and API documentation resolve together', async () => {
+  for (const path of ['/prism-bar', '/prism-bar/']) {
+    const page = await get(path);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /id="demo-button"/);
+  }
+  assert.match(await (await get('/prism-bar/prism-bar.js')).text(), /\/api\/prism-bar\/world/);
+  const { free_tools: tools, pay_per_call: paid } = await (await get('/offer.json')).json();
+  assert.equal(tools.find(({ id }) => id === 'prism-bar-world').page_url, origin + '/prism-bar');
+  const spec = await (await get('/openapi.json')).json();
+  const docs = await (await get('/docs/')).text();
+  const llms = await (await get('/llms.txt')).text();
+  for (const id of ['capybara-body', 'capybara-exit', 'capybara-tip']) {
+    const product = paid.find((entry) => entry.id === id);
+    const route = new URL(product.url).pathname;
+    for (const method of product.methods) {
+      const info = spec.paths[route][method.toLowerCase()]['x-payment-info'];
+      assert.deepEqual(info.prepaid, product.prepaid, id);
+      assert.deepEqual(info.charge_once_per, product.charge_once_per, id);
+    }
+    assert.ok(docs.includes(route) && llms.includes(route), id);
+  }
+  assert.ok(spec.paths['/api/prism-bar/world'].get && spec.paths['/api/prism-bar/demo'].post && spec.paths['/api/prism-bar/bodies/{rental_id}/dose'].post);
+  assert.match(await (await get('/sitemap.xml')).text(), /<loc>https:\/\/phantompipe\.com\/prism-bar<\/loc>/);
+});
+
 test('free x402 checker page, agent catalog, and API documentation resolve together', async () => {
   const page = await get('/x402-check/');
   assert.equal(page.status, 200);
@@ -718,6 +744,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + counterpartyCheckPath + '?address=' + counterpartyCheckDiscovery.queryParams.address,
     origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
+    ...['/api/mpp/capybara-body', '/api/mpp/capybara-exit', '/api/mpp/capybara-tip'].map((route) => resources.find(({ path }) => path === route).url),
   ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription } });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);

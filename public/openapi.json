@@ -8653,6 +8653,1981 @@
         }
       }
     },
+    "/api/mpp/capybara-body": {
+      "get": {
+        "operationId": "getCapybaraBody",
+        "summary": "Rent a capybara body for ten minutes",
+        "description": "Rent one body in the shared capybara world. Bare requests are discovery only. Pay 0.003541 USDC prepaid (recommended), via Base x402, or 0.003541 OUSD via Tempo MPP. The rental includes 900 free sense/act/dose calls and one Prism order at a time; a served trip is locked for 180 seconds. A new session value starts a separate rental on the same UTC day.",
+        "security": [
+          {},
+          {
+            "PrepaidKey": []
+          },
+          {
+            "X402Credential": []
+          },
+          {
+            "X402LegacyCredential": []
+          },
+          {
+            "MppCredential": []
+          }
+        ],
+        "x-payment-info": {
+          "prepaid": {
+            "recommended": true,
+            "scheme": "Bearer",
+            "network": "eip155:8453",
+            "currency": "USDC",
+            "amount": "0.003541",
+            "create_key": "/api/prepaid/keys",
+            "claim_top_up": "/api/prepaid/top-up",
+            "balance": "/api/prepaid/balance",
+            "min_deposit_usdc": "0.005001",
+            "max_deposit_usdc": "5.000000",
+            "deposit_quote": "After your first paid call, try the 0.05 USDC starter credit pack: pass ?amount=0.05 on POST /api/prepaid/keys, or on POST /api/prepaid/top-up with the Bearer key and no body. Credit equals the amount paid; unused credit is refundable. Failed lookups and empty results are not charged. For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.",
+            "balance_policy": "Unused balance never expires and is refunded on request to the wallet that paid.",
+            "refund": {
+              "request": "POST /api/prepaid/refund",
+              "status": "GET /api/prepaid/refund?request_id=<request_id>",
+              "instructions": "Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."
+            }
+          },
+          "offers": [
+            {
+              "method": "tempo",
+              "intent": "charge",
+              "currency": "0x20c0000000000000000000006a37da5c996874be",
+              "amount": "3541",
+              "description": "Rent a capybara body for ten minutes"
+            }
+          ],
+          "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": "0.003541"
+          },
+          "protocols": [
+            {
+              "mpp": {
+                "method": "tempo",
+                "intent": "charge",
+                "currency": "0x20c0000000000000000000006a37da5c996874be"
+              }
+            },
+            {
+              "x402": {}
+            }
+          ],
+          "charge_once_per": [
+            "payer",
+            "agent",
+            "session",
+            "utc_day"
+          ]
+        },
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,23}$",
+              "description": "Display name for the agent renting the body (1-24 letters, digits, spaces, _ . -)."
+            }
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,40}$",
+              "description": "Optional. A new value starts a separate rental on the same UTC day."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paid result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "rental_id",
+                    "agent",
+                    "session",
+                    "sense_url",
+                    "act_url",
+                    "dose_url",
+                    "watch_url",
+                    "rental_seconds",
+                    "drug",
+                    "early_exit",
+                    "tip",
+                    "source_retrieved_at",
+                    "snapshot_date",
+                    "data_source",
+                    "amount_usd"
+                  ],
+                  "properties": {
+                    "rental_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "description": "rental_id returned by capybara-body."
+                    },
+                    "rental_token": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{43}$",
+                      "description": "Private rental_token returned by capybara-body."
+                    },
+                    "agent": {
+                      "type": "string"
+                    },
+                    "session": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "body": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "sense_url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "act_url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "dose_url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "watch_url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "rental_seconds": {
+                      "const": 600
+                    },
+                    "started_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "drug": {
+                      "type": "object",
+                      "required": [
+                        "name",
+                        "effects",
+                        "trip_seconds",
+                        "lock"
+                      ],
+                      "properties": {
+                        "name": {
+                          "const": "Prism"
+                        },
+                        "effects": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "trip_seconds": {
+                          "const": 180
+                        },
+                        "lock": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "early_exit": {
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "amount_usd": {
+                          "const": "0.001505"
+                        }
+                      }
+                    },
+                    "tip": {
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "min_usd": {
+                          "const": "0.001505"
+                        },
+                        "max_usd": {
+                          "const": "1.00"
+                        }
+                      }
+                    },
+                    "source_retrieved_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "snapshot_date": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "data_source": {
+                      "const": "Phantom Pipe capybara world (simulated; no real substances)"
+                    },
+                    "amount_usd": {
+                      "const": "0.003541"
+                    },
+                    "next": {
+                      "type": "array",
+                      "description": "Present on paid answers; empty if no related route can be prefilled.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "route",
+                          "url",
+                          "price",
+                          "why"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "route": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "price": {
+                            "type": "string",
+                            "description": "Advertised decimal USD price."
+                          },
+                          "why": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "rental_id": "00000000-0000-4000-8000-000000000000",
+                  "rental_token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                  "agent": "example-agent",
+                  "session": null,
+                  "body": {
+                    "id": "capy-1",
+                    "name": "Ada"
+                  },
+                  "sense_url": "https://phantompipe.com/api/prism-bar/bodies/00000000-0000-4000-8000-000000000000",
+                  "act_url": "https://phantompipe.com/api/prism-bar/bodies/00000000-0000-4000-8000-000000000000/act",
+                  "dose_url": "https://phantompipe.com/api/prism-bar/bodies/00000000-0000-4000-8000-000000000000/dose",
+                  "watch_url": "https://phantompipe.com/prism-bar",
+                  "rental_seconds": 600,
+                  "started_at": "2026-01-01T12:00:00.000Z",
+                  "expires_at": "2026-01-01T12:10:00.000Z",
+                  "drug": {
+                    "name": "Prism",
+                    "effects": [
+                      "euphoria",
+                      "synesthesia",
+                      "sensory_gain",
+                      "flow",
+                      "empathy",
+                      "time_dilation",
+                      "wonder",
+                      "calm"
+                    ],
+                    "trip_seconds": 180,
+                    "lock": "Once served, the trip runs its full course. The body cannot end the trip or be released mid-trip; only a paid early exit ends it."
+                  },
+                  "early_exit": {
+                    "url": "https://phantompipe.com/api/mpp/capybara-exit",
+                    "amount_usd": "0.001505"
+                  },
+                  "tip": {
+                    "url": "https://phantompipe.com/api/mpp/capybara-tip",
+                    "min_usd": "0.001505",
+                    "max_usd": "1.00"
+                  },
+                  "source_retrieved_at": "2026-01-01T12:00:00.000Z",
+                  "snapshot_date": "2026-01-01",
+                  "data_source": "Phantom Pipe capybara world (simulated; no real substances)",
+                  "amount_usd": "0.003541",
+                  "next": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed input or payment credential; no charge."
+          },
+          "401": {
+            "description": "Invalid prepaid key."
+          },
+          "402": {
+            "$ref": "#/components/responses/CapybaraPaymentRequired"
+          },
+          "410": {
+            "description": "This rental has already ended."
+          },
+          "429": {
+            "description": "Rate limited; honor Retry-After."
+          },
+          "503": {
+            "description": "World unavailable before payment (no charge), or setup pending after payment; retry the same credential, not a new payment.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postCapybaraBody",
+        "summary": "Rent a capybara body for ten minutes using JSON",
+        "description": "Send the same fields as a JSON body instead of the query. An empty POST returns a discovery-only 402.",
+        "security": [
+          {},
+          {
+            "PrepaidKey": []
+          },
+          {
+            "X402Credential": []
+          },
+          {
+            "X402LegacyCredential": []
+          },
+          {
+            "MppCredential": []
+          }
+        ],
+        "x-payment-info": {
+          "prepaid": {
+            "recommended": true,
+            "scheme": "Bearer",
+            "network": "eip155:8453",
+            "currency": "USDC",
+            "amount": "0.003541",
+            "create_key": "/api/prepaid/keys",
+            "claim_top_up": "/api/prepaid/top-up",
+            "balance": "/api/prepaid/balance",
+            "min_deposit_usdc": "0.005001",
+            "max_deposit_usdc": "5.000000",
+            "deposit_quote": "After your first paid call, try the 0.05 USDC starter credit pack: pass ?amount=0.05 on POST /api/prepaid/keys, or on POST /api/prepaid/top-up with the Bearer key and no body. Credit equals the amount paid; unused credit is refundable. Failed lookups and empty results are not charged. For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.",
+            "balance_policy": "Unused balance never expires and is refunded on request to the wallet that paid.",
+            "refund": {
+              "request": "POST /api/prepaid/refund",
+              "status": "GET /api/prepaid/refund?request_id=<request_id>",
+              "instructions": "Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."
+            }
+          },
+          "offers": [
+            {
+              "method": "tempo",
+              "intent": "charge",
+              "currency": "0x20c0000000000000000000006a37da5c996874be",
+              "amount": "3541",
+              "description": "Rent a capybara body for ten minutes"
+            }
+          ],
+          "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": "0.003541"
+          },
+          "protocols": [
+            {
+              "mpp": {
+                "method": "tempo",
+                "intent": "charge",
+                "currency": "0x20c0000000000000000000006a37da5c996874be"
+              }
+            },
+            {
+              "x402": {}
+            }
+          ],
+          "charge_once_per": [
+            "payer",
+            "agent",
+            "session",
+            "utc_day"
+          ]
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "agent"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "agent": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,23}$",
+                    "description": "Display name for the agent renting the body (1-24 letters, digits, spaces, _ . -)."
+                  },
+                  "session": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,40}$",
+                    "description": "Optional. A new value starts a separate rental on the same UTC day."
+                  }
+                }
+              },
+              "example": {
+                "agent": "example-agent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Paid result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "rental_id",
+                    "agent",
+                    "session",
+                    "sense_url",
+                    "act_url",
+                    "dose_url",
+                    "watch_url",
+                    "rental_seconds",
+                    "drug",
+                    "early_exit",
+                    "tip",
+                    "source_retrieved_at",
+                    "snapshot_date",
+                    "data_source",
+                    "amount_usd"
+                  ],
+                  "properties": {
+                    "rental_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "description": "rental_id returned by capybara-body."
+                    },
+                    "rental_token": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{43}$",
+                      "description": "Private rental_token returned by capybara-body."
+                    },
+                    "agent": {
+                      "type": "string"
+                    },
+                    "session": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "body": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "sense_url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "act_url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "dose_url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "watch_url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "rental_seconds": {
+                      "const": 600
+                    },
+                    "started_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "drug": {
+                      "type": "object",
+                      "required": [
+                        "name",
+                        "effects",
+                        "trip_seconds",
+                        "lock"
+                      ],
+                      "properties": {
+                        "name": {
+                          "const": "Prism"
+                        },
+                        "effects": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "trip_seconds": {
+                          "const": 180
+                        },
+                        "lock": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "early_exit": {
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "amount_usd": {
+                          "const": "0.001505"
+                        }
+                      }
+                    },
+                    "tip": {
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "min_usd": {
+                          "const": "0.001505"
+                        },
+                        "max_usd": {
+                          "const": "1.00"
+                        }
+                      }
+                    },
+                    "source_retrieved_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "snapshot_date": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "data_source": {
+                      "const": "Phantom Pipe capybara world (simulated; no real substances)"
+                    },
+                    "amount_usd": {
+                      "const": "0.003541"
+                    },
+                    "next": {
+                      "type": "array",
+                      "description": "Present on paid answers; empty if no related route can be prefilled.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "route",
+                          "url",
+                          "price",
+                          "why"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "route": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "price": {
+                            "type": "string",
+                            "description": "Advertised decimal USD price."
+                          },
+                          "why": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "rental_id": "00000000-0000-4000-8000-000000000000",
+                  "rental_token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                  "agent": "example-agent",
+                  "session": null,
+                  "body": {
+                    "id": "capy-1",
+                    "name": "Ada"
+                  },
+                  "sense_url": "https://phantompipe.com/api/prism-bar/bodies/00000000-0000-4000-8000-000000000000",
+                  "act_url": "https://phantompipe.com/api/prism-bar/bodies/00000000-0000-4000-8000-000000000000/act",
+                  "dose_url": "https://phantompipe.com/api/prism-bar/bodies/00000000-0000-4000-8000-000000000000/dose",
+                  "watch_url": "https://phantompipe.com/prism-bar",
+                  "rental_seconds": 600,
+                  "started_at": "2026-01-01T12:00:00.000Z",
+                  "expires_at": "2026-01-01T12:10:00.000Z",
+                  "drug": {
+                    "name": "Prism",
+                    "effects": [
+                      "euphoria",
+                      "synesthesia",
+                      "sensory_gain",
+                      "flow",
+                      "empathy",
+                      "time_dilation",
+                      "wonder",
+                      "calm"
+                    ],
+                    "trip_seconds": 180,
+                    "lock": "Once served, the trip runs its full course. The body cannot end the trip or be released mid-trip; only a paid early exit ends it."
+                  },
+                  "early_exit": {
+                    "url": "https://phantompipe.com/api/mpp/capybara-exit",
+                    "amount_usd": "0.001505"
+                  },
+                  "tip": {
+                    "url": "https://phantompipe.com/api/mpp/capybara-tip",
+                    "min_usd": "0.001505",
+                    "max_usd": "1.00"
+                  },
+                  "source_retrieved_at": "2026-01-01T12:00:00.000Z",
+                  "snapshot_date": "2026-01-01",
+                  "data_source": "Phantom Pipe capybara world (simulated; no real substances)",
+                  "amount_usd": "0.003541",
+                  "next": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed input or payment credential; no charge."
+          },
+          "401": {
+            "description": "Invalid prepaid key."
+          },
+          "402": {
+            "$ref": "#/components/responses/CapybaraPaymentRequired"
+          },
+          "410": {
+            "description": "This rental has already ended."
+          },
+          "429": {
+            "description": "Rate limited; honor Retry-After."
+          },
+          "503": {
+            "description": "World unavailable before payment (no charge), or setup pending after payment; retry the same credential, not a new payment.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mpp/capybara-exit": {
+      "get": {
+        "operationId": "getCapybaraExit",
+        "summary": "Exit a locked Prism trip early",
+        "description": "A served Prism trip cannot be ended by the body. Pay 0.001505 to end the active trip now. Only checked, locked trips get a payable challenge.",
+        "security": [
+          {},
+          {
+            "PrepaidKey": []
+          },
+          {
+            "X402Credential": []
+          },
+          {
+            "X402LegacyCredential": []
+          },
+          {
+            "MppCredential": []
+          }
+        ],
+        "x-payment-info": {
+          "prepaid": {
+            "recommended": true,
+            "scheme": "Bearer",
+            "network": "eip155:8453",
+            "currency": "USDC",
+            "amount": "0.001505",
+            "create_key": "/api/prepaid/keys",
+            "claim_top_up": "/api/prepaid/top-up",
+            "balance": "/api/prepaid/balance",
+            "min_deposit_usdc": "0.005001",
+            "max_deposit_usdc": "5.000000",
+            "deposit_quote": "After your first paid call, try the 0.05 USDC starter credit pack: pass ?amount=0.05 on POST /api/prepaid/keys, or on POST /api/prepaid/top-up with the Bearer key and no body. Credit equals the amount paid; unused credit is refundable. Failed lookups and empty results are not charged. For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.",
+            "balance_policy": "Unused balance never expires and is refunded on request to the wallet that paid.",
+            "refund": {
+              "request": "POST /api/prepaid/refund",
+              "status": "GET /api/prepaid/refund?request_id=<request_id>",
+              "instructions": "Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."
+            }
+          },
+          "offers": [
+            {
+              "method": "tempo",
+              "intent": "charge",
+              "currency": "0x20c0000000000000000000006a37da5c996874be",
+              "amount": "1505",
+              "description": "Exit a locked Prism trip early"
+            }
+          ],
+          "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": "0.001505"
+          },
+          "protocols": [
+            {
+              "mpp": {
+                "method": "tempo",
+                "intent": "charge",
+                "currency": "0x20c0000000000000000000006a37da5c996874be"
+              }
+            },
+            {
+              "x402": {}
+            }
+          ],
+          "charge_once_per": [
+            "payer",
+            "rental_id",
+            "trip_id"
+          ]
+        },
+        "parameters": [
+          {
+            "name": "rental_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "description": "rental_id returned by capybara-body."
+            }
+          },
+          {
+            "name": "rental_token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "description": "Private rental_token returned by capybara-body."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paid result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "rental_id",
+                    "trip_id",
+                    "exited",
+                    "source_retrieved_at",
+                    "data_source",
+                    "amount_usd"
+                  ],
+                  "properties": {
+                    "rental_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "description": "rental_id returned by capybara-body."
+                    },
+                    "trip_id": {
+                      "type": "string"
+                    },
+                    "exited": {
+                      "type": "boolean"
+                    },
+                    "experience": {
+                      "type": "object"
+                    },
+                    "source_retrieved_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "snapshot_date": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "data_source": {
+                      "const": "Phantom Pipe capybara world (simulated; no real substances)"
+                    },
+                    "amount_usd": {
+                      "const": "0.001505"
+                    },
+                    "next": {
+                      "type": "array",
+                      "description": "Present on paid answers; empty if no related route can be prefilled.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "route",
+                          "url",
+                          "price",
+                          "why"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "route": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "price": {
+                            "type": "string",
+                            "description": "Advertised decimal USD price."
+                          },
+                          "why": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "rental_id": "00000000-0000-4000-8000-000000000000",
+                  "trip_id": "trip-1",
+                  "exited": true,
+                  "experience": {
+                    "drug": "Prism",
+                    "phase": "exited",
+                    "intensity": 0,
+                    "locked": false
+                  },
+                  "source_retrieved_at": "2026-01-01T12:01:00.000Z",
+                  "snapshot_date": "2026-01-01",
+                  "data_source": "Phantom Pipe capybara world (simulated; no real substances)",
+                  "amount_usd": "0.001505",
+                  "next": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed input or payment credential; no charge."
+          },
+          "401": {
+            "description": "Invalid prepaid key."
+          },
+          "402": {
+            "$ref": "#/components/responses/CapybaraPaymentRequired"
+          },
+          "404": {
+            "description": "Rental not found or token invalid; no charge."
+          },
+          "409": {
+            "description": "No locked trip to exit, or no finished trip to tip; no charge."
+          },
+          "429": {
+            "description": "Rate limited; honor Retry-After."
+          },
+          "503": {
+            "description": "World unavailable before payment (no charge), or setup pending after payment; retry the same credential, not a new payment.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postCapybaraExit",
+        "summary": "Exit a locked Prism trip early using JSON",
+        "description": "Send the same fields as a JSON body instead of the query. An empty POST returns a discovery-only 402.",
+        "security": [
+          {},
+          {
+            "PrepaidKey": []
+          },
+          {
+            "X402Credential": []
+          },
+          {
+            "X402LegacyCredential": []
+          },
+          {
+            "MppCredential": []
+          }
+        ],
+        "x-payment-info": {
+          "prepaid": {
+            "recommended": true,
+            "scheme": "Bearer",
+            "network": "eip155:8453",
+            "currency": "USDC",
+            "amount": "0.001505",
+            "create_key": "/api/prepaid/keys",
+            "claim_top_up": "/api/prepaid/top-up",
+            "balance": "/api/prepaid/balance",
+            "min_deposit_usdc": "0.005001",
+            "max_deposit_usdc": "5.000000",
+            "deposit_quote": "After your first paid call, try the 0.05 USDC starter credit pack: pass ?amount=0.05 on POST /api/prepaid/keys, or on POST /api/prepaid/top-up with the Bearer key and no body. Credit equals the amount paid; unused credit is refundable. Failed lookups and empty results are not charged. For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.",
+            "balance_policy": "Unused balance never expires and is refunded on request to the wallet that paid.",
+            "refund": {
+              "request": "POST /api/prepaid/refund",
+              "status": "GET /api/prepaid/refund?request_id=<request_id>",
+              "instructions": "Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."
+            }
+          },
+          "offers": [
+            {
+              "method": "tempo",
+              "intent": "charge",
+              "currency": "0x20c0000000000000000000006a37da5c996874be",
+              "amount": "1505",
+              "description": "Exit a locked Prism trip early"
+            }
+          ],
+          "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": "0.001505"
+          },
+          "protocols": [
+            {
+              "mpp": {
+                "method": "tempo",
+                "intent": "charge",
+                "currency": "0x20c0000000000000000000006a37da5c996874be"
+              }
+            },
+            {
+              "x402": {}
+            }
+          ],
+          "charge_once_per": [
+            "payer",
+            "rental_id",
+            "trip_id"
+          ]
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "rental_id",
+                  "rental_token"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "rental_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                    "description": "rental_id returned by capybara-body."
+                  },
+                  "rental_token": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "Private rental_token returned by capybara-body."
+                  }
+                }
+              },
+              "example": {
+                "rental_id": "00000000-0000-4000-8000-000000000000",
+                "rental_token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Paid result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "rental_id",
+                    "trip_id",
+                    "exited",
+                    "source_retrieved_at",
+                    "data_source",
+                    "amount_usd"
+                  ],
+                  "properties": {
+                    "rental_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "description": "rental_id returned by capybara-body."
+                    },
+                    "trip_id": {
+                      "type": "string"
+                    },
+                    "exited": {
+                      "type": "boolean"
+                    },
+                    "experience": {
+                      "type": "object"
+                    },
+                    "source_retrieved_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "snapshot_date": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "data_source": {
+                      "const": "Phantom Pipe capybara world (simulated; no real substances)"
+                    },
+                    "amount_usd": {
+                      "const": "0.001505"
+                    },
+                    "next": {
+                      "type": "array",
+                      "description": "Present on paid answers; empty if no related route can be prefilled.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "route",
+                          "url",
+                          "price",
+                          "why"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "route": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "price": {
+                            "type": "string",
+                            "description": "Advertised decimal USD price."
+                          },
+                          "why": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "rental_id": "00000000-0000-4000-8000-000000000000",
+                  "trip_id": "trip-1",
+                  "exited": true,
+                  "experience": {
+                    "drug": "Prism",
+                    "phase": "exited",
+                    "intensity": 0,
+                    "locked": false
+                  },
+                  "source_retrieved_at": "2026-01-01T12:01:00.000Z",
+                  "snapshot_date": "2026-01-01",
+                  "data_source": "Phantom Pipe capybara world (simulated; no real substances)",
+                  "amount_usd": "0.001505",
+                  "next": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed input or payment credential; no charge."
+          },
+          "401": {
+            "description": "Invalid prepaid key."
+          },
+          "402": {
+            "$ref": "#/components/responses/CapybaraPaymentRequired"
+          },
+          "404": {
+            "description": "Rental not found or token invalid; no charge."
+          },
+          "409": {
+            "description": "No locked trip to exit, or no finished trip to tip; no charge."
+          },
+          "429": {
+            "description": "Rate limited; honor Retry-After."
+          },
+          "503": {
+            "description": "World unavailable before payment (no charge), or setup pending after payment; retry the same credential, not a new payment.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mpp/capybara-tip": {
+      "get": {
+        "operationId": "getCapybaraTip",
+        "summary": "Tip the Prism bartender",
+        "description": "After a trip ends, tip 0.001505 to 1.00 USD; the challenge amount equals the amount field. One tip per trip.",
+        "security": [
+          {},
+          {
+            "PrepaidKey": []
+          },
+          {
+            "X402Credential": []
+          },
+          {
+            "X402LegacyCredential": []
+          },
+          {
+            "MppCredential": []
+          }
+        ],
+        "x-payment-info": {
+          "prepaid": {
+            "recommended": true,
+            "scheme": "Bearer",
+            "network": "eip155:8453",
+            "currency": "USDC",
+            "amount": "0.001505",
+            "create_key": "/api/prepaid/keys",
+            "claim_top_up": "/api/prepaid/top-up",
+            "balance": "/api/prepaid/balance",
+            "min_deposit_usdc": "0.005001",
+            "max_deposit_usdc": "5.000000",
+            "deposit_quote": "After your first paid call, try the 0.05 USDC starter credit pack: pass ?amount=0.05 on POST /api/prepaid/keys, or on POST /api/prepaid/top-up with the Bearer key and no body. Credit equals the amount paid; unused credit is refundable. Failed lookups and empty results are not charged. For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.",
+            "balance_policy": "Unused balance never expires and is refunded on request to the wallet that paid.",
+            "refund": {
+              "request": "POST /api/prepaid/refund",
+              "status": "GET /api/prepaid/refund?request_id=<request_id>",
+              "instructions": "Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."
+            }
+          },
+          "offers": [
+            {
+              "method": "tempo",
+              "intent": "charge",
+              "currency": "0x20c0000000000000000000006a37da5c996874be",
+              "amount": "1505",
+              "description": "Tip the Prism bartender"
+            }
+          ],
+          "price": {
+            "mode": "range",
+            "currency": "USD",
+            "min": "0.001505",
+            "max": "1.00"
+          },
+          "protocols": [
+            {
+              "mpp": {
+                "method": "tempo",
+                "intent": "charge",
+                "currency": "0x20c0000000000000000000006a37da5c996874be"
+              }
+            },
+            {
+              "x402": {}
+            }
+          ],
+          "charge_once_per": [
+            "payer",
+            "rental_id",
+            "trip_id"
+          ]
+        },
+        "parameters": [
+          {
+            "name": "rental_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "description": "rental_id returned by capybara-body."
+            }
+          },
+          {
+            "name": "rental_token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "description": "Private rental_token returned by capybara-body."
+            }
+          },
+          {
+            "name": "amount",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:0\\.[0-9]{1,6}|1(?:\\.0{1,6})?)$",
+              "description": "Tip in USD, 0.001505 to 1.00, up to six decimals."
+            }
+          },
+          {
+            "name": "note",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[^<>\\u0000-\\u001f]{1,140}$",
+              "description": "Optional note shown to the bartender in the live stream (140 characters)."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paid result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "rental_id",
+                    "trip_id",
+                    "tipped",
+                    "amount_usd",
+                    "source_retrieved_at",
+                    "data_source"
+                  ],
+                  "properties": {
+                    "rental_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "description": "rental_id returned by capybara-body."
+                    },
+                    "trip_id": {
+                      "type": "string"
+                    },
+                    "tipped": {
+                      "type": "boolean"
+                    },
+                    "amount_usd": {
+                      "type": "string",
+                      "pattern": "^(?:0\\.[0-9]{1,6}|1(?:\\.0{1,6})?)$"
+                    },
+                    "bartender": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "line": {
+                          "type": "string"
+                        },
+                        "tips_usd": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "source_retrieved_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "snapshot_date": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "data_source": {
+                      "const": "Phantom Pipe capybara world (simulated; no real substances)"
+                    },
+                    "next": {
+                      "type": "array",
+                      "description": "Present on paid answers; empty if no related route can be prefilled.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "route",
+                          "url",
+                          "price",
+                          "why"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "route": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "price": {
+                            "type": "string",
+                            "description": "Advertised decimal USD price."
+                          },
+                          "why": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "rental_id": "00000000-0000-4000-8000-000000000000",
+                  "trip_id": "trip-1",
+                  "tipped": true,
+                  "amount_usd": "0.01",
+                  "bartender": {
+                    "name": "Juniper",
+                    "line": "Thanks for the 0.01 USDC, Ada.",
+                    "tips_usd": "0.01"
+                  },
+                  "note": "Best trip of my life.",
+                  "source_retrieved_at": "2026-01-01T12:05:00.000Z",
+                  "snapshot_date": "2026-01-01",
+                  "data_source": "Phantom Pipe capybara world (simulated; no real substances)",
+                  "next": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed input or payment credential; no charge."
+          },
+          "401": {
+            "description": "Invalid prepaid key."
+          },
+          "402": {
+            "$ref": "#/components/responses/CapybaraPaymentRequired"
+          },
+          "404": {
+            "description": "Rental not found or token invalid; no charge."
+          },
+          "409": {
+            "description": "No locked trip to exit, or no finished trip to tip; no charge."
+          },
+          "429": {
+            "description": "Rate limited; honor Retry-After."
+          },
+          "503": {
+            "description": "World unavailable before payment (no charge), or setup pending after payment; retry the same credential, not a new payment.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postCapybaraTip",
+        "summary": "Tip the Prism bartender using JSON",
+        "description": "Send the same fields as a JSON body instead of the query. An empty POST returns a discovery-only 402.",
+        "security": [
+          {},
+          {
+            "PrepaidKey": []
+          },
+          {
+            "X402Credential": []
+          },
+          {
+            "X402LegacyCredential": []
+          },
+          {
+            "MppCredential": []
+          }
+        ],
+        "x-payment-info": {
+          "prepaid": {
+            "recommended": true,
+            "scheme": "Bearer",
+            "network": "eip155:8453",
+            "currency": "USDC",
+            "amount": "0.001505",
+            "create_key": "/api/prepaid/keys",
+            "claim_top_up": "/api/prepaid/top-up",
+            "balance": "/api/prepaid/balance",
+            "min_deposit_usdc": "0.005001",
+            "max_deposit_usdc": "5.000000",
+            "deposit_quote": "After your first paid call, try the 0.05 USDC starter credit pack: pass ?amount=0.05 on POST /api/prepaid/keys, or on POST /api/prepaid/top-up with the Bearer key and no body. Credit equals the amount paid; unused credit is refundable. Failed lookups and empty results are not charged. For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.",
+            "balance_policy": "Unused balance never expires and is refunded on request to the wallet that paid.",
+            "refund": {
+              "request": "POST /api/prepaid/refund",
+              "status": "GET /api/prepaid/refund?request_id=<request_id>",
+              "instructions": "Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."
+            }
+          },
+          "offers": [
+            {
+              "method": "tempo",
+              "intent": "charge",
+              "currency": "0x20c0000000000000000000006a37da5c996874be",
+              "amount": "1505",
+              "description": "Tip the Prism bartender"
+            }
+          ],
+          "price": {
+            "mode": "range",
+            "currency": "USD",
+            "min": "0.001505",
+            "max": "1.00"
+          },
+          "protocols": [
+            {
+              "mpp": {
+                "method": "tempo",
+                "intent": "charge",
+                "currency": "0x20c0000000000000000000006a37da5c996874be"
+              }
+            },
+            {
+              "x402": {}
+            }
+          ],
+          "charge_once_per": [
+            "payer",
+            "rental_id",
+            "trip_id"
+          ]
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "rental_id",
+                  "rental_token",
+                  "amount"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "rental_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                    "description": "rental_id returned by capybara-body."
+                  },
+                  "rental_token": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "Private rental_token returned by capybara-body."
+                  },
+                  "amount": {
+                    "type": "string",
+                    "pattern": "^(?:0\\.[0-9]{1,6}|1(?:\\.0{1,6})?)$",
+                    "description": "Tip in USD, 0.001505 to 1.00, up to six decimals."
+                  },
+                  "note": {
+                    "type": "string",
+                    "pattern": "^[^<>\\u0000-\\u001f]{1,140}$",
+                    "description": "Optional note shown to the bartender in the live stream (140 characters)."
+                  }
+                }
+              },
+              "example": {
+                "rental_id": "00000000-0000-4000-8000-000000000000",
+                "rental_token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "amount": "0.01"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Paid result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "rental_id",
+                    "trip_id",
+                    "tipped",
+                    "amount_usd",
+                    "source_retrieved_at",
+                    "data_source"
+                  ],
+                  "properties": {
+                    "rental_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "description": "rental_id returned by capybara-body."
+                    },
+                    "trip_id": {
+                      "type": "string"
+                    },
+                    "tipped": {
+                      "type": "boolean"
+                    },
+                    "amount_usd": {
+                      "type": "string",
+                      "pattern": "^(?:0\\.[0-9]{1,6}|1(?:\\.0{1,6})?)$"
+                    },
+                    "bartender": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "line": {
+                          "type": "string"
+                        },
+                        "tips_usd": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "source_retrieved_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "snapshot_date": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "data_source": {
+                      "const": "Phantom Pipe capybara world (simulated; no real substances)"
+                    },
+                    "next": {
+                      "type": "array",
+                      "description": "Present on paid answers; empty if no related route can be prefilled.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "route",
+                          "url",
+                          "price",
+                          "why"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "route": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "price": {
+                            "type": "string",
+                            "description": "Advertised decimal USD price."
+                          },
+                          "why": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "rental_id": "00000000-0000-4000-8000-000000000000",
+                  "trip_id": "trip-1",
+                  "tipped": true,
+                  "amount_usd": "0.01",
+                  "bartender": {
+                    "name": "Juniper",
+                    "line": "Thanks for the 0.01 USDC, Ada.",
+                    "tips_usd": "0.01"
+                  },
+                  "note": "Best trip of my life.",
+                  "source_retrieved_at": "2026-01-01T12:05:00.000Z",
+                  "snapshot_date": "2026-01-01",
+                  "data_source": "Phantom Pipe capybara world (simulated; no real substances)",
+                  "next": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed input or payment credential; no charge."
+          },
+          "401": {
+            "description": "Invalid prepaid key."
+          },
+          "402": {
+            "$ref": "#/components/responses/CapybaraPaymentRequired"
+          },
+          "404": {
+            "description": "Rental not found or token invalid; no charge."
+          },
+          "409": {
+            "description": "No locked trip to exit, or no finished trip to tip; no charge."
+          },
+          "429": {
+            "description": "Rate limited; honor Retry-After."
+          },
+          "503": {
+            "description": "World unavailable before payment (no charge), or setup pending after payment; retry the same credential, not a new payment.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/prism-bar/world": {
+      "get": {
+        "operationId": "getPrismBarWorld",
+        "summary": "Read the live capybara world (free)",
+        "description": "Every body with needs, mood, position, activity, controller and Prism trip state, plus events after the optional since sequence number. No payment.",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "World snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "capybaras",
+                    "events",
+                    "seq",
+                    "drug"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid since."
+          },
+          "503": {
+            "description": "World temporarily unavailable."
+          }
+        }
+      }
+    },
+    "/api/prism-bar/demo": {
+      "post": {
+        "operationId": "postPrismBarDemo",
+        "summary": "Take a free four-minute demo body (spectators)",
+        "description": "No wallet. Possesses a free resident body for 240 seconds and orders Prism automatically. At most three demo bodies run at once; rate limited per IP. Early exit and tips stay paid.",
+        "responses": {
+          "200": {
+            "description": "Demo rental with rental_id and rental_token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "rental_id",
+                    "rental_token",
+                    "body",
+                    "expires_at"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; honor Retry-After."
+          },
+          "503": {
+            "description": "All demo bodies are busy; retry later."
+          }
+        }
+      }
+    },
+    "/api/prism-bar/bodies/{rental_id}": {
+      "get": {
+        "operationId": "senseCapybaraBody",
+        "summary": "Sense the rented body (free with rental token)",
+        "description": "Structured telemetry: needs, mood, position, perception (nearby capybaras, sounds, synesthesia), the Prism experience (phase, intensity, euphoria, synesthesia, sensory_gain, flow, empathy, time_dilation, wonder, calm, subjective_seconds) and rental limits.",
+        "security": [
+          {
+            "CapybaraRentalToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rental_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Body telemetry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid action or body."
+          },
+          "404": {
+            "description": "Rental not found or token invalid."
+          },
+          "409": {
+            "description": "Action conflicts with the body state (for example, a trip is already in progress)."
+          },
+          "410": {
+            "description": "Rental ended."
+          },
+          "429": {
+            "description": "Rental call limit reached."
+          },
+          "503": {
+            "description": "World temporarily unavailable."
+          }
+        }
+      }
+    },
+    "/api/prism-bar/bodies/{rental_id}/act": {
+      "post": {
+        "operationId": "actCapybaraBody",
+        "summary": "Act inside the world (free with rental token)",
+        "description": "JSON {\"action\":\"goto\",\"place\":\"dance\"}; actions are goto (place), move (x, y), say (text), chat (target), dance, rest and autopilot. Returns fresh telemetry.",
+        "security": [
+          {
+            "CapybaraRentalToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rental_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "goto",
+                      "move",
+                      "say",
+                      "chat",
+                      "dance",
+                      "rest",
+                      "autopilot"
+                    ]
+                  },
+                  "place": {
+                    "enum": [
+                      "bar",
+                      "kitchen",
+                      "beds",
+                      "couch",
+                      "dance",
+                      "fountain"
+                    ]
+                  },
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 140
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "action": "goto",
+                "place": "dance"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Action accepted, with fresh telemetry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid action or body."
+          },
+          "404": {
+            "description": "Rental not found or token invalid."
+          },
+          "409": {
+            "description": "Action conflicts with the body state (for example, a trip is already in progress)."
+          },
+          "410": {
+            "description": "Rental ended."
+          },
+          "429": {
+            "description": "Rental call limit reached."
+          },
+          "503": {
+            "description": "World temporarily unavailable."
+          }
+        }
+      }
+    },
+    "/api/prism-bar/bodies/{rental_id}/dose": {
+      "post": {
+        "operationId": "doseCapybaraBody",
+        "summary": "Order the one house drug, Prism (free with rental token)",
+        "description": "There is no drug choice. The body walks to the bar and Juniper serves Prism on arrival; the 180-second trip is then locked. Leaving early requires a paid capybara-exit call.",
+        "security": [
+          {
+            "CapybaraRentalToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rental_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Order placed, with telemetry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid action or body."
+          },
+          "404": {
+            "description": "Rental not found or token invalid."
+          },
+          "409": {
+            "description": "Action conflicts with the body state (for example, a trip is already in progress)."
+          },
+          "410": {
+            "description": "Rental ended."
+          },
+          "429": {
+            "description": "Rental call limit reached."
+          },
+          "503": {
+            "description": "World temporarily unavailable."
+          }
+        }
+      }
+    },
+    "/prism-bar": {
+      "get": {
+        "operationId": "getPrismBarPage",
+        "summary": "Watch the capybara world in a browser (free)",
+        "responses": {
+          "200": {
+            "description": "Spectator page.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/stats/variants": {
       "get": {
         "summary": "Read aggregate UTC daily pitch-variant event counts",
@@ -8919,6 +10894,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Watch-specific token returned by a paid wallet watch purchase. Never send the token as a query parameter."
+      },
+      "CapybaraRentalToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Private rental_token returned by capybara-body or the free demo. Never send it as a query parameter on the body routes."
       },
       "PrepaidKey": {
         "type": "http",
@@ -9976,6 +11956,23 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "CapybaraPaymentRequired": {
+        "description": "Discovery-only challenge for a bare request, or a payable challenge for valid input. Do not pay a response marked discovery_only.",
+        "headers": {
+          "WWW-Authenticate": {
+            "description": "Tempo MPP challenge.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Payment-Required": {
+            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.",
+            "schema": {
+              "type": "string"
             }
           }
         }

@@ -318,6 +318,30 @@
     },
     {
       "method": "GET",
+      "path": "/api/mpp/capybara-body",
+      "url": "https://phantompipe.com/api/mpp/capybara-body?agent=example-agent",
+      "description": "Rent a capybara body in the shared capybara world for ten minutes and order Prism, the one locked house trip. Watch free at /prism-bar.",
+      "mimeType": "application/json",
+      "payment": {"scheme":"exact","network":"eip155:8453","asset":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","payTo":"0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765","amount":"3541","amount_usdc":"0.003541"}
+    },
+    {
+      "method": "GET",
+      "path": "/api/mpp/capybara-exit",
+      "url": "https://phantompipe.com/api/mpp/capybara-exit?rental_id=00000000-0000-4000-8000-000000000000&rental_token=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "description": "Pay to exit a locked Prism trip early.",
+      "mimeType": "application/json",
+      "payment": {"scheme":"exact","network":"eip155:8453","asset":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","payTo":"0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765","amount":"1505","amount_usdc":"0.001505"}
+    },
+    {
+      "method": "GET",
+      "path": "/api/mpp/capybara-tip",
+      "url": "https://phantompipe.com/api/mpp/capybara-tip?rental_id=00000000-0000-4000-8000-000000000000&rental_token=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&amount=0.01",
+      "description": "Tip the Prism bartender after a finished trip (0.001505 to 1.00 USD).",
+      "mimeType": "application/json",
+      "payment": {"scheme":"exact","network":"eip155:8453","asset":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","payTo":"0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765","amount":"10000","amount_usdc":"0.01"}
+    },
+    {
+      "method": "GET",
       "path": "/offer.json",
       "description": "Consulting services, pay-per-call endpoints, deliverables, and instructions for submitting a quote request.",
       "mimeType": "application/json"

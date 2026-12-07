@@ -359,6 +359,9 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', nameLookupPath],
     ['GET', webReadPath],
     ['GET', '/api/mpp/listing-check'],
+    ['GET', '/api/mpp/capybara-body'],
+    ['GET', '/api/mpp/capybara-exit'],
+    ['GET', '/api/mpp/capybara-tip'],
     ['GET', '/offer.json'],
     ['GET', '/quote/'],
   ]);

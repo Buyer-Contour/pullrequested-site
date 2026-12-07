@@ -25,6 +25,7 @@ import { normalizePayerCheckQuery, payerCheckDiscovery, payerCheckDocs, payerChe
 import { walletWatchDiscovery, walletWatchDocs, walletWatchPath, walletWatchPrice } from './wallet-watch.mjs';
 import { parseWebRead, webReadDiscovery, webReadDocs, webReadPath, webReadPrice } from './web-read.mjs';
 import { parseWeather, weatherDiscovery, weatherDocs, weatherPath, weatherPrice } from './weather.mjs';
+import { capybaraBodyDiscovery, capybaraBodyDocs, capybaraBodyPath, capybaraBodyPrice, capybaraExitPrice, capybaraTipMax, capybaraTipMin, barWorldPath } from './prism-bar.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const defaultProtocolVersion = '2025-03-26';
@@ -226,6 +227,18 @@ const tools = [
     description: `Build an ASN, network owner and city geolocation lookup URL for one public IPv4 or IPv6 address. HTTP costs ${ipLookupPrice} via prepaid, Base USDC x402, or Tempo MPP. This tool does not fetch results or pay.`,
     annotations: readOnly,
     inputSchema: ipLookupDiscovery.querySchema,
+  },
+  {
+    name: 'get_capybara_body_link',
+    description: `Build a URL to rent a capybara body in the shared capybara world for ten minutes (${capybaraBodyPrice} via prepaid, Base USDC x402, or Tempo MPP). The rental can order the one house drug, Prism; a served trip is locked for its full course unless you pay ${capybaraExitPrice} to exit early, and you can tip the bartender afterwards. This tool does not rent or pay.`,
+    annotations: readOnly,
+    inputSchema: capybaraBodyDiscovery.querySchema,
+  },
+  {
+    name: 'get_prism_bar_world',
+    description: 'Read the free live snapshot of the capybara world: every body, its needs, mood, position, activity and Prism trip state, plus the recent event and thought stream. Humans can watch at https://phantompipe.com/prism-bar.',
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ];
 
@@ -432,6 +445,26 @@ async function callTool(name, args, siteRequest) {
       charge_once_per: ipLookupChargeOncePer });
   }
 
+  if (name === 'get_capybara_body_link') {
+    const { agent, session } = args;
+    const pattern = (key) => new RegExp(capybaraBodyDiscovery.querySchema.properties[key].pattern);
+    if (!pattern('agent').test(agent) || (session !== undefined && !pattern('session').test(session))) {
+      return toolResult({ error: 'invalid_rental_input' }, true);
+    }
+    const url = new URL(capybaraBodyPath, 'https://phantompipe.com');
+    url.searchParams.set('agent', agent);
+    if (session !== undefined) url.searchParams.set('session', session);
+    return toolResult({ url: url.href, method: 'GET', docs_url: capybaraBodyDocs,
+      prepaid: { ...prepaidOffer, amount: capybaraBodyPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: capybaraBodyPrice, payment: 'Tempo MPP', amount_ousd: capybaraBodyPrice,
+      rental_seconds: 600, drug: 'Prism', early_exit_usd: capybaraExitPrice, tip_usd: { min: capybaraTipMin, max: capybaraTipMax },
+      watch_url: 'https://phantompipe.com/prism-bar', charge_once_per: ['payer', 'agent', 'session', 'utc_day'] });
+  }
+  if (name === 'get_prism_bar_world') {
+    const response = await siteRequest(barWorldPath);
+    if (!response.ok) return toolResult({ error: 'bar_unavailable' }, true);
+    return toolResult(await response.json());
+  }
   if (name === 'get_weather_link') {
     let query;
     try { query = parseWeather(args); }

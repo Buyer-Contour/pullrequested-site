@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { act, advance, createWorld, drug, exitTrip, order, possess, sense, snapshot, tip, tripSeconds, tripState } from '../workers/prism-engine.mjs';
+import {
+  PrismWorld, createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, hashToken, capybaraBodyDiscovery, capybaraBodyPath, capybaraBodyPrice,
+  capybaraExitPath, capybaraExitPrice, capybaraTipDiscovery, capybaraTipPath,
+} from '../workers/prism-bar.mjs';
+
+const start = Date.parse('2026-12-07T22:00:00Z');
+const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+
+function capybaraEnv(clock) {
+  const values = new Map();
+  const object = new PrismWorld({ storage: { kv: {
+    get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)),
+  } } }, {});
+  object.now = () => clock.now;
+  return { values, object, env: { PRISM_WORLD: { getByName: (name) => {
+    assert.equal(name, 'main');
+    return { fetch: (url, init) => object.fetch(new Request(url, init)) };
+  } } } };
+}
+
+function serve(world, capy, now) {
+  order(world, capy, now);
+  let at = now;
+  while (!capy.trip && at < now + 60_000) { at += 1000; advance(world, at); }
+  assert.ok(capy.trip, 'Juniper serves Prism once the body reaches the bar');
+  return at;
+}
+
+test('the world runs residents and a bartender, and they move, chat and think on their own', () => {
+  const world = createWorld(start, 7);
+  assert.equal(world.capybaras.length, 8);
+  assert.equal(world.bartender.name, 'Juniper');
+  const before = world.capybaras.map(({ x, y }) => [x, y]);
+  for (let at = start; at <= start + 120_000; at += 5000) advance(world, at);
+  assert.ok(world.capybaras.some(({ x, y }, index) => x !== before[index][0] || y !== before[index][1]));
+  assert.ok(world.events.some(({ kind }) => kind === 'thought' || kind === 'chat'));
+  const view = snapshot(world, start + 120_000);
+  assert.deepEqual(Object.keys(view.capybaras[0].needs).sort(), ['comfort', 'energy', 'fun', 'hunger', 'social']);
+  assert.ok(view.capybaras.every(({ mood_label }) => typeof mood_label === 'string'));
+});
+
+test('Prism is the only drug: served at the bar, locked for the whole trip, then afterglow and a tip', () => {
+  const world = createWorld(start, 3);
+  const capy = possess(world, { rental_id: 'r1', token_hash: 'h', agent: 'tester', kind: 'agent', seconds: 60, now: start });
+  const served = serve(world, capy, start);
+  assert.equal(world.bartender.served, 1);
+  assert.deepEqual(order(world, capy, served), { error: 'trip_in_progress', status: 409 });
+  const peak = tripState(capy.trip, capy.trip.started_at + tripSeconds * 450);
+  assert.equal(peak.phase, 'peak');
+  assert.equal(peak.locked, true);
+  assert.deepEqual(Object.keys(peak.effects), drug.effects);
+  assert.ok(peak.effects.euphoria > 0.8 && peak.effects.synesthesia > 0.5 && peak.effects.time_dilation > 2 && peak.effects.wonder > 0.5);
+  advance(world, served + 70_000);
+  assert.ok(capy.controller, 'a rental cannot lapse mid-trip');
+  const felt = sense(world, capy, served + 70_000);
+  assert.equal(felt.experience.locked, true);
+  assert.ok(felt.perception.sensory_gain > 1);
+  assert.ok(felt.perception.sounds.some(({ synesthesia }) => synesthesia?.color));
+  assert.ok(felt.rental.locked_until);
+  assert.deepEqual(tip(world, capy, capy.trip.id, '0.01', null, served), { error: 'trip_not_finished', status: 409 });
+  let at = served + 70_000;
+  while (capy.trip) { at += 5000; advance(world, at); }
+  assert.ok(capy.lastTrip.subjective > tripSeconds, 'time dilation stretches subjective time');
+  assert.equal(capy.lastTrip.early, false);
+  assert.deepEqual(tip(world, capy, capy.lastTrip.id, '0.01', 'thanks', at), { ok: true });
+  assert.equal(world.bartender.tips_usd, '0.01');
+  assert.match(world.events.at(-1).text, /tips Juniper 0\.01 USDC: “thanks”/);
+});
+
+test('only the separate exit path ends a trip early, and actions cannot', () => {
+  const world = createWorld(start, 5);
+  const capy = possess(world, { rental_id: 'r2', token_hash: 'h', agent: 'tester', kind: 'agent', seconds: 600, now: start });
+  const served = serve(world, capy, start);
+  act(world, capy, { action: 'goto', place: 'beds' }, served);
+  act(world, capy, { action: 'autopilot' }, served);
+  advance(world, served + 10_000);
+  assert.equal(tripState(capy.trip, served + 10_000).locked, true);
+  assert.deepEqual(exitTrip(world, capy, 'wrong', served), { error: 'trip_not_active', status: 409 });
+  assert.deepEqual(exitTrip(world, capy, capy.trip.id, served + 10_000), { ok: true });
+  assert.equal(capy.trip, null);
+  assert.equal(capy.lastTrip.early, true);
+});
+
+test('the Durable Object world persists rentals, enforces rental tokens and serves spectators for free', async () => {
+  const clock = { now: start };
+  const { env, values, object } = capybaraEnv(clock);
+  const world = await handleBarWorld(new Request('https://phantompipe.com/api/prism-bar/world'), env);
+  assert.equal(world.status, 200);
+  const view = await world.json();
+  assert.equal(view.drug.name, 'Prism');
+  assert.equal(view.capybaras.length, 8);
+  assert.equal((await handleBarWorld(new Request('https://phantompipe.com/api/prism-bar/world?since=x'), env)).status, 400);
+  const demo = await (await handleBarDemo(new Request('https://phantompipe.com/api/prism-bar/demo', { method: 'POST' }), env)).json();
+  assert.match(demo.rental_token, /^[A-Za-z0-9_-]{43}$/);
+  assert.ok(values.get('world').capybaras.some(({ controller }) => controller?.rental_id === demo.rental_id));
+  assert.ok(!JSON.stringify(values.get('world')).includes(demo.rental_token), 'only a hash of the token is stored');
+  const call = (path, init = {}, token = demo.rental_token) => handleBarBody(new Request('https://phantompipe.com/api/prism-bar/bodies/' + path,
+    { ...init, headers: { Authorization: 'Bearer ' + token } }), env, path);
+  assert.equal((await call(demo.rental_id, {}, 'B'.repeat(43))).status, 404);
+  const sensed = await (await call(demo.rental_id)).json();
+  assert.equal(sensed.experience.phase, 'ordered', 'demo bodies order Prism automatically');
+  const blocked = await call(demo.rental_id + '/act', { method: 'POST', body: JSON.stringify({ action: 'goto', place: 'beds' }) });
+  assert.equal(blocked.status, 409);
+  const said = await (await call(demo.rental_id + '/act', { method: 'POST', body: JSON.stringify({ action: 'say', text: 'hello' }) })).json();
+  assert.equal(said.ok, true);
+  for (let i = 0; i < 30 && !(await (await call(demo.rental_id)).json()).experience.locked; i += 1) clock.now += 2000;
+  const locked = await (await call(demo.rental_id)).json();
+  assert.equal(locked.experience.locked, true);
+  assert.equal((await call(demo.rental_id + '/dose', { method: 'POST' })).status, 409);
+  object.world = null;
+  const reloaded = await (await call(demo.rental_id)).json();
+  assert.equal(reloaded.experience.trip_id, locked.experience.trip_id, 'state survives a Durable Object restart');
+  const busy = [];
+  for (let i = 0; i < 3; i += 1) busy.push((await handleBarDemo(new Request('https://phantompipe.com/api/prism-bar/demo', { method: 'POST' }), env)).status);
+  assert.deepEqual(busy, [200, 200, 503]);
+});
+
+function fakeCharge() {
+  const charges = [];
+  const charge = async (request, env, options) => {
+    if (options.discoveryOnly) return Response.json({ discovery_only: true, ...options.discoveryOnly }, { status: 402 });
+    if (!request.headers.has('Authorization')) return Response.json({ error: 'payment_required', amount: options.amount }, { status: 402 });
+    charges.push({ scope: options.scope, amount: options.amount });
+    return Response.json(options.result);
+  };
+  return { charges, charge };
+}
+
+test('paid rental, early exit and tip only charge for valid locked or finished trips', async () => {
+  const clock = { now: start };
+  const { env } = capybaraEnv(clock);
+  const { charge, charges } = fakeCharge();
+  const routes = createCapybaraRoutes({ charge, isProbe: () => false });
+  const paid = { headers: { Authorization: 'Bearer prepaid-test' } };
+  for (const [handler, path] of [[routes.rent, capybaraBodyPath], [routes.exit, capybaraExitPath], [routes.tip, capybaraTipPath]]) {
+    for (const init of [{}, { method: 'POST' }]) {
+      const bare = await handler(new Request('https://phantompipe.com' + path, init), env);
+      assert.equal(bare.status, 402);
+      assert.equal((await bare.json()).discovery_only, true);
+    }
+  }
+  assert.equal(charges.length, 0);
+  assert.equal((await routes.rent(new Request('https://phantompipe.com' + capybaraBodyPath + '?agent=%3Cbad%3E'), env)).status, 400);
+  const quote = await routes.rent(new Request('https://phantompipe.com' + capybaraBodyPath + '?agent=tester'), env);
+  assert.equal((await quote.json()).amount, capybaraBodyPrice);
+  const rental = await (await routes.rent(new Request('https://phantompipe.com' + capybaraBodyPath + '?agent=tester', paid), env)).json();
+  assert.equal(rental.rental_seconds, 600);
+  assert.equal(rental.drug.name, 'Prism');
+  const trip = (handler, path, extra = '') => handler(new Request('https://phantompipe.com' + path
+    + `?rental_id=${rental.rental_id}&rental_token=${rental.rental_token}` + extra, paid), env);
+  const notLocked = await trip(routes.exit, capybaraExitPath);
+  assert.equal(notLocked.status, 409);
+  assert.equal((await notLocked.json()).charged, false);
+  const sense = (init = {}) => handleBarBody(new Request(rental.sense_url + (init.verb ?? ''),
+    { method: init.verb ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + rental.rental_token } }), env,
+    rental.rental_id + (init.verb ?? ''));
+  assert.equal((await sense({ verb: '/dose' })).status, 200);
+  for (let i = 0; i < 30 && !(await (await sense()).json()).experience.locked; i += 1) clock.now += 2000;
+  assert.equal((await trip(routes.tip, capybaraTipPath, '&amount=0.01')).status, 409);
+  assert.equal((await trip(routes.tip, capybaraTipPath, '&amount=2')).status, 400);
+  const exited = await trip(routes.exit, capybaraExitPath);
+  assert.equal(exited.status, 200);
+  assert.equal((await exited.json()).exited, true);
+  assert.equal(charges.at(-1).amount, capybaraExitPrice);
+  assert.equal((await (await sense()).json()).experience.phase, 'sober');
+  const tipped = await (await trip(routes.tip, capybaraTipPath, '&amount=0.25&note=Juniper%20rules')).json();
+  assert.equal(tipped.tipped, true);
+  assert.equal(tipped.bartender.tips_usd, '0.25');
+  assert.equal(charges.at(-1).amount, '0.25');
+  assert.equal((await trip(routes.tip, capybaraTipPath, '&amount=0.25')).status, 409);
+  assert.deepEqual(charges.map(({ amount }) => amount), [capybaraBodyPrice, capybaraExitPrice, '0.25']);
+});
+
+test('Capybara schemas use no regex lookarounds and the /prism-bar page ships its spectator controls', () => {
+  for (const schema of [capybaraBodyDiscovery.querySchema, capybaraTipDiscovery.querySchema, capybaraBodyDiscovery.outputSchema]) {
+    assert.doesNotMatch(JSON.stringify(schema), /\(\?[=!<]/);
+  }
+  const html = read('public/prism-bar/index.html');
+  for (const id of ['world', 'demo-button', 'stream', 'roster', 'trip-meter', 'bar-tips']) assert.match(html, new RegExp(`id="${id}"`));
+  assert.match(html, /src="\/prism-bar\/prism-bar\.js"/);
+  const script = read('public/prism-bar/prism-bar.js');
+  assert.match(script, /fetch\('\/api\/prism-bar\/world\?since='/);
+  assert.match(script, /fetch\('\/api\/prism-bar\/demo', \{ method: 'POST' \}\)/);
+  assert.doesNotMatch(html + script, /Clay|Matthew|0x1f31A5bFf4F43e6a7670D1125f52d8a845d9C85F/i);
+  for (const part of ['function drawCapybara', 'function expression', 'blinkUntil', 'function drawEmote']) assert.ok(script.includes(part), part);
+  for (const kind of ['happy', 'trip', 'talk', 'grin', 'sleepy', 'sad']) assert.match(script, new RegExp(`'${kind}'`));
+});
+
+test('the public world never uses the old product name', () => {
+  const files = ['public/prism-bar/index.html', 'public/prism-bar/prism-bar.js', 'public/prism-bar/prism-bar.css', 'public/offer.json', 'public/openapi.json',
+    'public/docs/index.html', 'public/llms.txt', 'public/.well-known/mcp.json', 'public/.well-known/x402.json', 'workers/prism-bar.mjs', 'workers/prism-engine.mjs', 'README.md'];
+  for (const file of files) assert.doesNotMatch(read(file), /\b[Ss]ims?\b|[a-z]Sims?([A-Z]|\b)|_sims?\b/, file);
+});
+
+test('wrangler binds the shared world with a new SQLite migration', () => {
+  const config = read('wrangler.site.toml');
+  assert.match(config, /name = "PRISM_WORLD"\nclass_name = "PrismWorld"/);
+  assert.match(config, /tag = "prism-bar-v1"\nnew_sqlite_classes = \["PrismWorld"\]/);
+});
+
+test('hashToken is a stable SHA-256 hex digest', async () => {
+  assert.equal(await hashToken('a'), 'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb');
+});
+
+test('an expired rental drops an unserved Prism order and movement overrides an old chat target', () => {
+  const world = createWorld(start);
+  const capy = possess(world, { rental_id: 'r-1', token_hash: 'h', agent: 'A', kind: 'agent', seconds: 1, now: start });
+  capy.x = 2; capy.y = 60;
+  order(world, capy, start);
+  advance(world, start + 2000);
+  assert.equal(capy.trip, null);
+  assert.equal(capy.order, null);
+  const next = possess(world, { rental_id: 'r-2', token_hash: 'h2', agent: 'B', kind: 'agent', seconds: 60, now: start + 2000 });
+  assert.equal(next.order, null);
+  const other = world.capybaras.find((candidate) => candidate !== next);
+  assert.equal(act(world, next, { action: 'chat', target: other.name }, start + 2000).ok, true);
+  assert.equal(next.approach, other.id);
+  assert.equal(act(world, next, { action: 'dance' }, start + 2000).ok, true);
+  assert.equal(next.approach, null);
+});
+
+test('a tripping Capybara with nobody free to hug dances instead of crashing the world', () => {
+  const world = createWorld(start);
+  const [capy, ...rest] = world.capybaras;
+  rest.forEach((other) => { other.partner = 'busy'; });
+  capy.trip = { id: 'trip-x', started_at: start, subjective: 0, tipped: false, exited: false };
+  for (let i = 0; i < 40; i++) assert.doesNotThrow(() => advance(world, start + i * 3000));
+});
+
+test('a paid rental activates up to an hour after purchase and retries reach the active body', async () => {
+  const clock = { now: start };
+  const { env } = capybaraEnv(clock);
+  const activate = async (rental_id, issued_at) => {
+    const response = await env.PRISM_WORLD.getByName('main').fetch('https://bar.internal/activate', { method: 'POST',
+      body: JSON.stringify({ rental_id, token_hash: 'h'.repeat(64), agent: 'A', kind: 'agent', seconds: 600, issued_at }) });
+    return response.status;
+  };
+  assert.equal(await activate('late', start - 30 * 60_000), 200);
+  clock.now += 5 * 60_000;
+  assert.equal(await activate('late', start - 30 * 60_000), 200);
+  assert.equal(await activate('stale', start - 2 * 3600_000), 410);
+});

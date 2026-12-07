@@ -40,6 +40,10 @@ import { handleWeather, weatherDiscovery, weatherPath } from './weather.mjs';
 import { handleWebRead, webReadExample, webReadPath } from './web-read.mjs';
 import { handleNameLookup, nameLookupExample, nameLookupPath } from './name-lookup.mjs';
 import { handleX402Check, x402CheckPath } from './x402-check.mjs';
+import {
+  createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, capybaraBodyPath, capybaraExampleRental, capybaraExampleToken, capybaraExitPath, capybaraTipPath,
+  barBodiesPath, barDemoPath, barWorldPath,
+} from './prism-bar.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
 export { RivalSnapshots } from './rival-changes.mjs';
 export { SecEdgar } from './sec-filings.mjs';
@@ -47,8 +51,11 @@ export { SanctionsSnapshots } from './sanctions-sources.mjs';
 export { WalletWatches } from './wallet-watch.mjs';
 export { MetWeather } from './weather.mjs';
 export { IpLookupData } from './ip-lookup.mjs';
+export { PrismWorld } from './prism-bar.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult, isReadOnly: isRouteHealthProbe });
+const capybaras = createCapybaraRoutes({ charge: chargeForResult, isProbe: isRouteHealthProbe });
+const capybaraTrip = new URLSearchParams({ rental_id: capybaraExampleRental, rental_token: capybaraExampleToken });
 
 function x402Discovery(request, url) {
   const body = JSON.stringify({ version: 1, resources: [
@@ -74,6 +81,9 @@ function x402Discovery(request, url) {
     url.origin + counterpartyCheckPath + '?address=' + counterpartyCheckExample,
     url.origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
+    url.origin + capybaraBodyPath + '?agent=example-agent',
+    url.origin + capybaraExitPath + '?' + capybaraTrip,
+    url.origin + capybaraTipPath + '?' + capybaraTrip + '&amount=0.01',
   ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
@@ -102,6 +112,8 @@ const pages = new Map([
   ['/receipts/', '/receipts/index.html'],
   ['/samples', '/receipts/index.html'],
   ['/samples/', '/receipts/index.html'],
+  ['/prism-bar', '/prism-bar/index.html'],
+  ['/prism-bar/', '/prism-bar/index.html'],
   ['/thanks', '/thanks/index.html'],
   ['/thanks/', '/thanks/index.html'],
 ]);
@@ -217,6 +229,12 @@ const site = {
     if (pathname === sanctionsCheckPath) return handleSanctionsCheck(request, env);
     if (pathname === counterpartyCheckPath) return handleCounterpartyCheck(request, env);
     if (pathname === webReadPath) return handleWebRead(request, env);
+    if (pathname === capybaraBodyPath) return capybaras.rent(request, env, ctx);
+    if (pathname === capybaraExitPath) return capybaras.exit(request, env, ctx);
+    if (pathname === capybaraTipPath) return capybaras.tip(request, env, ctx);
+    if (pathname === barWorldPath) return handleBarWorld(request, env);
+    if (pathname === barDemoPath) return handleBarDemo(request, env);
+    if (pathname.startsWith(barBodiesPath + '/')) return handleBarBody(request, env, pathname.slice(barBodiesPath.length + 1));
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);
       if (prepaid) return prepaid;

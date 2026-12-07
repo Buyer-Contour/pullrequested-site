@@ -33,6 +33,10 @@ name = "IP_LOOKUP_DATA"
 class_name = "IpLookupData"
 
 [[durable_objects.bindings]]
+name = "PRISM_WORLD"
+class_name = "PrismWorld"
+
+[[durable_objects.bindings]]
 name = "QUOTE_RECEIPTS"
 class_name = "QuoteReceipts"
 
@@ -101,3 +105,7 @@ new_sqlite_classes = ["MetWeather"]
 [[migrations]]
 tag = "ip-lookup-v1"
 new_sqlite_classes = ["IpLookupData"]
+
+[[migrations]]
+tag = "prism-bar-v1"
+new_sqlite_classes = ["PrismWorld"]
