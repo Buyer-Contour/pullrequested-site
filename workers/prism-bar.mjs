@@ -172,6 +172,8 @@ function guard(request, env) {
   return null;
 }
 
+const activationWindowSeconds = 3600;
+
 export function createCapybaraRoutes({ charge = chargeForResult, isProbe = isRouteHealthProbe } = {}) {
   async function rent(request, env, ctx) {
     if (!['GET', 'POST'].includes(request.method)) return methodNotAllowed(request, 'GET, POST');
@@ -226,12 +228,9 @@ export function createCapybaraRoutes({ charge = chargeForResult, isProbe = isRou
     const { rental_token, ...redacted } = saved;
     const exposed = x402 && rental_token !== token ? redacted : saved;
     if (probe) return Response.json({ ...exposed, next: next ?? [] }, { headers: paid });
-    if (Date.now() - Date.parse(saved.source_retrieved_at) > rentalSeconds * 1000) {
-      return Response.json({ ...redacted, error: 'rental_expired', charged: true }, { status: 410, headers: paid });
-    }
     const activation = (async () => {
       const response = await worldCall(env, '/activate', { rental_id: saved.rental_id, token_hash: await hashToken(rental_token),
-        agent: saved.agent, kind: 'agent', seconds: rentalSeconds });
+        agent: saved.agent, kind: 'agent', seconds: rentalSeconds, issued_at: Date.parse(saved.source_retrieved_at) });
       return { status: response.status, body: await response.json() };
     })();
     ctx?.waitUntil?.(activation.catch(() => {}));
@@ -407,6 +406,9 @@ export class PrismWorld {
       const existing = world.capybaras.find((capy) => capy.controller?.rental_id === body.rental_id);
       if (!existing && body.kind === 'demo' && world.capybaras.filter((capy) => capy.controller?.kind === 'demo').length >= demoLimit) {
         return respond({ error: 'demo_bodies_busy', next_step: 'All demo bodies are taken; watch for a minute and try again.' }, 503);
+      }
+      if (!existing && now - (body.issued_at ?? now) > activationWindowSeconds * 1000) {
+        return respond({ error: 'rental_expired', next_step: 'This paid rental was never activated within an hour; rent a new body.' }, 410);
       }
       if (!existing && world.ended?.[body.rental_id]) return respond({ error: 'rental_ended', ended_at: new Date(world.ended[body.rental_id].ended_at).toISOString() }, 410);
       if (existing && existing.controller.token_hash !== body.token_hash) return respond({ error: 'rental_not_found' }, 404);

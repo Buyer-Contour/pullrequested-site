@@ -222,3 +222,17 @@ test('a tripping Capybara with nobody free to hug dances instead of crashing the
   capy.trip = { id: 'trip-x', started_at: start, subjective: 0, tipped: false, exited: false };
   for (let i = 0; i < 40; i++) assert.doesNotThrow(() => advance(world, start + i * 3000));
 });
+
+test('a paid rental activates up to an hour after purchase and retries reach the active body', async () => {
+  const clock = { now: start };
+  const { env } = capybaraEnv(clock);
+  const activate = async (rental_id, issued_at) => {
+    const response = await env.PRISM_WORLD.getByName('main').fetch('https://bar.internal/activate', { method: 'POST',
+      body: JSON.stringify({ rental_id, token_hash: 'h'.repeat(64), agent: 'A', kind: 'agent', seconds: 600, issued_at }) });
+    return response.status;
+  };
+  assert.equal(await activate('late', start - 30 * 60_000), 200);
+  clock.now += 5 * 60_000;
+  assert.equal(await activate('late', start - 30 * 60_000), 200);
+  assert.equal(await activate('stale', start - 2 * 3600_000), 410);
+});
