@@ -193,7 +193,7 @@ test('Capybara schemas use no regex lookarounds and the /prism-bar page ships it
 test('the public world never uses the old product name', () => {
   const files = ['public/prism-bar/index.html', 'public/prism-bar/prism-bar.js', 'public/prism-bar/prism-bar.css', 'public/offer.json', 'public/openapi.json',
     'public/docs/index.html', 'public/llms.txt', 'public/.well-known/mcp.json', 'public/.well-known/x402.json', 'workers/prism-bar.mjs', 'workers/prism-engine.mjs', 'README.md'];
-  for (const file of files) assert.doesNotMatch(read(file), /\bsims?\b/i, file);
+  for (const file of files) assert.doesNotMatch(read(file), /\b[Ss]ims?\b|[a-z]Sims?([A-Z]|\b)|_sims?\b/, file);
 });
 
 test('wrangler binds the shared world with a new SQLite migration', () => {

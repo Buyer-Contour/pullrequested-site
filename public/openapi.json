@@ -10328,7 +10328,7 @@
     },
     "/api/prism-bar/world": {
       "get": {
-        "operationId": "getSimsWorld",
+        "operationId": "getPrismBarWorld",
         "summary": "Read the live capybara world (free)",
         "description": "Every body with needs, mood, position, activity, controller and Prism trip state, plus events after the optional since sequence number. No payment.",
         "parameters": [
@@ -10369,7 +10369,7 @@
     },
     "/api/prism-bar/demo": {
       "post": {
-        "operationId": "postSimsDemo",
+        "operationId": "postPrismBarDemo",
         "summary": "Take a free four-minute demo body (spectators)",
         "description": "No wallet. Possesses a free resident body for 240 seconds and orders Prism automatically. At most three demo bodies run at once; rate limited per IP. Early exit and tips stay paid.",
         "responses": {
@@ -10612,7 +10612,7 @@
     },
     "/prism-bar": {
       "get": {
-        "operationId": "getSimsPage",
+        "operationId": "getPrismBarPage",
         "summary": "Watch the capybara world in a browser (free)",
         "responses": {
           "200": {

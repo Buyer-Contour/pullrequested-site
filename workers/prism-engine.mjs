@@ -493,7 +493,7 @@ export function sense(world, capy, now) {
     body: publicCapybara(capy, now),
     position: { x: round(capy.x), y: round(capy.y), place: capy.place, walking_to: capy.tx === null ? null : { x: round(capy.tx), y: round(capy.ty) } },
     perception: {
-      radius: round(radius, 1), sensory_gain: gain, nearby_sims: seen, sounds,
+      radius: round(radius, 1), sensory_gain: gain, nearby_capybaras: seen, sounds,
       light: trip ? `Colors are saturated ×${gain.toFixed(1)}; edges shimmer and trail.` : 'Warm house lights.',
       body_feel: trip ? (trip.effects.euphoria > 0.6 ? 'Weightless, warm, buzzing with joy.' : 'Relaxed and glowing.') : 'Ordinary.',
       inner_voice: capy.thought,
