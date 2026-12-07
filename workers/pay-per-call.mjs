@@ -86,8 +86,8 @@ export async function readInternalRouteRequests(request, env) {
 }
 
 function exportRecord(key, value) {
-  if (value?.result?.watch_token) {
-    const { watch_token, ...result } = value.result;
+  if (value?.result?.watch_token || value?.result?.rental_token) {
+    const { watch_token, rental_token, ...result } = value.result;
     value = { ...value, result };
   }
   if (!key.startsWith('purchase:') || (!value?.serializedTransaction && !value?.proof)) return { key, value };

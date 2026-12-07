@@ -196,8 +196,9 @@ export function createSimRoutes({ charge = chargeForResult, isProbe = isRouteHea
       try {
         if (!await permitted(request, env, 'rent')) return fail('sims_rate_limited', 429, { 'Retry-After': '60' });
         const status = await (await worldCall(env, '/status')).json();
-        if (status.rented >= status.capacity && !request.headers.has('Authorization') && !x402) {
-          return fail('no_bodies_available', 503, { 'Retry-After': '60' }, { charged: false });
+        if (status.rented >= status.capacity) {
+          return fail('no_bodies_available', 503, { 'Retry-After': '60' }, { charged: false,
+            next_step: 'Nothing was charged on this request. If you already paid, retry later with the same payment credential or prepaid key.' });
         }
       } catch { return fail('sims_unavailable', 503, retry); }
     }
@@ -225,6 +226,9 @@ export function createSimRoutes({ charge = chargeForResult, isProbe = isRouteHea
     const { rental_token, ...redacted } = saved;
     const exposed = x402 && rental_token !== token ? redacted : saved;
     if (probe) return Response.json({ ...exposed, next: next ?? [] }, { headers: paid });
+    if (Date.now() - Date.parse(saved.source_retrieved_at) > rentalSeconds * 1000) {
+      return Response.json({ ...redacted, error: 'rental_expired', charged: true }, { status: 410, headers: paid });
+    }
     const activation = (async () => {
       const response = await worldCall(env, '/activate', { rental_id: saved.rental_id, token_hash: await hashToken(rental_token),
         agent: saved.agent, kind: 'agent', seconds: rentalSeconds });
@@ -282,7 +286,10 @@ export function createSimRoutes({ charge = chargeForResult, isProbe = isRouteHea
     const result = tipping
       ? { rental_id: input.rental_id, trip_id: trip.trip_id, tipped: true, amount_usd: amount, note: input.note ?? null, ...stamp(), data_source: dataSource }
       : { rental_id: input.rental_id, trip_id: trip.trip_id, exited: true, ...stamp(), data_source: dataSource, amount_usd: simExitPrice };
-    const payment = await charge(request, env, { ...terms, amount, scope: path + ':' + input.rental_id + ':' + trip.trip_id, result, free: false, recoverX402: true });
+    const billed = new URL(request.url);
+    billed.searchParams.delete('rental_token');
+    const payment = await charge(isProbe(request) || billed.search === new URL(request.url).search ? request : new Request(billed, request),
+      env, { ...terms, amount, scope: path + ':' + input.rental_id + ':' + trip.trip_id, result, free: false, recoverX402: true });
     if (!payment.ok) return payment;
     const { headers: paid, body } = await reply(payment);
     const { next, ...saved } = body;
@@ -298,6 +305,7 @@ export function createSimRoutes({ charge = chargeForResult, isProbe = isRouteHea
       return Response.json({ ...saved, error: 'sim_update_pending', charged: true,
         next_step: 'Retry with the same payment credential or prepaid key; do not send a new payment.' }, { status: 503, headers: paid });
     }
+    if (applied.status !== 200) return Response.json({ ...saved, ...applied.body, charged: true }, { status: applied.status, headers: paid });
     return Response.json({ ...saved, ...applied.body, next: next ?? [] }, { headers: paid });
   }
 
