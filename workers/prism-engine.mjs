@@ -452,7 +452,7 @@ function publicCapybara(capy, now) {
     activity: capy.order ? 'walking to the bar' : capy.activity, place: capy.place, partner: capy.partner,
     needs: Object.fromEntries(Object.entries(capy.needs).map(([key, value]) => [key, Math.round(value)])),
     mood: capy.mood, mood_label: moodLabel(capy.mood), thought: capy.thought,
-    controlled_by: capy.controller ? { kind: capy.controller.kind, agent: capy.controller.kind === 'demo' ? 'Spectator demo' : capy.controller.agent,
+    controlled_by: capy.controller ? { kind: capy.controller.kind, agent: capy.controller.kind === 'demo' ? 'Trial agent' : capy.controller.agent,
       expires_at: iso(capy.controller.expires_at) } : null,
     trip: trip && { trip_id: trip.trip_id, phase: trip.phase, intensity: trip.intensity, remaining_seconds: trip.remaining_seconds,
       effects: trip.effects, locked: trip.locked },

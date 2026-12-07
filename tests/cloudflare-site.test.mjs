@@ -65,7 +65,7 @@ test('the Capybaras spectator page, catalog and API documentation resolve togeth
   for (const path of ['/prism-bar', '/prism-bar/']) {
     const page = await get(path);
     assert.equal(page.status, 200);
-    assert.match(await page.text(), /id="demo-button"/);
+    { const text = await page.text(); assert.match(text, /id="spot-panel"/); assert.doesNotMatch(text, /id="demo-button"/); }
   }
   assert.match(await (await get('/prism-bar/prism-bar.js')).text(), /\/api\/prism-bar\/world/);
   const { free_tools: tools, pay_per_call: paid } = await (await get('/offer.json')).json();
