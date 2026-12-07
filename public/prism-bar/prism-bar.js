@@ -658,10 +658,13 @@ function drawParticles(dt) {
   ctx.globalAlpha = 1;
 }
 
-function nameTag(x, y, label, hue, locked) {
+function nameTag(x, y, label, hue, locked, boxes = []) {
   ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif';
   const textLabel = label + (locked ? ' · locked' : '');
   const w = ctx.measureText(textLabel).width + 22;
+  x = Math.min(canvas.width - w / 2 - 4, Math.max(w / 2 + 4, x));
+  for (let i = 0; i < 4 && overlaps(boxes, { x: x - w / 2, y: y + 10, w, h: 18 }); i += 1) y += 20;
+  boxes.push({ x: x - w / 2, y: y + 10, w, h: 18 });
   ctx.fillStyle = '#0b0a12c8';
   ctx.beginPath(); ctx.roundRect(x - w / 2, y + 10, w, 18, 9); ctx.fill();
   ctx.fillStyle = `hsl(${hue} 75% 60%)`;
@@ -671,15 +674,24 @@ function nameTag(x, y, label, hue, locked) {
   ctx.fillText(textLabel, x - w / 2 + 16, y + 23);
 }
 
-function thoughtBubble(x, y, thought, trip, hue, now) {
+function overlaps(boxes, box) {
+  return boxes.some((other) => box.x < other.x + other.w && other.x < box.x + box.w && box.y < other.y + other.h && other.y < box.y + box.h);
+}
+
+function thoughtBubble(x, y, thought, trip, hue, now, boxes) {
   ctx.font = 'italic 12.5px Georgia, serif';
   const words = thought.length > 54 ? thought.slice(0, 53) + '…' : thought;
   const width = ctx.measureText(words).width + 18;
   const top = Math.max(4, y - 126);
+  const box = { x: Math.min(canvas.width - width - 4, Math.max(4, x - width / 2)), y: top, w: width, h: 24 };
+  if (overlaps(boxes, box)) return;
+  boxes.push(box);
+  const tail = x;
+  x = box.x + width / 2;
   ctx.fillStyle = trip ? `hsla(${(hue + now / 30) % 360} 85% 92% / .95)` : '#fffffff0';
   ctx.beginPath(); ctx.roundRect(x - width / 2, top, width, 22, 11); ctx.fill();
-  ctx.beginPath(); ctx.arc(x - 4, top + 27, 3.5, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.arc(x - 1, top + 34, 2, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(tail - 4, top + 27, 3.5, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(tail - 1, top + 34, 2, 0, TAU); ctx.fill();
   ctx.fillStyle = '#24251f';
   ctx.textAlign = 'center';
   ctx.fillText(words, x, top + 15);
@@ -786,15 +798,18 @@ function frame(now) {
     ctx.fillStyle = '#ffffffa8';
     ctx.fillText(place.name.toUpperCase(), r.cx, r.y + r.h + 15);
   }
-  nameTag(bar.x * s - 100, juniperY - 30, 'Juniper · bartender', 40, false);
-  for (const capy of order) {
+  const tags = [];
+  nameTag(bar.x * s - 100, juniperY - 30, 'Juniper · bartender', 40, false, tags);
+  const ranked = [...order].sort((a, b) => Number(Boolean(b.controlled_by)) - Number(Boolean(a.controlled_by)) || Number(Boolean(b.trip)) - Number(Boolean(a.trip)));
+  for (const capy of ranked) {
     const look = looks.get(capy.id);
     const label = capy.name + (capy.controlled_by ? ` · ${capy.controlled_by.agent}` : '');
-    nameTag(look.x, look.y, label, capy.hue, capy.trip?.locked);
+    nameTag(look.x, look.y, label, capy.hue, capy.trip?.locked, tags);
   }
-  for (const capy of order) {
+  const bubbles = [];
+  for (const capy of ranked) {
     const look = looks.get(capy.id);
-    if (capy.thought && (capy.trip || capy.controlled_by || now - look.thoughtAt < 5000)) thoughtBubble(look.x, look.y, capy.thought, capy.trip, capy.hue, now);
+    if (capy.thought && (capy.trip || capy.controlled_by || now - look.thoughtAt < 5000)) thoughtBubble(look.x, look.y, capy.thought, capy.trip, capy.hue, now, bubbles);
   }
 }
 
