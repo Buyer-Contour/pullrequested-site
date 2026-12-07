@@ -3728,6 +3728,60 @@ test('wallet RPC redirects are not followed and leave the request uncharged', as
   assert.ok(fetchMock.mock.calls.every(({ arguments: [, init] }) => init.redirect === 'manual'));
 });
 
+test('wallet check retries one transient failure after fallback and restarts at a fresh finalized block', async (t) => {
+  for (const mode of ['timeout', 'http_503', 'http_429', 'rpc_rate_limit']) {
+    await t.test(mode, async (t) => {
+      const { env, request, dbs } = fixture();
+      const providers = [];
+      let preferredAttempts = 0;
+      let firstSignal;
+      t.mock.method(globalThis, 'fetch', async (input, init) => {
+        const url = new URL(input).origin;
+        const { method, id } = JSON.parse(init.body);
+        if (method === 'eth_chainId') {
+          providers.push(url);
+          if (url === env.BASE_RPC_URL) preferredAttempts++;
+        }
+        if (url === 'https://mainnet.base.org') return new Response(null, { status: 403 });
+        if (url === 'https://base-rpc.publicnode.com') {
+          return new Response(null, { status: 429, headers: { 'Retry-After': '30' } });
+        }
+        assert.equal(url, env.BASE_RPC_URL);
+        if (preferredAttempts === 1 && method === 'eth_getBalance') {
+          firstSignal = init.signal;
+          if (mode === 'timeout') throw new DOMException('Timed out', 'TimeoutError');
+          if (mode === 'rpc_rate_limit') return Response.json({ jsonrpc: '2.0', id, error: { code: -32005 } });
+          return new Response(null, { status: Number(mode.slice(-3)) });
+        }
+        return walletRpc(init, preferredAttempts === 1 ? '0x42' : '0x43');
+      });
+      const response = await request(walletCheckPath + '?address=' + walletCheckExample);
+      assert.equal(response.status, 402);
+      assert.ok(response.headers.has('Payment-Required'));
+      assert.equal(firstSignal.aborted, true);
+      assert.deepEqual(providers, [env.BASE_RPC_URL, 'https://mainnet.base.org', 'https://base-rpc.publicnode.com', env.BASE_RPC_URL]);
+      assert.equal(dbs.get(Challenge.fromResponse(response).id).kv.get('result').result.block_number, 67);
+    });
+  }
+});
+
+test('wallet check skips a long upstream Retry-After and returns a free 503', async (t) => {
+  const { env, request, dbs } = fixture();
+  const diagnostics = t.mock.method(console, 'warn', () => {});
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (input) => new URL(input).origin === env.BASE_RPC_URL
+    ? new Response(null, { status: 429, headers: { 'Retry-After': '30' } })
+    : new Response(null, { status: 403 }));
+  const response = await request(walletCheckPath + '?address=' + walletCheckExample);
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Retry-After'), '30');
+  assert.equal((await response.json()).charged, false);
+  assert.equal(fetchMock.mock.callCount(), 6);
+  assert.equal(dbs.size, 0);
+  assert.deepEqual(diagnostics.mock.calls.map(({ arguments: args }) => args), [
+    ['wallet_check_source_unavailable', { rpc_failures: ['http_429', 'http_403', 'http_403'] }],
+  ]);
+});
+
 test('wallet POST settles x402 through CDP only after a complete fallback snapshot and dedupes by address and UTC date', async (t) => {
   const { env, request } = fixture();
   env.CDP_API_KEY_ID = 'test-only';

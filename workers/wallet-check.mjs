@@ -1,5 +1,5 @@
 import { encodeFunctionData, formatEther, formatUnits, getAddress, parseAbi, zeroAddress } from 'viem';
-import { chargeForResult, failure } from './pay-per-call.mjs';
+import { chargeForResult, failure, logRouteHealthFailure } from './pay-per-call.mjs';
 import { nextLinksSchema } from './next-routes.mjs';
 import { baseNetwork, baseUsdc } from './pay-per-call-x402.mjs';
 import { walletCheckReportPath } from './wallet-check-report.mjs';
@@ -16,6 +16,8 @@ const gaps = [
 ];
 const defaultRpc = 'https://mainnet.base.org';
 const fallbackRpc = 'https://base-rpc.publicnode.com';
+const snapshotTimeoutMs = 2500;
+const retryDelayMs = 150;
 const retryAfter = '30';
 const balanceAbi = parseAbi(['function balanceOf(address owner) view returns (uint256)']);
 const addressPattern = /^0x[0-9a-fA-F]{40}$/;
@@ -111,7 +113,12 @@ function safeInteger(value) {
 }
 
 async function readSnapshot(url, address, watchOnly = false) {
-  const signal = AbortSignal.timeout(2500);
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(snapshotTimeoutMs)]);
+  const parallel = (reads) => Promise.all(reads).catch((error) => {
+    controller.abort();
+    throw error;
+  });
   let id = 0;
   async function rpc(method, params) {
     const requestId = ++id;
@@ -120,14 +127,16 @@ async function readSnapshot(url, address, watchOnly = false) {
       body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }),
     });
     const cause = { upstreamStatus: response.status, upstreamRay: response.headers.get('CF-Ray') };
-    if (!response.ok) throw new Error('base_rpc_unavailable', { cause });
+    if (!response.ok) {
+      throw new Error('base_rpc_unavailable', { cause: { ...cause, retryAfter: response.headers.get('Retry-After') } });
+    }
     const data = await response.json();
     if (data?.jsonrpc !== '2.0' || data.id !== requestId || data.error || !Object.hasOwn(data, 'result')) {
-      throw new Error('invalid_rpc_response', { cause });
+      throw new Error('invalid_rpc_response', { cause: { ...cause, rpcCode: data?.error?.code } });
     }
     return data.result;
   }
-  const [chain, block] = await Promise.all([
+  const [chain, block] = await parallel([
     rpc('eth_chainId', []), rpc('eth_getBlockByNumber', ['finalized', false]),
   ]);
   if (quantity(chain) !== 8453n) throw new Error('wrong_rpc_chain');
@@ -139,7 +148,7 @@ async function readSnapshot(url, address, watchOnly = false) {
     if (typeof result !== 'string' || !/^0x[0-9a-f]{64}$/i.test(result)) throw new Error('invalid_rpc_balance');
     return BigInt(result);
   }
-  const [eth, usdc, registrations, code, nonce] = await Promise.all([
+  const [eth, usdc, registrations, code, nonce] = await parallel([
     rpc('eth_getBalance', [address, block.number]), balanceOf(baseUsdc), balanceOf(identityRegistry),
     ...(!watchOnly ? [
       rpc('eth_getCode', [address, block.number]), rpc('eth_getTransactionCount', [address, block.number]),
@@ -168,10 +177,39 @@ const fail = (error, status, headers) => failure(error, status, null, headers, s
 const terms = { amount: walletCheckPrice, description: 'Base wallet and ERC-8004 agent registration check',
   docsUrl: walletCheckDocs, source, discovery: walletCheckDiscovery };
 
+function rpcFailureReason(error) {
+  if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return 'timeout_or_abort';
+  const { upstreamStatus, rpcCode } = error?.cause ?? {};
+  if (upstreamStatus >= 300 && upstreamStatus <= 599) return 'http_' + upstreamStatus;
+  if ([429, -32005].includes(rpcCode)) return 'rpc_rate_limit';
+  if (error?.message === 'wrong_rpc_chain') return 'wrong_chain';
+  if (error?.message?.startsWith('invalid_rpc_') || error?.name === 'SyntaxError') return 'invalid_data';
+  return 'other';
+}
+
+function retryableRpcFailure(error, reason) {
+  if (reason === 'timeout_or_abort' || reason === 'rpc_rate_limit') return true;
+  const { upstreamStatus, retryAfter } = error?.cause ?? {};
+  if (upstreamStatus !== 429 && !(upstreamStatus >= 500 && upstreamStatus <= 599)) return false;
+  if (!retryAfter) return true;
+  const delay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+  return Number.isFinite(delay) && delay <= retryDelayMs;
+}
+
 export async function runWalletCheck(env, address, onRpcFailure) {
+  let retryUrl;
   for (const url of new Set([env.BASE_RPC_URL?.trim(), defaultRpc, fallbackRpc].filter(Boolean))) {
     try { return await readSnapshot(url, address); }
-    catch (error) { onRpcFailure?.(error); }
+    catch (error) {
+      const reason = rpcFailureReason(error);
+      onRpcFailure?.(error, reason);
+      if (!retryUrl && retryableRpcFailure(error, reason)) retryUrl = url;
+    }
+  }
+  if (retryUrl) {
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    try { return await readSnapshot(retryUrl, address); }
+    catch (error) { onRpcFailure?.(error, rpcFailureReason(error)); }
   }
   throw new Error('source_unavailable');
 }
@@ -191,13 +229,19 @@ export async function handleWalletCheck(request, env) {
     });
   }
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  const failures = [];
   try {
     if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'wallet-check:' + ip })).success) {
       return fail('wallet_check_rate_limited', 429, { 'Retry-After': '60' });
     }
-    const result = await runWalletCheck(env, address);
+    const result = await runWalletCheck(env, address, (error, reason) => {
+      failures.push(reason);
+      logRouteHealthFailure(request, 'wallet-check:wallet-rpc', error);
+    });
     return chargeForResult(request, env, { ...terms, scope: walletCheckPath + ':' + address, result, free: false });
-  } catch {}
+  } catch {
+    console.warn('wallet_check_source_unavailable', failures.length ? { rpc_failures: failures } : { stage: 'lookup_limit' });
+  }
   return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
     503, { 'Retry-After': retryAfter });
 }
