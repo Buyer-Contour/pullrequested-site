@@ -9,6 +9,7 @@ import { expireOutsidePayers, listOutsidePayers, outsidePayerStatsPath, recordOu
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
 import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
+import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails } from './pay-per-call-tempo.mjs';
 import { cdpFacilitator } from './pay-per-call-cdp.mjs';
 import { baseReader, baseSettlement, cdpSettlementInput, parseX402, usdUnits, x402Offer, x402Response } from './pay-per-call-x402.mjs';
@@ -71,6 +72,19 @@ export async function readPaidRouteStats(request, env) {
   }
 }
 
+export async function readInternalRouteRequests(request, env) {
+  const denied = ledgerReadError(request, env);
+  if (denied) return denied;
+  const { search } = new URL(request.url);
+  try {
+    return await env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName).fetch(
+      'https://results.internal' + internalRouteRequestsPath + search,
+    );
+  } catch {
+    return json({ error: 'route_requests_unavailable' }, 503);
+  }
+}
+
 function exportRecord(key, value) {
   if (value?.result?.watch_token) {
     const { watch_token, ...result } = value.result;
@@ -127,6 +141,7 @@ export function failure(error, status, sourceAt = null, headers, source, filter)
   const details = typeof error === 'string' ? { error } : { error: error.message, ...error.details };
   const nextStep = Object.hasOwn(paymentRecovery, details.error) ? paymentRecovery[details.error] : undefined;
   return json({ ...(status === 402 && { prepaid: prepaidSteps }), ...details, ...(nextStep && { next_step: nextStep }),
+    ...(status === 402 && { request_a_route: routeRequestLink }),
     ...(filter && { filter, snapshot_date: sourceAt?.slice(0, 10) ?? null }),
     data_source: source, source_retrieved_at: sourceAt }, status,
   details.error === 'company_receipt_pending' ? { 'Retry-After': '5', ...headers } : headers);
@@ -142,7 +157,8 @@ async function paymentError(response, sourceAt, advertise = false, x402, source,
   try { data = await response.json(); } catch {}
   if (x402) headers.set('Payment-Required', x402.header);
   return new Response(JSON.stringify({ ...(response.status === 402 && { prepaid: metadata?.payment_options?.prepaid ?? prepaidSteps }),
-    ...data, ...x402?.legacy, ...metadata, data_source: source, source_retrieved_at: sourceAt }), {
+    ...data, ...x402?.legacy, ...metadata, ...(response.status === 402 && { request_a_route: routeRequestLink }),
+    data_source: source, source_retrieved_at: sourceAt }), {
     status: response.status, headers,
   });
 }
@@ -541,6 +557,7 @@ export class PayPerCallLedger {
     if (path === ledgerExportPath) return exportLedgerPage(request, this.storage);
     if (path === followOnStatsPath) return listFollowOns(request, this.storage);
     if (path === outsidePayerStatsPath) return listOutsidePayers(request, this.storage);
+    if (path === internalRouteRequestsPath) return handleRouteRequestsStorage(request, this.storage);
     if (request.method === 'GET' && (path === walletCheckReportIdPath || path.startsWith(walletCheckReportPath))) {
       return walletCheckReportResponse(this.storage, url);
     }
