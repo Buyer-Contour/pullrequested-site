@@ -359,6 +359,9 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', nameLookupPath],
     ['GET', webReadPath],
     ['GET', '/api/mpp/listing-check'],
+    ['GET', '/api/mpp/sim-body'],
+    ['GET', '/api/mpp/sim-exit'],
+    ['GET', '/api/mpp/sim-tip'],
     ['GET', '/offer.json'],
     ['GET', '/quote/'],
   ]);

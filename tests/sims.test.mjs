@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { act, advance, createWorld, drug, exitTrip, order, possess, sense, snapshot, tip, tripSeconds, tripState } from '../workers/sim-engine.mjs';
+import {
+  SimWorld, createSimRoutes, handleSimsBody, handleSimsDemo, handleSimsWorld, hashToken, simBodyDiscovery, simBodyPath, simBodyPrice,
+  simExitPath, simExitPrice, simTipDiscovery, simTipPath,
+} from '../workers/sims.mjs';
+
+const start = Date.parse('2026-12-07T22:00:00Z');
+const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+
+function simEnv(clock) {
+  const values = new Map();
+  const object = new SimWorld({ storage: { kv: {
+    get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)),
+  } } }, {});
+  object.now = () => clock.now;
+  return { values, object, env: { SIM_WORLD: { getByName: (name) => {
+    assert.equal(name, 'main');
+    return { fetch: (url, init) => object.fetch(new Request(url, init)) };
+  } } } };
+}
+
+function serve(world, sim, now) {
+  order(world, sim, now);
+  let at = now;
+  while (!sim.trip && at < now + 60_000) { at += 1000; advance(world, at); }
+  assert.ok(sim.trip, 'Juniper serves Prism once the body reaches the bar');
+  return at;
+}
+
+test('the world runs residents and a bartender, and they move, chat and think on their own', () => {
+  const world = createWorld(start, 7);
+  assert.equal(world.sims.length, 8);
+  assert.equal(world.bartender.name, 'Juniper');
+  const before = world.sims.map(({ x, y }) => [x, y]);
+  for (let at = start; at <= start + 120_000; at += 5000) advance(world, at);
+  assert.ok(world.sims.some(({ x, y }, index) => x !== before[index][0] || y !== before[index][1]));
+  assert.ok(world.events.some(({ kind }) => kind === 'thought' || kind === 'chat'));
+  const view = snapshot(world, start + 120_000);
+  assert.deepEqual(Object.keys(view.sims[0].needs).sort(), ['comfort', 'energy', 'fun', 'hunger', 'social']);
+  assert.ok(view.sims.every(({ mood_label }) => typeof mood_label === 'string'));
+});
+
+test('Prism is the only drug: served at the bar, locked for the whole trip, then afterglow and a tip', () => {
+  const world = createWorld(start, 3);
+  const sim = possess(world, { rental_id: 'r1', token_hash: 'h', agent: 'tester', kind: 'agent', seconds: 60, now: start });
+  const served = serve(world, sim, start);
+  assert.equal(world.bartender.served, 1);
+  assert.deepEqual(order(world, sim, served), { error: 'trip_in_progress', status: 409 });
+  const peak = tripState(sim.trip, sim.trip.started_at + tripSeconds * 450);
+  assert.equal(peak.phase, 'peak');
+  assert.equal(peak.locked, true);
+  assert.deepEqual(Object.keys(peak.effects), drug.effects);
+  assert.ok(peak.effects.euphoria > 0.8 && peak.effects.synesthesia > 0.5 && peak.effects.time_dilation > 2 && peak.effects.wonder > 0.5);
+  advance(world, served + 70_000);
+  assert.ok(sim.controller, 'a rental cannot lapse mid-trip');
+  const felt = sense(world, sim, served + 70_000);
+  assert.equal(felt.experience.locked, true);
+  assert.ok(felt.perception.sensory_gain > 1);
+  assert.ok(felt.perception.sounds.some(({ synesthesia }) => synesthesia?.color));
+  assert.ok(felt.rental.locked_until);
+  assert.deepEqual(tip(world, sim, sim.trip.id, '0.01', null, served), { error: 'trip_not_finished', status: 409 });
+  let at = served + 70_000;
+  while (sim.trip) { at += 5000; advance(world, at); }
+  assert.ok(sim.lastTrip.subjective > tripSeconds, 'time dilation stretches subjective time');
+  assert.equal(sim.lastTrip.early, false);
+  assert.deepEqual(tip(world, sim, sim.lastTrip.id, '0.01', 'thanks', at), { ok: true });
+  assert.equal(world.bartender.tips_usd, '0.01');
+  assert.match(world.events.at(-1).text, /tips Juniper 0\.01 USDC: “thanks”/);
+});
+
+test('only the separate exit path ends a trip early, and actions cannot', () => {
+  const world = createWorld(start, 5);
+  const sim = possess(world, { rental_id: 'r2', token_hash: 'h', agent: 'tester', kind: 'agent', seconds: 600, now: start });
+  const served = serve(world, sim, start);
+  act(world, sim, { action: 'goto', place: 'beds' }, served);
+  act(world, sim, { action: 'autopilot' }, served);
+  advance(world, served + 10_000);
+  assert.equal(tripState(sim.trip, served + 10_000).locked, true);
+  assert.deepEqual(exitTrip(world, sim, 'wrong', served), { error: 'trip_not_active', status: 409 });
+  assert.deepEqual(exitTrip(world, sim, sim.trip.id, served + 10_000), { ok: true });
+  assert.equal(sim.trip, null);
+  assert.equal(sim.lastTrip.early, true);
+});
+
+test('the Durable Object world persists rentals, enforces rental tokens and serves spectators for free', async () => {
+  const clock = { now: start };
+  const { env, values, object } = simEnv(clock);
+  const world = await handleSimsWorld(new Request('https://phantompipe.com/api/sims/world'), env);
+  assert.equal(world.status, 200);
+  const view = await world.json();
+  assert.equal(view.drug.name, 'Prism');
+  assert.equal(view.sims.length, 8);
+  assert.equal((await handleSimsWorld(new Request('https://phantompipe.com/api/sims/world?since=x'), env)).status, 400);
+  const demo = await (await handleSimsDemo(new Request('https://phantompipe.com/api/sims/demo', { method: 'POST' }), env)).json();
+  assert.match(demo.rental_token, /^[A-Za-z0-9_-]{43}$/);
+  assert.ok(values.get('world').sims.some(({ controller }) => controller?.rental_id === demo.rental_id));
+  assert.ok(!JSON.stringify(values.get('world')).includes(demo.rental_token), 'only a hash of the token is stored');
+  const call = (path, init = {}, token = demo.rental_token) => handleSimsBody(new Request('https://phantompipe.com/api/sims/bodies/' + path,
+    { ...init, headers: { Authorization: 'Bearer ' + token } }), env, path);
+  assert.equal((await call(demo.rental_id, {}, 'B'.repeat(43))).status, 404);
+  const sensed = await (await call(demo.rental_id)).json();
+  assert.equal(sensed.experience.phase, 'ordered', 'demo bodies order Prism automatically');
+  const blocked = await call(demo.rental_id + '/act', { method: 'POST', body: JSON.stringify({ action: 'goto', place: 'beds' }) });
+  assert.equal(blocked.status, 409);
+  const said = await (await call(demo.rental_id + '/act', { method: 'POST', body: JSON.stringify({ action: 'say', text: 'hello' }) })).json();
+  assert.equal(said.ok, true);
+  for (let i = 0; i < 30 && !(await (await call(demo.rental_id)).json()).experience.locked; i += 1) clock.now += 2000;
+  const locked = await (await call(demo.rental_id)).json();
+  assert.equal(locked.experience.locked, true);
+  assert.equal((await call(demo.rental_id + '/dose', { method: 'POST' })).status, 409);
+  object.world = null;
+  const reloaded = await (await call(demo.rental_id)).json();
+  assert.equal(reloaded.experience.trip_id, locked.experience.trip_id, 'state survives a Durable Object restart');
+  const busy = [];
+  for (let i = 0; i < 3; i += 1) busy.push((await handleSimsDemo(new Request('https://phantompipe.com/api/sims/demo', { method: 'POST' }), env)).status);
+  assert.deepEqual(busy, [200, 200, 503]);
+});
+
+function fakeCharge() {
+  const charges = [];
+  const charge = async (request, env, options) => {
+    if (options.discoveryOnly) return Response.json({ discovery_only: true, ...options.discoveryOnly }, { status: 402 });
+    if (!request.headers.has('Authorization')) return Response.json({ error: 'payment_required', amount: options.amount }, { status: 402 });
+    charges.push({ scope: options.scope, amount: options.amount });
+    return Response.json(options.result);
+  };
+  return { charges, charge };
+}
+
+test('paid rental, early exit and tip only charge for valid locked or finished trips', async () => {
+  const clock = { now: start };
+  const { env } = simEnv(clock);
+  const { charge, charges } = fakeCharge();
+  const routes = createSimRoutes({ charge, isProbe: () => false });
+  const paid = { headers: { Authorization: 'Bearer prepaid-test' } };
+  for (const [handler, path] of [[routes.rent, simBodyPath], [routes.exit, simExitPath], [routes.tip, simTipPath]]) {
+    for (const init of [{}, { method: 'POST' }]) {
+      const bare = await handler(new Request('https://phantompipe.com' + path, init), env);
+      assert.equal(bare.status, 402);
+      assert.equal((await bare.json()).discovery_only, true);
+    }
+  }
+  assert.equal(charges.length, 0);
+  assert.equal((await routes.rent(new Request('https://phantompipe.com' + simBodyPath + '?agent=%3Cbad%3E'), env)).status, 400);
+  const quote = await routes.rent(new Request('https://phantompipe.com' + simBodyPath + '?agent=tester'), env);
+  assert.equal((await quote.json()).amount, simBodyPrice);
+  const rental = await (await routes.rent(new Request('https://phantompipe.com' + simBodyPath + '?agent=tester', paid), env)).json();
+  assert.equal(rental.rental_seconds, 600);
+  assert.equal(rental.drug.name, 'Prism');
+  const trip = (handler, path, extra = '') => handler(new Request('https://phantompipe.com' + path
+    + `?rental_id=${rental.rental_id}&rental_token=${rental.rental_token}` + extra, paid), env);
+  const notLocked = await trip(routes.exit, simExitPath);
+  assert.equal(notLocked.status, 409);
+  assert.equal((await notLocked.json()).charged, false);
+  const sense = (init = {}) => handleSimsBody(new Request(rental.sense_url + (init.verb ?? ''),
+    { method: init.verb ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + rental.rental_token } }), env,
+    rental.rental_id + (init.verb ?? ''));
+  assert.equal((await sense({ verb: '/dose' })).status, 200);
+  for (let i = 0; i < 30 && !(await (await sense()).json()).experience.locked; i += 1) clock.now += 2000;
+  assert.equal((await trip(routes.tip, simTipPath, '&amount=0.01')).status, 409);
+  assert.equal((await trip(routes.tip, simTipPath, '&amount=2')).status, 400);
+  const exited = await trip(routes.exit, simExitPath);
+  assert.equal(exited.status, 200);
+  assert.equal((await exited.json()).exited, true);
+  assert.equal(charges.at(-1).amount, simExitPrice);
+  assert.equal((await (await sense()).json()).experience.phase, 'sober');
+  const tipped = await (await trip(routes.tip, simTipPath, '&amount=0.25&note=Juniper%20rules')).json();
+  assert.equal(tipped.tipped, true);
+  assert.equal(tipped.bartender.tips_usd, '0.25');
+  assert.equal(charges.at(-1).amount, '0.25');
+  assert.equal((await trip(routes.tip, simTipPath, '&amount=0.25')).status, 409);
+  assert.deepEqual(charges.map(({ amount }) => amount), [simBodyPrice, simExitPrice, '0.25']);
+});
+
+test('Sim schemas use no regex lookarounds and the /sims page ships its spectator controls', () => {
+  for (const schema of [simBodyDiscovery.querySchema, simTipDiscovery.querySchema, simBodyDiscovery.outputSchema]) {
+    assert.doesNotMatch(JSON.stringify(schema), /\(\?[=!<]/);
+  }
+  const html = read('public/sims/index.html');
+  for (const id of ['world', 'demo-button', 'stream', 'roster', 'trip-meter', 'bar-tips']) assert.match(html, new RegExp(`id="${id}"`));
+  assert.match(html, /src="\/sims\/sims\.js"/);
+  const script = read('public/sims/sims.js');
+  assert.match(script, /fetch\('\/api\/sims\/world\?since='/);
+  assert.match(script, /fetch\('\/api\/sims\/demo', \{ method: 'POST' \}\)/);
+  assert.doesNotMatch(html + script, /Clay|Matthew|0x1f31A5bFf4F43e6a7670D1125f52d8a845d9C85F/i);
+});
+
+test('wrangler binds the shared world with a new SQLite migration', () => {
+  const config = read('wrangler.site.toml');
+  assert.match(config, /name = "SIM_WORLD"\nclass_name = "SimWorld"/);
+  assert.match(config, /tag = "sims-v1"\nnew_sqlite_classes = \["SimWorld"\]/);
+});
+
+test('hashToken is a stable SHA-256 hex digest', async () => {
+  assert.equal(await hashToken('a'), 'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb');
+});

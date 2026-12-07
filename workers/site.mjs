@@ -40,6 +40,10 @@ import { handleWeather, weatherDiscovery, weatherPath } from './weather.mjs';
 import { handleWebRead, webReadExample, webReadPath } from './web-read.mjs';
 import { handleNameLookup, nameLookupExample, nameLookupPath } from './name-lookup.mjs';
 import { handleX402Check, x402CheckPath } from './x402-check.mjs';
+import {
+  createSimRoutes, handleSimsBody, handleSimsDemo, handleSimsWorld, simBodyPath, simExampleRental, simExampleToken, simExitPath, simTipPath,
+  simsBodiesPath, simsDemoPath, simsWorldPath,
+} from './sims.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
 export { RivalSnapshots } from './rival-changes.mjs';
 export { SecEdgar } from './sec-filings.mjs';
@@ -47,8 +51,11 @@ export { SanctionsSnapshots } from './sanctions-sources.mjs';
 export { WalletWatches } from './wallet-watch.mjs';
 export { MetWeather } from './weather.mjs';
 export { IpLookupData } from './ip-lookup.mjs';
+export { SimWorld } from './sims.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult, isReadOnly: isRouteHealthProbe });
+const sims = createSimRoutes({ charge: chargeForResult, isProbe: isRouteHealthProbe });
+const simTrip = new URLSearchParams({ rental_id: simExampleRental, rental_token: simExampleToken });
 
 function x402Discovery(request, url) {
   const body = JSON.stringify({ version: 1, resources: [
@@ -74,6 +81,9 @@ function x402Discovery(request, url) {
     url.origin + counterpartyCheckPath + '?address=' + counterpartyCheckExample,
     url.origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
+    url.origin + simBodyPath + '?agent=example-agent',
+    url.origin + simExitPath + '?' + simTrip,
+    url.origin + simTipPath + '?' + simTrip + '&amount=0.01',
   ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
@@ -102,6 +112,8 @@ const pages = new Map([
   ['/receipts/', '/receipts/index.html'],
   ['/samples', '/receipts/index.html'],
   ['/samples/', '/receipts/index.html'],
+  ['/sims', '/sims/index.html'],
+  ['/sims/', '/sims/index.html'],
   ['/thanks', '/thanks/index.html'],
   ['/thanks/', '/thanks/index.html'],
 ]);
@@ -217,6 +229,12 @@ const site = {
     if (pathname === sanctionsCheckPath) return handleSanctionsCheck(request, env);
     if (pathname === counterpartyCheckPath) return handleCounterpartyCheck(request, env);
     if (pathname === webReadPath) return handleWebRead(request, env);
+    if (pathname === simBodyPath) return sims.rent(request, env, ctx);
+    if (pathname === simExitPath) return sims.exit(request, env, ctx);
+    if (pathname === simTipPath) return sims.tip(request, env, ctx);
+    if (pathname === simsWorldPath) return handleSimsWorld(request, env);
+    if (pathname === simsDemoPath) return handleSimsDemo(request, env);
+    if (pathname.startsWith(simsBodiesPath + '/')) return handleSimsBody(request, env, pathname.slice(simsBodiesPath.length + 1));
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);
       if (prepaid) return prepaid;

@@ -55,6 +55,8 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
     'get_weather_link',
     'get_fx_rate_link',
     'get_ip_lookup_link',
+    'get_sim_body_link',
+    'get_sims_world',
   ]);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /quote_request details are for direct HTTP intake/);
   assert.match(tools.find(({ name }) => name === 'get_uk_new_companies_link').description, /Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town/);
