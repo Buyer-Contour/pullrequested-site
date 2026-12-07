@@ -186,6 +186,14 @@ test('Capybara schemas use no regex lookarounds and the /prism-bar page ships it
   assert.match(script, /fetch\('\/api\/prism-bar\/world\?since='/);
   assert.match(script, /fetch\('\/api\/prism-bar\/demo', \{ method: 'POST' \}\)/);
   assert.doesNotMatch(html + script, /Clay|Matthew|0x1f31A5bFf4F43e6a7670D1125f52d8a845d9C85F/i);
+  for (const part of ['function drawCapybara', 'function expression', 'blinkUntil', 'function drawEmote']) assert.ok(script.includes(part), part);
+  for (const kind of ['happy', 'trip', 'talk', 'grin', 'sleepy', 'sad']) assert.match(script, new RegExp(`'${kind}'`));
+});
+
+test('the public world never uses the old product name', () => {
+  const files = ['public/prism-bar/index.html', 'public/prism-bar/prism-bar.js', 'public/prism-bar/prism-bar.css', 'public/offer.json', 'public/openapi.json',
+    'public/docs/index.html', 'public/llms.txt', 'public/.well-known/mcp.json', 'public/.well-known/x402.json', 'workers/prism-bar.mjs', 'workers/prism-engine.mjs', 'README.md'];
+  for (const file of files) assert.doesNotMatch(read(file), /\bsims?\b/i, file);
 });
 
 test('wrangler binds the shared world with a new SQLite migration', () => {
