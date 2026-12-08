@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { nextLinksSchema } from './next-routes.mjs';
+import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
 import { chargeForResult, isRouteHealthProbe } from './pay-per-call.mjs';
 import {
   act, advance, createWorld, demoSeconds, drug, exitTrip, maxBodies, order, places, possess, rentalSeconds, rentedBodies, sense,
@@ -351,11 +352,29 @@ export async function handleBarPlay(request, env, retreat = false) {
 }
 
 export async function handleRetreatWatch(request, env) {
-  if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed(request, 'GET, HEAD');
+  const url = new URL(request.url);
+  const suffix = url.pathname.slice(retreatWatchPath.length);
+  const starting = suffix === '/start';
+  if (starting ? request.method !== 'POST' : !['GET', 'HEAD'].includes(request.method)) {
+    return methodNotAllowed(request, starting ? 'POST' : 'GET, HEAD');
+  }
   if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
+  let input;
+  if (starting) {
+    if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') ?? '')) return fail('unsupported_media_type', 415);
+    try {
+      const raw = await request.text();
+      if (raw.length > 2048 || url.search) return fail('invalid_body', 400);
+      const body = JSON.parse(raw);
+      if (!body || Array.isArray(body) || typeof body !== 'object' || Object.keys(body).length) return fail('invalid_body', 400);
+    } catch { return fail('invalid_body', 400); }
+    input = { ip: await hashToken(request.headers.get('CF-Connecting-IP') ?? 'unknown') };
+  } else if (suffix && !idPattern.test(suffix.slice(1))) return fail('watch_not_found', 404);
   try {
-    const response = await worldCall(env, '/retreat/watch');
-    return new Response(request.method === 'HEAD' ? null : response.body, { status: response.status, headers: { ...headers, 'Content-Type': 'application/json' } });
+    const response = await worldCall(env, '/retreat/watch' + suffix, input);
+    const retryAfter = response.headers.get('Retry-After');
+    return new Response(request.method === 'HEAD' ? null : response.body, { status: response.status,
+      headers: { ...headers, 'Content-Type': 'application/json', ...(retryAfter && { 'Retry-After': retryAfter }) } });
   } catch { return fail('bar_unavailable', 503, retry); }
 }
 
@@ -433,11 +452,22 @@ export async function handleBarBody(request, env, rest) {
 
 export class PrismWorld {
   constructor(ctx, env) {
+    this.ctx = ctx;
     this.storage = ctx.storage;
     this.env = env;
     this.world = null;
     this.savedAt = 0;
     this.now = () => Date.now();
+  }
+
+  async alarm() {
+    if (this.watchAlarmRunning) return;
+    this.watchAlarmRunning = true;
+    try {
+      await advanceWatchJourney(this.storage, this.env.AI, this.now);
+    } finally {
+      this.watchAlarmRunning = false;
+    }
   }
 
   load(now) {
@@ -472,6 +502,15 @@ export class PrismWorld {
     }
     if (url.pathname === '/retreat/watch' && request.method === 'GET') {
       return Response.json(watchPrismRetreat(this.storage.kv, now));
+    }
+    if (url.pathname === '/retreat/watch/start' && request.method === 'POST') {
+      const { ip } = await request.json();
+      const { status, body } = await this.ctx.blockConcurrencyWhile(() => startWatchJourney(this.storage, ip, this.now()));
+      return Response.json(body, { status, headers: body.retry_after_s ? { 'Retry-After': String(body.retry_after_s) } : {} });
+    }
+    if (url.pathname.startsWith('/retreat/watch/') && request.method === 'GET') {
+      const snapshot = readWatchJourney(this.storage.kv, url.pathname.slice('/retreat/watch/'.length), now);
+      return snapshot ? Response.json(snapshot) : Response.json({ error: 'watch_not_found' }, { status: 404 });
     }
     if (url.pathname === '/retreat/reports') {
       if (request.method === 'GET') {
