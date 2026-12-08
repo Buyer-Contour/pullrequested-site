@@ -304,6 +304,23 @@ test('agents talk to each other: say reaches capybaras in earshot, "to" reaches 
   assert.ok(sense(world, b, start + 6000).heard.some(({ from }) => from.id === resident.id), 'and answer every sender, not just the first');
 });
 
+test('Play rejects simple POSTs before using the rate limiter or starting a session', async () => {
+  const { env, values } = capybaraEnv({ now: start });
+  let rateChecks = 0;
+  env.UK_COMPANY_LOOKUPS = { limit: () => { rateChecks += 1; return { success: true }; } };
+  const call = (headers, body) => site.fetch(new Request('https://phantompipe.com/api/prism-bar/play',
+    { method: 'POST', headers, body }), env);
+  for (const mediaType of [undefined, 'text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data']) {
+    const response = await call(mediaType && { 'Content-Type': mediaType }, mediaType && '{}');
+    assert.equal(response.status, 415);
+    assert.equal((await response.json()).error, 'unsupported_media_type');
+  }
+  assert.equal(rateChecks, 0);
+  assert.equal(values.size, 0);
+  assert.equal((await call({ 'Content-Type': 'application/json; charset=utf-8' }, '{}')).status, 200);
+  assert.equal(rateChecks, 1);
+});
+
 test('explicit Play makes one model call per turn, remembers dialogue and ends in afterglow', async () => {
   const calls = [];
   const clock = { now: start };
@@ -312,7 +329,7 @@ test('explicit Play makes one model call per turn, remembers dialogue and ends i
     return { response: 'Reply ' + calls.length };
   } });
   const call = (path, input) => site.fetch(new Request('https://phantompipe.com/api/prism-bar/' + path,
-    input === undefined ? undefined : { method: 'POST', body: JSON.stringify(input) }), env);
+    input === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }), env);
 
   assert.equal((await call('world')).status, 200);
   assert.equal((await call('play')).status, 405);

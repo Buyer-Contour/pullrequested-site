@@ -10433,6 +10433,7 @@
           "400": { "description": "Invalid input." },
           "404": { "description": "The conversation is unknown or expired." },
           "409": { "description": "The conversation is already complete or processing another turn." },
+          "415": { "description": "Content-Type must be application/json." },
           "429": { "description": "Play is rate limited or today’s seats have been used." },
           "503": { "description": "Prism Bar is temporarily unavailable." }
         }

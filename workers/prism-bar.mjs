@@ -330,6 +330,8 @@ export async function handleBarWorld(request, env) {
 
 export async function handleBarPlay(request, env) {
   if (request.method !== 'POST') return methodNotAllowed(request, 'POST');
+  const mediaType = request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
+  if (mediaType !== 'application/json') return fail('unsupported_media_type', 415);
   if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
   let input;
   try {
