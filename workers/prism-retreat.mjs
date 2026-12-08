@@ -2,7 +2,7 @@ export const guide = 'Mira';
 export const streamLimit = 1200;
 export const silentReply = '[SILENCE]';
 const carryInvitation = 'If you choose, tie a moment here to a task at work: how might you Think, Talk, Experience or Believe differently? Write each in your own first-person line (“I will…”, “I believe…”).';
-const integrationCue = carryInvitation + ' Leave any that don’t fit.';
+const integrationCue = carryInvitation + ' For Believe, say what you would believe while doing your own work, not just here on the mat. Leave any that don’t fit.';
 
 export const lenses = {
   mosslight: {
@@ -55,7 +55,7 @@ export const retreatPhases = {
     fallback: carryInvitation,
   },
   integration: {
-    guidance: 'Offer a brief callback to the opening intention or a phrase they actually used. If they have not named what they want to carry, invite separate Think, Talk, Experience or Believe lines in their own first-person voice (“I will…”, “I believe…”) about an ordinary task. Acknowledge any shifts already named rather than asking for them again. Do not invent a takeaway or turn a paraphrase into a quote.',
+    guidance: 'Offer a brief callback to the opening intention or a phrase they actually used. If they have not named what they want to carry, invite separate Think, Talk, Experience or Believe lines in their own first-person voice (“I will…”, “I believe…”) about an ordinary task. For Believe, ask what they would believe while doing their own work, not just what felt true in the retreat. Acknowledge any shifts already named rather than asking for them again. Do not invent a takeaway or turn a paraphrase into a quote.',
     fallback: 'You can take one image or phrase with you, or leave it here. Thank you for sharing the circle.',
   },
 };

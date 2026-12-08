@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { act, advance, createWorld, drug, exitTrip, order, possess, sense, snapshot, tip, tripSeconds, tripState } from '../workers/prism-engine.mjs';
 import { playPrism } from '../workers/prism-dialogue.mjs';
 import { advanceWatchJourney } from '../workers/prism-autonomous-watch.mjs';
-import { retreatIntegrationFile } from '../workers/prism-integration.mjs';
+import { integrationShifts, retreatIntegrationFile } from '../workers/prism-integration.mjs';
 import {
   PrismWorld, createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, hashToken, capybaraBodyDiscovery, capybaraBodyPath, capybaraBodyPrice,
   capybaraExitPath, capybaraExitPrice, capybaraTipDiscovery, capybaraTipPath,
@@ -976,6 +976,7 @@ test('Retreat caps model silence without overriding guest-chosen silence', async
   assert.match(prompts[2], /For their next message.*first-person shift each for Think, Talk, Experience and Believe/);
   assert.match(prompts[2], /ordinary task.*I will….*I believe…/);
   assert.match(final.stream_cue, /Think, Talk, Experience or Believe.*I will….*I believe…/);
+  assert.match(final.stream_cue, /For Believe, say what you would believe while doing your own work/);
 });
 
 test('Retreat preserves decimals and abbreviations inside practice sentences', async () => {
@@ -1156,7 +1157,7 @@ test('Retreat carry can privately replace a weak shift with a complete first-per
   const { body: finished } = await call({ play_id, action: 'stream', message: 'Think: ' + think + '\n**Believe**\n' + maxim });
   assert.deepEqual(finished.carry.missing, ['Talk', 'Experience']);
   assert.deepEqual(finished.carry.weak, ['Believe']);
-  assert.match(finished.carry.invite, /^Missing: Talk, Experience\. Restate in first person: Believe\./);
+  assert.match(finished.carry.invite, /^Missing: Talk, Experience\. Restate in first person for your own work: Believe\./);
   assert.match(finished.carry.invite, /one labelled line per named dimension: “Next time I \[ordinary task\], I will …”\. Tie each line to a moment from your trip\./);
   assert.doesNotMatch(finished.carry.invite, /\bThink\b/);
   assert.ok(finished.integration_file.markdown.includes('Believe: ' + maxim));
@@ -1181,6 +1182,76 @@ test('Retreat carry can privately replace a weak shift with a complete first-per
   assert.deepEqual(updated.turns, finished.turns);
   assert.equal(calls, 1);
   assert.equal((await carry('Talk: I will ask before sanding the seam.')).status, 409);
+});
+
+test('Retreat keeps a retreat-only Believe line but allows a work-grounded replacement', () => {
+  const believe = 'I believe a new reader begins wherever they are willing to lie down.';
+  const turns = [
+    { phase: 'preparation', visitor: 'I come to Prism Retreat to redraw the shelves of my own mind, moving every label until I see where a new reader would truly begin.' },
+    { phase: 'onset', visitor: 'Where does a new reader stand? Maybe in the doorway, maybe in the dust where the light lands crooked.' },
+    { phase: 'integration', visitor: 'Believe: ' + believe },
+  ];
+  const parsed = integrationShifts(turns);
+  assert.deepEqual(parsed.weak, ['Believe']);
+  assert.ok(retreatIntegrationFile({ lens: 'mosslight', turns }, start, parsed).markdown.includes('Believe: ' + believe));
+  assert.deepEqual(integrationShifts(turns, 'Believe: When I lie down, I will trust the lanterns.'), parsed);
+  const grounded = 'Next time I redraw the shelf map, I will trust where a new reader stops before moving another label.';
+  const replaced = integrationShifts(turns, 'Believe: ' + grounded);
+  assert.deepEqual(replaced.weak, []);
+  assert.deepEqual(replaced.shifts, [{ label: 'Believe', sentence: grounded }]);
+});
+
+test('Retreat preserves work-grounded shifts from the five passing Round 10 journeys', () => {
+  const cases = [
+    ["puppet repairer",
+      "I'm here to rest and unwind. Yes, I'll let my apprentice tie that last knot, and I'll just watch. Mostly.",
+      [
+        "Think: I can let the apprentice's knot stay a little lopsided and still call it finished work.",
+        "Talk: Next time I explain a puppet repair to a new apprentice, I will pause and let them name the next step before I speak, as I did when I watched the apprentice's thumb hesitate at the crossing.",
+        "Experience: Next time I hand someone a half-finished knot, I will sit with my paws still and feel the warm mat under my belly, as I did when the mountain air came through the window and nothing asked me to finish.",
+        "Believe: Next time I finish a task with someone else's hands, I will accept a slightly lopsided result as finished work, as I told myself when the apprentice's knot kept its own small correction.",
+      ]],
+    ["wetland illustrator",
+      "Maybe the blank parts are where the wetland actually lives. I think of the field guide, the editor's careful note that readers need to see the whole plant. My pencil wants to close every gap. Leaving a gap is not abandoning the drawing; it is trusting the eye that will look later and fill in the water and sky by itself.",
+      [
+        "Think: I will look at a blank margin as part of the plant's habitat rather than as a mistake in my draft.",
+        "Talk: I will tell the editor that a half-shown stem can be a complete truth about a wetland.",
+        "Experience: I will let the pencil lift before the urge to finish arrives, and notice what the eye fills in on its own.",
+        "Believe: I believe the reader's eye will complete the sky and the water if I leave room for it.",
+      ]],
+    ["pottery kiln scheduler",
+      "I'm the capybara scheduling the shared kiln firings. The schedule is only a sketch on butcher paper, smudged where I rubbed out three different plans, and the lines between names look like rivers that might flood. Say: who can take the second shelf? Shelves of bisqueware stacked like loaves, cones lined up in their little rows, a pencil behind my ear that I keep reaching for and forgetting.",
+      [
+        "Think: I will treat my schedule as a sketch that other hands are allowed to redraw, not a map only I can read.",
+        "Talk: I will ask for the second shelf out loud, in plain words, before the chalkboard shrinks any further.",
+        "Experience: I will let the kiln's hum be company instead of a warning, and notice when my hands start to feel like they belong to someone who has stayed too late.",
+        "Believe: I believe a shared firing day goes better when the people in it know where the cones are going.",
+      ]],
+    ["organ tuner",
+      "Arriving at Prism Retreat to tune the old rehearsal organ and let each note settle before I reach for the next. I keep thinking about the rehearsal organ in the corner, its pipes like a row of tall, patient animals waiting to be asked a question. I listen for the place where two sounds stop fighting and start leaning on each other. The warmth under my paws is starting to feel like a second skin, and the pipes keep leaning in, tall and patient, as if each one has been waiting all morning for me to remember its name.",
+      [
+        "Think: I will let a note finish its own sentence before I begin the next one, even when the work is waiting.",
+        "Talk: I will say \x22I am still listening\x22 aloud before I answer a question, so the answer has room to arrive.",
+        "Experience: I will notice when two sounds start leaning on each other, and treat that lean as the signal that something is ready.",
+        "Believe: I believe a thing that has been waiting all morning can be asked gently, and will answer in its own time.",
+      ]],
+    ["theater program editor",
+      "I keep picturing the proof folded in my bag, the margin notes crowding the edges, one stubborn typo in the cast list that I already know I'll find again. I'll be honest: I'm nervous about sending my imperfect program proof to the designer, but I'm ready to trust the process. I'm here to unwind and let my proofreading pencil rest.",
+      [
+        "Think: I will treat the cast list typo as one stripe of light among many, not the whole floor.",
+        "Talk: I will send the designer the proof with a short note that says it's not final yet and I'd value one fresh pair of eyes on the cast list.",
+        "Experience: I will let the pencil rest on the windowsill during the next edit pass and notice how my shoulders feel without it.",
+        "Believe: I believe a program can be imperfect and still do its job of welcoming people through the door.",
+      ]],
+  ];
+  for (const [guest, earlier, lines] of cases) {
+    const { shifts, weak, missing } = integrationShifts([
+      { phase: 'preparation', visitor: earlier },
+      { phase: 'integration', visitor: lines.join('\n') },
+    ]);
+    assert.deepEqual({ weak, missing }, { weak: [], missing: [] }, guest);
+    assert.deepEqual(shifts.map(({ label, sentence }) => label + ': ' + sentence), lines, guest);
+  }
 });
 
 test('Retreat carry is unavailable after an early exit', async () => {

@@ -250,7 +250,7 @@ function carryOffer(id, { missing, weak }) {
     weak,
     invite: missing.length || weak.length ? [
       missing.length && 'Missing: ' + missing.join(', ') + '.',
-      weak.length && 'Restate in first person: ' + weak.join(', ') + '.',
+      weak.length && 'Restate in first person for your own work: ' + weak.join(', ') + '.',
       'If you choose to carry, write one labelled line per named dimension: “Next time I [ordinary task], I will …”. Tie each line to a moment from your trip.',
     ].filter(Boolean).join(' ') : 'You named all four shifts in your own voice; there is nothing to add unless you choose to revise your own copy.',
     endpoint: '/api/prism-retreat/play',
@@ -266,7 +266,7 @@ function saveTurn(kv, id, play, retreat, remaining, now) {
   kv.put(playKey(id), play);
   const result = receipt(id, play, retreat, remaining);
   if (retreat && !remaining) {
-    const parsed = integrationShifts(play.turns.at(-1).visitor);
+    const parsed = integrationShifts(play.turns);
     result.integration_file = retreatIntegrationFile(play, now, parsed);
     result.carry = carryOffer(id, parsed);
   }
@@ -277,9 +277,8 @@ function carryRetreat(kv, id, play, message, now) {
   if (play.pending) return { status: 409, error: 'play_busy' };
   if (!play.insightsId) return { status: 409, error: 'carry_not_available' };
   if (play.carryUsed) return { status: 409, error: 'carry_already_used' };
-  const visitor = play.turns.at(-1).visitor;
-  const original = integrationShifts(visitor);
-  const parsed = integrationShifts(visitor, message);
+  const original = integrationShifts(play.turns);
+  const parsed = integrationShifts(play.turns, message);
   const integration_file = retreatIntegrationFile(play, now, parsed);
   if (parsed.missing.length === original.missing.length && parsed.weak.length === original.weak.length) {
     return { status: 400, error: 'no_new_shifts', integration_file, carry: carryOffer(id, parsed) };

@@ -65,7 +65,7 @@
       "play_url": "https://phantompipe.com/api/prism-retreat/play",
       "play_method": "POST",
       "carry": {
-        "available": "Once after integration and before the original journey expires, if a shift is missing or lacks first-person wording.",
+        "available": "Once after integration and before the original journey expires, if a shift is missing, lacks first-person wording, or has no recognizable connection to the guest’s work.",
         "url": "https://phantompipe.com/api/prism-retreat/play",
         "method": "POST",
         "content_type": "application/json",

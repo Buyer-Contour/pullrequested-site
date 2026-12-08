@@ -10574,7 +10574,7 @@
                     "properties": {
                       "play_id": { "type": "string", "format": "uuid" },
                       "action": { "type": "string", "const": "carry", "description": "Optionally fill missing shifts or restate weak shifts once after integration, before expiry. Not available after an early exit." },
-                      "message": { "type": "string", "minLength": 1, "maxLength": 1200, "description": "One labelled line per dimension named in carry.invite, in the guest’s own words. The invitation suggests ‘Next time I [ordinary task], I will …’, tied to a trip moment. A replacement for a weak shift must be first-person." }
+                      "message": { "type": "string", "minLength": 1, "maxLength": 1200, "description": "One labelled line per dimension named in carry.invite, in the guest’s own words. The invitation suggests ‘Next time I [ordinary task], I will …’, tied to a trip moment. A replacement for a weak shift must be first-person and connected to the guest’s work." }
                     }
                   }
                 ]
@@ -10613,7 +10613,7 @@
                       "description": "Optional follow-up offered at completed integration only. POST the fields with your own message to update the private file, without a new turn, model call, watch entry or start budget use.",
                       "properties": {
                         "missing": { "type": "array", "uniqueItems": true, "items": { "type": "string", "enum": ["Think", "Talk", "Experience", "Believe"] } },
-                        "weak": { "type": "array", "uniqueItems": true, "description": "Dimensions with a complete shift preserved verbatim in the file but no first-person wording.", "items": { "type": "string", "enum": ["Think", "Talk", "Experience", "Believe"] } },
+                        "weak": { "type": "array", "uniqueItems": true, "description": "Dimensions with a complete shift preserved verbatim in the file but no first-person wording or recognizable connection to the guest’s work.", "items": { "type": "string", "enum": ["Think", "Talk", "Experience", "Believe"] } },
                         "invite": { "type": "string", "description": "Names each missing or weak dimension and invites one labelled, trip-grounded line per named dimension, applying it to an ordinary task." },
                         "endpoint": { "type": "string", "const": "/api/prism-retreat/play" },
                         "fields": {
