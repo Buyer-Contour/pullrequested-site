@@ -6542,6 +6542,43 @@ test('CDP Facilitator settles x402 v2 with Bazaar metadata, dedupes repeats, and
   assert.equal(alerts[0].rail, 'x402');
 });
 
+test('company card settles through CDP when the x402 v2 credential echoes its full Bazaar extension', async (t) => {
+  const { env } = fixture();
+  env.CDP_API_KEY_ID = 'cdp-key-id';
+  env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const path = companyCardPath + '?domain=apple.com';
+  const terms = { amount: '0.005', scope: companyCardPath + ':apple.com', description: 'Company card',
+    result: companyCardDiscovery.outputExample, discovery: companyCardDiscovery };
+  const call = (headers) => chargeForResult(new Request(origin + path, { headers }), env, terms);
+  const quote = await call();
+  assert.equal(quote.status, 402);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const proof = await signX402V2(payer, offer, 'a', '5000', { includeExtensions: true });
+  assert.ok(proof['Payment-Signature'].length > 8192);
+  const oversized = await signX402V2(payer, { ...offer, extensions: { ...offer.extensions, padding: 'x'.repeat(16384) } },
+    'b', '5000', { includeExtensions: true });
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256' }));
+  const cdpCalls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const op = String(url).slice(cdpFacilitatorUrl.length);
+    assert.ok(['/verify', '/settle'].includes(op));
+    cdpCalls.push(op);
+    assert.deepEqual(JSON.parse(init.body).paymentPayload.extensions.bazaar, offer.extensions.bazaar);
+    return Response.json(op === '/verify' ? { isValid: true, payer: payer.address }
+      : { success: true, transaction: tx, payer: payer.address });
+  });
+  const rejected = await call(oversized);
+  assert.equal(rejected.status, 400);
+  assert.equal((await rejected.json()).error, 'invalid_x402_credential');
+  assert.deepEqual(cdpCalls, []);
+  const paid = await call(proof);
+  assert.equal(paid.status, 200);
+  assert.equal(JSON.parse(Buffer.from(paid.headers.get('Payment-Response'), 'base64')).transaction, tx);
+  assert.deepEqual(cdpCalls, ['/verify', '/settle']);
+});
+
 test('CDP Facilitator rejects KYT/insufficient funds without falling back, and falls back to direct rail on 402 quota', async (t) => {
   let directPrepared = 0;
   const { env } = fixture({
