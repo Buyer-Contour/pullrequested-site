@@ -460,7 +460,7 @@ export class PrismWorld {
     if (path === '/act') {
       const outcome = act(world, capy, body.input ?? {}, now);
       if (outcome.error) return respond({ error: outcome.error, actions: ['goto', 'move', 'say', 'chat', 'dance', 'rest', 'autopilot'], places: Object.keys(places) }, outcome.status);
-      return respond({ ok: true, detail: outcome.detail, ...sense(world, capy, now) });
+      return respond({ ok: true, detail: outcome.detail, ...(outcome.heard_by && { heard_by: outcome.heard_by }), ...sense(world, capy, now) });
     }
     return respond({ error: 'not_found' }, 404);
   }

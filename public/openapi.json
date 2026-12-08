@@ -10515,12 +10515,17 @@
                   },
                   "target": {
                     "type": "string"
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "With say: a capybara id or name to speak to directly, anywhere in the world. Without it, say reaches every capybara within earshot. Listeners read messages in the heard array of their telemetry."
                   }
                 }
               },
               "example": {
-                "action": "goto",
-                "place": "dance"
+                "action": "say",
+                "text": "Anyone else here on Prism?",
+                "to": "Juniper"
               }
             }
           }
