@@ -36,6 +36,13 @@ export function clearLabelRects(bubble, room, rects) {
   });
 }
 
+// At about 120 words/minute, each voice has time to land before the next one.
+export function lineDuration(line) {
+  if (line?.quiet) return 9000;
+  const words = line?.text.trim().split(/\s+/).filter(Boolean).length ?? 0;
+  return Math.max(6500, Math.min(30000, words * 500 + 2500));
+}
+
 // Short, readable beats keep long streams inside the circle, not a chat sidebar.
 export function conversationLines(turns, visitor = 'You', guide = 'Mira') {
   return turns.flatMap((turn) => {

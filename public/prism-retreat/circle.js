@@ -17,7 +17,6 @@ async function renderCircle() {
   camera.lookAt(0, .26, 0);
   const anchors = {};
   const seatHighlights = [];
-  let activeSeat = 'mira';
 
   const loader = new THREE.TextureLoader();
   const texture = async (path, color = true) => {
@@ -170,24 +169,21 @@ async function renderCircle() {
         label.style.setProperty('--x', x);
         label.style.setProperty('--y', y);
       }
-      if (String(activeSeat) === seat) {
-        const bubble = document.getElementById('stage-line');
-        bubble.style.setProperty('--x', x);
-        bubble.style.setProperty('--y', y);
-      }
     }
     document.dispatchEvent(new CustomEvent('retreat-layout'));
     renderer.render(scene, camera);
   };
   document.getElementById('scene-viewport').dataset.ready = 'true';
-  activeSeat = document.getElementById('stage-line').dataset.anchor ?? 'mira';
-  document.addEventListener('retreat-speaker', ({ detail: { seat } }) => {
-    activeSeat = seat;
+  const lightSpeaker = (seat) => {
     for (const [index, material] of seatHighlights.entries()) {
-      material.emissive.setHex(index === seat ? 0xc5a05e : 0x000000);
+      material.emissive.setHex(String(index) === String(seat) ? 0xc5a05e : 0x000000);
       material.emissiveIntensity = .25;
     }
     mira.intensity = seat === 'mira' ? 18 : 10;
+  };
+  lightSpeaker(document.getElementById('stage-line').dataset.anchor ?? 'mira');
+  document.addEventListener('retreat-speaker', ({ detail: { seat } }) => {
+    lightSpeaker(seat);
     draw();
   });
   draw();
