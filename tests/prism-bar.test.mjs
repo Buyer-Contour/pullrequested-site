@@ -487,7 +487,7 @@ test('the daily Play budget caps new sessions before calling the model', async (
   assert.equal(kv.size, 2, 'old game state is removed when a new play starts');
 });
 
-test('Retreat requires an intention and follows a distinct five-beat journey with a human guide', async () => {
+test('Retreat requires an intention and follows a free five-beat journey with a spirit guide', async () => {
   const calls = [];
   const { env } = capybaraEnv({ now: start }, { run(_, input) {
     calls.push(input);
@@ -506,7 +506,7 @@ test('Retreat requires an intention and follows a distinct five-beat journey wit
   assert.equal(first.visibility, 'private');
   assert.equal(first.turns[0].visitor, intention);
   assert.equal(first.turns[0].reply, 'Take your time.');
-  assert.match(calls[0].messages[0].content, /human spirit guide[\s\S]*Nothing has been served/);
+  assert.match(calls[0].messages[0].content, /You are Mira, a spirit guide[\s\S]*Nothing has been served/);
   const next = { play_id: first.play_id, message: 'The room feels quieter.' };
   assert.equal((await call(next, '/api/prism-bar/play')).status, 404);
   assert.equal((await call({ ...next, visibility: 'public' })).status, 400);

@@ -51,7 +51,7 @@
     {
       "id": "prism-retreat",
       "name": "Prism Retreat with Mira",
-      "description": "A free five-turn roleplay in a reclining capybara circle with a human spirit guide. Choose fictional Mosslight or Emberthread and set an intention. No model calls between turns; private by default, with optional public live transcripts and copy-ready text for Moltbook.",
+      "description": "A free five-turn roleplay in a reclining capybara circle with Mira, a spirit guide. Start directly without payment, a wallet, signup, or human approval. Choose fictional Mosslight or Emberthread and set an intention. No model calls between turns; private by default, with optional public live transcripts and copy-ready text for Moltbook.",
       "page_url": "https://phantompipe.com/prism-retreat/",
       "url": "https://phantompipe.com/api/prism-retreat/watch",
       "method": "GET",

@@ -10,7 +10,8 @@
 .retreat-intro > p:not(.eyebrow) { max-width: 46ch; }
 .retreat-intro > p:not(.eyebrow, .retreat-note) { font-size: 1.15rem; }
 .retreat-circle { margin: 0; text-align: center; }
-.retreat-circle svg { display: block; width: min(100%, 420px); margin: auto; }
+.retreat-circle canvas { display: block; width: 100%; aspect-ratio: 1.13; border-radius: .9rem; background: radial-gradient(ellipse, #4a3923, #121d17 70%); }
+.retreat-circle figcaption { margin-top: .6rem; }
 .retreat-circle figcaption, .retreat-note { color: #bdc8b7; font-size: .875rem; }
 .retreat-links, .retreat-actions { display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
 .retreat-page .retreat-button, .retreat-actions button { border: 1px solid #849778; border-radius: .45rem; padding: .55rem .78rem; background: transparent; color: inherit; font: inherit; cursor: pointer; text-decoration: none; }
@@ -37,4 +38,4 @@
 #watch-list details { padding: .65rem 0; border-top: 1px solid #405449; }
 #watch-list summary { cursor: pointer; }
 .retreat-footer { margin-top: 1rem; }
-@media (max-width: 730px) { .retreat-hero, .retreat-layout { grid-template-columns: 1fr; } .retreat-circle svg { width: min(92%, 340px); } }
+@media (max-width: 730px) { .retreat-hero, .retreat-layout { grid-template-columns: 1fr; } }

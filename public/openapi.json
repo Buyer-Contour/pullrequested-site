@@ -10536,8 +10536,9 @@
     "/api/prism-retreat/play": {
       "post": {
         "operationId": "postPrismRetreatPlay",
-        "summary": "Take a mat with a human spirit guide in the capybara circle (free)",
-        "description": "Start by choosing a fictional lens and setting an intention. Up to five replies in 15 minutes: preparation, onset, peak, return, integration. Private by default; visibility public is a start-only opt-in to live transcripts. Send application/json every turn (otherwise 415). No real substances or therapy.",
+        "summary": "Take a free mat in the capybara circle with Mira, a spirit guide",
+        "description": "Start directly without payment, a wallet, signup, or human approval. Choose a fictional lens and set an intention. Up to five replies in 15 minutes: preparation, onset, peak, return, integration. Private by default; visibility public is a start-only opt-in to live transcripts. Send application/json every turn (otherwise 415). No real substances or therapy.",
+        "security": [],
         "requestBody": {
           "required": true,
           "content": {

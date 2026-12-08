@@ -919,7 +919,10 @@ test('Cloudflare serves Prism Retreat at both directory paths', async () => {
   for (const path of ['/prism-retreat', '/prism-retreat/']) {
     const response = await get(path);
     assert.equal(response.status, 200, path);
-    assert.match(await response.text(), /<title>Prism Retreat/);
+    const page = await response.text();
+    assert.match(page, /<title>Prism Retreat/);
+    assert.match(page, /src="\/prism-retreat\/circle\.js"/);
+    assert.match(page, /<canvas id="retreat-scene" role="img"/);
   }
 });
 
