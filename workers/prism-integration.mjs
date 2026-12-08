@@ -34,10 +34,11 @@ const complete = (line) => /[.!?]["”’')\]]*$/u.test(line);
 const labels = ['Think', 'Talk', 'Experience', 'Believe'];
 const markdownPrefix = /^(?:(?:[-*+>]|\d+[.)]|#{1,6})\s+)*/u;
 const formattedLabel = /^[*_\x60]*(think|talk|experience|believe)[*_\x60]*\s*:[*_\x60]*\s*/iu;
-const firstPerson = /\bI(?:\s+\p{L}+|['’](?:ll|m|ve|d)\s+\p{L}+)/iu;
+const leadIn = /^(?:(?:when|after|before|if|while|once|next time|from now on|at work)\b[^,]*,\s*)/i;
+const firstPerson = /^I(?:\s+\p{L}+|['’](?:ll|m|ve|d)\s+\p{L}+)/iu;
 const incomplete = /^I(?:['’]ll|\s+(?:will|won['’]t|want to|plan to|intend to|choose to|now|no longer))\s*[.!?]?$/iu;
-const statedShift = /\bI(?:['’]ll|['’]m going to|\s+(?:will|won['’]t|now|no longer|(?:plan|intend|choose|want) to))\s+(?:not\s+)?(\p{L}+)/iu;
-const presentShift = /\bI\s+(\p{L}+)/iu;
+const statedShift = /^I(?:['’]ll|['’]m going to|\s+(?:will|won['’]t|now|no longer|(?:plan|intend|choose|want) to))\s+(?:not\s+)?(\p{L}+)/iu;
+const presentShift = /^I\s+(\p{L}+)/iu;
 const dimension = {
   Believe: /^(?:assume|believe|trust|doubt|accept|disbelieve)$/,
   Talk: /^(?:ask|say|speak|tell|reply|answer|listen|explain|share|write|name)$/,
@@ -53,14 +54,15 @@ function guestShifts(integration) {
     const label = line.match(formattedLabel);
     const body = label ? unwrapRetreatEmphasis(line.slice(label[0].length)).text : line;
     for (const sentence of sentences(body)) {
-      if (!eligible(sentence) || !complete(sentence) || /\?["”’')\]]*$/u.test(sentence) || !firstPerson.test(sentence) || incomplete.test(sentence)) continue;
+      const clause = sentence.replace(leadIn, '');
+      if (!eligible(sentence) || !complete(sentence) || /\?["”’')\]]*$/u.test(sentence) || !firstPerson.test(clause) || incomplete.test(clause)) continue;
       if (label) {
         const key = labels.find((entry) => entry.toLowerCase() === label[1].toLowerCase());
         if (!explicit.has(key)) explicit.set(key, sentence);
         break;
       }
       if (!/\b(?:will|won['’]t|I['’]ll|I['’]m going to|now|no longer|next time|when|plan to|intend to|choose to|want to|I believe)\b/iu.test(sentence)) continue;
-      const verb = (sentence.match(statedShift) ?? sentence.match(presentShift))?.[1].toLowerCase();
+      const verb = (clause.match(statedShift) ?? clause.match(presentShift))?.[1].toLowerCase();
       const key = Object.keys(dimension).find((entry) => dimension[entry].test(verb));
       if (key && !inferred.has(key)) inferred.set(key, sentence);
     }
