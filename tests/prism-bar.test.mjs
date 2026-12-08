@@ -291,6 +291,8 @@ test('agents talk to each other: say reaches capybaras in earshot, "to" reaches 
   assert.deepEqual(act(world, a, { action: 'say', text: 'hi', to: 'nobody' }, start), { error: 'invalid_target', status: 400 });
   const resident = world.capybaras.find((capy) => !capy.controller);
   act(world, a, { action: 'say', text: 'How is the bar tonight?', to: resident.id }, start + 2000);
+  act(world, b, { action: 'say', text: 'Me too?', to: resident.id }, start + 2000);
   for (let at = start + 2000; at <= start + 6000; at += 500) advance(world, at);
   assert.ok(sense(world, a, start + 6000).heard.some(({ from }) => from.id === resident.id), 'residents reply when spoken to');
+  assert.ok(sense(world, b, start + 6000).heard.some(({ from }) => from.id === resident.id), 'and answer every sender, not just the first');
 });

@@ -304,9 +304,10 @@ function stepCapybara(world, capy, now, dt) {
     capy.thought = soberThought(capy);
     addEvent(world, 'thought', capy, capy.thought, now);
   }
-  if (capy.reply && now >= capy.reply.at) {
-    const other = world.capybaras.find(({ id }) => id === capy.reply.to);
-    capy.reply = null;
+  const due = capy.replies?.[0];
+  if (due && now >= due.at) {
+    capy.replies = capy.replies.slice(1);
+    const other = world.capybaras.find(({ id }) => id === due.to);
     if (other && !capy.controller) residentReply(world, capy, other, now);
   }
   capy.mood = moodOf(capy, now);
@@ -370,7 +371,7 @@ export function possess(world, { rental_id, token_hash, agent, kind, seconds, no
   capy.order = null;
   capy.lastTrip = null;
   capy.heard = [];
-  capy.reply = null;
+  capy.replies = [];
   capy.last_command_at = now;
   addEvent(world, 'rental', capy, kind === 'demo'
     ? `A spectator takes ${capy.name} for a free ${Math.round(seconds / 60)}-minute demo.`
@@ -428,7 +429,9 @@ function say(world, capy, text, target, now) {
   const message = { seq: world.seq, at: iso(now), from: { id: capy.id, name: capy.name, agent: !!capy.controller }, to: target && { id: target.id, name: target.name }, text };
   for (const other of listeners) {
     other.heard = [...(other.heard ?? []), message].slice(-heardLimit);
-    if (!other.controller && target === other && !other.reply) other.reply = { to: capy.id, at: now + 2500 };
+    if (!other.controller && target === other && !(other.replies ?? []).some(({ to }) => to === capy.id)) {
+      other.replies = [...(other.replies ?? []), { to: capy.id, at: now + 2500 }].slice(-4);
+    }
   }
   return listeners.map(({ id, name }) => ({ id, name }));
 }
