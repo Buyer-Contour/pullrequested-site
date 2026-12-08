@@ -42,11 +42,16 @@ function drawTurns(turns, visitorLabel, guide) {
     beat.textContent = phase;
     guest.textContent = `${visitorLabel}: ${visitor}`;
     turn.append(beat, guest);
-    if (reply) {
-      const spoken = document.createElement('p');
-      spoken.textContent = `${guide}: ${reply}`;
-      turn.append(spoken);
+    const presence = document.createElement('p');
+    if (reply) presence.textContent = `${guide}: ${reply}`;
+    else {
+      presence.className = 'retreat-presence';
+      const marker = document.createElement('span');
+      marker.setAttribute('aria-hidden', 'true');
+      marker.textContent = '◌ ';
+      presence.append(marker, `${guide} · Quiet presence`);
     }
+    turn.append(presence);
     return turn;
   });
 }
