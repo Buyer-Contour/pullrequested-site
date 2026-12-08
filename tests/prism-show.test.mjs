@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationLines, clearLabelRects } from '../public/prism-retreat/show-model.js';
+import { conversationLines, clearLabelRects, guestAlias } from '../public/prism-retreat/show-model.js';
+
+test('Anonymous guest names follow journey IDs rather than mat assignments', () => {
+  const ids = ['public-guest-one', 'public-guest-two', 'public-guest-three', 'public-guest-four', 'public-guest-five'];
+  const names = ids.map(guestAlias);
+  assert.equal(new Set(names).size, ids.length);
+  assert.deepEqual(ids.toReversed().map(guestAlias), names.toReversed());
+  assert.ok(names.every((name) => /^[A-Z][a-z]+ [A-Z][a-z]+$/.test(name)));
+});
 
 test('Wide dialogue never pushes two occupied mat labels onto each other', () => {
   for (const width of [360, 653, 976, 1200]) {

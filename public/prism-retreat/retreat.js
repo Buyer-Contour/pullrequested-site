@@ -1,4 +1,4 @@
-import { conversationLines, clearLabelRects } from './show-model.js';
+import { conversationLines, clearLabelRects, guestAlias } from './show-model.js';
 
 const $ = (id) => document.getElementById(id);
 const intake = $('intake');
@@ -92,7 +92,7 @@ function paintLine() {
   $('next-line').disabled = !line || lineIndex === lines.length - 1;
   $('play-lines').disabled = !line;
   $('line-count').textContent = line ? `${lineIndex + 1} / ${lines.length}` : 'The room is quiet';
-  $('stage-speaker').textContent = line ? `${line.quiet ? '◌ ' : ''}${line.speaker}${line.role === 'guide' ? ' · spirit guide' : ' · in the circle'}` : 'Mira · spirit guide';
+  $('stage-speaker').textContent = line ? `${line.quiet ? '◌ ' : ''}${line.speaker}${line.role === 'guide' ? ' · spirit guide' : mode === 'watch' ? ` · guest on mat ${selectedSeat() + 1}` : ' · your mat'}` : 'Mira · spirit guide';
   $('stage-text').textContent = line?.text ?? (mode === 'join' ? 'There’s room for you here.' : 'The mats are quiet. A shared conversation will appear here.');
   $('stage-text').scrollTop = 0;
   $('stage-phase').textContent = line?.phase ?? (mode === 'join' ? 'Take a mat, or watch a shared journey' : 'Only opt-in journeys are shown');
@@ -124,11 +124,12 @@ function drawTurns(turns, visitorLabel, guide) {
 function showConversation({ start = 0, autoplay = false } = {}) {
   pause();
   const item = currentConversation();
-  lines = conversationLines(item?.turns ?? [], mode === 'join' ? 'You' : 'Capybara', item?.guide ?? 'Mira');
+  const guest = mode === 'join' ? 'You' : guestAlias(item?.id);
+  lines = conversationLines(item?.turns ?? [], guest, item?.guide ?? 'Mira');
   lineIndex = Math.max(0, Math.min(start, lines.length - 1));
-  $('journey').replaceChildren(...drawTurns(item?.turns ?? [], mode === 'join' ? 'You' : 'Capybara', item?.guide ?? 'Mira'));
-  $('transcript-context').textContent = item ? `${mode === 'join' ? 'Your' : lensNames[item.lens]} journey · ${item.turns.length}/5` : 'Nothing spoken yet';
-  $('scene-context').textContent = item ? `${lensNames[item.lens]} · ${mode === 'join' ? item.visibility : 'public'} journey` : 'Mira · spirit guide';
+  $('journey').replaceChildren(...drawTurns(item?.turns ?? [], guest, item?.guide ?? 'Mira'));
+  $('transcript-context').textContent = item ? `${mode === 'join' ? 'Your' : guest + '’s'} journey · ${item.turns.length}/5` : 'Nothing spoken yet';
+  $('scene-context').textContent = item ? mode === 'watch' ? `${guest} & ${item.guide ?? 'Mira'}` : `${lensNames[item.lens]} · ${item.visibility} journey` : 'Mira · spirit guide';
   paintSeats();
   paintLine();
   if (autoplay && lines.length && !reduceMotion.matches) {
@@ -161,14 +162,18 @@ function paintSeats() {
   for (const button of $('scene-seats').children) {
     const seat = Number(button.dataset.seat);
     const item = seatSessions[publicSeats.indexOf(seat)];
-    button.textContent = seat === 1 ? (session ? 'Your mat' : 'Your mat +') : item ? `${lensNames[item.lens]} · ${item.status === 'live' ? 'Live' : 'Recent'}` : 'Quiet mat';
+    button.textContent = seat === 1 ? 'You' : String(seat + 1).padStart(2, '0');
     button.dataset.occupied = seat === 1 ? !!session : !!item;
+    button.dataset.live = !!item && item.status === 'live';
     button.setAttribute('aria-pressed', seat === 1 ? mode === 'join' : mode === 'watch' && !!item && item.id === selectedId);
-    button.setAttribute('aria-label', seat === 1 ? 'Return to your mat' : item ? `Watch ${lensNames[item.lens]} journey, mat ${seat + 1}` : `Quiet mat ${seat + 1}, take your own mat`);
+    const description = seat === 1 ? 'Return to your mat' : item ? `Watch ${guestAlias(item.id)} with ${item.guide ?? 'Mira'}, ${item.status}, mat ${seat + 1}` : `Quiet mat ${seat + 1}, take your own mat`;
+    button.setAttribute('aria-label', description);
+    button.title = description;
   }
 }
 
 function paintWatch() {
+  paintSeats();
   const existing = new Map([...$('watch-list').children].map((button) => [button.dataset.id, button]));
   publicSessions.forEach((item, index) => {
     const button = existing.get(item.id) ?? document.createElement('button');
@@ -180,12 +185,12 @@ function paintWatch() {
       button.append(document.createElement('span'), document.createElement('small'));
       button.addEventListener('click', () => selectPublic(item.id));
     }
-    button.firstChild.textContent = `${lensNames[item.lens]} with ${item.guide}`;
-    button.lastChild.textContent = `${item.status === 'live' ? 'Live' : 'Recent'} · ${item.turns.length}/5 turns · Watch ↗`;
+    const mat = publicSeats[seatSessions.findIndex(({ id }) => id === item.id)];
+    button.firstChild.textContent = `${guestAlias(item.id)} & ${item.guide ?? 'Mira'}`;
+    button.lastChild.textContent = `${mat === undefined ? '' : `Mat ${mat + 1} · `}${lensNames[item.lens]} · ${item.status === 'live' ? 'Live' : 'Recent'} · ${item.turns.length}/5 turns`;
     if ($('watch-list').children[index] !== button) $('watch-list').insertBefore(button, $('watch-list').children[index] ?? null);
   });
   existing.forEach((button) => button.remove());
-  paintSeats();
   sceneSpeaker(lines[lineIndex]?.role ?? 'guide');
 }
 

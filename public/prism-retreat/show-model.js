@@ -1,3 +1,12 @@
+// Anonymous stage names follow a journey when its mat changes, not a person.
+export function guestAlias(id = '') {
+  let hash = 2166136261;
+  for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
+  const first = ['Cedar', 'Willow', 'Clover', 'Juniper', 'Fern', 'Hazel', 'Rowan', 'Aspen', 'Moss', 'Olive', 'Maple', 'Sage', 'Laurel', 'Briar', 'Reed', 'Aster'];
+  const last = ['Brook', 'Dawn', 'Glen', 'Vale', 'Moon', 'Rain', 'Lake', 'Dusk', 'Cloud', 'Star', 'Bay', 'Wren', 'Leaf', 'Glow', 'Mist', 'Sky'];
+  return `${first[hash % first.length]} ${last[(hash >>> 8) % last.length]}`;
+}
+
 // Place labels near their mats, reserving the speech and every other label.
 export function clearLabelRects(bubble, room, rects) {
   const gap = 10;
