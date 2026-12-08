@@ -341,7 +341,9 @@ export async function handleBarPlay(request, env, retreat = false) {
     input = await readInput(request, retreat ? ['play_id', 'message', 'lens', 'visibility', 'action'] : ['play_id', 'message', 'resident'], 4096) ?? {};
   } catch { return fail('invalid_body', 400); }
   try {
-    if (!await permitted(request, env, 'play')) return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
+    if ((!retreat || input.play_id === undefined) && !await permitted(request, env, 'play')) {
+      return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
+    }
     const response = await worldCall(env, retreat ? '/retreat/play' : '/play', input);
     return json(await response.json(), response.status);
   } catch { return fail('bar_unavailable', 503, retry); }

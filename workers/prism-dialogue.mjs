@@ -51,10 +51,28 @@ function retreatReply(output) {
   return prefix.match(/^.*[.!?]["”’]?(?=\s|$)/)?.[0] ?? prefix.replace(/\s+\S*$/, '') + '…';
 }
 
+function retreatMessages(turns, line, phase) {
+  const history = phase === 'integration' ? [turns[0], turns.at(-1)] : turns;
+  const guestMessage = (dialogue) => ({ role: 'user', content: 'Capybara guest: ' + JSON.stringify(dialogue) });
+  return [
+    ...history.flatMap(({ visitor, reply }) => [guestMessage(visitor), { role: 'assistant', content: reply }]),
+    guestMessage(line),
+  ];
+}
+
 async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat) {
   const started = Date.now();
+  const input = {
+    messages: [{ role: 'system', content: systemPrompt }, ...messages],
+    max_completion_tokens: 120,
+    chat_template_kwargs: { enable_thinking: false },
+  };
+  const metrics = retreat ? {
+    prompt_chars: input.messages.reduce((total, { content }) => total + content.length, 0),
+    max_completion_tokens: input.max_completion_tokens,
+  } : {};
   const fallbackReply = (reason) => {
-    console.warn('prism_model_fallback', { reason, phase, model: prismModel, elapsed_ms: Date.now() - started });
+    console.warn('prism_model_fallback', { reason, phase, model: prismModel, elapsed_ms: Date.now() - started, ...metrics });
     return { text: fallbackText, source: 'fallback' };
   };
   if (!ai) return fallbackReply('missing_binding');
@@ -63,11 +81,7 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
   let timer;
   try {
     const result = await Promise.race([
-      ai.run(prismModel, {
-        messages: [{ role: 'system', content: systemPrompt }, ...messages],
-        max_completion_tokens: 120,
-        chat_template_kwargs: { enable_thinking: false },
-      }, { signal: controller.signal }),
+      ai.run(prismModel, input, { signal: controller.signal }),
       new Promise((resolve) => { timer = setTimeout(() => resolve(deadline), timeout); }),
     ]);
     if (result === deadline) {
@@ -76,7 +90,16 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
     }
     const output = tidy(result?.choices?.[0]?.message?.content);
     const text = retreat ? retreatReply(output) : output.slice(0, 280).trim();
-    return text ? { text, source: 'model' } : fallbackReply('empty_response');
+    if (!text) return fallbackReply('empty_response');
+    if (retreat && phase === 'integration') {
+      console.info('prism_model_integration', {
+        phase, model: prismModel, elapsed_ms: Date.now() - started, ...metrics,
+        prompt_tokens: result?.usage?.prompt_tokens,
+        completion_tokens: result?.usage?.completion_tokens,
+        reasoning_tokens: result?.usage?.completion_tokens_details?.reasoning_tokens,
+      });
+    }
+    return { text, source: 'model' };
   } catch {
     return fallbackReply('provider_error');
   } finally {
@@ -182,11 +205,10 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
     fallbackText = fallback[phase];
   }
   const line = latest || 'Hey. Mind if I take the seat next to you?';
-  const messages = play.turns.flatMap(({ visitor, reply }) => [
+  const messages = retreat ? retreatMessages(play.turns, line, phase) : [...play.turns.flatMap(({ visitor, reply }) => [
     { role: 'user', content: visitor },
     { role: 'assistant', content: reply },
-  ]);
-  messages.push({ role: 'user', content: line });
+  ]), { role: 'user', content: line }];
 
   kv.put(playKey(id), { ...play, pending: true });
   const { text, source } = await generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat);
