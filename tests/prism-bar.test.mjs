@@ -663,6 +663,10 @@ test('Retreat distinguishes quiet actions from spoken answers across reply forma
     ['[Can I sit still?]', '[Can I sit still?]'], ['("I sit quietly.")', '("I sit quietly.")'],
     ['*Yes, you can stay.*', 'Yes, you can stay.'], ['*Yes, you can stay*.', 'Yes, you can stay.'],
     ['*Mira listens in silence.* Yes, you can keep the seam.', 'Yes, you can keep the seam.'],
+    ['Mira waits in silence, but you can leave whenever you like', 'Mira waits in silence, but you can leave whenever you like'],
+    ['Mira listens with you.', 'Mira listens with you.'], ['Mira waits in your company.', 'Mira waits in your company.'],
+    ['Mira waits in silence, and the door stays open.', 'Mira waits in silence, and the door stays open.'],
+    ['She stays quiet so the guest can rest.', 'She stays quiet so the guest can rest.'],
   ];
   let content;
   const { env } = capybaraEnv({ now: start }, { run() {

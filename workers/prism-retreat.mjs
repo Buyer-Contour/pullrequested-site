@@ -50,9 +50,11 @@ When speaking, use one or two short sentences, at most 35 words and under 280 ch
 }
 
 const quietState = /^(?:(?:sit|sits|sat|stay|stays|stayed|remain|remains|remained|am|is|was) )?(?:quiet(?:ly)?|silent(?:ly)?|still|in silence)(?: present)?$/;
-const quietAction = /^(?:simply )?(?:listen(?:s|ed|ing)?|sit(?:s|ting)?|sat|breath(?:e[sd]?|ing)|nod(?:s|ded|ding)?|paus(?:e[sd]?|ing)|rest(?:s|ed|ing)?|takes? a (?:slow |deep )?breath)(?: (?:quietly|silently|slowly|still|in silence|with (?:you|the guest)|without (?:a word|speaking|replying|saying (?:a word|anything))))*$/;
-const noSpokenReply = /^(?:(?:say|says|said) nothing|(?:offers?|offered|gives?|gave) no (?:reply|response))$/;
+const quietAction = /^(?:simply )?(?:listen(?:s|ed|ing)?|wait(?:s|ed|ing)?|sit(?:s|ting)?|sat|breath(?:e[sd]?|ing)|nod(?:s|ded|ding)?|paus(?:e[sd]?|ing)|rest(?:s|ed|ing)?|takes? a (?:slow |deep )?breath)(?: (?:quietly|silently|slowly|still|in silence|with (?:you|the guest)|without (?:a word|speaking|replying|saying (?:a word|anything))))*$/;
+const noSpokenReply = /^(?:(?:say|says|said) nothing|(?:offers?|offered|gives?|gave) no (?:reply|response)|(?:does|did) not speak)$/;
 const terminalPunctuation = /[.!?…,:;]+$/;
+const isWordlessAction = (action) => action.split(/\s+/).length <= 12
+  && (quietState.test(action) || quietAction.test(action) || noSpokenReply.test(action));
 
 export function unwrapRetreatEmphasis(reply) {
   let text = reply.trim();
@@ -76,10 +78,10 @@ export function isRetreatSilence(reply) {
   const stage = line.match(/^(?:\(([^()]+)\)|\[([^\[\]]+)\])$/);
   if (stage || italic) {
     const action = (stage?.[1] ?? stage?.[2] ?? line).trim().replace(terminalPunctuation, '').replace(/^(?:mira|she|i) /, '');
-    if (action.split(/\s+/).length <= 12 && (action === 'silence' || quietState.test(action) || quietAction.test(action) || noSpokenReply.test(action))) return true;
+    if (action === 'silence' || isWordlessAction(action)) return true;
   }
-  return /^(?:mira|she)\s+[^.!…]+$/.test(line) && line.split(/\s+/).length <= 12
-    && /\b(?:silent(?:ly)?|silence|quiet(?:ly)?|listen(?:s|ed|ing)?|wait(?:s|ed|ing)?|did not speak|without speaking)\b/.test(line);
+  const narration = line.match(/^(?:mira|she) (.+)$/)?.[1];
+  return !!narration && !/\b(?:you|your)\b/.test(narration) && isWordlessAction(narration);
 }
 
 export const retreatHistoryReply = (reply) => isRetreatSilence(reply) ? silentReply : reply;
