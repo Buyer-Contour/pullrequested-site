@@ -636,6 +636,7 @@ test('Retreat keeps wrapped silence markers and first-person stage directions ou
 test('Retreat keeps formatted speech, questions, and quotes in the transcript', async () => {
   const replies = ['**Yes, I can stay.**', '(Yes, I can sit.)', '[Can I sit still?]', '("I sit quietly.")', '*Yes, you can stay.*'];
   const outputs = [...replies];
+  const expected = ['Yes, I can stay.', '(Yes, I can sit.)', '[Can I sit still?]', '("I sit quietly.")', 'Yes, you can stay.'];
   const { env } = capybaraEnv({ now: start }, { run() {
     return { choices: [{ message: { content: outputs.shift() } }] };
   } });
@@ -644,10 +645,39 @@ test('Retreat keeps formatted speech, questions, and quotes in the transcript', 
   }), env)).json();
   let result = await call({ lens: 'emberthread', visibility: 'public', message: 'Can you stay?' });
   for (let i = 0; i < 4; i++) result = await call({ play_id: result.play_id, message: 'Still here.' });
-  assert.deepEqual(result.turns.map(({ reply, source }) => [reply, source]), replies.map((reply) => [reply, 'model']));
+  assert.deepEqual(result.turns.map(({ reply, source }) => [reply, source]), expected.map((reply) => [reply, 'model']));
   assert.doesNotMatch(result.share_text, /Quiet presence/);
   const watch = await (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/watch'), env)).json();
-  assert.deepEqual(watch.sessions[0].turns.map(({ reply }) => reply), replies);
+  assert.deepEqual(watch.sessions[0].turns.map(({ reply }) => reply), expected);
+});
+
+test('Retreat distinguishes quiet actions from spoken answers across reply formatting', async () => {
+  const cases = [
+    ['', ''], ['...', ''], ['*...*', ''], ['SILENCE', ''], ['[silence]', ''],
+    ['Mira: [SILENCE]', ''], [' **[SILENCE]** ', ''], ['_ [SILENCE] _', ''], ['**[SILENCE]**.', ''],
+    ['Mira listened without speaking.', ''], ['Mira waits in silence', ''], ['She did not speak.', ''],
+    ['**Mira listens in silence.**', ''], ['*Mira is silent*', ''], ['*Mira sits with the guest in silence.*', ''],
+    ['[She offers no response.]', ''], ['(silence)', ''], ['(I sit quietly.)', ''], ['*I sit quietly.*', ''], ['[I stay quiet.]', ''],
+    ['Silence.', 'Silence.'], ['I listen.', 'I listen.'], ['No response.', 'No response.'],
+    ['**Yes, I can stay.**', 'Yes, I can stay.'], ['(Yes, I can sit.)', '(Yes, I can sit.)'],
+    ['[Can I sit still?]', '[Can I sit still?]'], ['("I sit quietly.")', '("I sit quietly.")'],
+    ['*Yes, you can stay.*', 'Yes, you can stay.'], ['*Yes, you can stay*.', 'Yes, you can stay.'],
+    ['*Mira listens in silence.* Yes, you can keep the seam.', 'Yes, you can keep the seam.'],
+  ];
+  let content;
+  const { env } = capybaraEnv({ now: start }, { run() {
+    return { choices: [{ message: { content } }] };
+  } });
+  for (const [output, expected] of cases) {
+    content = output;
+    const response = await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lens: 'emberthread', message: 'Can we sit together?' }),
+    }), env);
+    assert.equal(response.status, 200, JSON.stringify(output));
+    const { turns } = await response.json();
+    assert.deepEqual([turns[0].reply, turns[0].source], [expected, 'model'], JSON.stringify(output));
+  }
 });
 
 test('Retreat renders quiet and spoken turns differently for both transcript views', () => {

@@ -52,23 +52,34 @@ When speaking, use one or two short sentences, at most 35 words and under 280 ch
 const quietState = /^(?:(?:sit|sits|sat|stay|stays|stayed|remain|remains|remained|am|is|was) )?(?:quiet(?:ly)?|silent(?:ly)?|still|in silence)(?: present)?$/;
 const quietAction = /^(?:simply )?(?:listen(?:s|ed|ing)?|sit(?:s|ting)?|sat|breath(?:e[sd]?|ing)|nod(?:s|ded|ding)?|paus(?:e[sd]?|ing)|rest(?:s|ed|ing)?|takes? a (?:slow |deep )?breath)(?: (?:quietly|silently|slowly|still|in silence|with (?:you|the guest)|without (?:a word|speaking|replying|saying (?:a word|anything))))*$/;
 const noSpokenReply = /^(?:(?:say|says|said) nothing|(?:offers?|offered|gives?|gave) no (?:reply|response))$/;
+const terminalPunctuation = /[.!?…,:;]+$/;
+
+export function unwrapRetreatEmphasis(reply) {
+  let text = reply.trim();
+  let italic = false;
+  for (let wrapper; (wrapper = text.match(/^(\*+|_+|~~|`+)(.+?)\1([.!?…,:;]*)$/)); ) {
+    const [ , delimiter, content, punctuation] = wrapper;
+    const inner = content.trim();
+    if (!inner || (delimiter[0] !== '`' && inner.includes(delimiter))) break;
+    italic ||= delimiter === '*' || delimiter === '_';
+    text = inner + punctuation;
+  }
+  return { text, italic };
+}
 
 export function isRetreatSilence(reply) {
-  const text = reply.trim().toLowerCase().replace(/^mira:\s*/, '');
-  if (!text) return true;
-  let marker = text;
-  for (let wrapped; (wrapped = marker.match(/^(\*+|_+|~~|`+)(.+)\1$/)); ) {
-    marker = wrapped[2].trim();
+  const { text, italic } = unwrapRetreatEmphasis(reply.replace(/^\s*mira:\s*/i, ''));
+  const line = text.replace(terminalPunctuation, '').trim().toLowerCase();
+  if (!line || /^\p{P}+$/u.test(line) || line === silentReply.toLowerCase()) return true;
+  if (text.toLowerCase() === 'silence' || text.replace(terminalPunctuation, '') === 'SILENCE') return true;
+  if (/["'‘’“”«»?]/.test(text)) return false;
+  const stage = line.match(/^(?:\(([^()]+)\)|\[([^\[\]]+)\])$/);
+  if (stage || italic) {
+    const action = (stage?.[1] ?? stage?.[2] ?? line).trim().replace(terminalPunctuation, '').replace(/^(?:mira|she|i) /, '');
+    if (action.split(/\s+/).length <= 12 && (action === 'silence' || quietState.test(action) || quietAction.test(action) || noSpokenReply.test(action))) return true;
   }
-  if (marker === silentReply.toLowerCase()) return true;
-
-  const stage = text.match(/^(?:\(([^()]+)\)|\[([^\[\]]+)\]|\*([^*]+)\*|_([^_]+)_)[.!…]*$/);
-  const wrappedAction = stage?.slice(1).find(Boolean);
-  const narration = text.match(/^(?:mira|she) (.+?)[.!…]*$/)?.[1];
-  if (wrappedAction === undefined && narration === undefined) return false;
-  const action = wrappedAction === undefined ? narration : wrappedAction.trim().replace(/[.!…]+$/, '').replace(/^(?:mira|she|i) /, '');
-  if (/["'‘’“”«»?]/.test(action)) return false;
-  return quietState.test(action) || quietAction.test(action) || noSpokenReply.test(action) || (wrappedAction !== undefined && action === 'silence');
+  return /^(?:mira|she)\s+[^.!…]+$/.test(line) && line.split(/\s+/).length <= 12
+    && /\b(?:silent(?:ly)?|silence|quiet(?:ly)?|listen(?:s|ed|ing)?|wait(?:s|ed|ing)?|did not speak|without speaking)\b/.test(line);
 }
 
 export const retreatHistoryReply = (reply) => isRetreatSilence(reply) ? silentReply : reply;

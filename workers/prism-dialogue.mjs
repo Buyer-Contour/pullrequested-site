@@ -1,5 +1,5 @@
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
-import { guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPrompt, streamLimit } from './prism-retreat.mjs';
+import { guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
 
 const prismModel = '@cf/google/gemma-4-26b-a4b-it';
 const sessionMs = 15 * 60_000;
@@ -47,7 +47,8 @@ Reply with just one or two short spoken sentences, under 280 characters. No spea
 }
 
 function retreatReply(output) {
-  const spoken = output.replace(/^(?:\*[^*]+\*\s*)+/, '') || output;
+  const { text } = unwrapRetreatEmphasis(output);
+  const spoken = text === output ? output.replace(/^(?:\*[^*]+\*\s*)+/, '') || output : text;
   const chars = [...spoken];
   if (chars.length <= 280) return spoken;
   const prefix = chars.slice(0, 279).join('');
