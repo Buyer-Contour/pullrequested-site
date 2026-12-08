@@ -4,12 +4,25 @@ import { recliningCapybara } from './capybara.js';
 const canvas = document.getElementById('retreat-scene');
 const assets = '/prism-bar/assets/';
 
+function textMode() {
+  canvas.hidden = true;
+  document.getElementById('scene-fallback').hidden = false;
+}
+canvas.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+  textMode();
+});
+
 async function renderCircle() {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // This is an on-demand scene: retain the last frame between speaking turns.
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // All shadow-casting geometry and the sun are static.
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x131e18);
   const camera = new THREE.PerspectiveCamera(41, 1, .1, 40);
@@ -154,8 +167,10 @@ async function renderCircle() {
 
   const draw = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
-    if (!width || !height) return;
-    renderer.setSize(width, height, false);
+    if (!width || !height || canvas.hidden) return;
+    if (canvas.width !== Math.floor(width * renderer.getPixelRatio()) || canvas.height !== Math.floor(height * renderer.getPixelRatio())) {
+      renderer.setSize(width, height, false);
+    }
     camera.aspect = width / height;
     camera.fov = camera.aspect < 1 ? 53 : 41;
     camera.updateProjectionMatrix();
@@ -190,7 +205,4 @@ async function renderCircle() {
   new ResizeObserver(draw).observe(canvas);
 }
 
-renderCircle().catch(() => {
-  canvas.hidden = true;
-  document.getElementById('scene-fallback').hidden = false;
-});
+renderCircle().catch(textMode);

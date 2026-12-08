@@ -9,6 +9,7 @@ async function audience(route) {
   const elements = new Map();
   const timers = new Map();
   const requests = [];
+  const events = [];
   let timerId = 0;
   let clock = Date.now();
   function element() {
@@ -35,10 +36,10 @@ async function audience(route) {
   get('scene-seats').children = Array.from({ length: 6 }, (_, i) => ({ ...element(), dataset: { seat: String(i) } }));
   get('mira-marker').dataset.seat = 'mira';
   const chapters = ['preparation', 'onset', 'peak', 'return', 'integration'].map((phase) => ({ ...element(), dataset: { phase } }));
-  const document = { getElementById: get, createElement: element, querySelectorAll: () => chapters, hidden: false, addEventListener() {}, dispatchEvent() {} };
+  const document = { getElementById: get, createElement: element, querySelectorAll: () => chapters, hidden: false, addEventListener() {}, dispatchEvent(event) { events.push(event); } };
   const context = {
     document, matchMedia: () => ({ matches: false }), conversationLines, clearLabelRects, guestAlias, lineDuration,
-    ResizeObserver: class { observe() {} }, CustomEvent: class {}, AbortSignal,
+    ResizeObserver: class { observe() {} }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } }, AbortSignal,
     Date: class extends Date { static now() { return clock; } },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; },
     clearTimeout(id) { timers.delete(id); },
@@ -53,7 +54,7 @@ async function audience(route) {
   const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(setImmediate); };
   await flush();
   return {
-    get, timers, requests, state: context.app.state,
+    get, timers, requests, events, state: context.app.state,
     start: context.app.startWatching,
     async refresh() { await context.app.refreshWatch(); },
     async click(id) { await get(id).listeners.click({}); },
@@ -104,6 +105,7 @@ test('Live appends preserve the unread caption, reading timer and scroll before 
   const transcriptTurn = ui.get('journey').firstChild;
   const guestButton = ui.get('watch-list').firstChild;
   const listReplacements = ui.get('watch-list').replacements;
+  const speakerEvents = ui.events.length;
   ui.get('stage-text').scrollTop = 37;
   const [timer] = [...ui.timers].find(([, { ms }]) => ms === lineDuration({ text: first.visitor }));
   data.detail = receipt('live', [first, { phase: 'onset', visitor: 'The colors seem softer.', reply: '' }]);
@@ -111,6 +113,7 @@ test('Live appends preserve the unread caption, reading timer and scroll before 
   assert.equal(ui.get('journey').firstChild, transcriptTurn, 'appended turns preserve selected transcript nodes');
   assert.equal(ui.get('watch-list').firstChild, guestButton);
   assert.equal(ui.get('watch-list').replacements, listReplacements, 'polling never detaches a focused guest button');
+  assert.equal(ui.events.length, speakerEvents, 'polling never redraws WebGL for the unchanged speaker');
   assert.equal(ui.state().lineIndex, 0);
   assert.equal(ui.get('stage-text').textContent, first.visitor);
   assert.equal(ui.get('stage-text').scrollTop, 37);
@@ -118,6 +121,7 @@ test('Live appends preserve the unread caption, reading timer and scroll before 
   ui.tick(timer);
   assert.equal(ui.get('stage-text').textContent, first.reply);
   assert.match(ui.get('stage-speaker').textContent, /Mira.*spirit guide/);
+  assert.equal(ui.events.length, speakerEvents + 1, 'a speaker transition triggers one scene update, not two');
   await ui.click('play-lines');
   assert.equal(ui.state().playing, false);
   await ui.refresh();

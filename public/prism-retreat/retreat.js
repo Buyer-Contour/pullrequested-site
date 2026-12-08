@@ -48,11 +48,12 @@ function clearDialogueLabels() {
 
 function sceneSpeaker(role) {
   const seat = role === 'guest' ? selectedSeat() : 'mira';
-  $('stage-line').dataset.anchor = seat;
+  const changed = $('stage-line').dataset.anchor !== String(seat);
+  $('stage-line').dataset.anchor = String(seat);
   for (const marker of [...$('scene-seats').children, $('mira-marker')]) {
     marker.dataset.speaking = String(marker.dataset.seat === String(seat) && lines.length > 0);
   }
-  document.dispatchEvent(new CustomEvent('retreat-speaker', { detail: { seat } }));
+  if (changed) document.dispatchEvent(new CustomEvent('retreat-speaker', { detail: { seat } }));
   clearDialogueLabels();
 }
 
