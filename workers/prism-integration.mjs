@@ -1,4 +1,9 @@
-const isPractice = /^(?:[-*] |\d+[.)] )?(?:I(?:['’]ll|['’]m going to| will| won['’]t| plan to| intend to| choose to| want to| can) |(?:My|One) (?:next step|practice) (?:is|will be) )/iu;
+const intention = /^(?:I(?:['’]ll|['’]m going to| will| won['’]t| plan to| intend to| choose to| want to)\s|(?:from now on|next time)[,:]?\s|(?:my|one) (?:next step|practice) (?:is|will be)\s)/i;
+const imperative = /^(?:ask|avoid|begin|breathe|check|choose|compare|consider|count|draft|drop|end|give|hold|keep|leave|limit|listen|look|make|name|note|notice|open|pause|plan|practice|prefer|read|record|reflect|remember|repeat|reply|rest|return|review|rewrite|say|schedule|send|set|sit|slow|speak|start|stop|take|test|think|try|use|wait|walk|write)(?:\s|[.!]?$)/i;
+const isPractice = (line) => {
+  const text = line.replace(/^(?:[-*]|\d+[.)])\s+/, '');
+  return intention.test(text) || imperative.test(text);
+};
 const abbreviation = /\b(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|prof|sr|jr)\.$/i;
 
 function sentences(line) {

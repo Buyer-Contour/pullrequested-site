@@ -835,6 +835,23 @@ test('Retreat returns portable working practices privately with bounded optional
   }
 });
 
+test('Retreat carries forward imperatives and intentions, not present-tense observations', async () => {
+  const intentions = [
+    'Read my draft aloud before sending.', 'I will check my assumptions.', 'I’ll leave five minutes for review.',
+    'I want to ask one question first.', "I'm going to try a shorter draft.",
+    'From now on, stop after one revision.', 'Next time, open with the answer.',
+  ];
+  for (const intent of intentions) {
+    const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [
+      { visitor: 'I want to slow down.' },
+      { visitor: 'I can hear the clock. I see a page. I feel warm. I notice a shadow. ' + intent },
+    ] }, start);
+    const practices = markdown.split('## Carry into my work')[1].split('## How to use this file')[0];
+    assert.ok(practices.includes('> ' + intent + '\n'), intent);
+    assert.doesNotMatch(practices, /I can hear|I see|I feel|I notice/);
+  }
+});
+
 test('Retreat guest Markdown is private by default and separately publishable after integration without inference', async () => {
   const clock = { now: start };
   let calls = 0;
