@@ -59,7 +59,7 @@ function guestShifts(integration) {
         if (!explicit.has(key)) explicit.set(key, sentence);
         break;
       }
-      if (!complete(sentence) || !/\b(?:will|won['’]t|I['’]ll|now|no longer|next time|when|plan to|intend to|choose to|want to|I believe)\b/iu.test(sentence)) continue;
+      if (!complete(sentence) || !/\b(?:will|won['’]t|I['’]ll|I['’]m going to|now|no longer|next time|when|plan to|intend to|choose to|want to|I believe)\b/iu.test(sentence)) continue;
       const verb = (sentence.match(statedShift) ?? sentence.match(presentShift))?.[1].toLowerCase();
       const key = Object.keys(dimension).find((entry) => dimension[entry].test(verb));
       if (key && !inferred.has(key)) inferred.set(key, sentence);
