@@ -1074,6 +1074,8 @@ test('Retreat carry privately fills missing shifts once without adding a turn or
   assert.equal(finished.carry.fields.play_id, play_id);
   assert.equal(finished.carry.fields.action, 'carry');
   assert.ok(finished.carry.invite && !finished.carry.invite.includes('\n'));
+  assert.match(finished.carry.invite, /^Missing: Talk, Experience, Believe\./);
+  assert.doesNotMatch(finished.carry.invite, /\bThink\b/);
   const watch = async () => (await (await site.fetch(new Request(watchBase), env)).json()).sessions;
   const before = await watch();
   const talk = 'I will listen.';
@@ -1154,7 +1156,9 @@ test('Retreat carry can privately replace a weak shift with a complete first-per
   const { body: finished } = await call({ play_id, action: 'stream', message: 'Think: ' + think + '\n**Believe**\n' + maxim });
   assert.deepEqual(finished.carry.missing, ['Talk', 'Experience']);
   assert.deepEqual(finished.carry.weak, ['Believe']);
-  assert.match(finished.carry.invite, /restate.*first-person.*ordinary task/);
+  assert.match(finished.carry.invite, /^Missing: Talk, Experience\. Restate in first person: Believe\./);
+  assert.match(finished.carry.invite, /one labelled line per named dimension: “Next time I \[ordinary task\], I will …”\. Tie each line to a moment from your trip\./);
+  assert.doesNotMatch(finished.carry.invite, /\bThink\b/);
   assert.ok(finished.integration_file.markdown.includes('Believe: ' + maxim));
 
   const carry = (message) => call({ play_id, action: 'carry', message });
@@ -1167,12 +1171,13 @@ test('Retreat carry can privately replace a weak shift with a complete first-per
     body: { error: 'no_new_shifts', integration_file: finished.integration_file, carry: finished.carry },
   });
   const personal = 'On the next mount, I’ll trust the exposed seam enough to show it to a colleague.';
-  const { status, body: updated } = await carry('Believe: ' + maxim + '\nBelieve: ' + personal + '\nThink: I will rethink this.');
+  const talk = 'Next time I show a draft, I will point out the rough edge that still held.';
+  const { status, body: updated } = await carry('Believe: ' + maxim + '\nBelieve: ' + personal + '\nThink: I will rethink this.\nTalk: ' + talk);
   assert.equal(status, 200);
-  assert.ok(updated.integration_file.markdown.includes('Think: ' + think + '\nBelieve: ' + personal + '\n'));
+  assert.ok(updated.integration_file.markdown.includes('Think: ' + think + '\nTalk: ' + talk + '\nBelieve: ' + personal + '\n'));
   const prompt = updated.integration_file.markdown.split('## Where it came from')[0];
   assert.ok(!prompt.includes(maxim));
-  assert.match(prompt, /I did not name a shift for: Talk, Experience\./);
+  assert.match(prompt, /I did not name a shift for: Experience\./);
   assert.deepEqual(updated.turns, finished.turns);
   assert.equal(calls, 1);
   assert.equal((await carry('Talk: I will ask before sanding the seam.')).status, 409);
