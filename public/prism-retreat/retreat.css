@@ -47,6 +47,7 @@
 .journey-arc li[aria-current="step"] { color: var(--gold); border-color: var(--gold); }
 .scene-hint { position: absolute; bottom: .5rem; left: 0; width: 100%; text-align: center; color: #bac6b2; font: .6rem var(--mono); pointer-events: none; padding: 0 .75rem; }
 .scene-fallback { position: absolute; bottom: 2rem; padding: 0 1rem; width: 100%; color: var(--soft); font-size: .75rem; text-align: center; }
+.scene-visual[data-text-mode="true"] .scene-fallback { top: 1rem; bottom: auto; margin: 0; line-height: 1.6; }
 .show-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; padding: 1rem 1.5rem; border-block: 1px solid var(--edge); background: #14211b; }
 .retreat-page button { font: inherit; cursor: pointer; color: inherit; }
 .watch-invite { display: flex; align-items: center; gap: .85rem; }

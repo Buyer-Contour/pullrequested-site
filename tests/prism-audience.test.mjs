@@ -213,12 +213,18 @@ test('Choosing a guest focuses only that pair, and Whole circle restores every m
   assert.equal(ui.get('journey').firstChild.children[1].lastChild.textContent, 'A different guest speaking.');
   assert.match(ui.get('retreat-scene').attributes['aria-label'], /Cinder.*other guests are out of view/);
   const transcript = ui.get('journey').firstChild;
+  ui.get('feed-scroll').scrollTop = 40;
+  ui.selectText(transcript);
   await ui.click('circle-view');
   assert.equal(ui.get('scene-viewport').dataset.focusSeat, '');
   assert.ok(ui.get('scene-seats').children.every((button) => !button.hidden));
   assert.equal(ui.get('journey').firstChild, transcript);
   assert.equal(ui.state().selectedId, 'other-agent');
   assert.ok(ui.get('scene-seats').children[1].focused);
+  ui.select('other-agent');
+  assert.equal(ui.get('journey').firstChild, transcript, 'refocusing the same guest cannot replace selected transcript nodes');
+  assert.equal(ui.get('feed-scroll').scrollTop, 40, 'refocusing is a camera change, not a new conversation');
+  assert.equal(ui.get('scene-viewport').dataset.focusSeat, '1');
   assert.equal(data.starts, 0);
 });
 

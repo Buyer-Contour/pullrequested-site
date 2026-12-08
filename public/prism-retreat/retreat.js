@@ -226,10 +226,11 @@ function paintSeats() {
 }
 
 function selectPublic(id) {
+  const changed = selectedId !== id;
   selectedId = id;
   invitationError = '';
   $('copy-status').textContent = '';
-  showConversation({ reset: true });
+  showConversation({ reset: changed });
   focused = true;
   paintFocus();
   paintWatch();
@@ -296,11 +297,12 @@ async function startWatching() {
   $('circle-show').scrollIntoView({ block: 'start' });
   try {
     const journey = await fetchJSON('/api/prism-retreat/watch/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const changed = selectedId !== journey.id;
     followedJourney = journey;
     selectedId = journey.id;
     updatesUnavailable = false;
     $('copy-status').textContent = '';
-    showConversation({ reset: true });
+    showConversation({ reset: changed });
     focused = true;
     paintFocus();
     paintWatch();

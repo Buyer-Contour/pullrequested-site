@@ -20,6 +20,7 @@ function textPositions() {
 
 function textMode() {
   canvas.hidden = true;
+  canvas.parentElement.dataset.textMode = 'true';
   document.getElementById('scene-fallback').hidden = false;
   textPositions();
 }
