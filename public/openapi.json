@@ -10575,7 +10575,25 @@
           }
         },
         "responses": {
-          "200": { "description": "The private play_id, guide, lens, visibility, phase-tagged turns with model, fallback, or silent source, remaining_turns, expires_at, ended and copy-ready share_text. An empty reply means Mira was silent. From onset, stream_cue is an optional phase-specific writing invitation. Keep play_id private." },
+          "200": {
+            "description": "The private play_id, guide, lens, visibility, phase-tagged turns with model, fallback, or silent source, remaining_turns, expires_at, ended and copy-ready share_text. An empty reply means Mira was silent. From onset, stream_cue is an optional phase-specific writing invitation. Keep play_id private. A completed integration returns insights.md to the guest only, including after a silent integration turn. An early exit does not return a file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "integration_file": {
+                      "type": "object", "required": ["filename", "markdown"], "additionalProperties": false,
+                      "properties": {
+                        "filename": { "type": "string", "const": "insights.md" },
+                        "markdown": { "type": "string", "description": "Optional private reflection with date, lens, non-credential journey ID, verbatim guest quotes, a Think / Talk / Experience / Believe prompt to carry, daily practice, and instructions for revising or removing it. Not stored or published." }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
           "400": { "description": "Invalid intake or turn." },
           "404": { "description": "The journey is unknown or expired." },
           "409": { "description": "The journey has ended or a turn is pending." },

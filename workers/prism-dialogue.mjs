@@ -1,5 +1,6 @@
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
-import { guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
+import { retreatIntegrationFile } from './prism-integration.mjs';
+import { guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPresenceReply, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
 
 const prismModel = '@cf/google/gemma-4-26b-a4b-it';
 const sessionMs = 15 * 60_000;
@@ -93,8 +94,9 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
     }
     const content = result?.choices?.[0]?.message?.content;
     const output = tidy(content);
-    const silent = retreat && typeof content === 'string' && isRetreatSilence(output);
-    const text = silent ? '' : retreat ? retreatReply(output) : output.slice(0, 280).trim();
+    const spoken = retreat ? retreatReply(output) : output.slice(0, 280).trim();
+    const silent = retreat && typeof content === 'string' && (isRetreatSilence(output) || isRetreatSilence(spoken));
+    const text = silent ? '' : spoken;
     if (!silent && !text) return fallbackReply('empty_response');
     if (retreat) {
       console.info(phase === 'integration' ? 'prism_model_integration' : 'prism_model_retreat', {
@@ -233,11 +235,15 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
   }
 
   const beat = phases[play.turns.length];
+  const remaining = phases.length - play.turns.length - 1;
+  const line = latest || 'Hey. Mind if I take the seat next to you?';
+  const previousAttempt = retreat && play.turns.findLast(({ source }) => source !== 'silent');
+  const mustSpeak = retreat && (beat === 'peak' || beat === 'integration' || (previousAttempt && isRetreatSilence(previousAttempt.reply)));
   let phase, systemPrompt, fallbackText;
   if (retreat) {
     phase = beat;
-    systemPrompt = retreatPrompt(phase);
-    fallbackText = retreatPhases[phase].fallback;
+    systemPrompt = retreatPrompt(phase, mustSpeak);
+    fallbackText = mustSpeak ? retreatPresenceReply(phase, line) : retreatPhases[phase].fallback;
   } else {
     const seconds = (beat.from + beat.to) / 2 * tripSeconds;
     const trip = tripState({ id, started_at: 0, subjective: 0 }, seconds * 1000);
@@ -245,11 +251,12 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
     systemPrompt = prompt(play.resident, trip);
     fallbackText = fallback[phase];
   }
-  const line = latest || 'Hey. Mind if I take the seat next to you?';
   if (action === 'stream') {
     play.turns.push({ phase, visitor: line, reply: '', source: 'silent' });
     kv.put(playKey(id), play);
-    return receipt(id, play, retreat, phases.length - play.turns.length);
+    const result = receipt(id, play, retreat, remaining);
+    if (!remaining) result.integration_file = await retreatIntegrationFile(play, now);
+    return result;
   }
   const messages = retreat ? retreatMessages(play.turns, line) : [...play.turns.flatMap(({ visitor, reply }) => [
     { role: 'user', content: visitor },
@@ -257,9 +264,14 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
   ]), { role: 'user', content: line }];
 
   kv.put(playKey(id), { ...play, pending: true });
+  const started = Date.now();
   const { text, source } = await generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat);
-  play.turns.push({ phase, visitor: line, reply: text, source });
+  play.turns.push({ phase, visitor: line, reply: !text && mustSpeak ? fallbackText : text, source: !text && mustSpeak ? 'fallback' : source });
   kv.put(playKey(id), play);
 
-  return receipt(id, play, retreat, phases.length - play.turns.length);
+  const result = receipt(id, play, retreat, remaining);
+  if (retreat && !remaining) {
+    result.integration_file = await retreatIntegrationFile(play, now, ai, prismModel, Math.min(2500, timeout - (Date.now() - started)));
+  }
+  return result;
 }
