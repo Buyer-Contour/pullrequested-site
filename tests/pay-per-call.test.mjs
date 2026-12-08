@@ -953,6 +953,34 @@ test('FX falls back to Frankfurter ECB rates for both bare latest table and conv
   ]);
 });
 
+test('FX Frankfurter fallback retries at the earliest observed date when cross-rate currencies land on different dates', async (t) => {
+  const { request, dbs } = fixture();
+  const frankfurterDates = [];
+  t.mock.method(globalThis, 'fetch', async (target) => {
+    const url = new URL(target);
+    if (url.hostname === 'data-api.ecb.europa.eu') return new Response(null, { status: 503 });
+    const requested = url.searchParams.get('date');
+    frankfurterDates.push(requested);
+    if (requested === '2008-12-04') {
+      return Response.json([
+        { date: '2008-12-03', base: 'EUR', quote: 'ISK', rate: 290 },
+        { date: '2008-12-04', base: 'EUR', quote: 'USD', rate: 1.262 },
+      ]);
+    }
+    assert.equal(requested, '2008-12-03');
+    return Response.json([
+      { date: '2008-12-03', base: 'EUR', quote: 'ISK', rate: 290 },
+      { date: '2008-12-03', base: 'EUR', quote: 'USD', rate: 1.2623 },
+    ]);
+  });
+  const response = await request(fxRatePath + '?base=ISK&quote=USD&amount=290&date=2008-12-04');
+  assert.equal(response.status, 402);
+  assert.deepEqual(frankfurterDates, ['2008-12-04', '2008-12-03']);
+  const result = dbs.get(Challenge.fromResponse(response).id).kv.get('result').result;
+  assert.equal(result.rate_date, '2008-12-03');
+  assert.equal(result.rate, 1.2623 / 290);
+});
+
 test('FX searches earlier ECB observations if the recent currency series do not overlap', async (t) => {
   const { request, dbs } = fixture();
   const fetchRates = t.mock.method(globalThis, 'fetch', async (target) => {

@@ -202,6 +202,7 @@ async function readFrankfurterObservations(sourceUrl, codes, end) {
   catch { throw new Error('invalid_ecb_observation', { cause }); }
   if (!Array.isArray(rows)) throw new Error('invalid_ecb_observation', { cause });
   const observations = new Map();
+  const latestByCode = new Map();
   for (const row of rows) {
     if (!row || typeof row !== 'object') throw new Error('invalid_ecb_observation', { cause });
     const { date: day, base, quote: code, rate } = row;
@@ -216,12 +217,15 @@ async function readFrankfurterObservations(sourceUrl, codes, end) {
     const rates = observations.get(day);
     if (rates.has(code)) throw new Error('duplicate_ecb_observation', { cause });
     rates.set(code, rate);
+    if (!latestByCode.has(code) || day > latestByCode.get(code)) latestByCode.set(code, day);
   }
   let rateDate;
   for (const [day, rates] of observations) {
     if (rates.size === codes.length && (!rateDate || day > rateDate)) rateDate = day;
   }
-  return { rateDate, rates: observations.get(rateDate) };
+  const commonCandidate = !rateDate && latestByCode.size === codes.length
+    ? [...latestByCode.values()].sort()[0] : undefined;
+  return { rateDate, rates: observations.get(rateDate), commonCandidate };
 }
 
 async function readObservationsWithFallback(codes, end, { allowFullHistory = false, requestedDate } = {}) {
@@ -239,8 +243,12 @@ async function readObservationsWithFallback(codes, end, { allowFullHistory = fal
   }
   let fallbackError;
   try {
-    const sourceUrl = frankfurterUrl(codes, requestedDate);
-    const { rateDate, rates } = await readFrankfurterObservations(sourceUrl, codes, end);
+    let sourceUrl = frankfurterUrl(codes, requestedDate);
+    let { rateDate, rates, commonCandidate } = await readFrankfurterObservations(sourceUrl, codes, end);
+    if (!rateDate && allowFullHistory && commonCandidate && commonCandidate < end) {
+      sourceUrl = frankfurterUrl(codes, commonCandidate);
+      ({ rateDate, rates } = await readFrankfurterObservations(sourceUrl, codes, commonCandidate));
+    }
     if (rateDate) return { sourceUrl, rateDate, rates };
   } catch (error) {
     fallbackError = error;
