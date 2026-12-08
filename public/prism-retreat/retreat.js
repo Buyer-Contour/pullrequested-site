@@ -191,7 +191,8 @@ function paintWatch() {
     if ($('watch-list').children[index] !== button) $('watch-list').insertBefore(button, $('watch-list').children[index] ?? null);
   });
   existing.forEach((button) => button.remove());
-  sceneSpeaker(lines[lineIndex]?.role ?? 'guide');
+  if (mode === 'watch') paintLine(); // Mat number and anchor change together, even while paused.
+  else sceneSpeaker(lines[lineIndex]?.role ?? 'guide');
 }
 
 async function takeTurn(input) {
