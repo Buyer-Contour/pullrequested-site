@@ -564,11 +564,10 @@ test('Play cancels in-flight inference at the deadline and persists the fallback
   t.mock.method(console, 'warn', () => {});
   let markStarted;
   const started = new Promise((resolve) => { markStarted = resolve; });
-  let signal;
-  let calls = 0;
+  const signals = [];
   const ai = { run(_model, _input, options) {
-    calls += 1;
-    signal = options?.signal;
+    const signal = options.signal;
+    signals.push(signal);
     return new Promise((_, reject) => {
       signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
       markStarted();
@@ -579,13 +578,13 @@ test('Play cancels in-flight inference at the deadline and persists the fallback
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }), env);
   await started;
   t.mock.timers.tick(11_999);
-  assert.equal(signal?.aborted, false);
+  assert.deepEqual(signals.map(({ aborted }) => aborted), [false, false]);
   t.mock.timers.tick(1);
   const result = await response;
   assert.equal(result.status, 200);
   const { play_id, turns } = await result.json();
-  assert.equal(signal.aborted, true);
-  assert.equal(calls, 1);
+  assert.deepEqual(signals.map(({ aborted }) => aborted), [true, true]);
+  assert.equal(values.get('prism-play:index').started, 1);
   assert.equal(turns[0].source, 'fallback');
   assert.deepEqual(values.get('prism-play:' + play_id).turns, turns);
   assert.equal(values.get('prism-play:' + play_id).pending, undefined);
@@ -629,6 +628,7 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
   const calls = [];
   const { env } = capybaraEnv({ now: start }, { run(_, input) {
     calls.push(input);
+    if (input.max_completion_tokens === 96) return { choices: [{ message: { content: '[0,1,2]' } }] };
     return { choices: [{ message: { content: '*The lantern flickers.* Take your time. ' + 'The room is quiet '.repeat(17) } }] };
   } });
   const call = (input, path = '/api/prism-retreat/play', type = 'application/json') => site.fetch(new Request('https://phantompipe.com' + path,
@@ -988,7 +988,7 @@ test('Retreat returns whole guest-authored shifts privately and lets the model s
       '3. **Experience: ' + experience + '**', believe,
       'I will leave time to review. I will ask before changing a draft. I will not discuss MDMA.',
     ].join('\n') });
-    assert.equal(distillations, 1);
+    assert.equal(distillations, expectedOrigins === 3 ? 1 : 2);
     const { filename, markdown } = result.integration_file;
     assert.equal(filename, 'insights.md');
     assert.match(markdown, /^---\ndate: 2026-12-07\nlens: emberthread\njourney_id: [0-9a-f-]+\n---/);
@@ -1221,7 +1221,7 @@ test('Retreat continuations finish after the IP start quota is exhausted', async
   assert.equal(rateChecks, 2);
 });
 
-test('Retreat integration aborts its only inference at the existing deadline', async (t) => {
+test('Retreat integration aborts both dialogue attempts at the existing deadline without selecting origins', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const warn = t.mock.method(console, 'warn', () => {});
   let calls = 0;
@@ -1254,7 +1254,7 @@ test('Retreat integration aborts its only inference at the existing deadline', a
   t.mock.timers.tick(1);
   const result = await (await response).json();
   assert.equal(signal.aborted, true);
-  assert.equal(calls, 5);
+  assert.equal(calls, 6);
   assert.equal(result.remaining_turns, 0);
   assert.equal(result.turns.at(-1).source, 'fallback');
   assert.match(result.turns.at(-1).reply, /I can rest\..*carry into your work\?/);

@@ -1,11 +1,10 @@
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
+import { prismModel, runPrismAI, timeoutMs } from './prism-ai.mjs';
 import { retreatIntegrationFile } from './prism-integration.mjs';
 import { guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPresenceReply, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
 
-export const prismModel = '@cf/google/gemma-4-26b-a4b-it';
 const sessionMs = 15 * 60_000;
 const playsPerDay = 200;
-export const timeoutMs = 12_000;
 const indexKey = 'prism-play:index';
 const playKey = (id) => 'prism-play:' + id;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
@@ -65,7 +64,6 @@ function retreatMessages(turns, line) {
 }
 
 async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat) {
-  const started = Date.now();
   const input = {
     messages: [{ role: 'system', content: systemPrompt }, ...messages],
     max_completion_tokens: 120,
@@ -75,43 +73,26 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
     prompt_chars: input.messages.reduce((total, { content }) => total + content.length, 0),
     max_completion_tokens: input.max_completion_tokens,
   } : {};
-  const fallbackReply = (reason) => {
-    console.warn('prism_model_fallback', { reason, phase, model: prismModel, elapsed_ms: Date.now() - started, ...metrics });
-    return { text: retreat && reason === 'timeout' ? '' : fallbackText, source: 'fallback', reason };
-  };
-  if (!ai) return fallbackReply('missing_binding');
-  const controller = new AbortController();
-  const deadline = Symbol();
-  let timer;
-  try {
-    const result = await Promise.race([
-      ai.run(prismModel, input, { signal: controller.signal }),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(deadline), timeout); }),
-    ]);
-    if (result === deadline) {
-      controller.abort();
-      return fallbackReply('timeout');
-    }
+  const { value, reason, winner, hedged, elapsed_ms } = await runPrismAI(ai, prismModel, input, (result) => {
     const content = result?.choices?.[0]?.message?.content;
     const output = tidy(content);
     const spoken = retreat ? retreatReply(output) : output.slice(0, 280).trim();
     const silent = retreat && typeof content === 'string' && (isRetreatSilence(output) || isRetreatSilence(spoken));
     const text = silent ? '' : spoken;
-    if (!silent && !text) return fallbackReply('empty_response');
-    if (retreat) {
-      console.info(phase === 'integration' ? 'prism_model_integration' : 'prism_model_retreat', {
-        phase, model: prismModel, elapsed_ms: Date.now() - started, ...metrics,
-        prompt_tokens: result?.usage?.prompt_tokens,
-        completion_tokens: result?.usage?.completion_tokens,
-        reasoning_tokens: result?.usage?.completion_tokens_details?.reasoning_tokens,
-      });
-    }
-    return { text, source: 'model' };
-  } catch {
-    return fallbackReply('provider_error');
-  } finally {
-    clearTimeout(timer);
+    if (silent || text) return { text, usage: result?.usage };
+  }, { timeout });
+  const timing = { phase, model: prismModel, winner, hedged, elapsed_ms, ...metrics };
+  if (!value) {
+    console.warn('prism_model_fallback', { ...timing, reason });
+    return { text: retreat && reason === 'timeout' ? '' : fallbackText, source: 'fallback', reason };
   }
+  console.info(retreat ? (phase === 'integration' ? 'prism_model_integration' : 'prism_model_retreat') : 'prism_model_bar', {
+    ...timing,
+    prompt_tokens: value.usage?.prompt_tokens,
+    completion_tokens: value.usage?.completion_tokens,
+    reasoning_tokens: value.usage?.completion_tokens_details?.reasoning_tokens,
+  });
+  return { text: value.text, source: 'model' };
 }
 
 function receipt(id, play, retreat, remaining) {
