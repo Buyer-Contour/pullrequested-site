@@ -102,7 +102,8 @@ export function x402Response(transaction, payer, version) {
 }
 
 export async function parseX402(header, version) {
-  if (!header || header.length > 8192 || !/^[A-Za-z0-9+/]+={0,2}$/.test(header)) return null;
+  const maxHeaderLength = version === 2 ? 16 * 1024 : 8 * 1024;
+  if (!header || header.length > maxHeaderLength || !/^[A-Za-z0-9+/]+={0,2}$/.test(header)) return null;
   try {
     const paymentPayload = JSON.parse(Buffer.from(header, 'base64').toString());
     const { x402Version, payload, network, scheme, accepted } = paymentPayload;
