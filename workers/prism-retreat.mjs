@@ -11,7 +11,7 @@ export const retreatPhases = {
     fallback: 'Welcome to your mat. We can sit with your intention quietly; nothing has started, and you can pass or stop at any time.',
   },
   onset: {
-    guidance: 'This is the only beat for offering the lens. If they hesitate or pass, acknowledge that without asking again. Otherwise name the selected lens once and give its concrete, optional invitation using their latest words; do not ask them to begin again. Never announce what they feel.',
+    guidance: 'This is the only beat for offering the lens. If they hesitate or pass, acknowledge that without asking again. Otherwise name the selected lens once and give its concrete, optional invitation using their latest words; do not ask them to begin again. If Mosslight has no named object, or Emberthread lacks either a connection or a boundary, ground the invitation in the feeling or words they gave, or ask one gentle question. Do not invent missing details or room cues. Never announce what they feel.',
     fallback: 'I’m here. There’s no sensation you have to find; the quiet of the mat is enough.',
   },
   peak: {
