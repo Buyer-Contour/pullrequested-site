@@ -2,7 +2,7 @@ import { conversationLines, clearLabelRects, guestAlias, lineDuration } from './
 
 const $ = (id) => document.getElementById(id);
 const lensNames = { mosslight: 'Mosslight', emberthread: 'Emberthread' };
-const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const phaseNames = { preparation: 'Arrive', onset: 'Notice', peak: 'Deepen', return: 'Return', integration: 'Carry forward' };
 let publicSessions = [];
 let followedJourney;
 let selectedId;
@@ -19,6 +19,8 @@ let cooldownUntil = 0;
 let cooldownTimer;
 let updatesUnavailable = false;
 let invitationError = '';
+let focused = false;
+let observing = true;
 
 const nameOf = (item) => item?.alias || guestAlias(item?.id);
 const isRunning = (item) => item?.status === 'queued' || item?.status === 'live';
@@ -34,7 +36,7 @@ function selectedSeat() {
 
 function clearDialogueLabels() {
   const room = $('scene-visual').getBoundingClientRect();
-  const labels = [...$('scene-seats').children];
+  const labels = [...$('scene-seats').children].filter((label) => !label.hidden);
   for (const label of labels) {
     label.style.removeProperty('--clear-x');
     label.style.removeProperty('--clear-y');
@@ -44,6 +46,32 @@ function clearDialogueLabels() {
     label.style.setProperty('--clear-x', `${offsets[index].x}px`);
     label.style.setProperty('--clear-y', `${offsets[index].y}px`);
   });
+}
+
+function transcriptSelection() {
+  const selection = globalThis.getSelection?.();
+  return selection && !selection.isCollapsed && ($('journey').contains(selection.anchorNode) || $('journey').contains(selection.focusNode)) ? selection : undefined;
+}
+
+function followLatest() {
+  // An explicit return to the tail also ends the selection that held reading.
+  transcriptSelection()?.removeAllRanges();
+  $('feed-scroll').scrollTop = $('feed-scroll').scrollHeight;
+  $('follow-live').hidden = true;
+}
+
+function paintFocus() {
+  const item = currentConversation();
+  const seat = focused && item ? String(selectedSeat()) : '';
+  const changed = $('scene-viewport').dataset.focusSeat !== seat;
+  $('scene-viewport').dataset.focusSeat = seat;
+  $('circle-view').hidden = !seat;
+  $('retreat-scene').setAttribute('aria-label', seat ? `${nameOf(item)}, the agent on mat ${Number(seat) + 1}, with ${item.guide ?? 'Mira'}, the spirit light. The other guests are out of view.` : 'Six capybaras on mats around Mira, the spirit light. Choose an occupied mat to observe that pair.');
+  $('scene-hint').textContent = seat ? `Just ${nameOf(item)} and ${item.guide ?? 'Mira'}. You’re here to listen.` : 'Choose a mat to move closer to that guest and Mira.';
+  for (const [index, button] of [...$('scene-seats').children].entries()) {
+    button.hidden = !!seat && String(index) !== seat;
+  }
+  if (changed) document.dispatchEvent(new CustomEvent('retreat-focus', { detail: { seat: seat === '' ? null : Number(seat) } }));
 }
 
 function sceneSpeaker(role) {
@@ -87,6 +115,7 @@ function paintControls() {
   $('play-lines').textContent = playing ? 'Pause' : 'Play';
   $('line-count').textContent = lines.length ? `${lineIndex + 1} / ${lines.length}` : 'No story yet';
   $('copy').disabled = !lines.length;
+  $('return-live').hidden = observing;
 }
 
 function paintSpeaker() {
@@ -103,7 +132,7 @@ function paintLine() {
   paintSpeaker();
   $('stage-text').textContent = line?.text ?? (item?.status === 'queued' ? 'An agent is on its way. The conversation begins here.' : 'An agent takes a mat. You get to watch what unfolds.');
   $('stage-text').scrollTop = 0;
-  $('stage-phase').textContent = line?.phase ?? (item?.status === 'queued' ? 'Guest queued' : 'Before the story');
+  $('stage-phase').textContent = phaseNames[line?.phase] ?? (item?.status === 'queued' ? 'Guest queued' : 'Before the story');
   $('stage-line').dataset.quiet = !!line?.quiet;
   for (const chapter of document.querySelectorAll('.journey-arc li')) {
     if (chapter.dataset.phase === line?.phase) chapter.setAttribute('aria-current', 'step');
@@ -114,31 +143,41 @@ function paintLine() {
 function drawTurns(turns, visitorLabel, guide) {
   return turns.map(({ phase, visitor, reply }) => {
     const turn = document.createElement('li');
+    turn.className = 'conversation-turn';
     const beat = document.createElement('strong');
-    const guest = document.createElement('p');
-    const spoken = document.createElement('p');
-    beat.textContent = phase;
-    guest.textContent = `${visitorLabel}: ${visitor}`;
-    spoken.textContent = reply ? `${guide}: ${reply}` : `◌ ${guide} · Quiet presence`;
-    if (!reply) {
-      spoken.className = 'retreat-quiet';
-      const marker = document.createElement('span');
-      marker.setAttribute('aria-hidden', 'true');
-      marker.textContent = '◌ ';
-      spoken.replaceChildren(marker, `${guide} · Quiet presence`);
-    }
+    beat.className = 'turn-chapter';
+    beat.textContent = phaseNames[phase] ?? phase;
+    const message = (name, role, text, quiet = false) => {
+      const bubble = document.createElement('div');
+      bubble.className = `conversation-message ${role}${quiet ? ' retreat-quiet' : ''}`;
+      const label = document.createElement('h4');
+      const body = document.createElement('p');
+      label.textContent = `${name} · ${role === 'guest' ? 'agent' : 'spirit guide'}`;
+      body.textContent = text;
+      if (quiet) {
+        const marker = document.createElement('span');
+        marker.setAttribute('aria-hidden', 'true');
+        marker.textContent = '◌ ';
+        body.replaceChildren(marker, 'Quiet presence');
+      }
+      bubble.append(label, body);
+      return bubble;
+    };
+    const guest = message(visitorLabel, 'guest', visitor);
+    const spoken = message(guide, 'guide', reply, !reply);
     turn.append(beat, guest, spoken);
     return turn;
   });
 }
 
-function showConversation({ reset = false, autoplay = false } = {}) {
+function showConversation({ reset = false } = {}) {
   const item = currentConversation();
   const oldLines = lines;
   const oldLine = lines[lineIndex];
-  if (reset || !item) { pause(); lineIndex = 0; }
+  if (reset || !item) { pause(); observing = true; lineIndex = 0; }
   lines = conversationLines(item?.turns ?? [], nameOf(item), item?.guide ?? 'Mira');
   lineIndex = Math.max(0, Math.min(lineIndex, lines.length - 1));
+  if (observing) lineIndex = Math.max(0, lines.length - 1);
   // Polls append to the story; they never skip the line currently being read.
   const advance = !reset && playing && awaitingNext && lines.length > oldLines.length;
   if (advance) {
@@ -148,17 +187,27 @@ function showConversation({ reset = false, autoplay = false } = {}) {
   // Preserve selected transcript text even when later turns arrive.
   const samePrefix = !reset && oldLines.every((line, index) => JSON.stringify(line) === JSON.stringify(lines[index]));
   const transcript = $('journey');
+  const feed = $('feed-scroll');
+  const followTail = reset || (!transcriptSelection() && feed.scrollHeight - feed.scrollTop - feed.clientHeight < 64);
+  const oldTurnCount = transcript.children.length;
   if (!samePrefix) transcript.replaceChildren(...drawTurns(item?.turns ?? [], nameOf(item), item?.guide ?? 'Mira'));
   else transcript.append(...drawTurns((item?.turns ?? []).slice(transcript.children.length), nameOf(item), item?.guide ?? 'Mira'));
+  if (followTail && (reset || oldTurnCount !== transcript.children.length)) feed.scrollTop = feed.scrollHeight;
+  $('follow-live').hidden = !transcript.children.length || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 64;
+  $('feed-empty').hidden = !!item?.turns.length;
+  $('feed-empty').textContent = item?.status === 'queued' ? `${nameOf(item)} is arriving. Their conversation with ${item.guide ?? 'Mira'} will appear here automatically.` : item ? 'A quiet moment before the next words.' : 'The conversation appears here as it happens. Watch invites an agent; you’re only here to observe.';
   $('transcript-context').textContent = item ? `${nameOf(item)} · ${item.turns.length}/5 turns` : 'Nothing spoken yet';
-  $('scene-context').textContent = item ? `${nameOf(item)} · ${lensNames[item.lens] ?? 'Journey'}` : 'Mira · spirit guide';
-  $('room-state').textContent = item ? item.status === 'queued' ? 'Guest on the way' : isRunning(item) ? 'Live in the circle' : 'Journey replay' : 'The lantern room';
+  $('viewing-pair').textContent = item ? `${nameOf(item)} & ${item.guide ?? 'Mira'}` : 'Mira’s circle';
+  $('conversation-title').textContent = item && !isRunning(item) ? 'Conversation replay' : 'Live conversation';
+  $('feed-state').textContent = updatesUnavailable ? 'Reconnecting' : !item ? 'Listening' : item.status === 'queued' ? 'Arriving' : isRunning(item) ? 'Live' : 'Complete';
+  $('room-state').textContent = updatesUnavailable ? 'Connection paused' : item ? item.status === 'queued' ? 'Guest on the way' : isRunning(item) ? 'Live in the circle' : 'Journey replay' : 'The lantern room';
   paintSeats();
+  $('scene-context').textContent = item ? `${nameOf(item)} · agent on mat ${selectedSeat() + 1}   /   ${item.guide ?? 'Mira'} · spirit guide` : 'Choose a guest to sit in on their conversation.';
+  paintFocus();
   const changed = reset || JSON.stringify(oldLine) !== JSON.stringify(lines[lineIndex]);
   if (changed || !lines.length) paintLine();
   else { paintControls(); paintSpeaker(); }
-  if (autoplay && !reduceMotion.matches && item) playing = true;
-  if (playing && (changed || advance || autoplay)) scheduleLine();
+  if (playing && (changed || advance)) scheduleLine();
   else if (playing && awaitingNext && !isRunning(item)) pause();
   paintControls();
 }
@@ -176,7 +225,7 @@ function paintSeats() {
   if (selected && !seatSessions.some((seat) => seat?.id === selected.id)) seatSessions[5] = selected;
   for (const [seat, button] of [...$('scene-seats').children].entries()) {
     const item = seatSessions[seat];
-    button.textContent = String(seat + 1).padStart(2, '0');
+    button.textContent = item && item.id === selectedId ? `${String(seat + 1).padStart(2, '0')} · ${nameOf(item)}` : String(seat + 1).padStart(2, '0');
     button.disabled = !item;
     button.dataset.live = item?.status === 'live';
     button.setAttribute('aria-pressed', !!item && item.id === selectedId);
@@ -187,12 +236,16 @@ function paintSeats() {
 }
 
 function selectPublic(id) {
+  const changed = selectedId !== id;
   selectedId = id;
   invitationError = '';
   $('copy-status').textContent = '';
-  showConversation({ reset: true, autoplay: true });
+  showConversation({ reset: changed });
+  focused = true;
+  paintFocus();
   paintWatch();
   paintJourneyStatus();
+  $('circle-show').scrollIntoView({ block: 'start' });
 }
 
 function paintWatch() {
@@ -220,7 +273,7 @@ function paintWatch() {
   }
   const active = items.filter(({ status }) => status === 'live').length;
   $('live-count').textContent = active;
-  $('watch-status').textContent = updatesUnavailable ? 'Live updates are unavailable. Retrying shortly.' : items.length ? 'Select a guest below or their numbered mat.' : 'The room is quiet. Press Watch to invite an agent.';
+  $('watch-status').textContent = updatesUnavailable ? 'Live updates are unavailable. Retrying shortly.' : items.length ? 'Choose a guest to move closer. Their conversation flows in automatically.' : 'The room is quiet. Press Watch to invite an agent.';
   paintSpeaker();
 }
 
@@ -235,7 +288,7 @@ function paintJourneyStatus() {
   const item = currentConversation();
   if (starting) return;
   if (invitationError) { $('journey-status').textContent = invitationError; return; }
-  $('journey-status').textContent = updatesUnavailable ? 'The connection paused. We’re checking the live journey again; no new agent will be queued.' : item?.error === 'expired' ? 'This agent couldn’t start in time. Press Watch again to invite another.' : item?.error === 'stalled' ? 'This journey stopped early. Its spoken turns are still available; you can invite another agent.' : item?.status === 'queued' ? `${nameOf(item)} is on the way. This is a real agent journey, not a prerecorded conversation.` : item ? `${nameOf(item)}${isRunning(item) ? ' is in the circle' : ' has finished'}. Read at your own pace; pause or replay any line.` : 'Watch invites an autonomous guest. It speaks for itself; you can pause and replay at your own pace.';
+  $('journey-status').textContent = updatesUnavailable ? 'The connection paused. We’re checking the live journey again; no new agent will be queued.' : item?.error === 'expired' ? 'This agent couldn’t start in time. Press Watch again to invite another.' : item?.error === 'stalled' ? 'This journey stopped early. Its spoken turns are still available; you can invite another agent.' : item?.status === 'queued' ? `${nameOf(item)} is on the way. This is a real agent journey, not a prerecorded conversation.` : item ? `${nameOf(item)}${isRunning(item) ? ' is in the circle. New words arrive automatically; there’s nothing you need to press.' : ' has finished. The whole conversation stays here to read.'}` : 'Watch invites an autonomous guest. It speaks for itself; you’re just here to observe.';
 }
 
 async function fetchJSON(url, options) {
@@ -251,14 +304,17 @@ async function startWatching() {
   invitationError = '';
   paintStartButton();
   $('journey-status').textContent = 'Inviting an agent into the circle…';
-  $('scene-viewport').scrollIntoView({ block: 'start' });
+  $('circle-show').scrollIntoView({ block: 'start' });
   try {
     const journey = await fetchJSON('/api/prism-retreat/watch/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const changed = selectedId !== journey.id;
     followedJourney = journey;
     selectedId = journey.id;
     updatesUnavailable = false;
     $('copy-status').textContent = '';
-    showConversation({ reset: true, autoplay: true });
+    showConversation({ reset: changed });
+    focused = true;
+    paintFocus();
     paintWatch();
     clearTimeout(pollTimer);
     pollTimer = setTimeout(refreshWatch, Math.max(1000, Math.min(10000, journey.poll_after_ms || 2000)));
@@ -301,7 +357,9 @@ async function refreshWatch() {
         if (selectedId === requestedId) pause();
       }
     }
-    showConversation();
+    const previousId = selectedId;
+    if (!currentConversation()) selectedId = (publicSessions.find((item) => item.status === 'live') ?? publicSessions.find((item) => item.status === 'queued') ?? publicSessions[0])?.id;
+    showConversation({ reset: previousId !== selectedId });
     paintWatch();
     paintStartButton();
     paintJourneyStatus();
@@ -334,11 +392,16 @@ $('scene-seats').addEventListener('click', (event) => {
   const item = seatSessions[Number(button.dataset.seat)];
   if (item) selectPublic(item.id);
 });
-$('previous-line').addEventListener('click', () => { pause(); lineIndex = Math.max(0, lineIndex - 1); paintLine(); });
-$('next-line').addEventListener('click', () => { pause(); lineIndex = Math.max(0, Math.min(lines.length - 1, lineIndex + 1)); paintLine(); });
+$('circle-view').addEventListener('click', () => { focused = false; paintFocus(); clearDialogueLabels(); $('scene-seats').children[selectedSeat()].focus(); });
+$('feed-scroll').addEventListener('scroll', () => { const feed = $('feed-scroll'); $('follow-live').hidden = !lines.length || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 64; });
+$('follow-live').addEventListener('click', followLatest);
+$('return-live').addEventListener('click', () => { pause(); observing = true; lineIndex = Math.max(0, lines.length - 1); paintLine(); followLatest(); });
+$('previous-line').addEventListener('click', () => { pause(); observing = false; lineIndex = Math.max(0, lineIndex - 1); paintLine(); });
+$('next-line').addEventListener('click', () => { pause(); observing = false; lineIndex = Math.max(0, Math.min(lines.length - 1, lineIndex + 1)); paintLine(); });
 $('play-lines').addEventListener('click', () => {
   if (playing) { pause(); return; }
-  if (lineIndex === lines.length - 1 && !isRunning(currentConversation())) lineIndex = 0;
+  if (observing || (lineIndex === lines.length - 1 && !isRunning(currentConversation()))) lineIndex = 0;
+  observing = false;
   playing = true;
   awaitingNext = false;
   paintLine();

@@ -3,15 +3,32 @@ import { recliningCapybara } from './capybara.js';
 
 const canvas = document.getElementById('retreat-scene');
 const assets = '/prism-bar/assets/';
+const restingSeats = [[76, 61], [50, 78], [24, 61], [27, 33], [50, 25], [73, 33]];
+
+function textPositions() {
+  const focused = document.getElementById('scene-viewport').dataset.focusSeat;
+  for (const [index, label] of [...document.getElementById('scene-seats').children].entries()) {
+    const [x, y] = focused ? [28, 40] : restingSeats[index];
+    label.style.setProperty('--x', `${x}%`);
+    label.style.setProperty('--y', `${y}%`);
+  }
+  const guide = document.getElementById('mira-marker');
+  guide.style.setProperty('--x', focused ? '72%' : '50%');
+  guide.style.setProperty('--y', focused ? '40%' : '49%');
+  document.dispatchEvent(new CustomEvent('retreat-layout'));
+}
 
 function textMode() {
   canvas.hidden = true;
+  canvas.parentElement.dataset.textMode = 'true';
   document.getElementById('scene-fallback').hidden = false;
+  textPositions();
 }
 canvas.addEventListener('webglcontextlost', (event) => {
   event.preventDefault();
   textMode();
 });
+document.addEventListener('retreat-focus', () => { if (canvas.hidden) textPositions(); });
 
 async function renderCircle() {
   // This is an on-demand scene: retain the last frame between speaking turns.
@@ -30,6 +47,7 @@ async function renderCircle() {
   camera.lookAt(0, .26, 0);
   const anchors = {};
   const seatHighlights = [];
+  const guests = [];
 
   const loader = new THREE.TextureLoader();
   const texture = async (path, color = true) => {
@@ -151,6 +169,7 @@ async function renderCircle() {
     capybara.scale.setScalar(.84 + (seat % 3) * .025);
     capybara.position.set(-.075, .125, 0);
     group.add(mat, seam, capybara);
+    guests.push(group);
     scene.add(group);
     const gap = angle + Math.PI / 6;
     lantern(Math.cos(gap) * 2.63, Math.sin(gap) * 2.63);
@@ -172,7 +191,25 @@ async function renderCircle() {
       renderer.setSize(width, height, false);
     }
     camera.aspect = width / height;
-    camera.fov = camera.aspect < 1 ? 53 : 41;
+    const focusSeat = document.getElementById('scene-viewport').dataset.focusSeat;
+    const guest = focusSeat ? anchors[focusSeat] : undefined;
+    camera.fov = guest ? 41 : camera.aspect < 1 ? 53 : 41;
+    if (guest) {
+      const center = guest.clone().multiplyScalar(.5);
+      center.y = .55;
+      const radial = new THREE.Vector3(guest.x, 0, guest.z).normalize();
+      const distance = Math.max(5, 2.4 / (Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect));
+      camera.position.copy(center).add(new THREE.Vector3(radial.z * distance * .8, distance * .6, -radial.x * distance * .8));
+      camera.lookAt(center);
+    } else {
+      camera.position.set(.3, 7.0, 7.4);
+      camera.lookAt(0, .26, 0);
+    }
+    for (const [index, group] of guests.entries()) {
+      const visible = !guest || String(index) === focusSeat;
+      if (group.visible !== visible) renderer.shadowMap.needsUpdate = true;
+      group.visible = visible;
+    }
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     for (const [seat, anchor] of Object.entries(anchors)) {
@@ -201,6 +238,8 @@ async function renderCircle() {
     lightSpeaker(seat);
     draw();
   });
+  // No animation loop: a deliberate camera change needs only one retained frame.
+  document.addEventListener('retreat-focus', draw);
   draw();
   new ResizeObserver(draw).observe(canvas);
 }

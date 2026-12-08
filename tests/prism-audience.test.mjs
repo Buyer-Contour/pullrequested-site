@@ -10,11 +10,12 @@ async function audience(route) {
   const timers = new Map();
   const requests = [];
   const events = [];
+  let selection;
   let timerId = 0;
   let clock = Date.now();
   function element() {
     return {
-      children: [], dataset: {}, attributes: {}, listeners: {}, textContent: '', disabled: false,
+      children: [], dataset: {}, attributes: {}, listeners: {}, textContent: '', disabled: false, hidden: false,
       style: { setProperty() {}, removeProperty() {} },
       get firstChild() { return this.children[0]; },
       get lastChild() { return this.children.at(-1); },
@@ -27,6 +28,8 @@ async function audience(route) {
       addEventListener(name, handler) { this.listeners[name] = handler; },
       getBoundingClientRect() { return { left: 0, top: 0, width: 1200, height: 470 }; },
       scrollIntoView() {},
+      focus() { this.focused = true; },
+      contains(node) { return this === node || this.children.some((child) => typeof child === 'object' && child.contains(node)); },
     };
   }
   const get = (id) => {
@@ -35,10 +38,15 @@ async function audience(route) {
   };
   get('scene-seats').children = Array.from({ length: 6 }, (_, i) => ({ ...element(), dataset: { seat: String(i) } }));
   get('mira-marker').dataset.seat = 'mira';
+  const feed = get('feed-scroll');
+  let feedTop = 0;
+  feed.clientHeight = 300;
+  Object.defineProperty(feed, 'scrollHeight', { get: () => Math.max(300, get('journey').children.length * 600) });
+  Object.defineProperty(feed, 'scrollTop', { get: () => feedTop, set: (value) => { feedTop = Math.max(0, Math.min(value, feed.scrollHeight - feed.clientHeight)); } });
   const chapters = ['preparation', 'onset', 'peak', 'return', 'integration'].map((phase) => ({ ...element(), dataset: { phase } }));
   const document = { getElementById: get, createElement: element, querySelectorAll: () => chapters, hidden: false, addEventListener() {}, dispatchEvent(event) { events.push(event); } };
   const context = {
-    document, matchMedia: () => ({ matches: false }), conversationLines, clearLabelRects, guestAlias, lineDuration,
+    document, getSelection: () => selection, conversationLines, clearLabelRects, guestAlias, lineDuration,
     ResizeObserver: class { observe() {} }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } }, AbortSignal,
     Date: class extends Date { static now() { return clock; } },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; },
@@ -50,12 +58,14 @@ async function audience(route) {
     },
   };
   const source = readFileSync(new URL('../public/prism-retreat/retreat.js', import.meta.url), 'utf8').replace(/^import .*;\n/, '');
-  runInNewContext(`${source}\nglobalThis.app = { startWatching, refreshWatch, state: () => ({ lineIndex, playing, awaitingNext, selectedId }) };`, context);
+  runInNewContext(`${source}\nglobalThis.app = { startWatching, refreshWatch, selectPublic, state: () => ({ lineIndex, playing, awaitingNext, selectedId, observing, focused }) };`, context);
   const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(setImmediate); };
   await flush();
   return {
     get, timers, requests, events, state: context.app.state,
     start: context.app.startWatching,
+    select: context.app.selectPublic,
+    selectText(node) { selection = { isCollapsed: false, anchorNode: node, removeAllRanges() { selection = undefined; } }; },
     async refresh() { await context.app.refreshWatch(); },
     async click(id) { await get(id).listeners.click({}); },
     tick(id) { const timer = timers.get(id); assert.ok(timer, `timer ${id} exists`); timers.delete(id); clock += timer.ms; timer.fn(); },
@@ -86,6 +96,11 @@ test('Watch explicitly queues one agent and follows its ID even before the publi
   const data = server(receipt('queued'));
   const ui = await audience(data.route);
   assert.equal(data.starts, 0, 'opening the page never starts an agent');
+  for (const [seat, button] of ui.get('scene-seats').children.entries()) {
+    assert.equal(button.textContent, String(seat + 1).padStart(2, '0'), 'empty mats never inherit an anonymous guest alias');
+    assert.equal(button.disabled, true);
+    assert.match(button.attributes['aria-label'], /waiting for an agent/);
+  }
   await Promise.all([ui.start(), ui.start()]);
   assert.equal(data.starts, 1, 'double-clicking cannot queue twice');
   assert.equal(ui.state().selectedId, 'public-agent');
@@ -93,8 +108,11 @@ test('Watch explicitly queues one agent and follows its ID even before the publi
   assert.equal(ui.get('watch-mode').disabled, true);
   data.detail = receipt('live', [first]);
   await ui.refresh();
-  assert.equal(ui.get('stage-text').textContent, first.visitor);
-  assert.match(ui.get('stage-speaker').textContent, /Cedar Finch.*agent on mat 1/);
+  assert.equal(ui.get('stage-text').textContent, first.reply, 'observation follows the latest actual words, not a replay timer');
+  assert.match(ui.get('viewing-pair').textContent, /Cedar Finch & Mira/);
+  assert.match(ui.get('scene-context').textContent, /Cedar Finch.*mat 1.*Mira.*spirit guide/);
+  assert.equal(ui.get('journey').firstChild.children[1].lastChild.textContent, first.visitor);
+  assert.equal(ui.state().playing, false, 'no playback button is needed to see the feed');
   assert.ok(ui.requests.every(({ url }) => !url.endsWith('/play')), 'the audience never sends a human dialogue turn');
 });
 
@@ -102,6 +120,7 @@ test('Live appends preserve the unread caption, reading timer and scroll before 
   const data = server(receipt('live', [first]));
   const ui = await audience(data.route);
   await ui.start();
+  await ui.click('play-lines');
   const transcriptTurn = ui.get('journey').firstChild;
   const guestButton = ui.get('watch-list').firstChild;
   const listReplacements = ui.get('watch-list').replacements;
@@ -133,6 +152,7 @@ test('A reader waiting at the live edge advances only when a new turn actually a
   const data = server(receipt('live', [first]));
   const ui = await audience(data.route);
   await ui.start();
+  await ui.click('play-lines');
   ui.tick([...ui.timers].find(([, { ms }]) => ms === lineDuration({ text: first.visitor }))[0]);
   ui.tick([...ui.timers].find(([, { ms }]) => ms === lineDuration({ text: first.reply }))[0]);
   assert.equal(ui.state().awaitingNext, true);
@@ -156,6 +176,97 @@ test('A newly invited guest appears first without replacing older guest buttons'
   await ui.refresh();
   assert.equal(ui.get('watch-list').firstChild.dataset.id, 'public-agent');
   assert.equal(ui.get('watch-list').children[1], older);
+});
+
+test('A public live conversation is visible on arrival without a start or a transcript button', async () => {
+  const data = server(receipt('live', [first]));
+  data.sessions = [{ ...receipt('ended', [first]), id: 'older-agent', alias: 'Mica' }, receipt('live', [first])];
+  const ui = await audience(data.route);
+  assert.equal(data.starts, 0);
+  assert.equal(ui.state().selectedId, 'public-agent', 'prefer the live conversation over an older replay');
+  assert.equal(ui.get('journey').children.length, 1);
+  assert.equal(ui.get('feed-empty').hidden, true);
+  assert.equal(ui.get('feed-state').textContent, 'Live');
+  assert.equal(ui.get('scene-viewport').dataset.focusSeat, '', 'observe the wide circle until a guest is chosen');
+  const firstNode = ui.get('journey').firstChild;
+  const eventsBefore = ui.events.length;
+  await ui.refresh();
+  assert.equal(ui.get('journey').firstChild, firstNode);
+  assert.equal(ui.events.length, eventsBefore, 'unchanged polls never move the camera or redraw the scene');
+  data.sessions[1] = receipt('live', [first, { phase: 'onset', visitor: 'A new thought arrived.', reply: '' }]);
+  await ui.refresh();
+  assert.equal(ui.get('journey').children.length, 2, 'new dialogue arrives without any user input');
+  assert.equal(ui.get('journey').lastChild.lastChild.lastChild.children[1], 'Quiet presence');
+  assert.equal(ui.state().lineIndex, 3);
+  assert.equal(ui.get('feed-scroll').scrollTop, 900, 'the feed follows new words by default');
+});
+
+test('Choosing a guest focuses only that pair, and Whole circle restores every mat without losing the feed', async () => {
+  const data = server(receipt('live', [first]));
+  data.sessions = [receipt('live', [first]), { ...receipt('ended', [{ ...first, visitor: 'A different guest speaking.' }]), id: 'other-agent', alias: 'Cinder' }];
+  const ui = await audience(data.route);
+  ui.select('other-agent');
+  assert.equal(ui.get('viewing-pair').textContent, 'Cinder & Mira');
+  assert.equal(ui.get('scene-viewport').dataset.focusSeat, '1');
+  assert.equal(ui.get('circle-view').hidden, false);
+  assert.ok(ui.get('scene-seats').children.every((button, index) => button.hidden === (index !== 1)));
+  assert.equal(ui.get('journey').firstChild.children[1].lastChild.textContent, 'A different guest speaking.');
+  assert.match(ui.get('retreat-scene').attributes['aria-label'], /Cinder.*other guests are out of view/);
+  const transcript = ui.get('journey').firstChild;
+  ui.get('feed-scroll').scrollTop = 40;
+  ui.selectText(transcript);
+  await ui.click('circle-view');
+  assert.equal(ui.get('scene-viewport').dataset.focusSeat, '');
+  assert.ok(ui.get('scene-seats').children.every((button) => !button.hidden));
+  assert.equal(ui.get('journey').firstChild, transcript);
+  assert.equal(ui.state().selectedId, 'other-agent');
+  assert.ok(ui.get('scene-seats').children[1].focused);
+  ui.select('other-agent');
+  assert.equal(ui.get('journey').firstChild, transcript, 'refocusing the same guest cannot replace selected transcript nodes');
+  assert.equal(ui.get('feed-scroll').scrollTop, 40, 'refocusing is a camera change, not a new conversation');
+  assert.equal(ui.get('scene-viewport').dataset.focusSeat, '1');
+  assert.equal(data.starts, 0);
+});
+
+test('Reading or selecting older dialogue pauses feed scrolling without stopping live arrivals', async () => {
+  const data = server(receipt('live', [first]));
+  const ui = await audience(data.route);
+  await ui.start();
+  ui.get('feed-scroll').scrollTop = 0;
+  data.detail = receipt('live', [first, { phase: 'onset', visitor: 'A new thought.', reply: 'I hear you.' }]);
+  await ui.refresh();
+  assert.equal(ui.get('journey').children.length, 2);
+  assert.equal(ui.get('feed-scroll').scrollTop, 0, 'do not drag a reader away from older words');
+  assert.equal(ui.get('follow-live').hidden, false);
+  await ui.click('follow-live');
+  assert.equal(ui.get('feed-scroll').scrollTop, 900);
+  const selectedTurn = ui.get('journey').firstChild;
+  ui.selectText(selectedTurn);
+  data.detail = receipt('live', [...data.detail.turns, { phase: 'peak', visitor: 'Still here.', reply: '' }]);
+  await ui.refresh();
+  assert.equal(ui.get('journey').firstChild, selectedTurn);
+  assert.equal(ui.get('feed-scroll').scrollTop, 900, 'selecting text also holds the reading position');
+  await ui.click('follow-live');
+  assert.equal(ui.get('feed-scroll').scrollTop, 1500);
+  data.detail = receipt('live', [...data.detail.turns, { phase: 'return', visitor: 'Following again.', reply: 'Here together.' }]);
+  await ui.refresh();
+  assert.equal(ui.get('feed-scroll').scrollTop, 2100, 'Jump to latest resumes automatic following after a selection');
+});
+
+test('Watch reusing an already observed live journey focuses it without resetting selected text', async () => {
+  const data = server(receipt('live', [first]));
+  data.sessions = [receipt('live', [first])];
+  data.startStatus = 200;
+  const ui = await audience(data.route);
+  const transcript = ui.get('journey').firstChild;
+  ui.get('feed-scroll').scrollTop = 40;
+  ui.selectText(transcript);
+  await ui.start();
+  assert.equal(data.starts, 1);
+  assert.equal(ui.state().selectedId, 'public-agent');
+  assert.equal(ui.get('journey').firstChild, transcript);
+  assert.equal(ui.get('feed-scroll').scrollTop, 40);
+  assert.equal(ui.get('scene-viewport').dataset.focusSeat, '0');
 });
 
 test('Expired public journeys clear their transcript and disable copying', async () => {
