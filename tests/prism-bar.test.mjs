@@ -1236,6 +1236,18 @@ test('Retreat skips labelled ellipses and dangling subordinate clauses', async (
   assert.match(markdown, /^Talk: I will ask before assuming\.$/m);
 });
 
+test('Retreat does not count standalone heading shifts as daily practices', () => {
+  const think = 'I will think before correcting the draft.';
+  const talk = 'I will ask what should stay.';
+  const practice = 'Read the last paragraph aloud before sending.';
+  const visitor = ['Think', think, '**Talk**', '', talk, practice].join('\n');
+  const { markdown } = retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
+  const [prompt, daily] = [markdown.split('## Prompt to carry')[1].split('## Where it came from')[0],
+    markdown.split('## Daily practice')[1].split('## How to use')[0]];
+  assert.ok(prompt.includes('Think: ' + think + '\nTalk: ' + talk + '\n'));
+  assert.deepEqual([...daily.matchAll(/^> (?!`)(.+)$/gm)].map(([, line]) => line), [practice]);
+});
+
 test('Retreat takes a named practice ahead of inferred intentions', async () => {
   const visitor = 'I will wait before answering. I will read more carefully. Practice: Pause before sending the daily forecast.';
   const { markdown } = await retreatIntegrationFile({ lens: 'emberthread', turns: [{ phase: 'integration', visitor }] }, start);

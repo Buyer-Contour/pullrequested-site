@@ -60,9 +60,7 @@ function completeClause(clause, labelled) {
     (words.at(-1).toLowerCase() === 'to' && /\b(?:when|if|unless|once)\s+(?:spoken|talked|listened)\s+to[.!]?$/iu.test(predicate));
 }
 
-function guestShifts(integration) {
-  const explicit = new Map();
-  const inferred = new Map();
+function* integrationEntries(integration) {
   let pendingLabel;
   for (const raw of integrationLines(integration)) {
     const trimmed = raw.trim();
@@ -74,9 +72,17 @@ function guestShifts(integration) {
       continue;
     }
     const inline = line.match(formattedLabel);
-    const label = inline?.[1] ?? (/^#{1,6}\s/u.test(trimmed) || practiceLabel.test(line) ? undefined : pendingLabel);
+    const headingLabel = inline || /^#{1,6}\s/u.test(trimmed) || practiceLabel.test(line) ? undefined : pendingLabel;
     pendingLabel = undefined;
     const body = inline ? unwrapRetreatEmphasis(line.slice(inline[0].length)).text : line;
+    yield { line, body, label: inline?.[1] ?? headingLabel, headingLabel };
+  }
+}
+
+function guestShifts(integration) {
+  const explicit = new Map();
+  const inferred = new Map();
+  for (const { body, label } of integrationEntries(integration)) {
     for (const sentence of sentences(body)) {
       const clause = sentence.replace(leadIn, '');
       if (!eligible(sentence) || (!label && !complete(sentence)) || /\?["”’')\]]*$/u.test(sentence) ||
@@ -116,9 +122,8 @@ export function retreatIntegrationFile({ lens, turns, integrationAt, insightsId 
     .filter(({ line }, index, entries) => entries.findIndex((entry) => entry.line === line) === index).slice(0, 5);
   const named = [];
   const inferred = [];
-  for (const raw of integrationLines(latest)) {
-    const line = unwrapRetreatEmphasis(raw.trim().replace(markdownPrefix, '')).text;
-    if (standaloneLabel.test(line)) continue;
+  for (const { line, headingLabel } of integrationEntries(latest)) {
+    if (headingLabel) continue;
     const labelled = practiceLabel.test(line);
     for (const part of sentences(line.replace(practiceLabel, ''))) {
       if (!eligible(part) || part.includes('?')) continue;
