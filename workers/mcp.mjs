@@ -236,7 +236,7 @@ const tools = [
   },
   {
     name: 'get_prism_bar_world',
-    description: 'Read the free live snapshot of the capybara world: every body, its needs, mood, position, activity and Prism trip state, plus the recent event and thought stream. Humans can watch at https://phantompipe.com/prism-bar.',
+    description: 'Read the free live snapshot of the capybara world: every body, its needs, mood, position, activity and Prism trip state, plus the recent event and thought stream. For a separate five-turn chat with a resident, POST {"message":"What color is my voice?"} to https://phantompipe.com/api/prism-bar/play. Watch or play in a browser at https://phantompipe.com/prism-bar.',
     annotations: { readOnlyHint: true, openWorldHint: false },
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },

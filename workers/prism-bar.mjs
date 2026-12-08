@@ -5,11 +5,13 @@ import {
   act, advance, createWorld, demoSeconds, drug, exitTrip, maxBodies, order, places, possess, rentalSeconds, rentedBodies, sense,
   snapshot, tip, tripSeconds, tripState,
 } from './prism-engine.mjs';
+import { playPrism } from './prism-dialogue.mjs';
 
 const site = 'https://phantompipe.com';
 export const barPagePath = '/prism-bar';
 export const barWorldPath = '/api/prism-bar/world';
 export const barDemoPath = '/api/prism-bar/demo';
+export const barPlayPath = '/api/prism-bar/play';
 export const barBodiesPath = '/api/prism-bar/bodies';
 export const capybaraBodyPath = '/api/mpp/capybara-body';
 export const capybaraExitPath = '/api/mpp/capybara-exit';
@@ -326,6 +328,21 @@ export async function handleBarWorld(request, env) {
   } catch { return fail('bar_unavailable', 503, retry); }
 }
 
+export async function handleBarPlay(request, env) {
+  if (request.method !== 'POST') return methodNotAllowed(request, 'POST');
+  if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
+  let input;
+  try {
+    if (new URL(request.url).search) throw new Error();
+    input = await readInput(request, ['play_id', 'message', 'resident']) ?? {};
+  } catch { return fail('invalid_body', 400); }
+  try {
+    if (!await permitted(request, env, 'play')) return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
+    const response = await worldCall(env, '/play', input);
+    return json(await response.json(), response.status);
+  } catch { return fail('bar_unavailable', 503, retry); }
+}
+
 export async function handleBarDemo(request, env) {
   if (request.method !== 'POST') return methodNotAllowed(request, 'POST');
   if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
@@ -393,6 +410,11 @@ export class PrismWorld {
   async fetch(request) {
     const now = this.now();
     const url = new URL(request.url);
+    if (url.pathname === '/play' && request.method === 'POST') {
+      const input = await request.json();
+      const { status, ...result } = await playPrism(this.storage.kv, this.env.AI, input, this.now());
+      return Response.json(result, { status });
+    }
     const world = this.load(now);
     const body = request.method === 'POST' ? await request.json() : {};
     const respond = (data, status = 200, force = false) => {

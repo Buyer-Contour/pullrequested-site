@@ -10367,6 +10367,77 @@
         }
       }
     },
+    "/api/prism-bar/play": {
+      "post": {
+        "operationId": "postPrismBarPlay",
+        "summary": "Start or continue a five-turn conversation with a Prism Bar resident (free)",
+        "description": "Start with an optional message and resident. Continue with the returned private play_id and a new message. Every explicit call advances one phase of the fictional trip, ending in afterglow. No model calls occur between turns.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "oneOf": [
+                  {
+                    "not": { "required": ["play_id"] }
+                  },
+                  {
+                    "required": ["play_id", "message"],
+                    "not": { "required": ["resident"] }
+                  }
+                ],
+                "properties": {
+                  "play_id": { "type": "string", "format": "uuid" },
+                  "message": { "type": "string", "minLength": 1, "maxLength": 280 },
+                  "resident": { "type": "string", "enum": ["Ada", "Bram", "Cleo", "Dev", "Esme", "Finn", "Gia", "Hugo"] }
+                }
+              },
+              "example": { "message": "What color is my voice?", "resident": "Cleo" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "This turn and previous turns, with model or fallback source per reply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["play_id", "resident", "turns", "remaining_turns", "expires_at", "share_text"],
+                  "properties": {
+                    "play_id": { "type": "string", "format": "uuid" },
+                    "resident": { "type": "string" },
+                    "remaining_turns": { "type": "integer", "minimum": 0, "maximum": 4 },
+                    "expires_at": { "type": "string", "format": "date-time" },
+                    "share_text": { "type": "string" },
+                    "turns": {
+                      "type": "array",
+                      "maxItems": 5,
+                      "items": {
+                        "type": "object",
+                        "required": ["phase", "visitor", "reply", "source"],
+                        "properties": {
+                          "phase": { "type": "string", "enum": ["onset", "come_up", "peak", "plateau", "afterglow"] },
+                          "visitor": { "type": "string" },
+                          "reply": { "type": "string" },
+                          "source": { "type": "string", "enum": ["model", "fallback"] }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid input." },
+          "404": { "description": "The conversation is unknown or expired." },
+          "409": { "description": "The conversation is already complete or processing another turn." },
+          "429": { "description": "Play is rate limited or today’s seats have been used." },
+          "503": { "description": "Prism Bar is temporarily unavailable." }
+        }
+      }
+    },
     "/api/prism-bar/demo": {
       "post": {
         "operationId": "postPrismBarDemo",
@@ -10618,7 +10689,7 @@
     "/prism-bar": {
       "get": {
         "operationId": "getPrismBarPage",
-        "summary": "Watch the capybara world in a browser (free)",
+        "summary": "Watch the capybara world or play a resident conversation in a browser (free)",
         "responses": {
           "200": {
             "description": "Spectator page.",
