@@ -108,6 +108,8 @@ const pages = new Map([
   ['/agent-bill-audit/', '/agent-bill-audit/index.html'],
   ['/scraper-parser', '/scraper-parser/index.html'],
   ['/scraper-parser/', '/scraper-parser/index.html'],
+  ['/rescheck', '/rescheck/index.html'],
+  ['/rescheck/', '/rescheck/index.html'],
   ['/x402-check', '/x402-check/index.html'],
   ['/x402-check/', '/x402-check/index.html'],
   ['/listing', '/listing/index.html'],
