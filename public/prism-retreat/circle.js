@@ -1,4 +1,5 @@
 import * as THREE from '/prism-bar/vendor/three.bundle.js';
+import { recliningCapybara } from './capybara.js';
 
 const canvas = document.getElementById('retreat-scene');
 const assets = '/prism-bar/assets/';
@@ -7,11 +8,13 @@ async function renderCircle() {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x131e18);
-  const camera = new THREE.PerspectiveCamera(36, 1, .1, 40);
-  camera.position.set(0, 9.2, 5.2);
-  camera.lookAt(0, .1, 0);
+  const camera = new THREE.PerspectiveCamera(41, 1, .1, 40);
+  camera.position.set(.3, 7.0, 7.4);
+  camera.lookAt(0, .26, 0);
 
   const loader = new THREE.TextureLoader();
   const texture = async (path, color = true) => {
@@ -21,20 +24,26 @@ async function renderCircle() {
     return map;
   };
   const surface = 'surfaces/cobblestone_floor_08/';
-  const [stone, normalMap, roughnessMap, sleep, rest] = await Promise.all([
+  const [stone, normalMap, roughnessMap] = await Promise.all([
     texture(surface + 'diff.jpg'), texture(surface + 'nor_gl.jpg', false), texture(surface + 'rough.jpg', false),
-    texture('capybaras/sleep.webp'), texture('capybaras/rest.webp'),
   ]);
   for (const map of [stone, normalMap, roughnessMap]) {
     map.wrapS = map.wrapT = THREE.RepeatWrapping;
-    map.repeat.set(5, 5);
+    map.repeat.set(8.75, 8.75);
   }
 
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), new THREE.MeshStandardMaterial({
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(28, 28), new THREE.MeshStandardMaterial({
     map: stone, normalMap, roughnessMap, color: 0x6b7763, roughness: .96,
   }));
   floor.rotation.x = -Math.PI / 2;
-  scene.add(floor, new THREE.HemisphereLight(0xb7c9b3, 0x473025, 1.65));
+  floor.receiveShadow = true;
+  const key = new THREE.DirectionalLight(0xffe0b9, 1.05);
+  key.position.set(2.5, 6, 4);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  Object.assign(key.shadow.camera, { left: -5, right: 5, bottom: -5, top: 5 });
+  key.shadow.normalBias = .025;
+  scene.add(floor, key, new THREE.HemisphereLight(0xb7c9b3, 0x584135, 1.05));
 
   function disk(parent, radius, height, color, y) {
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 48),
@@ -79,41 +88,55 @@ async function renderCircle() {
       bar.position.set(Math.cos(i * Math.PI / 3) * .136, .19, Math.sin(i * Math.PI / 3) * .136);
       frame.add(bar);
     }
-    const light = new THREE.PointLight(0xffb574, 7, 3.5);
+    const light = new THREE.PointLight(0xffb574, 4.3, 3.5);
     light.position.set(x, .52, z);
     scene.add(frame, light);
     glow(0xffa651, .78, x, .24, z, .5);
   }
 
-  const mats = [0x696f53, 0x675849, 0x5b6857, 0x6c6149, 0x545e50, 0x5e6954];
+  const mats = [0x546045, 0x685449, 0x4c5e50, 0x6c6149, 0x545e50, 0x5e6954];
+  const pelts = [0x856142, 0x956f4d, 0x715239, 0x876246, 0x7c6146, 0x9b734f];
+  const cushion = new THREE.LatheGeometry([
+    [0, .015], [.87, .015], [.97, .044], [1, .082], [.99, .115],
+    [.95, .14], [.86, .156], [.68, .17], [0, .177],
+  ].map(([r, y]) => new THREE.Vector2(r, y)), 64);
+  const piping = new THREE.TorusGeometry(.99, .012, 8, 64);
+  const thread = new THREE.MeshStandardMaterial({ color: 0x8b805d, roughness: 1 });
+  const weave = new Uint8Array(16 * 16);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const warp = Math.sin(x * Math.PI / 4);
+      const weft = Math.sin(y * Math.PI / 4);
+      weave[y * 16 + x] = 128 + 37 * (warp + weft) + 22 * warp * weft;
+    }
+  }
+  const fabric = new THREE.DataTexture(weave, 16, 16, THREE.RedFormat);
+  fabric.wrapS = fabric.wrapT = THREE.RepeatWrapping;
+  fabric.repeat.set(52, 24);
+  fabric.minFilter = THREE.LinearMipmapLinearFilter;
+  fabric.magFilter = THREE.LinearFilter;
+  fabric.generateMipmaps = true;
+  fabric.needsUpdate = true;
   for (const [seat, color] of mats.entries()) {
     const angle = (seat + .5) * Math.PI / 3;
     const group = new THREE.Group();
-    group.position.set(Math.cos(angle) * 2.33, 0, Math.sin(angle) * 2.33);
-    group.rotation.y = -angle + Math.PI / 2;
-    const mat = new THREE.Mesh(new THREE.BoxGeometry(2.02, .065, 1.21),
-      new THREE.MeshStandardMaterial({ color, roughness: 1 }));
-    mat.position.y = .045;
-    group.add(mat);
-    for (const side of [-1, 1]) {
-      const edge = new THREE.Mesh(new THREE.BoxGeometry(1.96, .007, .028),
-        new THREE.MeshStandardMaterial({ color: 0xa58b62, roughness: 1 }));
-      edge.position.set(0, .081, side * .54);
-      group.add(edge);
-    }
-    const map = seat % 3 === 1 ? rest : sleep;
-    const size = seat % 2 ? 1.79 : 1.9;
-    const capybara = new THREE.Mesh(new THREE.PlaneGeometry(size, size * map.image.height / map.image.width),
-      new THREE.MeshLambertMaterial({ map, alphaTest: .1, color: seat % 2 ? 0xd1bb9c : 0xe2bb8b }));
-    capybara.rotation.x = -Math.PI / 2;
-    capybara.scale.y = -1;
-    capybara.scale.x = seat % 2 ? -1 : 1;
-    capybara.material.side = THREE.DoubleSide;
-    capybara.position.y = .105;
-    group.add(capybara);
+    group.position.set(Math.cos(angle) * 2.6, 0, Math.sin(angle) * 2.6);
+    group.rotation.y = -angle + Math.PI / 2 + (seat % 2 ? Math.PI : 0);
+    const mat = new THREE.Mesh(cushion,
+      new THREE.MeshStandardMaterial({ color, roughness: 1, bumpMap: fabric, bumpScale: .013 }));
+    mat.scale.set(1.19, 1, .75);
+    mat.receiveShadow = mat.castShadow = true;
+    const seam = new THREE.Mesh(piping, thread);
+    seam.rotation.x = -Math.PI / 2;
+    seam.position.y = .097;
+    seam.scale.set(1.19, .75, 1);
+    const capybara = recliningCapybara(pelts[seat], 13 + seat * 21);
+    capybara.scale.setScalar(.84 + (seat % 3) * .025);
+    capybara.position.set(-.075, .125, 0);
+    group.add(mat, seam, capybara);
     scene.add(group);
     const gap = angle + Math.PI / 6;
-    lantern(Math.cos(gap) * 2.39, Math.sin(gap) * 2.39);
+    lantern(Math.cos(gap) * 2.63, Math.sin(gap) * 2.63);
   }
 
   disk(scene, .68, .1, 0x454837, .055);

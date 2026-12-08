@@ -923,7 +923,11 @@ test('Cloudflare serves Prism Retreat at both directory paths', async () => {
     assert.match(page, /<title>Prism Retreat/);
     assert.match(page, /src="\/prism-retreat\/circle\.js"/);
     assert.match(page, /<canvas id="retreat-scene" role="img"/);
+    assert.match(page, /href="\/prism-retreat\/credits\.txt"/);
   }
+  const circle = await (await get('/prism-retreat/circle.js')).text();
+  assert.match(circle, /import \{ recliningCapybara \} from '\.\/capybara\.js'/);
+  assert.equal((await get('/prism-retreat/capybara.js')).status, 200);
 });
 
 test('Prism Retreat intake does not submit its intention in the URL without JavaScript', async () => {

@@ -4,7 +4,7 @@
 .retreat-page a { color: #ebc890; }
 .retreat-page .eyebrow { color: #aec6a9; }
 .retreat-main { padding: clamp(1rem, 4vw, 4rem) 0; }
-.retreat-hero { display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: 2rem; padding: clamp(1.4rem, 4vw, 3rem); background: radial-gradient(ellipse at 75% 48%, #2c3d2d, #182722 54%, #15211e 82%); border: 1px solid #405449; border-radius: 1.5rem; }
+.retreat-hero { display: grid; grid-template-columns: .94fr 1.06fr; align-items: center; gap: 2rem; padding: clamp(1.4rem, 4vw, 3rem); background: radial-gradient(ellipse at 75% 48%, #2c3d2d, #182722 54%, #15211e 82%); border: 1px solid #405449; border-radius: 1.5rem; }
 .retreat-intro h1 { margin: .25rem 0 1rem; font: 500 clamp(3rem, 6vw, 6rem)/.95 Georgia, serif; letter-spacing: -.06em; }
 .retreat-intro h1 em { color: #ebc890; }
 .retreat-intro > p:not(.eyebrow) { max-width: 46ch; }
