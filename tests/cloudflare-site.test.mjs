@@ -856,6 +856,11 @@ test('Cloudflare serves Prism Retreat at both directory paths', async () => {
   }
 });
 
+test('Prism Retreat intake does not submit its intention in the URL without JavaScript', async () => {
+  const page = await (await get('/prism-retreat/')).text();
+  assert.match(page, /<form id="intake" method="post">/);
+});
+
 test('Cloudflare serves the lab notes at both directory paths', async () => {
   for (const path of ['/lab-notes', '/lab-notes/']) {
     const response = await get(path);
