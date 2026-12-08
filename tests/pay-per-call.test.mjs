@@ -743,6 +743,10 @@ function fxLatestCsv(date = '2025-01-03') {
     .filter(([code]) => code !== 'EUR').map(([code, rate]) => [code, date, rate]));
 }
 
+function fxFrankfurter(date = '2025-01-03', rates = fxLatestDiscovery.outputExample.rates) {
+  return Response.json(Object.entries(rates).map(([quote, rate]) => ({ date, base: 'EUR', quote, rate })));
+}
+
 test('FX latest snapshot returns every supported rate and charges an empty GET or POST once per UTC day', async (t) => {
   const { request, dbs, env } = fixture();
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2025-01-05T23:59:30Z') });
@@ -753,9 +757,12 @@ test('FX latest snapshot returns every supported rate and charges an empty GET o
   env.UK_COMPANY_LOOKUPS.limit = ({ key }) => key.startsWith('fx-rate:') ? limit() : Promise.resolve({ success: true });
   t.mock.method(globalThis, 'fetch', (target, init) => {
     const url = new URL(target);
+    assert.equal(init.redirect, 'manual');
+    if (url.hostname === 'api.frankfurter.dev') {
+      return unavailable ? fxFrankfurter(date, { USD: 1.0299 }) : fxFrankfurter(date);
+    }
     const codes = Object.keys(fxLatestDiscovery.outputExample.rates).filter((code) => code !== 'EUR');
     assert.equal(url.pathname, '/service/data/EXR/D.' + codes.join('+') + '.EUR.SP00.A');
-    assert.equal(init.redirect, 'manual');
     return unavailable ? fxCsv(['USD', date, 1.0299]) : fxLatestCsv(date);
   });
   const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
@@ -897,10 +904,81 @@ test('FX gives ECB time to return observations for the published weekend example
   });
   const response = await request(fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams));
   assert.equal(response.status, 402);
-  assert.ok(timeout.mock.calls[0].arguments[0] >= 10_000);
+  assert.ok(timeout.mock.calls[0].arguments[0] >= 5_000);
   const result = dbs.get(Challenge.fromResponse(response).id).kv.get('result').result;
   assert.equal(result.rate_date, '2025-01-03');
   assert.equal(result.rate, 1.0299);
+});
+
+test('FX falls back to Frankfurter ECB rates for both bare latest table and conversions when ECB SDMX fails', async (t) => {
+  const { request, dbs } = fixture();
+  const seen = [];
+  t.mock.method(globalThis, 'fetch', async (target, init) => {
+    const url = new URL(target);
+    assert.equal(init.redirect, 'manual');
+    seen.push(url.hostname);
+    if (url.hostname === 'data-api.ecb.europa.eu') {
+      return new Response(null, { status: 503 });
+    }
+    assert.equal(url.origin + url.pathname, 'https://api.frankfurter.dev/v2/rates');
+    assert.equal(url.searchParams.get('providers'), 'ecb');
+    assert.equal(url.searchParams.get('base'), 'EUR');
+    if (url.searchParams.get('quotes') === 'USD') {
+      assert.equal(url.searchParams.get('date'), '2025-01-05');
+      return fxFrankfurter('2025-01-03', { USD: 1.0299 });
+    }
+    assert.equal(url.searchParams.get('quotes'), null);
+    assert.equal(url.searchParams.get('date'), null);
+    return fxFrankfurter('2025-01-03');
+  });
+  const bare = await request(fxRatePath);
+  assert.equal(bare.status, 402);
+  const bareResult = dbs.get(Challenge.fromResponse(bare).id).kv.get('result').result;
+  assert.equal(bareResult.base, 'EUR');
+  assert.equal(bareResult.rate_date, '2025-01-03');
+  assert.deepEqual(bareResult.rates, fxLatestDiscovery.outputExample.rates);
+  assert.equal(bareResult.amount_usd, '0.0015');
+  assert.match(bareResult.source_url, /^https:\/\/api\.frankfurter\.dev\/v2\/rates\?providers=ecb/);
+
+  const conversion = await request(fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams));
+  assert.equal(conversion.status, 402);
+  const convResult = dbs.get(Challenge.fromResponse(conversion).id).kv.get('result').result;
+  assert.deepEqual([convResult.base, convResult.quote, convResult.rate, convResult.converted_amount, convResult.rate_date],
+    ['EUR', 'USD', 1.0299, 100 * 1.0299, '2025-01-03']);
+  assert.equal(convResult.amount_usd, '0.0015');
+  assert.match(convResult.source_url, /^https:\/\/api\.frankfurter\.dev\/v2\/rates\?providers=ecb/);
+  assert.deepEqual(seen, [
+    'data-api.ecb.europa.eu', 'api.frankfurter.dev',
+    'data-api.ecb.europa.eu', 'api.frankfurter.dev',
+  ]);
+});
+
+test('FX Frankfurter fallback retries at the earliest observed date when cross-rate currencies land on different dates', async (t) => {
+  const { request, dbs } = fixture();
+  const frankfurterDates = [];
+  t.mock.method(globalThis, 'fetch', async (target) => {
+    const url = new URL(target);
+    if (url.hostname === 'data-api.ecb.europa.eu') return new Response(null, { status: 503 });
+    const requested = url.searchParams.get('date');
+    frankfurterDates.push(requested);
+    if (requested === '2008-12-04') {
+      return Response.json([
+        { date: '2008-12-03', base: 'EUR', quote: 'ISK', rate: 290 },
+        { date: '2008-12-04', base: 'EUR', quote: 'USD', rate: 1.262 },
+      ]);
+    }
+    assert.equal(requested, '2008-12-03');
+    return Response.json([
+      { date: '2008-12-03', base: 'EUR', quote: 'ISK', rate: 290 },
+      { date: '2008-12-03', base: 'EUR', quote: 'USD', rate: 1.2623 },
+    ]);
+  });
+  const response = await request(fxRatePath + '?base=ISK&quote=USD&amount=290&date=2008-12-04');
+  assert.equal(response.status, 402);
+  assert.deepEqual(frankfurterDates, ['2008-12-04', '2008-12-03']);
+  const result = dbs.get(Challenge.fromResponse(response).id).kv.get('result').result;
+  assert.equal(result.rate_date, '2008-12-03');
+  assert.equal(result.rate, 1.2623 / 290);
 });
 
 test('FX searches earlier ECB observations if the recent currency series do not overlap', async (t) => {
@@ -936,7 +1014,10 @@ test('FX never settles x402 when ECB fails or returns no valid common observatio
     () => fxCsv(),
     () => fxCsv(['USD', '2025-01-03', 0]),
   ];
-  t.mock.method(globalThis, 'fetch', async () => mocks.shift()());
+  t.mock.method(globalThis, 'fetch', async (target) => {
+    if (new URL(target).hostname === 'api.frankfurter.dev') return new Response(null, { status: 503 });
+    return mocks.shift()();
+  });
   const query = fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams);
   const response = await request(query);
   assert.equal(response.status, 402);
@@ -1629,6 +1710,7 @@ test('FX health checks both the payable bare table and the weekend conversion', 
   const reads = [];
   t.mock.method(globalThis, 'fetch', (target) => {
     const url = new URL(target);
+    if (url.hostname === 'api.frankfurter.dev') return new Response(null, { status: 503 });
     const latest = url.pathname.includes('+');
     reads.push(latest ? 'latest' : 'weekend');
     if (!latest) return fxCsv(['USD', '2025-01-03', 1.0299]);

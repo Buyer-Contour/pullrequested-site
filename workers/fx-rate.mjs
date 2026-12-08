@@ -9,8 +9,10 @@ const dataLicense = 'ECB copyright terms: free reuse with attribution and disclo
 const licenseUrl = 'https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html#c';
 const freeData = 'The underlying reference rates are available free of charge from the ECB.';
 const sourceEndpoint = 'https://data-api.ecb.europa.eu/service/data/EXR/';
+const fallbackEndpoint = 'https://api.frankfurter.dev/v2/rates';
 const earliestDate = '1999-01-04';
-const ecbTimeoutMs = 12_000;
+const ecbTimeoutMs = 5_000;
+const fallbackTimeoutMs = 8_000;
 const retryAfter = '30';
 const currencies = new Set('AUD BRL CAD CHF CNY CZK DKK EUR GBP HKD HUF IDR ILS INR ISK JPY KRW MXN MYR NOK NZD PHP PLN RON SEK SGD THB TRY USD ZAR'.split(' '));
 const latestCodes = [...currencies].filter((code) => code !== 'EUR');
@@ -127,6 +129,15 @@ function ecbUrl(codes, date, recent = true) {
   return url.href;
 }
 
+function frankfurterUrl(codes, date) {
+  const url = new URL(fallbackEndpoint);
+  const search = new URLSearchParams({ providers: 'ecb', base: 'EUR' });
+  if (date) search.set('date', date);
+  if (codes.length < latestCodes.length) search.set('quotes', codes.join(','));
+  url.search = search;
+  return url.href;
+}
+
 async function readInput(request) {
   const params = new URL(request.url).searchParams;
   if (params.size !== new Set(params.keys()).size || (params.size && request.body)) throw new Error('invalid_query');
@@ -182,17 +193,76 @@ async function readObservations(sourceUrl, codes, end) {
   return { rateDate, rates: observations.get(rateDate) };
 }
 
+async function readFrankfurterObservations(sourceUrl, codes, end) {
+  const response = await fetch(sourceUrl, { redirect: 'manual', signal: AbortSignal.timeout(fallbackTimeoutMs) });
+  const cause = { upstreamStatus: response.status, upstreamRay: response.headers.get('CF-Ray') };
+  if (!response.ok) throw new Error('ecb_unavailable', { cause });
+  let rows;
+  try { rows = await response.json(); }
+  catch { throw new Error('invalid_ecb_observation', { cause }); }
+  if (!Array.isArray(rows)) throw new Error('invalid_ecb_observation', { cause });
+  const observations = new Map();
+  const latestByCode = new Map();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') throw new Error('invalid_ecb_observation', { cause });
+    const { date: day, base, quote: code, rate } = row;
+    if (base !== 'EUR' || !isDate(day) || day < earliestDate || day > end || typeof code !== 'string') {
+      throw new Error('invalid_ecb_observation', { cause });
+    }
+    if (!codes.includes(code)) continue;
+    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
+      throw new Error('invalid_ecb_observation', { cause });
+    }
+    if (!observations.has(day)) observations.set(day, new Map());
+    const rates = observations.get(day);
+    if (rates.has(code)) throw new Error('duplicate_ecb_observation', { cause });
+    rates.set(code, rate);
+    if (!latestByCode.has(code) || day > latestByCode.get(code)) latestByCode.set(code, day);
+  }
+  let rateDate;
+  for (const [day, rates] of observations) {
+    if (rates.size === codes.length && (!rateDate || day > rateDate)) rateDate = day;
+  }
+  const commonCandidate = !rateDate && latestByCode.size === codes.length
+    ? [...latestByCode.values()].sort()[0] : undefined;
+  return { rateDate, rates: observations.get(rateDate), commonCandidate };
+}
+
+async function readObservationsWithFallback(codes, end, { allowFullHistory = false, requestedDate } = {}) {
+  let primaryError;
+  try {
+    let sourceUrl = ecbUrl(codes, end);
+    let { rateDate, rates } = await readObservations(sourceUrl, codes, end);
+    if (!rateDate && allowFullHistory) {
+      sourceUrl = ecbUrl(codes, end, false);
+      ({ rateDate, rates } = await readObservations(sourceUrl, codes, end));
+    }
+    if (rateDate) return { sourceUrl, rateDate, rates };
+  } catch (error) {
+    primaryError = error;
+  }
+  let fallbackError;
+  try {
+    let sourceUrl = frankfurterUrl(codes, requestedDate);
+    let { rateDate, rates, commonCandidate } = await readFrankfurterObservations(sourceUrl, codes, end);
+    if (!rateDate && allowFullHistory && commonCandidate && commonCandidate < end) {
+      sourceUrl = frankfurterUrl(codes, commonCandidate);
+      ({ rateDate, rates } = await readFrankfurterObservations(sourceUrl, codes, commonCandidate));
+    }
+    if (rateDate) return { sourceUrl, rateDate, rates };
+  } catch (error) {
+    fallbackError = error;
+  }
+  throw primaryError ?? fallbackError ?? new Error('ecb_rate_unavailable');
+}
+
 async function readRate({ base, quote, amount, date }, today) {
   const codes = [...new Set([base, quote])].filter((code) => code !== 'EUR').sort();
   if (!codes.length) codes.push('USD');
   const end = date ?? today;
-  let sourceUrl = ecbUrl(codes, end);
-  let { rateDate, rates } = await readObservations(sourceUrl, codes, end);
-  if (!rateDate) {
-    sourceUrl = ecbUrl(codes, end, false);
-    ({ rateDate, rates } = await readObservations(sourceUrl, codes, end));
-  }
-  if (!rateDate) throw new Error('ecb_rate_unavailable');
+  const { sourceUrl, rateDate, rates } = await readObservationsWithFallback(codes, end, {
+    allowFullHistory: true, requestedDate: date && date < today ? date : undefined,
+  });
   const rate = (quote === 'EUR' ? 1 : rates.get(quote)) / (base === 'EUR' ? 1 : rates.get(base));
   if (!Number.isFinite(rate) || rate <= 0) throw new Error('invalid_ecb_rate');
   const converted = Number(amount) * rate;
@@ -206,9 +276,7 @@ async function readRate({ base, quote, amount, date }, today) {
 }
 
 async function readLatestRates(today) {
-  const sourceUrl = ecbUrl(latestCodes, today);
-  const { rateDate, rates } = await readObservations(sourceUrl, latestCodes, today);
-  if (!rateDate) throw new Error('ecb_rate_unavailable');
+  const { sourceUrl, rateDate, rates } = await readObservationsWithFallback(latestCodes, today);
   return {
     base: 'EUR', rates: Object.fromEntries([...currencies].map((code) => [code, code === 'EUR' ? 1 : rates.get(code)])),
     rate_date: rateDate, source_date: rateDate, source_retrieved_at: new Date().toISOString(), snapshot_date: today,
