@@ -904,6 +904,12 @@ test('Retreat lets a complete labelled shift replace an earlier fragment', async
   assert.doesNotMatch(markdown, /^Talk: I want to$/m);
 });
 
+test('Retreat keeps a complete labelled shift with no final punctuation', async () => {
+  const visitor = 'Think: I will slow down before answering';
+  const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
+  assert.ok(markdown.includes(visitor + '\n'));
+});
+
 test('Retreat does not turn a colleague’s expectations into a guest shift', async () => {
   const visitor = 'My colleague thinks I will write the draft. Believe: My colleague thinks I will trust their draft.\nAfter I review the first page, I will question my assumption.';
   const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
