@@ -3,9 +3,9 @@ export const timeoutMs = 12_000;
 
 export function finishPrismText(text, reason) {
   const truncated = reason === 'length' || reason === 'max_tokens' ||
-    (reason == null && !!text && !/[.!?…"”’'»]$/u.test(text));
+    (reason == null && !!text && !/(?:[.!?…]["”’'»)\]*_]*|["”’'»][*_]*)$/u.test(text));
   if (!truncated) return { text, truncated };
-  const sentences = text.matchAll(/[.!?]+["”’'»)\]]*(?=\s|$)/gu);
+  const sentences = text.matchAll(/[.!?…]+["”’'»)\]*_]*(?=\s|$)/gu);
   const last = Array.from(sentences).at(-1);
   return { text: last ? text.slice(0, last.index + last[0].length) : '', truncated };
 }

@@ -14,6 +14,14 @@ test('Prism AI prefers a provider finish reason and otherwise checks the ending'
   assert.deepEqual(finishPrismText('And one more thing', 'length'), { text: '', truncated: true });
 });
 
+test('Prism AI preserves Markdown emphasis and closing quotes at sentence endings', () => {
+  for (const text of ['**I will slow down.**', '_I will slow down._', '“I will slow down.”', '(I will slow down.)']) {
+    assert.deepEqual(finishPrismText(text), { text, truncated: false });
+    assert.deepEqual(finishPrismText(text + ' And I'), { text, truncated: true });
+    assert.deepEqual(finishPrismText(text + ' And I', 'length'), { text, truncated: true });
+  }
+});
+
 test('Prism AI hedges a hanging first attempt at five seconds and aborts the loser', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
   const signals = [];
