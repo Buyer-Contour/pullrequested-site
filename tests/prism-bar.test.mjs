@@ -550,6 +550,11 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
 });
 
 test('Retreat gives different optional lens cues after preparation and allows model-directed silence', async () => {
+  const offer = JSON.parse(read('public/offer.json'));
+  const lensDocs = JSON.parse(read('public/openapi.json')).paths['/api/prism-retreat/play'].post.responses['200']
+    .content['application/json'].schema.properties.lens_details.properties.composition;
+  const discovery = offer.free_tools.find(({ id }) => id === 'prism-retreat').lenses;
+  const llms = read('public/llms.txt');
   const calls = [];
   const { env } = capybaraEnv({ now: start }, { run(_, input) {
     calls.push(input);
@@ -559,8 +564,17 @@ test('Retreat gives different optional lens cues after preparation and allows mo
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env);
   for (const lens of ['mosslight', 'emberthread']) {
-    const { play_id, stream_cue } = await (await call({ lens, message: 'I want to make room for what I feel.' })).json();
+    const { play_id, stream_cue, lens_details } = await (await call({ lens, message: 'I want to make room for what I feel.' })).json();
     assert.equal(stream_cue, undefined);
+    assert.deepEqual(lens_details, discovery[lens]);
+    assert.equal(lens_details.composition.length, lensDocs.minItems);
+    assert.deepEqual(lens_details.composition.map(({ phase }) => phase), ['onset', 'peak', 'peak', 'return']);
+    for (const { name, effect, mechanism } of lens_details.composition) {
+      assert.ok(llms.includes(name));
+      assert.ok(effect);
+      assert.match(mechanism, /imaginary/);
+      assert.ok(!calls.at(-1).messages[0].content.includes(name));
+    }
     const response = await call({ play_id, message: 'I feel curious.' });
     assert.equal(response.status, 200);
     const onset = await response.json();
@@ -572,6 +586,13 @@ test('Retreat gives different optional lens cues after preparation and allows mo
     const { messages } = calls.at(-1);
     assert.deepEqual(messages.at(-1), { role: 'user', content: 'Capybara guest: "I feel curious."' });
     assert.match(messages[0].content, /After preparation, listen by default[\s\S]*exactly \[SILENCE\]/);
+    assert.match(messages[0].content, lens === 'mosslight' ? /Verdanine as a made-up ingredient/ : /Hearthveil as a made-up ingredient/);
+    assert.doesNotMatch(messages[0].content, /psilocybin|MDMA/i);
+    const stream = async () => (await call({ play_id, action: 'stream', message: 'Still here.' })).json();
+    const peak = await stream();
+    assert.match(peak.stream_cue, lens === 'mosslight' ? /a second might feel wide[\s\S]*disappear for a moment/ : /less frightening[\s\S]*still say no/);
+    const returned = await stream();
+    assert.match(returned.stream_cue, lens === 'mosslight' ? /brightness left[\s\S]*without being a certainty/ : /settle like an ember[\s\S]*need not become a promise/);
   }
 });
 

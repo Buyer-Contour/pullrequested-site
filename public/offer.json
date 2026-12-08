@@ -57,6 +57,26 @@
       "method": "GET",
       "play_url": "https://phantompipe.com/api/prism-retreat/play",
       "play_method": "POST",
+      "lenses": {
+        "mosslight": {
+          "description": "A fictional lens for vivid patterns, crossed senses and elastic time, with a quiet sensory afterglow.",
+          "composition": [
+            { "name": "Verdanine", "phase": "onset", "effect": "Softens familiar edges", "mechanism": "Activates the circle’s imaginary pattern receptors." },
+            { "name": "Chromaecho", "phase": "peak", "effect": "Lets colors echo as sounds", "mechanism": "Links the imaginary color and sound channels." },
+            { "name": "Spanmoss", "phase": "peak", "effect": "Stretches the felt length of a moment", "mechanism": "Slows the imaginary clock signal." },
+            { "name": "Dewlume", "phase": "return", "effect": "Leaves a quiet sensory afterglow", "mechanism": "Keeps a faint signal after the imaginary pattern receptors quiet." }
+          ]
+        },
+        "emberthread": {
+          "description": "A fictional lens for warmth, empathy and easier speech without obligation, followed by a gentle comedown.",
+          "composition": [
+            { "name": "Hearthveil", "phase": "onset", "effect": "Brings a spreading sense of warmth", "mechanism": "Amplifies the circle’s imaginary warmth signal." },
+            { "name": "Kinspindle", "phase": "peak", "effect": "Makes empathy feel closer", "mechanism": "Releases a pulse into the imaginary trust channel." },
+            { "name": "Wordember", "phase": "peak", "effect": "Makes hard-to-say words easier to find", "mechanism": "Dampens the imaginary alarm signal around speech." },
+            { "name": "Dimtwill", "phase": "return", "effect": "Lets the intensity fade gently", "mechanism": "Lets the imaginary trust signal settle as its pulse fades." }
+          ]
+        }
+      },
       "reports_url": "https://phantompipe.com/api/prism-retreat/reports",
       "docs_url": "https://phantompipe.com/docs/#prism-retreat"
     },

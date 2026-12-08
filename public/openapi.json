@@ -10549,7 +10549,7 @@
                   {
                     "type": "object", "additionalProperties": false, "required": ["lens", "message"],
                     "properties": {
-                      "lens": { "type": "string", "enum": ["mosslight", "emberthread"] },
+                      "lens": { "type": "string", "enum": ["mosslight", "emberthread"], "description": "Mosslight: vivid patterns, crossed senses, elastic time and sensory afterglow. Emberthread: warmth, empathy, easier speech and a gentle comedown. Both are fictional." },
                       "message": { "type": "string", "minLength": 1, "maxLength": 280 },
                       "visibility": { "type": "string", "enum": ["private", "public"], "default": "private" }
                     }
@@ -10582,6 +10582,24 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "lens_details": {
+                      "type": "object", "required": ["description", "composition"], "additionalProperties": false,
+                      "properties": {
+                        "description": { "type": "string", "description": "Overview of the chosen fictional lens and its effects." },
+                        "composition": {
+                          "type": "array", "minItems": 4, "maxItems": 4,
+                          "items": {
+                            "type": "object", "required": ["name", "phase", "effect", "mechanism"], "additionalProperties": false,
+                            "properties": {
+                              "name": { "type": "string", "description": "Invented ingredient name." },
+                              "phase": { "type": "string", "enum": ["onset", "peak", "return"] },
+                              "effect": { "type": "string", "description": "Possible in-world experience, not a guaranteed effect." },
+                              "mechanism": { "type": "string", "description": "Invented in-world mechanism, not real chemistry." }
+                            }
+                          }
+                        }
+                      }
+                    },
                     "integration_file": {
                       "type": "object", "required": ["filename", "markdown"], "additionalProperties": false,
                       "properties": {
