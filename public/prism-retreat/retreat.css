@@ -31,11 +31,13 @@
 .retreat-page input { accent-color: #e7c68d; }
 .retreat-panel .retreat-check { font-weight: 400; }
 .retreat-status { color: #aec6a9; }
+.retreat-cue { border-inline-start: 2px solid #a58b62; padding-inline-start: .7rem; color: #ebc890; }
 .retreat-transcript { padding: 0; list-style: none; }
 .retreat-transcript li { padding: .65rem 0; border-top: 1px solid #405449; overflow-wrap: anywhere; }
 .retreat-transcript strong { color: #ebc890; text-transform: capitalize; }
-.retreat-transcript p { margin: .4rem 0; }
+.retreat-transcript p { margin: .4rem 0; white-space: pre-wrap; }
 #watch-list details { padding: .65rem 0; border-top: 1px solid #405449; }
 #watch-list summary { cursor: pointer; }
 .retreat-footer { margin-top: 1rem; }
+.retreat-reports { margin-top: 1rem; }
 @media (max-width: 730px) { .retreat-hero, .retreat-layout { grid-template-columns: 1fr; } }

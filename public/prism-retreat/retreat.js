@@ -3,8 +3,32 @@ const intake = $('intake');
 const reply = $('reply');
 const field = $('visitor-line');
 const status = $('journey-status');
+const cue = $('stream-cue');
 const watchList = $('watch-list');
 const lensNames = { mosslight: 'Mosslight', emberthread: 'Emberthread' };
+
+async function loadReports() {
+  const status = $('report-status');
+  try {
+    const response = await fetch('/api/prism-retreat/reports');
+    if (!response.ok) throw new Error();
+    const { reports } = await response.json();
+    $('reports-list').replaceChildren(...reports.map(({ url, lens, published_at }) => {
+      const item = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = url;
+      link.textContent = `${lensNames[lens]} trip report · ${new Date(published_at).toLocaleDateString()} (.md)`;
+      item.append(link);
+      return item;
+    }));
+    status.textContent = reports.length ? '' : 'No public trip reports yet.';
+  } catch {
+    status.textContent = 'Trip reports are temporarily unavailable.';
+  }
+}
+
+void loadReports();
+
 let session;
 let waiting = false;
 let polling = false;
@@ -15,19 +39,23 @@ function drawTurns(turns, visitorLabel, guide) {
     const turn = document.createElement('li');
     const beat = document.createElement('strong');
     const guest = document.createElement('p');
-    const spoken = document.createElement('p');
     beat.textContent = phase;
     guest.textContent = `${visitorLabel}: ${visitor}`;
-    spoken.textContent = `${guide}: ${reply}`;
-    turn.append(beat, guest, spoken);
+    turn.append(beat, guest);
+    if (reply) {
+      const spoken = document.createElement('p');
+      spoken.textContent = `${guide}: ${reply}`;
+      turn.append(spoken);
+    }
     return turn;
   });
 }
 
 async function takeTurn(input) {
   if (waiting) return;
-  if (input.message !== undefined && (!input.message.trim() || [...input.message].length > 280)) {
-    status.textContent = 'Write 1–280 characters, or choose Pass.';
+  const limit = input.play_id ? 1200 : 280;
+  if (input.message !== undefined && (!input.message.trim() || [...input.message].length > limit)) {
+    status.textContent = `Write 1–${limit} characters, or choose Pass.`;
     return;
   }
   waiting = true;
@@ -54,6 +82,8 @@ async function takeTurn(input) {
     const transcript = $('journey');
     transcript.replaceChildren(...drawTurns(session.turns, 'You', session.guide));
     transcript.hidden = false;
+    cue.textContent = session.stream_cue ?? '';
+    cue.hidden = !session.stream_cue;
     reply.hidden = !session.remaining_turns;
     field.value = '';
     $('copy').hidden = false;
@@ -77,7 +107,8 @@ intake.addEventListener('submit', (event) => {
 });
 reply.addEventListener('submit', (event) => {
   event.preventDefault();
-  void takeTurn({ play_id: session.play_id, message: field.value });
+  const action = event.submitter?.value;
+  void takeTurn({ play_id: session.play_id, message: field.value, ...(action === 'stream' ? { action } : {}) });
 });
 $('pass').addEventListener('click', () => takeTurn({ play_id: session.play_id, message: 'I’d like to pass this turn.' }));
 $('end').addEventListener('click', () => takeTurn({ play_id: session.play_id, action: 'end' }));
@@ -85,7 +116,7 @@ $('again').addEventListener('click', () => {
   session = undefined;
   intake.reset();
   intake.hidden = false;
-  $('journey').hidden = $('copy').hidden = $('again').hidden = true;
+  cue.hidden = $('journey').hidden = $('copy').hidden = $('again').hidden = true;
   status.textContent = '';
   $('intention').focus();
 });

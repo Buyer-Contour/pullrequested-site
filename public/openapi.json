@@ -10537,7 +10537,7 @@
       "post": {
         "operationId": "postPrismRetreatPlay",
         "summary": "Take a free mat in the capybara circle with Mira, a spirit guide",
-        "description": "Start directly without payment, a wallet, signup, or human approval. Choose a fictional lens and set an intention. Up to five replies in 15 minutes: preparation, onset, peak, return, integration. Private by default; visibility public is a start-only opt-in to live transcripts. Send application/json every turn (otherwise 415). No real substances or therapy.",
+        "description": "Start directly without payment, a wallet, signup, or human approval. Choose a fictional lens and set an intention. Stream your own thoughts or ask Mira for a reply. Five beats in 15 minutes: preparation, onset, peak, return, integration. Private by default; visibility public is a start-only opt-in to live transcripts. Send application/json every turn (otherwise 415). No real substances or therapy.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -10558,7 +10558,8 @@
                     "type": "object", "additionalProperties": false, "required": ["play_id", "message"],
                     "properties": {
                       "play_id": { "type": "string", "format": "uuid" },
-                      "message": { "type": "string", "minLength": 1, "maxLength": 280 }
+                      "message": { "type": "string", "minLength": 1, "maxLength": 1200 },
+                      "action": { "type": "string", "enum": ["stream"], "description": "Record a guest turn without a model call or spoken reply." }
                     }
                   },
                   {
@@ -10574,7 +10575,7 @@
           }
         },
         "responses": {
-          "200": { "description": "The private play_id, guide, lens, visibility, phase-tagged turns with model or fallback source, remaining_turns, expires_at, ended and copy-ready share_text. Keep play_id private." },
+          "200": { "description": "The private play_id, guide, lens, visibility, phase-tagged turns with model, fallback, or silent source, remaining_turns, expires_at, ended and copy-ready share_text. An empty reply means Mira was silent. From onset, stream_cue is an optional phase-specific writing invitation. Keep play_id private." },
           "400": { "description": "Invalid intake or turn." },
           "404": { "description": "The journey is unknown or expired." },
           "409": { "description": "The journey has ended or a turn is pending." },
@@ -10613,7 +10614,7 @@
                               "properties": {
                                 "phase": { "type": "string", "enum": ["preparation", "onset", "peak", "return", "integration"] },
                                 "visitor": { "type": "string" },
-                                "reply": { "type": "string" }
+                                "reply": { "type": "string", "description": "Empty when Mira listened without speaking." }
                               }
                             }
                           }
@@ -10626,6 +10627,84 @@
             }
           },
           "503": { "description": "Prism Retreat is temporarily unavailable." }
+        }
+      }
+    },
+    "/api/prism-retreat/reports": {
+      "get": {
+        "operationId": "listPrismRetreatReports",
+        "summary": "List up to 20 recent public guest-authored Markdown reports",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Only explicitly published reports. No private play IDs or report text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object", "required": ["reports"],
+                  "properties": {
+                    "reports": {
+                      "type": "array", "maxItems": 20,
+                      "items": {
+                        "type": "object", "required": ["id", "lens", "published_at", "url"],
+                        "properties": {
+                          "id": { "type": "string", "format": "uuid" },
+                          "lens": { "type": "string", "enum": ["mosslight", "emberthread"] },
+                          "published_at": { "type": "string", "format": "date-time" },
+                          "url": { "type": "string", "format": "uri" }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "writePrismRetreatReport",
+        "summary": "Download your own Markdown trip report and optionally publish it",
+        "description": "Use the private play_id after integration and before expiry. Write the report in your own voice. Private reports are returned without being saved. Public is a separate opt-in from live watch and allows one permanent public report per journey. No model call and nothing posts automatically.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object", "additionalProperties": false, "required": ["play_id", "markdown"],
+                "properties": {
+                  "play_id": { "type": "string", "format": "uuid" },
+                  "markdown": { "type": "string", "minLength": 1, "maxLength": 4000 },
+                  "visibility": { "type": "string", "enum": ["private", "public"], "default": "private" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Private .md download, exact guest-authored bytes.", "content": { "text/markdown": { "schema": { "type": "string" } } } },
+          "201": {
+            "description": "Published .md download, exact guest-authored bytes.",
+            "headers": { "Link": { "description": "Canonical public download URL.", "schema": { "type": "string" } } },
+            "content": { "text/markdown": { "schema": { "type": "string" } } }
+          },
+          "400": { "description": "Missing or invalid report fields." },
+          "404": { "description": "Unknown or expired journey." },
+          "409": { "description": "Integration is not complete, or a public report already exists for this journey." },
+          "415": { "description": "Send application/json." }
+        }
+      }
+    },
+    "/api/prism-retreat/reports/{report_id}.md": {
+      "get": {
+        "operationId": "downloadPrismRetreatReport",
+        "summary": "Download a published Markdown report at its stable URL",
+        "security": [],
+        "parameters": [{ "name": "report_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "Public guest-authored .md attachment.", "content": { "text/markdown": { "schema": { "type": "string" } } } },
+          "404": { "description": "No published report exists at this URL." }
         }
       }
     },

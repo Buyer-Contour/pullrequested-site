@@ -504,6 +504,7 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
   const first = await (await call({ lens: 'mosslight', message: intention })).json();
   assert.equal(first.guide, 'Mira');
   assert.equal(first.visibility, 'private');
+  assert.equal(first.stream_cue, undefined);
   assert.equal(first.turns[0].visitor, intention);
   assert.equal(first.turns[0].reply, 'Take your time.');
   assert.match(calls[0].messages[0].content, /You are Mira, a spirit guide[\s\S]*Nothing has been served/);
@@ -534,38 +535,118 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
     { role: 'user', content: 'Capybara guest: ' + JSON.stringify(lines[3]) },
   ]);
   assert.deepEqual(result.turns.map(({ visitor }) => visitor), [intention, ...lines]);
-  assert.match(calls[1].messages[0].content, /inward imagery[\s\S]*one possible change to its edge, shape, or spacing[\s\S]*only beat for offering the lens/);
-  for (const index of [0, 2, 3, 4]) {
-    assert.doesNotMatch(calls[index].messages[0].content, /Mosslight|inward imagery/);
-    assert.match(calls[index].messages[0].content, /Do not initiate or re-offer a lens/);
+  assert.match(calls[1].messages[0].content, /separate fictional lens cue[\s\S]*Do not read it aloud, re-offer it/);
+  for (const { messages } of calls) {
+    assert.doesNotMatch(messages[0].content, /Mosslight|Emberthread/);
   }
-  assert.match(calls[2].messages[0].content, /actual question in your first sentence[\s\S]*say so instead of guessing or changing the subject/);
+  assert.match(calls[2].messages[0].content, /Answer every part of the guest’s actual question before offering anything else; if you do not know, say so/);
   assert.match(calls[3].messages[0].content, /do not invent a sound, movement, or sensation/);
   assert.match(calls[4].messages[0].content, /opening intention/);
   assert.match(calls[4].messages[0].content, /phrase they actually used/);
   assert.ok(!result.share_text.includes(first.play_id));
 });
 
-test('Retreat onset grounds both lenses in a feeling when concrete details are missing', async () => {
+test('Retreat gives different optional lens cues after preparation and allows model-directed silence', async () => {
   const calls = [];
   const { env } = capybaraEnv({ now: start }, { run(_, input) {
     calls.push(input);
-    return { choices: [{ message: { content: 'We can stay with that feeling.' } }] };
+    return { choices: [{ message: { content: calls.length % 2 === 0 ? '[SILENCE]' : 'Welcome to the circle.' } }] };
   } });
   const call = (input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env);
   for (const lens of ['mosslight', 'emberthread']) {
-    const { play_id } = await (await call({ lens, message: 'I want to make room for what I feel.' })).json();
-    const response = await call({ play_id, message: 'I feel uneasy.' });
+    const { play_id, stream_cue } = await (await call({ lens, message: 'I want to make room for what I feel.' })).json();
+    assert.equal(stream_cue, undefined);
+    const response = await call({ play_id, message: 'I feel curious.' });
     assert.equal(response.status, 200);
+    const onset = await response.json();
+    assert.match(onset.stream_cue, lens === 'mosslight' ? /green light/ : /warm thread/);
+    assert.equal(onset.turns.at(-1).reply, '');
+    assert.equal(onset.turns.at(-1).source, 'model');
+    assert.ok(!onset.share_text.includes('[SILENCE]'));
     const { messages } = calls.at(-1);
-    assert.deepEqual(messages.at(-1), { role: 'user', content: 'Capybara guest: "I feel uneasy."' });
-    assert.match(messages[0].content, lens === 'mosslight' ? /Mosslight/ : /Emberthread.*boundar/);
-    assert.match(messages[0].content, /If Mosslight has no named object, or Emberthread lacks either a connection or a boundary/);
-    assert.match(messages[0].content, /ground the invitation in the feeling or words they gave, or ask one gentle question/);
-    assert.match(messages[0].content, /Do not invent missing details or room cues/);
+    assert.deepEqual(messages.at(-1), { role: 'user', content: 'Capybara guest: "I feel curious."' });
+    assert.match(messages[0].content, /After preparation, listen by default[\s\S]*exactly \[SILENCE\]/);
   }
+});
+
+test('Retreat accepts a longer stream without inference but remembers it and who spoke for later questions', async () => {
+  const calls = [];
+  const { env } = capybaraEnv({ now: start }, { run(_, input) {
+    calls.push(input);
+    return { choices: [{ message: { content: 'I am here.' } }] };
+  } });
+  const call = (input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }), env);
+  const { play_id } = await (await call({ lens: 'mosslight', message: 'Can I sit quietly?' })).json();
+  const stream = '🌿'.repeat(1190) + '\nGold seam';
+  assert.equal((await call({ play_id, action: 'stream' })).status, 400);
+  assert.equal((await call({ play_id, action: 'stream', message: stream + '!!' })).status, 400);
+  const onset = await (await call({ play_id, action: 'stream', message: stream })).json();
+  assert.equal(onset.remaining_turns, 3);
+  assert.deepEqual(onset.turns.at(-1), { phase: 'onset', visitor: stream, reply: '', source: 'silent' });
+  assert.equal(calls.length, 1);
+  const line = 'You said "my golden seam". Did you say that? Can I leave it as I found it?';
+  const peak = await (await call({ play_id, message: line })).json();
+  assert.match(peak.stream_cue, /shape might become a sound/);
+  assert.equal(calls.length, 2);
+  const { messages } = calls.at(-1);
+  assert.match(messages[0].content, /Only actual prior assistant dialogue is yours[\s\S]*Check "you said" claims against those replies/);
+  assert.deepEqual(messages.slice(1), [
+    { role: 'user', content: 'Capybara guest: "Can I sit quietly?"' },
+    { role: 'assistant', content: 'I am here.' },
+    { role: 'user', content: 'Capybara guest: ' + JSON.stringify(stream) },
+    { role: 'assistant', content: 'Mira listened without speaking.' },
+    { role: 'user', content: 'Capybara guest: ' + JSON.stringify(line) },
+  ]);
+});
+
+test('Retreat guest Markdown is private by default and separately publishable after integration without inference', async () => {
+  const clock = { now: start };
+  let calls = 0;
+  const { env } = capybaraEnv(clock, { run() {
+    calls++;
+    return { choices: [{ message: { content: 'Welcome to the circle.' } }] };
+  } });
+  const post = (path, input, type = 'application/json') => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/' + path, {
+    method: 'POST', headers: { 'Content-Type': type }, body: JSON.stringify(input),
+  }), env);
+  const reports = 'https://phantompipe.com/api/prism-retreat/reports';
+  const get = (url, method = 'GET') => site.fetch(new Request(url, { method }), env);
+  const { play_id } = await (await post('play', { lens: 'emberthread', message: 'I would like to rest.' })).json();
+  const markdown = '# Rest\n\nI kept the quiet.\n';
+  const draft = { play_id, markdown };
+  assert.equal((await post('reports', draft, 'text/plain')).status, 415);
+  assert.equal((await post('reports', draft)).status, 409);
+  for (let i = 0; i < 4; i++) assert.equal((await post('play', { play_id, action: 'stream', message: 'Still here.' })).status, 200);
+  assert.equal((await post('reports', { ...draft, markdown: '🌿'.repeat(4001) })).status, 400);
+  const privateDownload = await post('reports', draft);
+  assert.equal(privateDownload.status, 200);
+  assert.equal(privateDownload.headers.get('Link'), null);
+  assert.match(privateDownload.headers.get('Content-Disposition'), /^attachment;.*\.md"/);
+  assert.equal(await privateDownload.text(), markdown);
+  assert.deepEqual(await (await get(reports)).json(), { reports: [] });
+  assert.equal((await get(reports + '/' + play_id + '.md')).status, 404);
+  const published = await post('reports', { ...draft, visibility: 'public' });
+  assert.equal(published.status, 201);
+  assert.equal(published.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(await published.text(), markdown);
+  const { reports: [entry] } = await (await get(reports)).json();
+  assert.notEqual(entry.id, play_id);
+  assert.deepEqual(Object.keys(entry).sort(), ['id', 'lens', 'published_at', 'url']);
+  assert.equal(published.headers.get('Link'), `<${entry.url}>; rel="canonical"`);
+  assert.equal((await post('reports', { ...draft, visibility: 'public' })).status, 409);
+  assert.deepEqual(await (await get('https://phantompipe.com/api/prism-retreat/watch')).json(), { sessions: [] });
+  clock.now += 900_000;
+  assert.equal((await post('reports', draft)).status, 404);
+  const head = await get(entry.url, 'HEAD');
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('Content-Type'), 'text/markdown; charset=utf-8');
+  assert.equal(await head.text(), '');
+  assert.equal(await (await get(entry.url)).text(), markdown);
+  assert.equal(calls, 1);
 });
 
 test('Retreat continuations finish after the IP start quota is exhausted', async () => {
