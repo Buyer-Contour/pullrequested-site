@@ -187,8 +187,13 @@ export async function readDomainFacts(domain) {
   ]);
   const registration = rdap.value;
   const { record, url } = registration ?? {};
+  const registrantOrganizations = (record?.entities ?? []).filter((entity) => entity?.roles?.includes('registrant'))
+    .flatMap((entity) => Array.isArray(entity.vcardArray?.[1]) ? entity.vcardArray[1] : [])
+    .filter((entry) => Array.isArray(entry) && entry[0] === 'org')
+    .map((entry) => entry[3]).filter((name) => typeof name === 'string');
   return {
     rdap: record ? { ...registrationDates(record), source_url: url, terms_url: registryTerms } : null,
+    registrantOrganizations,
     dns: dns.value ? { nameservers: dns.value.nameservers, mx: dns.value.mx, source: dns.value.source } : null,
     gaps: [
       ...(rdap.status === 'rejected' ? ['rdap_unavailable'] : registration === undefined ? ['rdap_registry_unsupported'] :

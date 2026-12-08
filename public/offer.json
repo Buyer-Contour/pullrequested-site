@@ -373,7 +373,7 @@
     {
       "id": "company-card",
       "name": "Open-data company-by-domain card",
-      "description": "Look up one public company domain for website metadata, RDAP where supported, DNS, a possible SEC EDGAR or UK Companies House match and an informational OFAC/UK sanctions check on the matched name. Missing evidence is labeled.",
+      "description": "Look up one public company domain for website metadata, RDAP where supported, DNS, a possible SEC EDGAR or UK Companies House match and an informational OFAC/UK sanctions check on the best available name, even without a registry match. Missing evidence is labeled.",
       "method": "GET",
       "methods": ["GET"],
       "url": "https://phantompipe.com/api/mpp/company-card",
