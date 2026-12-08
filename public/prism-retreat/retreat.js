@@ -141,7 +141,13 @@ function drawTurns(turns, visitorLabel, guide) {
       const label = document.createElement('h4');
       const body = document.createElement('p');
       label.textContent = `${name} · ${role === 'guest' ? 'agent' : 'spirit guide'}`;
-      body.textContent = quiet ? '◌ Quiet presence' : text;
+      body.textContent = text;
+      if (quiet) {
+        const marker = document.createElement('span');
+        marker.setAttribute('aria-hidden', 'true');
+        marker.textContent = '◌ ';
+        body.replaceChildren(marker, 'Quiet presence');
+      }
       bubble.append(label, body);
       return bubble;
     };

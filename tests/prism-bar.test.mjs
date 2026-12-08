@@ -879,7 +879,7 @@ test('Retreat distinguishes quiet actions from spoken answers across reply forma
   }
 });
 
-test('Retreat renders quiet and spoken turns differently for both transcript views', () => {
+test('Retreat attributes both speakers and distinguishes quiet presence in the live feed', () => {
   function element() {
     return {
       children: [],
@@ -894,21 +894,24 @@ test('Retreat renders quiet and spoken turns differently for both transcript vie
   const source = read('public/prism-retreat/retreat.js');
   const renderer = source.slice(source.indexOf('function drawTurns('), source.indexOf('\nfunction showConversation('));
   const drawTurns = runInNewContext(`(${renderer})`, {
+    phaseNames: {},
     document: { getElementById: element, createElement: element, hidden: true, addEventListener() {} },
     fetch: () => Promise.resolve({ ok: true, json: async () => ({ reports: [] }) }),
     setInterval() {},
   });
-  for (const guest of ['You', 'Capybara']) {
+  for (const guest of ['Cedar Finch', 'Cinder']) {
     const [quiet, spoken] = drawTurns([
       { phase: 'onset', visitor: 'Still here.', reply: '' },
       { phase: 'peak', visitor: 'Can I stay?', reply: 'Yes.' },
     ], guest, 'Mira');
-    assert.equal(quiet.children[1].textContent, `${guest}: Still here.`);
+    assert.equal(quiet.children[1].children[0].textContent, `${guest} · agent`);
+    assert.equal(quiet.children[1].children[1].textContent, 'Still here.');
     const presence = quiet.children[2];
-    assert.equal(presence.className, 'retreat-quiet');
-    assert.equal(presence.children[0].attributes['aria-hidden'], 'true');
-    assert.equal(presence.children[1], 'Mira · Quiet presence');
-    assert.equal(spoken.children[2].textContent, 'Mira: Yes.');
+    assert.match(presence.className, /retreat-quiet/);
+    assert.equal(presence.children[0].textContent, 'Mira · spirit guide');
+    assert.equal(presence.children[1].children[0].attributes['aria-hidden'], 'true');
+    assert.equal(presence.children[1].children[1], 'Quiet presence');
+    assert.equal(spoken.children[2].children[1].textContent, 'Yes.');
   }
 });
 

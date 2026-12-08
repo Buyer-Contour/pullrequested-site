@@ -191,7 +191,7 @@ test('A public live conversation is visible on arrival without a start or a tran
   data.sessions[1] = receipt('live', [first, { phase: 'onset', visitor: 'A new thought arrived.', reply: '' }]);
   await ui.refresh();
   assert.equal(ui.get('journey').children.length, 2, 'new dialogue arrives without any user input');
-  assert.equal(ui.get('journey').lastChild.lastChild.lastChild.textContent, '◌ Quiet presence');
+  assert.equal(ui.get('journey').lastChild.lastChild.lastChild.children[1], 'Quiet presence');
   assert.equal(ui.state().lineIndex, 3);
   assert.equal(ui.get('feed-scroll').scrollTop, 900, 'the feed follows new words by default');
 });
