@@ -10568,6 +10568,14 @@
                       "play_id": { "type": "string", "format": "uuid" },
                       "action": { "type": "string", "enum": ["end"], "description": "Leave without making a model call." }
                     }
+                  },
+                  {
+                    "type": "object", "additionalProperties": false, "required": ["play_id", "action", "message"],
+                    "properties": {
+                      "play_id": { "type": "string", "format": "uuid" },
+                      "action": { "type": "string", "const": "carry", "description": "Optionally fill missing shifts once after integration, before expiry. Not available after an early exit." },
+                      "message": { "type": "string", "minLength": 1, "maxLength": 1200, "description": "Complete Think, Talk, Experience or Believe statements for missing dimensions, in the guest’s own words." }
+                    }
                   }
                 ]
               }
@@ -10600,11 +10608,28 @@
                         }
                       }
                     },
+                    "carry": {
+                      "type": "object", "required": ["missing", "invite", "endpoint", "fields"],
+                      "description": "Optional follow-up offered at completed integration only. POST the fields with your own message to update the private file, without a new turn, model call, watch entry or start budget use.",
+                      "properties": {
+                        "missing": { "type": "array", "uniqueItems": true, "items": { "type": "string", "enum": ["Think", "Talk", "Experience", "Believe"] } },
+                        "invite": { "type": "string" },
+                        "endpoint": { "type": "string", "const": "/api/prism-retreat/play" },
+                        "fields": {
+                          "type": "object", "required": ["play_id", "action", "message"],
+                          "properties": {
+                            "play_id": { "type": "string", "format": "uuid" },
+                            "action": { "type": "string", "const": "carry" },
+                            "message": { "type": "string", "description": "Placeholder; replace with your complete shifts." }
+                          }
+                        }
+                      }
+                    },
                     "integration_file": {
                       "type": "object", "required": ["filename", "markdown"], "additionalProperties": false,
                       "properties": {
                         "filename": { "type": "string", "const": "insights.md" },
-                        "markdown": { "type": "string", "description": "Optional private reflection with date, lens and a non-credential journey ID. The Think / Talk / Experience / Believe prompt uses whole first-person sentences from the guest’s integration message and omits unnamed shifts. Earlier quotes are tagged by phase. Any daily practices are guest-authored. Not stored or published." }
+                        "markdown": { "type": "string", "description": "Optional private reflection with date, lens and a non-credential journey ID. The carry prompt uses whole guest-authored integration and optional carry statements, omitting unnamed shifts. Earlier quotes are chosen deterministically and tagged by phase. Any daily practices are guest-authored. The Markdown is not stored or published." }
                       }
                     }
                   }
@@ -10612,9 +10637,9 @@
               }
             }
           },
-          "400": { "description": "Invalid intake or turn." },
+          "400": { "description": "Invalid intake or turn, or carry provided no new complete shift (no_new_shifts)." },
           "404": { "description": "The journey is unknown or expired." },
-          "409": { "description": "The journey has ended or a turn is pending." },
+          "409": { "description": "The journey has ended, a turn is pending, or carry is not available or has already been used." },
           "415": { "description": "Missing or unsupported Content-Type; send application/json." },
           "429": { "description": "A new journey is rate limited or the shared Retreat and classic Bar budget of 200 starts per UTC day is exhausted. Continuing an existing retreat does not use a new seat or the start rate limit." },
           "503": { "description": "Prism Retreat is temporarily unavailable." }

@@ -1,6 +1,6 @@
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
 import { prismModel, runPrismAI, timeoutMs } from './prism-ai.mjs';
-import { retreatIntegrationFile } from './prism-integration.mjs';
+import { integrationShifts, retreatIntegrationFile } from './prism-integration.mjs';
 import { guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPresenceReply, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
 
 const sessionMs = 15 * 60_000;
@@ -84,7 +84,7 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
   const timing = { phase, model: prismModel, winner, hedged, elapsed_ms, ...metrics };
   if (!value) {
     console.warn('prism_model_fallback', { ...timing, reason });
-    return { text: retreat && reason === 'timeout' ? '' : fallbackText, source: 'fallback', reason };
+    return { text: retreat && reason === 'timeout' ? '' : fallbackText, source: 'fallback' };
   }
   console.info(retreat ? (phase === 'integration' ? 'prism_model_integration' : 'prism_model_retreat') : 'prism_model_bar', {
     ...timing,
@@ -230,13 +230,46 @@ export function playPrismRetreat(kv, ai, input, now, timeout = timeoutMs) {
   return play(kv, ai, input, now, timeout, true);
 }
 
+function saveTurn(kv, id, play, retreat, remaining, now) {
+  if (retreat && !remaining) {
+    play.integrationAt = now;
+    play.insightsId = crypto.randomUUID();
+  }
+  kv.put(playKey(id), play);
+  const result = receipt(id, play, retreat, remaining);
+  if (retreat && !remaining) {
+    const parsed = integrationShifts(play.turns.at(-1).visitor);
+    result.integration_file = retreatIntegrationFile(play, now, parsed);
+    result.carry = {
+      missing: parsed.missing,
+      invite: parsed.missing.length ? 'If you choose, add a whole shift for any missing dimension in your own words; leave the rest blank.' :
+        'You named all four shifts; there is nothing to add unless you choose to revise your own copy.',
+      endpoint: '/api/prism-retreat/play',
+      fields: { play_id: id, action: 'carry', message: 'Your complete Think / Talk / Experience / Believe lines' },
+    };
+  }
+  return result;
+}
+
+function carryRetreat(kv, id, play, message, now) {
+  if (play.pending) return { status: 409, error: 'play_busy' };
+  if (!play.insightsId) return { status: 409, error: 'carry_not_available' };
+  if (play.carryUsed) return { status: 409, error: 'carry_already_used' };
+  const visitor = play.turns.at(-1).visitor;
+  const parsed = integrationShifts(visitor, message);
+  if (parsed.missing.length === integrationShifts(visitor).missing.length) return { status: 400, error: 'no_new_shifts' };
+  const integration_file = retreatIntegrationFile(play, now, parsed);
+  kv.put(playKey(id), { ...play, carryUsed: true });
+  return { ...receipt(id, play, true, 0), integration_file };
+}
+
 async function play(kv, ai, { play_id, message, resident, lens, visibility, action }, now, timeout, retreat) {
   const latest = retreat && typeof message === 'string' ? message.trim() : tidy(message);
   const limit = retreat && play_id !== undefined ? streamLimit : 280;
   if (message !== undefined && (!latest || [...message].length > limit)) return { status: 400, error: 'invalid_message' };
   const phases = retreat ? Object.keys(retreatPhases) : drug.phases;
   if (action !== undefined && (!retreat || play_id === undefined ||
-      (action === 'end' ? message !== undefined : action !== 'stream' || !latest))) {
+      (action === 'end' ? message !== undefined : !['stream', 'carry'].includes(action) || !latest))) {
     return { status: 400, error: 'invalid_turn' };
   }
   let id = play_id;
@@ -248,6 +281,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
     }
     play = kv.get(playKey(id));
     if (!play || !!play.lens !== retreat || now >= play.expires) return { status: 404, error: 'play_expired' };
+    if (action === 'carry') return carryRetreat(kv, id, play, latest, now);
     if (play.pending || play.ended || play.turns.length >= phases.length) {
       return { status: 409, error: play.pending ? 'play_busy' : 'play_complete' };
     }
@@ -287,10 +321,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
   }
   if (action === 'stream') {
     play.turns.push({ phase, visitor: line, reply: '', source: 'silent' });
-    kv.put(playKey(id), play);
-    const result = receipt(id, play, retreat, remaining);
-    if (!remaining) result.integration_file = await retreatIntegrationFile(play, now);
-    return result;
+    return saveTurn(kv, id, play, retreat, remaining, now);
   }
   const messages = retreat ? retreatMessages(play.turns, line) : [...play.turns.flatMap(({ visitor, reply }) => [
     { role: 'user', content: visitor },
@@ -298,15 +329,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
   ]), { role: 'user', content: line }];
 
   kv.put(playKey(id), { ...play, pending: true });
-  const started = Date.now();
-  const { text, source, reason } = await generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat);
+  const { text, source } = await generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat);
   play.turns.push({ phase, visitor: line, reply: !text && mustSpeak ? fallbackText : text, source: !text && mustSpeak ? 'fallback' : source });
-  kv.put(playKey(id), play);
-
-  const result = receipt(id, play, retreat, remaining);
-  if (retreat && !remaining) {
-    result.integration_file = await retreatIntegrationFile(play, now, ai, prismModel,
-      reason === 'timeout' ? 0 : Math.min(2500, timeout - (Date.now() - started)));
-  }
-  return result;
+  return saveTurn(kv, id, play, retreat, remaining, now);
 }
