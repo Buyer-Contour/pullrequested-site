@@ -78,9 +78,10 @@ export function unwrapRetreatEmphasis(reply) {
 }
 
 export function isRetreatSilence(reply) {
+  if (reply.toLowerCase().includes(silentReply.toLowerCase())) return true;
   const { text, italic } = unwrapRetreatEmphasis(reply.replace(/^\s*mira:\s*/i, ''));
   const line = text.replace(terminalPunctuation, '').trim().toLowerCase();
-  if (!line || /^\p{P}+$/u.test(line) || line === silentReply.toLowerCase()) return true;
+  if (!line || /^\p{P}+$/u.test(line)) return true;
   if (text.toLowerCase() === 'silence' || text.replace(terminalPunctuation, '') === 'SILENCE') return true;
   if (/["'‘’“”«»?]/.test(text)) return false;
   const stage = line.match(/^(?:\(([^()]+)\)|\[([^\[\]]+)\])$/);

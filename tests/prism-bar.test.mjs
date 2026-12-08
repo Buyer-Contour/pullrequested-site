@@ -753,20 +753,23 @@ test('Retreat accepts a longer stream without inference but remembers it and who
 
 test('Retreat caps model silence without overriding guest-chosen silence', async () => {
   const prompts = [];
-  const { env } = capybaraEnv({ now: start }, { run(_, input) {
+  const { env, values } = capybaraEnv({ now: start }, { run(_, input) {
     prompts.push(input.messages[0].content);
-    return { choices: [{ message: { content: prompts.length === 1 ? 'Welcome to the circle.' : '[SILENCE]' } }] };
+    return { choices: [{ message: { content: prompts.length === 1 ? 'Welcome to the circle.' : '*Mira listens.* [SILENCE]' } }] };
   } });
   const call = async (input) => (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env)).json();
   const first = await call({ lens: 'mosslight', message: 'I want to notice rush.' });
   const play_id = first.play_id;
-  await call({ play_id, message: 'The old clock is loud.' });
+  const onset = await call({ play_id, message: 'The old clock is loud.' });
+  assert.equal(onset.turns[1].reply, '');
+  assert.equal(values.get('prism-play:' + play_id).turns[1].reply, '');
   const peak = await call({ play_id, action: 'stream', message: 'Counting quietly.' });
   assert.deepEqual(peak.turns[2], { phase: 'peak', visitor: 'Counting quietly.', reply: '', source: 'silent' });
   const returned = await call({ play_id, message: 'The old clock can wait.' });
   assert.match(returned.turns[3].reply, /The old clock can wait\./);
+  assert.doesNotMatch(values.get('prism-play:' + play_id).turns[3].reply, /SILENCE|Mira listens/);
   assert.match(returned.stream_cue, /carry this into your work/);
   const final = await call({ play_id, action: 'stream', message: 'I will check the clock only after drafting.' });
   assert.deepEqual(final.turns.map(({ source }) => source), ['model', 'model', 'silent', 'fallback', 'silent']);

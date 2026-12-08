@@ -94,8 +94,9 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
     }
     const content = result?.choices?.[0]?.message?.content;
     const output = tidy(content);
-    const silent = retreat && typeof content === 'string' && isRetreatSilence(output);
-    const text = silent ? '' : retreat ? retreatReply(output) : output.slice(0, 280).trim();
+    const spoken = retreat ? retreatReply(output) : output.slice(0, 280).trim();
+    const silent = retreat && typeof content === 'string' && (isRetreatSilence(output) || isRetreatSilence(spoken));
+    const text = silent ? '' : spoken;
     if (!silent && !text) return fallbackReply('empty_response');
     if (retreat) {
       console.info(phase === 'integration' ? 'prism_model_integration' : 'prism_model_retreat', {
@@ -237,7 +238,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
   const remaining = phases.length - play.turns.length - 1;
   const line = latest || 'Hey. Mind if I take the seat next to you?';
   const previousAttempt = retreat && play.turns.findLast(({ source }) => source !== 'silent');
-  const mustSpeak = retreat && (beat === 'peak' || beat === 'integration' || (previousAttempt && !previousAttempt.reply));
+  const mustSpeak = retreat && (beat === 'peak' || beat === 'integration' || (previousAttempt && isRetreatSilence(previousAttempt.reply)));
   let phase, systemPrompt, fallbackText;
   if (retreat) {
     phase = beat;
