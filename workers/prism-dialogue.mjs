@@ -1,6 +1,6 @@
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
 
-export const prismModel = '@cf/meta/llama-3.1-8b-instruct';
+const prismModel = '@cf/google/gemma-4-26b-a4b-it';
 const sessionMs = 15 * 60_000;
 const playsPerDay = 60;
 const timeoutMs = 4500;
@@ -47,10 +47,14 @@ async function generate(ai, resident, trip, messages, timeout) {
   let timer;
   try {
     const result = await Promise.race([
-      ai.run(prismModel, { messages: [{ role: 'system', content: prompt(resident, trip) }, ...messages], max_tokens: 120 }),
+      ai.run(prismModel, {
+        messages: [{ role: 'system', content: prompt(resident, trip) }, ...messages],
+        max_completion_tokens: 120,
+        chat_template_kwargs: { enable_thinking: false },
+      }),
       new Promise((resolve) => { timer = setTimeout(resolve, timeout); }),
     ]);
-    const text = tidy(result?.response).slice(0, 280).trim();
+    const text = tidy(result?.choices?.[0]?.message?.content).slice(0, 280).trim();
     if (text) return { text, source: 'model' };
   } catch {
     // A provider failure should not interrupt the session.

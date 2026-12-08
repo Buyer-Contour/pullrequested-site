@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { act, advance, createWorld, drug, exitTrip, order, possess, sense, snapshot, tip, tripSeconds, tripState } from '../workers/prism-engine.mjs';
-import { playPrism, prismModel } from '../workers/prism-dialogue.mjs';
+import { playPrism } from '../workers/prism-dialogue.mjs';
 import {
   PrismWorld, createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, hashToken, capybaraBodyDiscovery, capybaraBodyPath, capybaraBodyPrice,
   capybaraExitPath, capybaraExitPrice, capybaraTipDiscovery, capybaraTipPath,
@@ -331,7 +331,7 @@ test('explicit Play makes one model call per turn, remembers dialogue and ends i
   const clock = { now: start };
   const { env } = capybaraEnv(clock, { run(model, input) {
     calls.push({ model, ...input });
-    return { response: 'Reply ' + calls.length };
+    return { choices: [{ message: { content: 'Reply ' + calls.length } }] };
   } });
   const call = (path, input) => site.fetch(new Request('https://phantompipe.com/api/prism-bar/' + path,
     input === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }), env);
@@ -346,8 +346,9 @@ test('explicit Play makes one model call per turn, remembers dialogue and ends i
   const first = await response.json();
   assert.deepEqual(first.turns, [{ phase: 'onset', visitor: 'What does a blue semaphore sound like?', reply: 'Reply 1', source: 'model' }]);
   assert.equal(first.remaining_turns, 4);
-  assert.equal(calls[0].model, prismModel);
-  assert.equal(calls[0].max_tokens, 120);
+  assert.equal(calls[0].model, '@cf/google/gemma-4-26b-a4b-it');
+  assert.equal(calls[0].max_completion_tokens, 120);
+  assert.deepEqual(calls[0].chat_template_kwargs, { enable_thinking: false });
   assert.match(calls[0].messages[0].content, /Cleo.*thinks in rhythm/);
   assert.match(calls[0].messages[0].content, /onset.*Intensity:.*synesthesia/);
 
@@ -384,7 +385,7 @@ test('Play counts Unicode code points in raw and escaped JSON messages', async (
   const calls = [];
   const { env } = capybaraEnv({ now: start }, { run(_model, { messages }) {
     calls.push(messages.at(-1).content);
-    return { response: 'I hear you.' };
+    return { choices: [{ message: { content: 'I hear you.' } }] };
   } });
   const call = (body) => site.fetch(new Request('https://phantompipe.com/api/prism-bar/play',
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }), env);
@@ -418,7 +419,7 @@ test('the daily Play budget caps new sessions before calling the model', async (
   const kv = new Map();
   kv.put = kv.set;
   let calls = 0;
-  const ai = { run() { calls += 1; return { response: 'Hi.' }; } };
+  const ai = { run() { calls += 1; return { choices: [{ message: { content: 'Hi.' } }] }; } };
   for (let i = 0; i < 60; i++) assert.equal((await playPrism(kv, ai, {}, start)).status, 200);
   assert.deepEqual(await playPrism(kv, ai, {}, start), { status: 429, error: 'play_budget_exhausted' });
   assert.equal(calls, 60);
