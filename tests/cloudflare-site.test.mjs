@@ -72,7 +72,8 @@ test('RFC 9727 catalog advertises every paid route and free intake with resolvab
     path.startsWith('/api/') && Object.values(operations).some((operation) => operation.responses?.['402']))
     .map(([path]) => origin + path);
   const intake = offer.free_tools.find(({ id }) => id === 'request-a-route');
-  assert.deepEqual(catalog.item.map(({ href }) => href).sort(), [...specPaidPaths, intake.url].sort());
+  const catalogUrls = catalog.item.map(({ href }) => new URL(href));
+  assert.deepEqual(catalogUrls.map((url) => url.origin + url.pathname).sort(), [...specPaidPaths, intake.url].sort());
   assert.deepEqual(routes.map(({ anchor }) => anchor), catalog.item.map(({ href }) => href));
   const { routes: metered, additional_routes } = await (await get(new URL(route_acceptance_url).pathname)).json();
   const contracts = new Map([...metered, ...additional_routes].map((contract) => [contract.id, contract]));

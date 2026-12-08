@@ -206,14 +206,12 @@ const routeRequestOffer = offer.free_tools.find(({ id }) => id === 'request-a-ro
 const fixedOffers = offer.fixed_price_services.services;
 const listingOffer = fixedOffers.find(({ id }) => id === 'x402-listing');
 const tempoOffer = fixedOffers.find(({ id }) => id === 'agent-bill-audit');
-const tempoUrl = new URL(tempoOffer.pay_url);
-tempoUrl.search = '';
 const requestId = '00000000-0000-4000-8000-000000000000';
 
 export const additionalAcceptanceRoutes = [
   { id: listingOffer.id, name: listingOffer.name, url: listingOffer.pay_url, docs_url: listingOffer.page_url,
     acceptance_test: listingOffer.acceptance_test },
-  { id: 'tempo-mpp-payment', name: 'Fixed-price Tempo MPP payment', url: tempoUrl.href,
+  { id: 'tempo-mpp-payment', name: 'Fixed-price Tempo MPP payment', url: tempoOffer.pay_url,
     docs_url: offer.fixed_price_services.url, acceptance_test: offer.fixed_price_services.acceptance_test },
   routeRequestOffer,
 ];
@@ -232,7 +230,7 @@ function additionalAcceptance(route) {
         source_retrieved_at: retrievedAt }) };
   }
   if (route.id === 'tempo-mpp-payment') {
-    const request = { method: 'GET', url: tempoOffer.pay_url, redirect: 'follow' };
+    const request = { method: 'GET', url: route.url, redirect: 'follow' };
     return { id: route.id, request, challenge: challenge(request, object(paymentProblem)),
       prerequisites: [
         'This example starts a fixed-price Agent Bill Audit purchase. It does not test an already-issued quote.',
