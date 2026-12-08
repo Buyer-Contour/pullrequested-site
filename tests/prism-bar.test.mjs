@@ -916,6 +916,14 @@ test('Retreat keeps a labelled shift after an introductory phrase', async () => 
   assert.ok(markdown.includes(visitor + '\n'));
 });
 
+test('Retreat takes a named practice ahead of inferred intentions', async () => {
+  const visitor = 'I will wait before answering. I will read more carefully. Practice: Pause before sending the daily forecast.';
+  const { markdown } = await retreatIntegrationFile({ lens: 'emberthread', turns: [{ phase: 'integration', visitor }] }, start);
+  const daily = markdown.split('## Daily practice')[1].split('## How to use')[0];
+  assert.match(daily, /Pause before sending the daily forecast/);
+  assert.doesNotMatch(daily, /I will read more carefully/);
+});
+
 test('Retreat does not turn a colleague’s expectations into a guest shift', async () => {
   const visitor = 'My colleague thinks I will write the draft. Believe: My colleague thinks I will trust their draft.\nAfter I review the first page, I will question my assumption.';
   const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);

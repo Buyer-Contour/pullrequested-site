@@ -114,12 +114,18 @@ export async function retreatIntegrationFile({ lens, turns }, now, ai, model, ti
       .map((line) => ({ phase, line })))
     .filter(({ line }, index, entries) => entries.findIndex((entry) => entry.line === line) === index).slice(0, 12);
   const origins = await selectOrigins(earlier, shifts, ai, model, timeout);
-  const practices = [...new Set(integrationLines(latest).flatMap((raw) => {
+  const named = [];
+  const inferred = [];
+  for (const raw of integrationLines(latest)) {
     const line = unwrapRetreatEmphasis(raw.trim().replace(markdownPrefix, '')).text;
     const labelled = practiceLabel.test(line);
-    return sentences(line.replace(practiceLabel, '')).filter((part) =>
-      eligible(part) && !part.includes('?') && (labelled ? complete(part) : isPractice(part)));
-  }))].slice(0, 2);
+    for (const part of sentences(line.replace(practiceLabel, ''))) {
+      if (!eligible(part) || part.includes('?')) continue;
+      if (labelled && complete(part)) named.push(part);
+      else if (!labelled && isPractice(part)) inferred.push(part);
+    }
+  }
+  const practices = [...new Set([...named, ...inferred])].slice(0, 2);
   const missing = labels.filter((label) => !shifts.some((entry) => entry.label === label));
   const prompt = shifts.map(({ label, sentence }) => label + ': ' + sentence).join('\n');
   const journeyId = crypto.randomUUID();
