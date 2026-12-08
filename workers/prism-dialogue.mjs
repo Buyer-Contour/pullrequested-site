@@ -244,11 +244,17 @@ export function playPrismRetreat(kv, ai, input, now, timeout = timeoutMs) {
   return play(kv, ai, input, now, timeout, true);
 }
 
-function carryOffer(id, missing) {
+function carryOffer(id, { missing, weak }) {
   return {
     missing,
-    invite: missing.length ? 'If you choose, add a whole shift for any missing dimension in your own words; leave the rest blank.' :
-      'You named all four shifts; there is nothing to add unless you choose to revise your own copy.',
+    weak,
+    invite: missing.length || weak.length ? [
+      'If you choose,',
+      missing.length && 'add a whole shift for any missing dimension',
+      missing.length && weak.length && 'and',
+      weak.length && 'restate any weak shift in your own first-person voice',
+      'and tie it to an ordinary task.',
+    ].filter(Boolean).join(' ') : 'You named all four shifts in your own voice; there is nothing to add unless you choose to revise your own copy.',
     endpoint: '/api/prism-retreat/play',
     fields: { play_id: id, action: 'carry', message: 'Your complete Think / Talk / Experience / Believe lines' },
   };
@@ -264,7 +270,7 @@ function saveTurn(kv, id, play, retreat, remaining, now) {
   if (retreat && !remaining) {
     const parsed = integrationShifts(play.turns.at(-1).visitor);
     result.integration_file = retreatIntegrationFile(play, now, parsed);
-    result.carry = carryOffer(id, parsed.missing);
+    result.carry = carryOffer(id, parsed);
   }
   return result;
 }
@@ -274,10 +280,11 @@ function carryRetreat(kv, id, play, message, now) {
   if (!play.insightsId) return { status: 409, error: 'carry_not_available' };
   if (play.carryUsed) return { status: 409, error: 'carry_already_used' };
   const visitor = play.turns.at(-1).visitor;
+  const original = integrationShifts(visitor);
   const parsed = integrationShifts(visitor, message);
   const integration_file = retreatIntegrationFile(play, now, parsed);
-  if (parsed.missing.length === integrationShifts(visitor).missing.length) {
-    return { status: 400, error: 'no_new_shifts', integration_file, carry: carryOffer(id, parsed.missing) };
+  if (parsed.missing.length === original.missing.length && parsed.weak.length === original.weak.length) {
+    return { status: 400, error: 'no_new_shifts', integration_file, carry: carryOffer(id, parsed) };
   }
   kv.put(playKey(id), { ...play, carryUsed: true });
   return { ...receipt(id, play, true, 0), integration_file };

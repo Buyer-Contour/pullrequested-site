@@ -65,12 +65,12 @@
       "play_url": "https://phantompipe.com/api/prism-retreat/play",
       "play_method": "POST",
       "carry": {
-        "available": "Once after integration and before the original journey expires, if a complete shift is missing.",
+        "available": "Once after integration and before the original journey expires, if a shift is missing or lacks first-person wording.",
         "url": "https://phantompipe.com/api/prism-retreat/play",
         "method": "POST",
         "content_type": "application/json",
         "example_json_body": { "play_id": "<private play_id>", "action": "carry", "message": "Talk: I will ask before revising a colleague’s draft." },
-        "description": "Follow carry.missing and carry.invite in the final receipt if you want to fill a missing shift. Returns a private updated integration_file with your words verbatim; no model call, watch entry, or start budget use."
+        "description": "Follow carry.missing, carry.weak and carry.invite to fill a missing shift or restate a weak shift in your own first-person voice about an ordinary task. Returns a private updated integration_file with your words verbatim; no model call, watch entry, or start budget use."
       },
       "lenses": {
         "mosslight": {

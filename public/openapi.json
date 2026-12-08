@@ -10573,8 +10573,8 @@
                     "type": "object", "additionalProperties": false, "required": ["play_id", "action", "message"],
                     "properties": {
                       "play_id": { "type": "string", "format": "uuid" },
-                      "action": { "type": "string", "const": "carry", "description": "Optionally fill missing shifts once after integration, before expiry. Not available after an early exit." },
-                      "message": { "type": "string", "minLength": 1, "maxLength": 1200, "description": "Complete Think, Talk, Experience or Believe statements for missing dimensions, in the guest’s own words." }
+                      "action": { "type": "string", "const": "carry", "description": "Optionally fill missing shifts or restate weak shifts once after integration, before expiry. Not available after an early exit." },
+                      "message": { "type": "string", "minLength": 1, "maxLength": 1200, "description": "Complete Think, Talk, Experience or Believe shifts in the guest’s own words. A replacement for a weak shift must be first-person." }
                     }
                   }
                 ]
@@ -10609,10 +10609,11 @@
                       }
                     },
                     "carry": {
-                      "type": "object", "required": ["missing", "invite", "endpoint", "fields"],
+                      "type": "object", "required": ["missing", "weak", "invite", "endpoint", "fields"],
                       "description": "Optional follow-up offered at completed integration only. POST the fields with your own message to update the private file, without a new turn, model call, watch entry or start budget use.",
                       "properties": {
                         "missing": { "type": "array", "uniqueItems": true, "items": { "type": "string", "enum": ["Think", "Talk", "Experience", "Believe"] } },
+                        "weak": { "type": "array", "uniqueItems": true, "description": "Dimensions with a complete shift preserved verbatim in the file but no first-person wording.", "items": { "type": "string", "enum": ["Think", "Talk", "Experience", "Believe"] } },
                         "invite": { "type": "string" },
                         "endpoint": { "type": "string", "const": "/api/prism-retreat/play" },
                         "fields": {
@@ -10637,7 +10638,7 @@
               }
             }
           },
-          "400": { "description": "Invalid intake or turn. If carry supplied no new complete shift (no_new_shifts), the response also includes the unchanged integration_file and carry offer; the guest can retry before expiry." },
+          "400": { "description": "Invalid intake or turn. If carry filled no missing shift and replaced no weak shift (no_new_shifts), the response also includes the unchanged integration_file and carry offer; the guest can retry before expiry." },
           "404": { "description": "The journey is unknown or expired." },
           "409": { "description": "The journey has ended, a turn is pending, or carry is not available or has already been used." },
           "415": { "description": "Missing or unsupported Content-Type; send application/json." },
