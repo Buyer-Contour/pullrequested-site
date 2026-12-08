@@ -15,6 +15,9 @@ async function renderCircle() {
   const camera = new THREE.PerspectiveCamera(41, 1, .1, 40);
   camera.position.set(.3, 7.0, 7.4);
   camera.lookAt(0, .26, 0);
+  const anchors = {};
+  const seatHighlights = [];
+  let activeSeat = 'mira';
 
   const loader = new THREE.TextureLoader();
   const texture = async (path, color = true) => {
@@ -126,6 +129,8 @@ async function renderCircle() {
       new THREE.MeshStandardMaterial({ color, roughness: 1, bumpMap: fabric, bumpScale: .013 }));
     mat.scale.set(1.19, 1, .75);
     mat.receiveShadow = mat.castShadow = true;
+    seatHighlights.push(mat.material);
+    anchors[seat] = new THREE.Vector3(group.position.x, .55, group.position.z);
     const seam = new THREE.Mesh(piping, thread);
     seam.rotation.x = -Math.PI / 2;
     seam.position.y = .097;
@@ -144,6 +149,7 @@ async function renderCircle() {
   const mira = new THREE.PointLight(0xffdba1, 15, 5);
   mira.position.y = .9;
   scene.add(mira);
+  anchors.mira = new THREE.Vector3(0, .9, 0);
   glow(0xffd391, 2.35, 0, .63, 0, .95);
   glow(0xffeed2, .57, 0, .76, 0, 1);
 
@@ -152,11 +158,43 @@ async function renderCircle() {
     if (!width || !height) return;
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
+    camera.fov = camera.aspect < 1 ? 53 : 41;
     camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    for (const [seat, anchor] of Object.entries(anchors)) {
+      const projected = anchor.clone().project(camera);
+      const x = `${(projected.x * .5 + .5) * 100}%`;
+      const y = `${(-projected.y * .5 + .5) * 100}%`;
+      const label = document.querySelector(`[data-seat="${seat}"]`);
+      if (label) {
+        label.style.setProperty('--x', x);
+        label.style.setProperty('--y', y);
+      }
+      if (String(activeSeat) === seat) {
+        const bubble = document.getElementById('stage-line');
+        bubble.style.setProperty('--x', x);
+        bubble.style.setProperty('--y', y);
+      }
+    }
+    document.dispatchEvent(new CustomEvent('retreat-layout'));
     renderer.render(scene, camera);
   };
+  document.getElementById('scene-viewport').dataset.ready = 'true';
+  activeSeat = document.getElementById('stage-line').dataset.anchor ?? 'mira';
+  document.addEventListener('retreat-speaker', ({ detail: { seat } }) => {
+    activeSeat = seat;
+    for (const [index, material] of seatHighlights.entries()) {
+      material.emissive.setHex(index === seat ? 0xc5a05e : 0x000000);
+      material.emissiveIntensity = .25;
+    }
+    mira.intensity = seat === 'mira' ? 18 : 10;
+    draw();
+  });
   draw();
   new ResizeObserver(draw).observe(canvas);
 }
 
-renderCircle().catch(() => { canvas.hidden = true; });
+renderCircle().catch(() => {
+  canvas.hidden = true;
+  document.getElementById('scene-fallback').hidden = false;
+});
