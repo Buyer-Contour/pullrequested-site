@@ -31,6 +31,7 @@ function selectedSeat() {
 
 // Keep every mat clickable without allowing its label to cover dialogue.
 function clearDialogueLabels() {
+  $('stage-line').style.setProperty('--bubble-height', `${$('stage-line').offsetHeight}px`);
   const bubble = $('stage-line').getBoundingClientRect();
   const room = $('scene-viewport').getBoundingClientRect();
   const labels = [...document.querySelectorAll('.mat-label')];
@@ -355,6 +356,7 @@ if (location.hash === '#watch') setMode('watch');
 else paintSeats();
 document.addEventListener('retreat-layout', clearDialogueLabels);
 new ResizeObserver(clearDialogueLabels).observe($('scene-viewport'));
+new ResizeObserver(clearDialogueLabels).observe($('stage-line'));
 void loadReports();
 void refreshWatch();
 setInterval(refreshWatch, 5000);
