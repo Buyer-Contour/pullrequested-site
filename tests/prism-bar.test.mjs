@@ -520,8 +520,32 @@ test('Retreat requires an intention and follows a distinct five-beat journey wit
   assert.deepEqual(calls[1].messages.slice(1), [
     { role: 'user', content: intention }, { role: 'assistant', content: 'Take your time.' }, { role: 'user', content: next.message },
   ]);
+  assert.match(calls[1].messages[0].content, /one possible change to its edge, shape, or spacing[\s\S]*only beat for offering the lens/);
+  assert.match(calls[3].messages[0].content, /do not invent a sound, movement, or sensation/);
   assert.match(calls[4].messages[0].content, /opening intention/);
+  assert.match(calls[4].messages[0].content, /phrase they actually used/);
   assert.ok(!result.share_text.includes(first.play_id));
+});
+
+test('Retreat onset grounds both lenses in a feeling when concrete details are missing', async () => {
+  const calls = [];
+  const { env } = capybaraEnv({ now: start }, { run(_, input) {
+    calls.push(input);
+    return { choices: [{ message: { content: 'We can stay with that feeling.' } }] };
+  } });
+  const call = (input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }), env);
+  for (const lens of ['mosslight', 'emberthread']) {
+    const { play_id } = await (await call({ lens, message: 'I want to make room for what I feel.' })).json();
+    const response = await call({ play_id, message: 'I feel uneasy.' });
+    assert.equal(response.status, 200);
+    const { messages } = calls.at(-1);
+    assert.deepEqual(messages.at(-1), { role: 'user', content: 'I feel uneasy.' });
+    assert.match(messages[0].content, /If Mosslight has no named object, or Emberthread lacks either a connection or a boundary/);
+    assert.match(messages[0].content, /ground the invitation in the feeling or words they gave, or ask one gentle question/);
+    assert.match(messages[0].content, /Do not invent missing details or room cues/);
+  }
 });
 
 test('Retreat watch only returns consenting, unexpired dialogue and leaving is free of inference', async () => {
