@@ -520,7 +520,10 @@ test('Retreat requires an intention and follows a distinct five-beat journey wit
   assert.deepEqual(calls[1].messages.slice(1), [
     { role: 'user', content: intention }, { role: 'assistant', content: 'Take your time.' }, { role: 'user', content: next.message },
   ]);
+  assert.match(calls[1].messages[0].content, /one possible change to its edge, shape, or spacing[\s\S]*only beat for offering the lens/);
+  assert.match(calls[3].messages[0].content, /do not invent a sound, movement, or sensation/);
   assert.match(calls[4].messages[0].content, /opening intention/);
+  assert.match(calls[4].messages[0].content, /phrase they actually used/);
   assert.ok(!result.share_text.includes(first.play_id));
 });
 
