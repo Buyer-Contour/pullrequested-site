@@ -235,7 +235,7 @@ const namedEntities = {
   laquo: '«', raquo: '»', times: '×', divide: '÷', plusmn: '±', deg: '°',
 };
 
-function decodeEntities(text) {
+export function decodeEntities(text) {
   return text.replace(/&(?:#x([0-9a-fA-F]{1,6})|#([0-9]{1,7})|([a-zA-Z]{2,10}));/g, (match, hex, dec, name) => {
     if (hex || dec) {
       const code = hex ? Number.parseInt(hex, 16) : Number.parseInt(dec, 10);
@@ -249,7 +249,7 @@ function decodeEntities(text) {
   });
 }
 
-function parseAttributes(attrText) {
+export function parseAttributes(attrText) {
   const attrs = Object.create(null);
   const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
   let match;
@@ -735,7 +735,7 @@ function looksBinary(bytes) {
   return suspicious / sampleLen > 0.1;
 }
 
-async function readBoundedBytes(body, limit) {
+export async function readBoundedBytes(body, limit) {
   if (!body) return { bytes: new Uint8Array(0), truncated: false };
   const reader = body.getReader();
   const chunks = [];

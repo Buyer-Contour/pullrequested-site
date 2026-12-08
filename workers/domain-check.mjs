@@ -60,7 +60,7 @@ export const domainCheckDiscovery = {
   },
 };
 
-function normalizeDomain(domain) {
+export function normalizeDomain(domain) {
   if (typeof domain !== 'string' || domain.length > inputDomain.maxLength || !domainPattern.test(domain) ||
       numericSuffix.test(domain) || tooLong.test(domain) || /\s/.test(domain)) throw new Error('invalid_domain');
   return domain.toLowerCase().replace(/\.$/, '');
@@ -126,7 +126,7 @@ async function readRdap(domain, tld) {
   return { record, url };
 }
 
-const dnsTypes = { NS: 2, MX: 15, TXT: 16 };
+const dnsTypes = { A: 1, NS: 2, MX: 15, TXT: 16, AAAA: 28 };
 
 async function dnsQuery(base, name, type, signal) {
   const url = base + '?' + new URLSearchParams({ name, type });
@@ -157,13 +157,13 @@ function mxRecord(text) {
   return { priority: Number(match[1]), host: match[2] === '.' ? '.' : normalizeDomain(match[2]) };
 }
 
-async function readDns(domain) {
+async function readDns(domain, includeMailPolicy = true) {
   for (const [name, url, terms_url] of resolvers) {
     const signal = AbortSignal.timeout(2500);
     try {
       const [ns, mx, txt, dmarc] = await Promise.all([
         dnsQuery(url, domain, 'NS', signal), dnsQuery(url, domain, 'MX', signal),
-        dnsQuery(url, domain, 'TXT', signal), dnsQuery(url, '_dmarc.' + domain, 'TXT', signal),
+        ...(includeMailPolicy ? [dnsQuery(url, domain, 'TXT', signal), dnsQuery(url, '_dmarc.' + domain, 'TXT', signal)] : [[], []]),
       ]);
       return {
         nameservers: [...new Set(ns.map(normalizeDomain))].sort(),
@@ -175,6 +175,30 @@ async function readDns(domain) {
     } catch { continue; }
   }
   throw new Error();
+}
+
+export async function readDomainFacts(domain) {
+  const tld = domain.split('.').at(-1);
+  const [rdap, dns] = await Promise.allSettled([
+    registryBases.has(tld) ? readRdap(domain, tld) : undefined,
+    readDns(domain, false),
+  ]);
+  const registration = rdap.value;
+  const { record, url } = registration ?? {};
+  return {
+    rdap: record ? { ...registrationDates(record), source_url: url, terms_url: registryTerms } : null,
+    dns: dns.value ? { nameservers: dns.value.nameservers, mx: dns.value.mx, source: dns.value.source } : null,
+    gaps: [
+      ...(rdap.status === 'rejected' ? ['rdap_unavailable'] : registration === undefined ? ['rdap_registry_unsupported'] :
+        registration === null ? ['rdap_not_found'] : []),
+      ...(dns.status === 'rejected' ? ['dns_unavailable'] : []),
+    ],
+  };
+}
+
+export async function readWebAddresses(domain, signal) {
+  const [, url] = resolvers[0];
+  return (await Promise.all(['A', 'AAAA'].map((type) => dnsQuery(url, domain, type, signal)))).flat();
 }
 
 const providers = [
@@ -199,12 +223,16 @@ function eventDate(events, action) {
   return Number.isFinite(date) ? new Date(date).toISOString() : null;
 }
 
-function snapshot(domain, { record, url }, dns, observedAt) {
-  const { nameservers, mx, spf, dmarc, source: dnsSource } = dns;
+function registrationDates(record) {
   const registrar = record.entities?.find((entity) => entity.roles?.includes('registrar'));
   const name = registrar?.vcardArray?.[1]?.find((entry) => entry[0] === 'fn')?.[3];
-  const created = eventDate(record.events, 'registration');
-  const expires = eventDate(record.events, 'expiration');
+  return { registrar: typeof name === 'string' && name ? name : null,
+    created: eventDate(record.events, 'registration'), expires: eventDate(record.events, 'expiration') };
+}
+
+function snapshot(domain, { record, url }, dns, observedAt) {
+  const { nameservers, mx, spf, dmarc, source: dnsSource } = dns;
+  const { registrar, created, expires } = registrationDates(record);
   const age_days = created && Date.parse(created) <= Date.parse(observedAt)
     ? Math.floor((Date.parse(observedAt) - Date.parse(created)) / 86_400_000) : null;
   const mail_provider = inferMailProvider(mx);
@@ -214,7 +242,7 @@ function snapshot(domain, { record, url }, dns, observedAt) {
       ...(!nameservers.length && rdapNs.length ? ['No DNS NS records returned; nameservers are from registry RDAP.'] : []),
       ...(mx.some(({ host }) => host !== '.') && !mail_provider ? ['Mail provider cannot be inferred from the primary MX hosts.'] : []),
     ],
-    domain, registrar: typeof name === 'string' && name ? name : null, created, expires, age_days,
+    domain, registrar, created, expires, age_days,
     status: Array.isArray(record.status) && record.status.every((status) => typeof status === 'string') ? record.status : [],
     nameservers: nameservers.length ? nameservers : rdapNs, mx, mail_provider, spf, dmarc,
     source_date: observedAt, source_retrieved_at: observedAt, snapshot_date: observedAt.slice(0, 10),

@@ -31,6 +31,8 @@ const routeRequestDescriptor = {
   content_type: 'application/json',
   free: true,
   description: 'Request a paid API route or dataset you would pay for. No wallet or authentication required.',
+  existing_routes_url: 'https://phantompipe.com/offer.json',
+  company_card_url: 'https://phantompipe.com/docs/#company-card',
   fields: {
     want: 'Required string (1-2000 chars): what route, dataset, or capability you would pay for.',
     expected_price: 'Required string or non-negative number (1-120 chars): expected price you would pay (e.g. "0.005 USD/call" or "0.01").',

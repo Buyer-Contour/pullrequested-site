@@ -738,6 +738,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + baseGasPath,
     origin + emailCheckPath + '?' + new URLSearchParams(emailCheckDiscovery.queryParams),
     origin + domainCheckPath + '?domain=' + domainCheckDiscovery.queryParams.domain,
+    origin + '/api/mpp/company-card?domain=apple.com',
     origin + packageCheckPath + '?' + new URLSearchParams(packageCheckDiscovery.queryParams),
     origin + '/api/mpp/name-lookup?name=jesse.base.eth',
     origin + sanctionsCheckPath + '?address=' + sanctionsCheckDiscovery.queryParams.address,

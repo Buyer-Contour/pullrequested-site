@@ -308,6 +308,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const offer = JSON.parse(read('public/offer.json'));
   const { basePayTo, baseUsdc, baseNetwork, usdUnits } = await import('../workers/pay-per-call-x402.mjs');
   const { companiesPath, companiesPrice } = await import('../workers/uk-company-query.mjs');
+  const { companyCardPath, companyCardPrice } = await import('../workers/company-card.mjs');
   const { ukCompanyPath, ukCompanyPrice } = await import('../workers/uk-company-profile.mjs');
   const { buyerMapPath, buyerMapPrice } = await import('../workers/buyer-map.mjs');
   const { usBusinessesPath, usBusinessesPrice } = await import('../workers/us-business-query.mjs');
@@ -355,6 +356,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', sanctionsCheckPath],
     ['GET', counterpartyCheckPath],
     ['GET', domainCheckPath],
+    ['GET', companyCardPath],
     ['GET', packageCheckPath],
     ['GET', nameLookupPath],
     ['GET', webReadPath],
@@ -452,6 +454,10 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const domainExample = new URL(domainOffer.example_url);
   assert.ok(listing.includes(`href="${domainExample.pathname}${domainExample.search}"`));
   assert.ok(listing.includes('href="/docs/#domain-check"'));
+  const companyCard = offer.pay_per_call.find(({ id }) => id === 'company-card');
+  const companyResource = manifest.resources.find(({ path }) => path === companyCardPath);
+  assert.equal(companyResource.url, companyCard.example_url);
+  assert.deepEqual(companyResource.payment, { ...paid.payment, amount: usdUnits(companyCardPrice), amount_usdc: companyCardPrice });
   const packageResource = manifest.resources.find(({ path }) => path === packageCheckPath);
   assert.deepEqual(packageResource.payment, { ...paid.payment, amount: usdUnits(packageCheckPrice), amount_usdc: packageCheckPrice });
   assert.ok(listing.includes('href="/docs/#package-check"'));

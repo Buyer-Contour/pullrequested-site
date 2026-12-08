@@ -219,7 +219,9 @@ export class SecEdgar {
 
   async fetch(request) {
     try {
-      const query = parseSecFilings(Object.fromEntries(new URL(request.url).searchParams));
+      const url = new URL(request.url);
+      if (url.pathname === '/company-by-name') return await this.companyByName(url.searchParams.get('name'));
+      const query = parseSecFilings(Object.fromEntries(url.searchParams));
       const forms = query.forms?.split(',') ?? [];
       let { cik } = query;
       if (!cik) {
@@ -271,4 +273,31 @@ export class SecEdgar {
       return unavailable(blockedFor > 0 ? blockedFor : retryAfter);
     }
   }
+
+  async companyByName(name) {
+    if (!name || name.length > 200) return new Response(null, { status: 400 });
+    const { data } = await this.fetchJson(tickerIndex, 86_400_000);
+    const rows = Object.values(data);
+    if (!rows.length || rows.some((row) => typeof row?.title !== 'string' ||
+        !Number.isSafeInteger(row.cik_str) || row.cik_str <= 0 || row.cik_str > 9_999_999_999)) {
+      throw new Error('invalid_edgar_index');
+    }
+    const matches = new Set(rows.filter((row) => registryNameKey(row.title) === name).map((row) => row.cik_str));
+    if (matches.size !== 1) return Response.json({ status: matches.size ? 'ambiguous' : 'not_found' });
+    const id = secCik(String([...matches][0]));
+    const source_url = submissions + 'CIK' + id + '.json';
+    const { data: issuer, retrievedAt } = await this.fetchJson(source_url, 300_000, true);
+    if (!issuer) return Response.json({ status: 'not_found' });
+    if (Number(issuer.cik) !== Number(id) || typeof issuer.name !== 'string' || registryNameKey(issuer.name) !== name) {
+      throw new Error('invalid_edgar_issuer');
+    }
+    return Response.json({ status: 'matched', company: { id, name: issuer.name, registry: dataSource,
+      source_url, data_license: dataLicense, source_retrieved_at: retrievedAt,
+      website: issuer.website || issuer.investorWebsite || null } });
+  }
+}
+
+export function registryNameKey(name) {
+  return name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    .replace(/\s+(?:inc(?:orporated)?|corp(?:oration)?|ltd|limited|plc|llc)$/, '');
 }

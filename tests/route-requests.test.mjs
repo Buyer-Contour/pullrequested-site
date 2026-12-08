@@ -87,6 +87,9 @@ test('GET, HEAD, and OPTIONS on /api/route-requests return the free schema and C
   assert.equal(body.docs_url, routeRequestDocsUrl);
   assert.ok(body.fields.want);
   assert.ok(body.fields.expected_price);
+  const tool = offer.free_tools.find(({ id }) => id === 'request-a-route');
+  assert.equal(body.existing_routes_url, tool.existing_routes_url);
+  assert.equal(body.company_card_url, tool.company_card_url);
 
   const head = await request(routeRequestPath, { method: 'HEAD' });
   assert.equal(head.status, 200);
@@ -226,7 +229,7 @@ test('POST /api/route-requests validates input, rejects oversized payloads, and 
 
 test('bare paid route 402 responses preserve dual-rail headers and carry the request_a_route link', async () => {
   const { request } = fixture();
-  for (const path of ['/api/mpp/uk-new-companies', '/api/mpp/wallet-check', '/api/mpp/domain-check', '/api/mpp/listing-check']) {
+  for (const path of ['/api/mpp/uk-new-companies', '/api/mpp/wallet-check', '/api/mpp/domain-check', '/api/mpp/company-card', '/api/mpp/listing-check']) {
     const response = await request(path);
     assert.equal(response.status, 402, path);
     assert.ok(Challenge.fromResponse(response), path);

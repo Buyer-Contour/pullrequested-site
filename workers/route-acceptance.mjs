@@ -101,6 +101,14 @@ const paid = {
   'email-check': () => answer({ syntax_valid: literal(true), domain_exists: literal(true), verdict: text,
     mx_records: list(object({ exchange: text })) }),
   'domain-check': () => answer({ created: date, registrar: text, nameservers: list(text) }),
+  'company-card': (query) => {
+    const result = answer({ domain: literal(query.get('domain')), website: object({ url: text }),
+      rdap: object({ source_url: text }), dns: object({ nameservers: list(text) }),
+      company: object({ registry: literal('SEC EDGAR'), id: literal('0000320193'), name: text, source_url: text }),
+      sanctions: sanctions({ screened_name: text }), amount_usd: literal('0.005') });
+    return where(result, 'The sanctions result must screen the same name returned by the registry.',
+      (value) => value.company.name === value.sanctions.screened_name);
+  },
   'package-check': () => answer({ vulnerable: literal(true), latest_version: text, advisories: list(object({ id: text })) }),
   'name-lookup': () => answer({ resolved: literal(true), address, chains: list(object({ block_number: positive })) }),
   'sanctions-check': () => sanctions(source),
