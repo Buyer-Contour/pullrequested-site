@@ -421,6 +421,38 @@ test('Play keeps a plateau model reply that arrives after the old 4.5-second dea
   });
 });
 
+test('Play cancels in-flight inference at the deadline and persists the fallback', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(console, 'warn', () => {});
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  let signal;
+  let calls = 0;
+  const ai = { run(_model, _input, options) {
+    calls += 1;
+    signal = options?.signal;
+    return new Promise((_, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      markStarted();
+    });
+  } };
+  const { values, env } = capybaraEnv({ now: start }, ai);
+  const response = site.fetch(new Request('https://phantompipe.com/api/prism-bar/play',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }), env);
+  await started;
+  t.mock.timers.tick(11_999);
+  assert.equal(signal?.aborted, false);
+  t.mock.timers.tick(1);
+  const result = await response;
+  assert.equal(result.status, 200);
+  const { play_id, turns } = await result.json();
+  assert.equal(signal.aborted, true);
+  assert.equal(calls, 1);
+  assert.equal(turns[0].source, 'fallback');
+  assert.deepEqual(values.get('prism-play:' + play_id).turns, turns);
+  assert.equal(values.get('prism-play:' + play_id).pending, undefined);
+});
+
 test('Play locks a pending turn and falls back on model failure or timeout', async (t) => {
   const warn = t.mock.method(console, 'warn', () => {});
   const kv = new Map();

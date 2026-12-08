@@ -49,6 +49,7 @@ async function generate(ai, resident, trip, messages, timeout) {
     return { text: fallback[trip.phase], source: 'fallback' };
   };
   if (!ai) return fallbackReply('missing_binding');
+  const controller = new AbortController();
   const deadline = Symbol();
   let timer;
   try {
@@ -57,10 +58,13 @@ async function generate(ai, resident, trip, messages, timeout) {
         messages: [{ role: 'system', content: prompt(resident, trip) }, ...messages],
         max_completion_tokens: 120,
         chat_template_kwargs: { enable_thinking: false },
-      }),
+      }, { signal: controller.signal }),
       new Promise((resolve) => { timer = setTimeout(() => resolve(deadline), timeout); }),
     ]);
-    if (result === deadline) return fallbackReply('timeout');
+    if (result === deadline) {
+      controller.abort();
+      return fallbackReply('timeout');
+    }
     const text = tidy(result?.choices?.[0]?.message?.content).slice(0, 280).trim();
     return text ? { text, source: 'model' } : fallbackReply('empty_response');
   } catch {
