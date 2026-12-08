@@ -162,6 +162,7 @@ function paintWatch() {
   });
   existing.forEach((button) => button.remove());
   paintSeats();
+  sceneSpeaker(lines[lineIndex]?.role ?? 'guide');
 }
 
 async function takeTurn(input) {
