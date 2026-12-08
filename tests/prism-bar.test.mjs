@@ -911,6 +911,20 @@ test('Retreat does not turn a colleague’s expectations into a guest shift', as
   assert.doesNotMatch(markdown, /^(?:Talk|Believe):/m);
 });
 
+test('Retreat reads inline shifts without mistaking earlier trip imagery for a daily practice', async () => {
+  const believe = 'I can tend without filling every empty space.';
+  const talk = 'I can tell the clock’s owner that its hours are still going somewhere.';
+  const practice = 'Before I send any forecast, I will check one buoy reading.';
+  const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [
+    { phase: 'peak', visitor: 'Breathe in, and the air tastes of salt and wet stone.' },
+    { phase: 'integration', visitor: 'Some growing needs no tending. Believe: ' + believe + ' Talk: ' + talk + ' Practice: ' + practice },
+  ] }, start);
+  assert.ok(markdown.includes('\nTalk: ' + talk + '\nBelieve: ' + believe + '\n'));
+  const daily = markdown.split('## Daily practice')[1].split('## How to use')[0];
+  assert.ok(daily.includes('> ' + practice));
+  assert.doesNotMatch(daily, /Breathe in/);
+});
+
 test('Retreat carries forward imperatives and intentions, not present-tense observations', async () => {
   const intentions = [
     'Read my draft aloud before sending.', 'I will check my assumptions.', 'I’ll leave five minutes for review.',

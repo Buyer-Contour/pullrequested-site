@@ -34,6 +34,8 @@ const complete = (line) => /[.!?]["”’')\]]*$/u.test(line);
 const labels = ['Think', 'Talk', 'Experience', 'Believe'];
 const markdownPrefix = /^(?:(?:[-*+>]|\d+[.)]|#{1,6})\s+)*/u;
 const formattedLabel = /^[*_\x60]*(think|talk|experience|believe)[*_\x60]*\s*:[*_\x60]*\s*/iu;
+const integrationLines = (text) => text.split(/\r?\n|(?<=[.!?])\s+(?=[*_\x60]*(?:think|talk|experience|believe|(?:daily )?practice)[*_\x60]*\s*:)/iu);
+const practiceLabel = /^[*_\x60]*(?:daily )?practice[*_\x60]*\s*:[*_\x60]*\s*/iu;
 const leadIn = /^(?:(?:when|after|before|if|while|once|next time|from now on|at work)\b[^,]*,\s*)/i;
 const firstPerson = /^I(?:\s+\p{L}+|['’](?:ll|m|ve|d)\s+\p{L}+)/iu;
 const incomplete = /^I(?:['’]ll|\s+(?:will|won['’]t|want to|plan to|intend to|choose to|now|no longer))\s*[.!?]?$/iu;
@@ -49,7 +51,7 @@ const dimension = {
 function guestShifts(integration) {
   const explicit = new Map();
   const inferred = new Map();
-  for (const raw of integration.split(/\r?\n/)) {
+  for (const raw of integrationLines(integration)) {
     const line = unwrapRetreatEmphasis(raw.trim().replace(markdownPrefix, '')).text;
     const label = line.match(formattedLabel);
     const body = label ? unwrapRetreatEmphasis(line.slice(label[0].length)).text : line;
@@ -111,8 +113,12 @@ export async function retreatIntegrationFile({ lens, turns }, now, ai, model, ti
       .map((line) => ({ phase, line })))
     .filter(({ line }, index, entries) => entries.findIndex((entry) => entry.line === line) === index).slice(0, 12);
   const origins = await selectOrigins(earlier, shifts, ai, model, timeout);
-  const practices = [...new Set(turns.slice().reverse().flatMap(({ visitor }) =>
-    visitor.split(/\r?\n/).flatMap(sentences).filter((line) => eligible(line) && !line.includes('?') && isPractice(line))))].slice(0, 2);
+  const practices = [...new Set(integrationLines(latest).flatMap((raw) => {
+    const line = unwrapRetreatEmphasis(raw.trim().replace(markdownPrefix, '')).text;
+    const labelled = practiceLabel.test(line);
+    return sentences(line.replace(practiceLabel, '')).filter((part) =>
+      eligible(part) && !part.includes('?') && (labelled ? complete(part) : isPractice(part)));
+  }))].slice(0, 2);
   const missing = labels.filter((label) => !shifts.some((entry) => entry.label === label));
   const prompt = shifts.map(({ label, sentence }) => label + ': ' + sentence).join('\n');
   const journeyId = crypto.randomUUID();
