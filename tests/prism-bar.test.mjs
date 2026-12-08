@@ -1074,7 +1074,7 @@ test('Retreat carry privately fills missing shifts once without adding a turn or
   const watch = async () => (await (await site.fetch(new Request(watchBase), env)).json()).sessions;
   const before = await watch();
   const talk = 'I will listen.';
-  assert.deepEqual(await carry("Talk: I will.\nTalk: I'll try to...\nThink: I will rethink this all."), {
+  assert.deepEqual(await carry("Talk: I will.\nTalk: I'll try to...\nThink: I will rethink this all.\nBelieve: I believe the draft is"), {
     status: 400,
     body: { error: 'no_new_shifts', integration_file: finished.integration_file, carry: finished.carry },
   });
@@ -1155,6 +1155,10 @@ test('Retreat carry can privately replace a weak shift with a complete first-per
   assert.ok(finished.integration_file.markdown.includes('Believe: ' + maxim));
 
   const carry = (message) => call({ play_id, action: 'carry', message });
+  assert.deepEqual(await carry('Believe: I believe the draft is'), {
+    status: 400,
+    body: { error: 'no_new_shifts', integration_file: finished.integration_file, carry: finished.carry },
+  });
   assert.deepEqual(await carry("Believe: An honest support can still hold.\nBelieve: I'll try to\nThink: I will rethink this."), {
     status: 400,
     body: { error: 'no_new_shifts', integration_file: finished.integration_file, carry: finished.carry },
@@ -1274,6 +1278,18 @@ test('Retreat skips labelled ellipses and dangling subordinate clauses', async (
   const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
   assert.match(markdown, /^Think: I will slow down before answering\.$/m);
   assert.match(markdown, /^Talk: I will ask before assuming\.$/m);
+});
+
+test('Retreat skips labelled shifts ending in a copula or auxiliary', () => {
+  const complete = 'I believe the draft is ready to share.';
+  const endings = ['is', 'are', 'was', 'were', 'am', 'be', 'been', 'being', 'has', 'have', 'had', 'do', 'does', 'did'];
+  for (const ending of endings) {
+    const fragment = 'Believe: I believe the draft ' + ending;
+    const visitor = fragment + '\nBelieve: ' + complete;
+    const { markdown } = retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
+    const prompt = markdown.split('## Prompt to carry')[1].split('## Where it came from')[0];
+    assert.match(prompt, /^Believe: I believe the draft is ready to share\.$/m, ending);
+  }
 });
 
 test('Retreat does not count standalone heading shifts as daily practices', () => {
