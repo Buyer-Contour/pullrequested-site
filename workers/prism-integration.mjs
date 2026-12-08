@@ -37,6 +37,7 @@ const formattedLabel = /^[*_\x60]*(think|talk|experience|believe)[*_\x60]*\s*:[*
 const integrationLines = (text) => text.split(/\r?\n|(?<=[.!?])\s+(?=[*_\x60]*(?:think|talk|experience|believe|(?:daily )?practice)[*_\x60]*\s*:)/iu);
 const practiceLabel = /^[*_\x60]*(?:daily )?practice[*_\x60]*\s*:[*_\x60]*\s*/iu;
 const leadIn = /^(?:(?:when|after|before|if|while|once|next time|from now on|at work)\b[^,]*,\s*)/i;
+const shortLeadIn = /^(?:[\p{L}’'-]+\s+){0,3}[\p{L}’'-]+,\s*/u;
 const firstPerson = /^I(?:\s+\p{L}+|['’](?:ll|m|ve|d)\s+\p{L}+)/iu;
 const incomplete = /^I(?:['’](?:ll|m going to)|\s+(?:will|won['’]t|can|could|should|must|want(?: to)?|plan(?: to)?|intend(?: to)?|choose(?: to)?|now|no longer))(?:\s+not)?\s*[.!?]?$/iu;
 const statedShift = /^I(?:['’]ll|['’]m going to|\s+(?:will|won['’]t|now|no longer|(?:plan|intend|choose|want) to))\s+(?:not\s+)?(\p{L}+)/iu;
@@ -56,7 +57,7 @@ function guestShifts(integration) {
     const label = line.match(formattedLabel);
     const body = label ? unwrapRetreatEmphasis(line.slice(label[0].length)).text : line;
     for (const sentence of sentences(body)) {
-      const clause = sentence.replace(leadIn, '');
+      const clause = sentence.replace(leadIn, '').replace(label ? shortLeadIn : /^$/, '');
       if (!eligible(sentence) || (!label && !complete(sentence)) || /\?["”’')\]]*$/u.test(sentence) || !firstPerson.test(clause) || incomplete.test(clause)) continue;
       if (label) {
         const key = labels.find((entry) => entry.toLowerCase() === label[1].toLowerCase());
