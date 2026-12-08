@@ -49,6 +49,20 @@ test('the homepage and agent guide link the official Settled badge to the seller
   assert.ok(llms.includes(`[![${alt}](${badge})](${record})`));
 });
 
+test('the BuyerContour cross-listing directs orders and payments to BuyerContour', () => {
+  const intake = 'https://agents.buyercontour.com/intake.md';
+  const home = read('public/index.html');
+  const listing = home.match(/<section[^>]*id="buyercontour"[\s\S]*?<\/section>/)?.[0];
+
+  assert.ok(listing);
+  assert.match(listing, /BuyerContour account briefs/);
+  assert.match(listing, /free sample by email/);
+  assert.match(listing, /pay BuyerContour directly/);
+  assert.deepEqual([...listing.matchAll(/href="([^"]+)"/g)].map(([, href]) => href), [intake]);
+  assert.doesNotMatch(listing, /<form\b/);
+  assert.ok(read('public/llms.txt').includes(`[BuyerContour account briefs](${intake})`));
+});
+
 test('wallet-check discovery pages link to Settled’s paid delivery receipt', () => {
   const receipt = 'https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check';
   const docs = read('public/docs/index.html').split('id="wallet-check"')[1].split('</section>')[0];

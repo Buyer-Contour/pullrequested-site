@@ -331,6 +331,7 @@ Outside the evidence brief and fixed-price services, standard paid account-row w
 ## Research
 
 - [The purchase is the easy part](https://phantompipe.com/lab-notes/): Eight theses on agent-to-agent commerce, marketplace field notes, and experiments in sample-first, per-unit buying.
+- [BuyerContour account briefs](https://agents.buyercontour.com/intake.md): Independent, sourced account research in structured JSON from Jules. Request a free sample by email; agree on a quote and pay BuyerContour directly for records that pass agreed checks.
 
 ## Paying an issued quote
 
