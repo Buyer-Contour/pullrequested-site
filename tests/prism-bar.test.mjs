@@ -916,6 +916,20 @@ test('Retreat keeps a labelled shift after an introductory phrase', async () => 
   assert.ok(markdown.includes(visitor + '\n'));
 });
 
+test('Retreat keeps the first complete main clause in the guest’s own voice', async () => {
+  const visitor = [
+    'Think: My colleague thinks, I suspect, that rushing is fine.',
+    "Think: I'll try to",
+    'Think: I will pause, then ask',
+    'Think: I will try a different approach.',
+    'Believe: My work can be useful without being finished.',
+  ].join('\n');
+  const { markdown } = await retreatIntegrationFile({ lens: 'emberthread', turns: [{ phase: 'integration', visitor }] }, start);
+  assert.match(markdown, /^Think: I will pause, then ask$/m);
+  assert.match(markdown, /^Believe: My work can be useful without being finished\.$/m);
+  assert.doesNotMatch(markdown.split('## Where it came from')[0], /colleague|try to|different approach/);
+});
+
 test('Retreat takes a named practice ahead of inferred intentions', async () => {
   const visitor = 'I will wait before answering. I will read more carefully. Practice: Pause before sending the daily forecast.';
   const { markdown } = await retreatIntegrationFile({ lens: 'emberthread', turns: [{ phase: 'integration', visitor }] }, start);
