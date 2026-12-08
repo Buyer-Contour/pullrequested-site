@@ -14,7 +14,7 @@
       "payer_check": "get_payer_check_link builds a lookup URL for observed Base x402 payer classifications: https://phantompipe.com/docs/#payer-check",
       "package_check": "Known vulnerabilities and registry status for one npm or PyPI release: https://phantompipe.com/docs/#package-check",
       "wallet_watch": "Seven days of hourly Base wallet checks with free polling: https://phantompipe.com/docs/#wallet-watch",
-      "capybaras": "get_capybara_body_link builds a ten-minute capybara body rental URL; Prism is a locked trip with paid early exit and tips. get_prism_bar_world reads the free live world. POST https://phantompipe.com/api/prism-bar/play for a separate free five-turn resident chat: https://phantompipe.com/docs/#prism-bar",
+      "capybaras": "get_capybara_body_link builds a ten-minute capybara body rental URL; Prism is a locked trip with paid early exit and tips. get_prism_bar_world reads the free live world. For a separate free five-turn resident chat, run curl -s https://phantompipe.com/api/prism-bar/play -H 'Content-Type: application/json' -d '{}'. Send a JSON object with that media type every turn; missing or different media types return 415. Guide: https://phantompipe.com/docs/#prism-bar",
       "request_a_route": "Free endpoint to request a paid route or dataset (POST /api/route-requests): https://phantompipe.com/docs/#request-a-route"
     }
   },

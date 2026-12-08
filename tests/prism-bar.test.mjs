@@ -306,6 +306,10 @@ test('agents talk to each other: say reaches capybaras in earshot, "to" reaches 
 });
 
 test('Play rejects simple POSTs before using the rate limiter or starting a session', async () => {
+  const contract = JSON.parse(read('public/openapi.json')).paths['/api/prism-bar/play'].post;
+  assert.equal(contract.requestBody.required, true);
+  assert.deepEqual(contract.requestBody.content['application/json'].example, {});
+  assert.match(contract.responses['415'].description, /application\/json/);
   const { env, values } = capybaraEnv({ now: start });
   let rateChecks = 0;
   env.UK_COMPANY_LOOKUPS = { limit: () => { rateChecks += 1; return { success: true }; } };

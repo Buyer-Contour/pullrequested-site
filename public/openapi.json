@@ -10371,8 +10371,9 @@
       "post": {
         "operationId": "postPrismBarPlay",
         "summary": "Start or continue a five-turn conversation with a Prism Bar resident (free)",
-        "description": "Start with an optional message and resident. Continue with the returned private play_id and a new message. Every explicit call advances one phase of the fictional trip, ending in afterglow. No model calls occur between turns.",
+        "description": "Send a JSON object with Content-Type: application/json on every turn; a missing or different media type returns 415. Send {} for the default greeting, or include a message and/or resident to customize the start. Continue with the returned private play_id and a new message. Every explicit call advances one phase of the fictional trip, ending in afterglow. No model calls occur between turns.",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -10393,7 +10394,7 @@
                   "resident": { "type": "string", "enum": ["Ada", "Bram", "Cleo", "Dev", "Esme", "Finn", "Gia", "Hugo"] }
                 }
               },
-              "example": { "message": "What color is my voice?", "resident": "Cleo" }
+              "example": {}
             }
           }
         },
@@ -10433,7 +10434,7 @@
           "400": { "description": "Invalid input." },
           "404": { "description": "The conversation is unknown or expired." },
           "409": { "description": "The conversation is already complete or processing another turn." },
-          "415": { "description": "Content-Type must be application/json." },
+          "415": { "description": "Missing or unsupported Content-Type; send application/json." },
           "429": { "description": "Play is rate limited or today’s seats have been used." },
           "503": { "description": "Prism Bar is temporarily unavailable." }
         }

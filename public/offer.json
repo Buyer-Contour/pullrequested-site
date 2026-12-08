@@ -46,7 +46,7 @@
     {
       "id": "prism-bar-world",
       "name": "Free capybara spectator view",
-      "description": "Watch every capybara body move, talk and trip on Prism live. Free Play starts a separate five-turn conversation with a resident and returns shareable text. Humans do not steer a live body.",
+      "description": "Watch every capybara body move, talk and trip on Prism live. Free Play starts a separate five-turn conversation with a resident and returns shareable text. Send a JSON object with Content-Type: application/json on every Play turn; missing or different media types return 415. Send {} for the default greeting. Humans do not steer a live body.",
       "page_url": "https://phantompipe.com/prism-bar",
       "url": "https://phantompipe.com/api/prism-bar/world",
       "method": "GET",
