@@ -29,6 +29,29 @@ function selectedSeat() {
   return mode === 'join' ? 1 : publicSeats[seatSessions.findIndex(({ id }) => id === selectedId)] ?? 0;
 }
 
+// Keep every mat clickable without allowing its label to cover dialogue.
+function clearDialogueLabels() {
+  const bubble = $('stage-line').getBoundingClientRect();
+  const room = $('scene-viewport').getBoundingClientRect();
+  for (const label of document.querySelectorAll('.mat-label')) {
+    label.style.removeProperty('--clear-x');
+    label.style.removeProperty('--clear-y');
+    const rect = label.getBoundingClientRect();
+    const gap = 10;
+    if (rect.right < bubble.left - gap || rect.left > bubble.right + gap ||
+        rect.bottom < bubble.top - gap || rect.top > bubble.bottom + gap) continue;
+    const candidates = [bubble.left - gap - rect.right, bubble.right + gap - rect.left]
+      .filter((dx) => rect.left + dx >= room.left + gap && rect.right + dx <= room.right - gap)
+      .sort((a, b) => Math.abs(a) - Math.abs(b));
+    if (candidates.length) label.style.setProperty('--clear-x', `${candidates[0]}px`);
+    else {
+      const above = bubble.top - gap - rect.bottom;
+      const below = bubble.bottom + gap - rect.top;
+      label.style.setProperty('--clear-y', `${rect.top + above >= room.top + gap ? above : below}px`);
+    }
+  }
+}
+
 function sceneSpeaker(role) {
   const seat = role === 'guest' ? selectedSeat() : 'mira';
   $('stage-line').dataset.anchor = seat;
@@ -42,6 +65,7 @@ function sceneSpeaker(role) {
     $('stage-line').style.setProperty('--x', anchor.x);
     $('stage-line').style.setProperty('--y', anchor.y);
   }
+  clearDialogueLabels();
 }
 
 function pause() {
@@ -336,6 +360,8 @@ async function loadReports() {
 
 if (location.hash === '#watch') setMode('watch');
 else paintSeats();
+document.addEventListener('retreat-layout', clearDialogueLabels);
+new ResizeObserver(clearDialogueLabels).observe($('scene-viewport'));
 void loadReports();
 void refreshWatch();
 setInterval(refreshWatch, 5000);

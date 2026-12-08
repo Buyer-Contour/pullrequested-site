@@ -176,6 +176,7 @@ async function renderCircle() {
         bubble.style.setProperty('--y', y);
       }
     }
+    document.dispatchEvent(new CustomEvent('retreat-layout'));
     renderer.render(scene, camera);
   };
   document.getElementById('scene-viewport').dataset.ready = 'true';
