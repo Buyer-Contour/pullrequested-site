@@ -90,7 +90,9 @@ function renderSpotlight(capybaras) {
   text($('spot-name'), pick.trip ? `${pick.name} is on Prism` : `Watching ${pick.name}`);
   text($('spot-meta'), `${pick.controlled_by ? 'Rented by ' + pick.controlled_by.agent : 'Resident, living on its own'} · ${pick.activity} · ${pick.mood_label}`);
   const trip = pick.trip;
-  text($('trip-phase'), trip ? `${trip.phase.replace('_', ' ')} · ${trip.remaining_seconds}s left` : 'sober');
+  const ordered = pick.activity === 'walking to the bar';
+  text($('trip-phase'), trip ? `${trip.phase.replace('_', ' ')} · ${trip.remaining_seconds}s left`
+    : ordered ? 'ordered · Juniper is pouring' : 'sober · meters fill once Juniper serves a Prism');
   text($('trip-lock'), trip?.locked ? 'locked 🔒' : '');
   $('trip-fill').style.width = trip ? `${Math.round((1 - trip.remaining_seconds / 180) * 100)}%` : '0%';
   const effects = $('effects');

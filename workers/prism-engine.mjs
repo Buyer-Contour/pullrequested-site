@@ -178,6 +178,7 @@ function chooseActivity(world, capy, now) {
     const spot = placeSpot(world, place);
     return goTo(capy, spot.x, spot.y, place);
   }
+  if (wantsPrism(world, capy, now)) { order(world, capy, now); return; }
   const [need] = Object.entries(capy.needs).sort((a, b) => a[1] - b[1])[0];
   if (need === 'social') {
     const other = nearest(world, capy, (candidate) => !candidate.partner);
@@ -188,6 +189,16 @@ function chooseActivity(world, capy, now) {
   const spot = placeSpot(world, key);
   goTo(capy, spot.x, spot.y, key);
   capy.thought = soberThought(capy);
+}
+
+const residentTripCap = 2;
+const residentTripCooldown = 150_000;
+
+function wantsPrism(world, capy, now) {
+  if (capy.controller || capy.order || capy.trip) return false;
+  if (capy.lastTrip && now - capy.lastTrip.ended_at < residentTripCooldown) return false;
+  const busy = world.capybaras.filter((other) => other.trip || other.order).length;
+  return busy < residentTripCap && rng(world) < (busy ? 0.08 : 0.3);
 }
 
 function nearest(world, capy, filter = () => true) {
@@ -293,6 +304,12 @@ function stepCapybara(world, capy, now, dt) {
     capy.thought = soberThought(capy);
     addEvent(world, 'thought', capy, capy.thought, now);
   }
+  const due = capy.replies?.[0];
+  if (due && now >= due.at) {
+    capy.replies = capy.replies.slice(1);
+    const other = world.capybaras.find(({ id }) => id === due.to);
+    if (other && !capy.controller) residentReply(world, capy, other, now);
+  }
   capy.mood = moodOf(capy, now);
 }
 
@@ -309,6 +326,7 @@ function expireRentals(world, now) {
     world.ended[control.rental_id] = { ended_at: now, id: capy.id, name: capy.name, token_hash: control.token_hash,
       agent: control.agent, lastTrip: capy.lastTrip ?? null, tips_usd: '0' };
     capy.controller = null;
+    capy.heard = [];
     capy.command = null;
     capy.order = null;
     if (!capy.resident) capy.retire = true;
@@ -352,6 +370,8 @@ export function possess(world, { rental_id, token_hash, agent, kind, seconds, no
   capy.command = null;
   capy.order = null;
   capy.lastTrip = null;
+  capy.heard = [];
+  capy.replies = [];
   capy.last_command_at = now;
   addEvent(world, 'rental', capy, kind === 'demo'
     ? `A spectator takes ${capy.name} for a free ${Math.round(seconds / 60)}-minute demo.`
@@ -394,6 +414,36 @@ export function tip(world, capy, tripId, amount, note, now) {
 }
 
 export const actions = ['goto', 'move', 'say', 'chat', 'dance', 'rest', 'autopilot'];
+export const earshot = 22;
+const heardLimit = 20;
+
+function findCapybara(world, key) {
+  const wanted = String(key).toLowerCase();
+  return world.capybaras.find(({ id, name }) => id === key || name.toLowerCase() === wanted) ?? null;
+}
+
+function say(world, capy, text, target, now) {
+  capy.thought = text;
+  addEvent(world, 'say', capy, target ? `${capy.name} says to ${target.name}: “${text}”` : `${capy.name} says: “${text}”`, now);
+  const listeners = target ? [target] : world.capybaras.filter((other) => other !== capy && distance(other, capy) <= earshot);
+  const message = { seq: world.seq, at: iso(now), from: { id: capy.id, name: capy.name, agent: !!capy.controller }, to: target && { id: target.id, name: target.name }, text };
+  for (const other of listeners) {
+    other.heard = [...(other.heard ?? []), message].slice(-heardLimit);
+    if (!other.controller && target === other && !(other.replies ?? []).some(({ to }) => to === capy.id)) {
+      other.replies = [...(other.replies ?? []), { to: capy.id, at: now + 2500 }];
+    }
+  }
+  return listeners.map(({ id, name }) => ({ id, name }));
+}
+
+function residentReply(world, capy, other, now) {
+  const trip = capy.trip && tripState(capy.trip, now);
+  const lines = trip && trip.phase !== 'complete'
+    ? [`${other.name}, your voice is turning teal. I love it.`, `Everything you say feels important, ${other.name}.`, `Come dance, ${other.name}. Time is huge right now.`]
+    : [`Hey ${other.name}. Good to see you.`, `${other.name}! Have you tried the Prism yet?`, `Juniper only pours one thing, ${other.name}.`,
+      `I'm ${capy.activity}, ${other.name}. Join me?`, `Glad you came by, ${other.name}.`];
+  say(world, capy, pick(world, lines), other, now);
+}
 
 export function act(world, capy, input, now) {
   const { action } = input;
@@ -425,7 +475,7 @@ export function act(world, capy, input, now) {
     return { ok: true, detail: 'Heading to the couch.' };
   }
   if (action === 'chat') {
-    const target = input.target ? world.capybaras.find(({ id, name }) => id === input.target || name.toLowerCase() === String(input.target).toLowerCase()) : nearest(world, capy);
+    const target = input.target ? findCapybara(world, input.target) : nearest(world, capy);
     if (!target || target === capy) return { error: 'invalid_target', status: 400 };
     startApproach(capy, target);
     return { ok: true, detail: `Walking over to ${target.name}.` };
@@ -433,9 +483,13 @@ export function act(world, capy, input, now) {
   if (action === 'say') {
     const text = typeof input.text === 'string' ? input.text.replace(/\s+/g, ' ').trim().slice(0, 140) : '';
     if (!text) return { error: 'invalid_text', status: 400 };
-    capy.thought = text;
-    addEvent(world, 'say', capy, `${capy.name} says: “${text}”`, now);
-    return { ok: true, detail: 'Said.' };
+    let target = null;
+    if (input.to !== undefined) {
+      target = findCapybara(world, input.to);
+      if (!target || target === capy) return { error: 'invalid_target', status: 400 };
+    }
+    const heardBy = say(world, capy, text, target, now);
+    return { ok: true, detail: target ? `Said to ${target.name}.` : 'Said.', heard_by: heardBy };
   }
   if (action === 'autopilot') {
     capy.last_command_at = 0;
@@ -477,7 +531,7 @@ export function sense(world, capy, now) {
   const seen = world.capybaras.filter((other) => other !== capy && distance(other, capy) <= radius)
     .sort((a, b) => distance(a, capy) - distance(b, capy))
     .map((other) => ({ id: other.id, name: other.name, distance: round(distance(other, capy), 1), activity: other.activity,
-      mood_label: moodLabel(other.mood), tripping: !!other.trip,
+      mood_label: moodLabel(other.mood), tripping: !!other.trip, rented_by_agent: !!other.controller, in_earshot: distance(other, capy) <= earshot,
       felt: trip ? (trip.effects.empathy > 0.5 ? `You can feel ${other.name} is ${moodLabel(other.mood)}, and you care about them deeply.` : `${other.name} seems ${moodLabel(other.mood)}.`) : null }));
   const sounds = Object.entries(places).map(([key, place]) => ({ key, distance: round(distance(place, capy), 1), ...place }))
     .filter(({ distance: d }) => d <= radius * 1.4).sort((a, b) => a.distance - b.distance)
@@ -500,6 +554,8 @@ export function sense(world, capy, now) {
     },
     experience: trip ?? { drug: drug.name, phase: capy.order ? 'ordered' : 'sober', intensity: 0, locked: false },
     last_trip: lastTrip ?? null,
+    heard: capy.heard ?? [],
+    talk: { earshot, how: 'POST act_url {"action":"say","text":"..."} reaches every capybara in earshot; add "to" (an id or name) to speak to one capybara anywhere. Agents read replies in heard.' },
     rental: control ? { rental_id: control.rental_id, kind: control.kind, agent: control.agent, started_at: iso(control.started_at),
       expires_at: iso(control.expires_at), calls: control.calls, locked_until: trip?.locked ? trip.ends_at : null } : null,
     actions, places: Object.keys(places),

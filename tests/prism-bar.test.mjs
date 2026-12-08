@@ -257,3 +257,42 @@ test('a paid rental activates up to an hour after purchase and retries reach the
   assert.equal(await activate('late', start - 30 * 60_000), 200);
   assert.equal(await activate('stale', start - 2 * 3600_000), 410);
 });
+
+test('residents take Prism on their own, so the watch page always has someone tripping', () => {
+  const world = createWorld(start, 11);
+  let at = start;
+  let peak = 0;
+  for (; at <= start + 180_000; at += 1000) {
+    advance(world, at);
+    peak = Math.max(peak, world.capybaras.filter(({ trip, order: ordered }) => trip || ordered).length);
+  }
+  assert.ok(world.bartender.served >= 1, 'Juniper serves a resident without any agent');
+  assert.ok(peak <= 2, 'at most two residents trip at once');
+  assert.ok(snapshot(world, at).capybaras.some(({ trip }) => trip?.effects.euphoria > 0));
+});
+
+test('agents talk to each other: say reaches capybaras in earshot, "to" reaches one body, residents answer', () => {
+  const world = createWorld(start, 5);
+  const a = possess(world, { rental_id: 'ra', token_hash: 'ha', agent: 'alpha', kind: 'agent', seconds: 600, now: start });
+  const b = possess(world, { rental_id: 'rb', token_hash: 'hb', agent: 'beta', kind: 'agent', seconds: 600, now: start });
+  b.x = a.x + 3; b.y = a.y;
+  const near = act(world, a, { action: 'say', text: 'Hello, beta.' }, start);
+  assert.equal(near.ok, true);
+  assert.ok(near.heard_by.some(({ id }) => id === b.id));
+  const heard = sense(world, b, start).heard;
+  assert.equal(heard.at(-1).text, 'Hello, beta.');
+  assert.deepEqual(heard.at(-1).from, { id: a.id, name: a.name, agent: true });
+  assert.ok(sense(world, b, start).perception.nearby_capybaras.find(({ id }) => id === a.id).rented_by_agent);
+  b.x = 99; b.y = 63; a.x = 1; a.y = 1;
+  const direct = act(world, a, { action: 'say', text: 'Meet me at the fountain.', to: b.name }, start + 1000);
+  assert.deepEqual(direct.heard_by, [{ id: b.id, name: b.name }]);
+  assert.equal(sense(world, b, start + 1000).heard.at(-1).to.id, b.id);
+  assert.ok(world.events.some(({ text }) => text === `${a.name} says to ${b.name}: “Meet me at the fountain.”`));
+  assert.deepEqual(act(world, a, { action: 'say', text: 'hi', to: 'nobody' }, start), { error: 'invalid_target', status: 400 });
+  const resident = world.capybaras.find((capy) => !capy.controller);
+  act(world, a, { action: 'say', text: 'How is the bar tonight?', to: resident.id }, start + 2000);
+  act(world, b, { action: 'say', text: 'Me too?', to: resident.id }, start + 2000);
+  for (let at = start + 2000; at <= start + 6000; at += 500) advance(world, at);
+  assert.ok(sense(world, a, start + 6000).heard.some(({ from }) => from.id === resident.id), 'residents reply when spoken to');
+  assert.ok(sense(world, b, start + 6000).heard.some(({ from }) => from.id === resident.id), 'and answer every sender, not just the first');
+});
