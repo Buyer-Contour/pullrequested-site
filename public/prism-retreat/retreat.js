@@ -175,15 +175,16 @@ async function takeTurn(input) {
   const controls = [...intake.elements, ...reply.elements, $('again')];
   controls.forEach((element) => { element.disabled = true; });
   status.textContent = input.action === 'end' ? 'Leaving the circle…' : 'Mira is listening…';
+  const oldCount = conversationLines(session?.turns ?? []).length;
+  const unreadStart = mode === 'join' && lineIndex < oldCount - 1 ? lineIndex : oldCount;
   pause();
-  if (mode === 'join' && input.message) {
+  if (mode === 'join' && input.message && unreadStart === oldCount) {
     $('stage-speaker').textContent = 'You · in the circle';
     $('stage-text').textContent = input.message;
     $('stage-phase').textContent = 'Mira is listening…';
     $('stage-line').dataset.quiet = false;
     sceneSpeaker('guest');
   }
-  const oldCount = conversationLines(session?.turns ?? []).length;
   try {
     const response = await fetch('/api/prism-retreat/play', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
@@ -208,7 +209,7 @@ async function takeTurn(input) {
     $('play-title').textContent = session.remaining_turns ? 'You have the floor.' : 'Keep whatever feels useful.';
     $('dock-eyebrow').textContent = `${lensNames[session.lens]} · ${session.visibility} journey`;
     status.textContent = session.remaining_turns ? `${session.remaining_turns} turns left · ${session.visibility} journey` : 'Your journey is complete. You can replay it in the circle.';
-    if (mode === 'join') showConversation({ start: reduceMotion.matches ? conversationLines(session.turns).length - 1 : oldCount, autoplay: true });
+    if (mode === 'join') showConversation({ start: reduceMotion.matches ? conversationLines(session.turns).length - 1 : unreadStart, autoplay: true });
     if (session.visibility === 'public') void refreshWatch();
   } catch {
     status.textContent = 'The circle is temporarily unreachable. Your words are still here; try again.';
