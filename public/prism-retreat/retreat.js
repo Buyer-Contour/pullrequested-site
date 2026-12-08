@@ -215,7 +215,7 @@ function paintSeats() {
   if (selected && !seatSessions.some((seat) => seat?.id === selected.id)) seatSessions[5] = selected;
   for (const [seat, button] of [...$('scene-seats').children].entries()) {
     const item = seatSessions[seat];
-    button.textContent = item?.id === selectedId ? `${String(seat + 1).padStart(2, '0')} · ${nameOf(item)}` : String(seat + 1).padStart(2, '0');
+    button.textContent = item && item.id === selectedId ? `${String(seat + 1).padStart(2, '0')} · ${nameOf(item)}` : String(seat + 1).padStart(2, '0');
     button.disabled = !item;
     button.dataset.live = item?.status === 'live';
     button.setAttribute('aria-pressed', !!item && item.id === selectedId);

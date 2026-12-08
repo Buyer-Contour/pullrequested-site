@@ -96,6 +96,11 @@ test('Watch explicitly queues one agent and follows its ID even before the publi
   const data = server(receipt('queued'));
   const ui = await audience(data.route);
   assert.equal(data.starts, 0, 'opening the page never starts an agent');
+  for (const [seat, button] of ui.get('scene-seats').children.entries()) {
+    assert.equal(button.textContent, String(seat + 1).padStart(2, '0'), 'empty mats never inherit an anonymous guest alias');
+    assert.equal(button.disabled, true);
+    assert.match(button.attributes['aria-label'], /waiting for an agent/);
+  }
   await Promise.all([ui.start(), ui.start()]);
   assert.equal(data.starts, 1, 'double-clicking cannot queue twice');
   assert.equal(ui.state().selectedId, 'public-agent');
