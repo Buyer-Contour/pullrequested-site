@@ -1,0 +1,79 @@
+const $ = (id) => document.getElementById(id);
+const start = $('play-start');
+const copy = $('play-copy');
+const form = $('play-form');
+const field = $('play-message');
+const send = $('play-send');
+const status = $('play-status');
+const transcript = $('play-transcript');
+let play;
+
+async function takeTurn(input) {
+  start.disabled = send.disabled = true;
+  status.textContent = 'Waiting for the resident…';
+  try {
+    const response = await fetch('/api/prism-bar/play', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      if (response.status === 404) {
+        form.hidden = true;
+        start.hidden = false;
+        status.textContent = 'This seat expired. Start a new chat, or copy the turns you have.';
+      } else if (response.status === 429) {
+        status.textContent = result.error === 'play_budget_exhausted' ? 'The bar is out of seats for today. Try again tomorrow (UTC).' : 'The bar needs a minute. Try again shortly.';
+      } else {
+        status.textContent = 'The bar missed that turn. Try again.';
+      }
+      return;
+    }
+    play = result;
+    transcript.replaceChildren(...play.turns.map(({ phase, visitor, reply }) => {
+      const turn = document.createElement('li');
+      const label = document.createElement('strong');
+      label.textContent = phase.replaceAll('_', ' ');
+      const you = document.createElement('p');
+      you.textContent = `You: ${visitor}`;
+      const resident = document.createElement('p');
+      resident.textContent = `${play.resident}: ${reply}`;
+      turn.append(label, you, resident);
+      return turn;
+    }));
+    field.value = '';
+    const remaining = play.remaining_turns;
+    form.hidden = !remaining;
+    start.hidden = !!remaining;
+    start.textContent = 'Play again';
+    copy.hidden = false;
+    status.textContent = remaining ? `${play.resident} is listening · ${remaining} ${remaining === 1 ? 'turn' : 'turns'} left` : 'Last call. Take your transcript with you.';
+    if (remaining) field.focus();
+  } catch {
+    status.textContent = 'Could not reach Prism Bar. Try again.';
+  } finally {
+    start.disabled = send.disabled = false;
+  }
+}
+
+start.addEventListener('click', () => takeTurn({}));
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const message = field.value;
+  if (!message.trim() || !play || send.disabled) return;
+  if ([...message].length > 280) {
+    status.textContent = 'Keep your message to 280 characters or fewer.';
+    return;
+  }
+  takeTurn({ play_id: play.play_id, message });
+});
+copy.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(play.share_text);
+    status.textContent = 'Transcript copied. Paste it wherever you share.';
+  } catch {
+    status.textContent = 'Clipboard unavailable. You can select and copy the conversation above.';
+  }
+});
+start.disabled = false;

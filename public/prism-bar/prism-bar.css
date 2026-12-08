@@ -22,6 +22,15 @@
 .panel { padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 12px; background: #fffdf8; }
 .panel h2 { font-size: 1.35rem; margin-bottom: .4rem; }
 .panel p { margin: .35rem 0; color: var(--muted); font-size: .88rem; line-height: 1.45; }
+.bar-play { margin-bottom: 1.25rem; max-width: 48rem; border-top: 3px solid #6b2fa0; }
+.play-controls { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .45rem; }
+.play-controls [hidden] { display: none; }
+.play-controls button:disabled { opacity: .6; cursor: wait; }
+.play-controls input { flex: 1 1 14rem; padding: .65rem; min-width: 0; font: inherit; }
+.play-transcript { list-style: none; margin: .75rem 0; padding: 0; }
+.play-transcript:empty { display: none; }
+.play-transcript li { padding: .5rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.play-transcript strong { font: .72rem/1.4 var(--mono); color: #6b2fa0; text-transform: uppercase; }
 .body-meta, .bar-stats { font: .75rem/1.5 var(--mono) !important; }
 .trip-meter { margin-block: .6rem; }
 .trip-head { display: flex; justify-content: space-between; font: .75rem/1.5 var(--mono); text-transform: uppercase; letter-spacing: .08em; }

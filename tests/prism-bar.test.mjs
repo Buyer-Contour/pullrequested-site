@@ -2,19 +2,21 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { act, advance, createWorld, drug, exitTrip, order, possess, sense, snapshot, tip, tripSeconds, tripState } from '../workers/prism-engine.mjs';
+import { playPrism, prismModel } from '../workers/prism-dialogue.mjs';
 import {
   PrismWorld, createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, hashToken, capybaraBodyDiscovery, capybaraBodyPath, capybaraBodyPrice,
   capybaraExitPath, capybaraExitPrice, capybaraTipDiscovery, capybaraTipPath,
 } from '../workers/prism-bar.mjs';
+import site from '../workers/site.mjs';
 
 const start = Date.parse('2026-12-07T22:00:00Z');
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 
-function capybaraEnv(clock) {
+function capybaraEnv(clock, AI) {
   const values = new Map();
   const object = new PrismWorld({ storage: { kv: {
-    get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)),
-  } } }, {});
+    get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)), delete: (key) => values.delete(key),
+  } } }, { AI });
   object.now = () => clock.now;
   return { values, object, env: { PRISM_WORLD: { getByName: (name) => {
     assert.equal(name, 'main');
@@ -175,7 +177,7 @@ test('paid rental, early exit and tip only charge for valid locked or finished t
   assert.deepEqual(charges.map(({ amount }) => amount), [capybaraBodyPrice, capybaraExitPrice, '0.25']);
 });
 
-test('Capybara schemas use no regex lookarounds and the /prism-bar page is watch-only and photoreal', () => {
+test('Capybara schemas use no regex lookarounds and the photoreal world controls are separate from Play', () => {
   for (const schema of [capybaraBodyDiscovery.querySchema, capybaraTipDiscovery.querySchema, capybaraBodyDiscovery.outputSchema]) {
     assert.doesNotMatch(JSON.stringify(schema), /\(\?[=!<]/);
   }
@@ -185,7 +187,13 @@ test('Capybara schemas use no regex lookarounds and the /prism-bar page is watch
   assert.match(html, /href="\/prism-bar\/credits\.txt"/);
   const script = read('public/prism-bar/prism-bar.js');
   assert.match(script, /fetch\('\/api\/prism-bar\/world\?since='/);
-  for (const control of ['demo-button', 'body-actions', 'say-form', '<button', '<input', '<form']) assert.ok(!html.includes(control), control);
+  for (const control of ['demo-button', 'body-actions', 'say-form']) assert.ok(!html.includes(control), control);
+  const liveView = html.slice(html.indexOf('<section class="bar-stage"'), html.indexOf('<section class="bar-agents"'));
+  for (const control of ['<button', '<input', '<form']) assert.ok(!liveView.includes(control), control);
+  assert.match(html, /id="play-start"[^>]*>Play Prism Bar/);
+  assert.match(html, /id="play-copy"[^>]*>Copy transcript/);
+  assert.doesNotMatch(html, /<input[^>]+id="play-message"[^>]+maxlength/);
+  assert.match(read('public/prism-bar/prism-play.js'), /fetch\('\/api\/prism-bar\/play'/);
   for (const call of ['/api/prism-bar/demo', '/act', '/dose', "method: 'POST'", 'addEventListener(\'click\'', 'addEventListener(\'submit\'']) assert.ok(!script.includes(call), call);
   assert.doesNotMatch(html + script, /Clay|Matthew|0x1f31A5bFf4F43e6a7670D1125f52d8a845d9C85F/i);
   for (const part of ['GLTFLoader', 'UnrealBloomPass', 'function poseFor', 'function makeRig', 'uTrip', 'uStride']) assert.ok(script.includes(part), part);
@@ -295,4 +303,125 @@ test('agents talk to each other: say reaches capybaras in earshot, "to" reaches 
   for (let at = start + 2000; at <= start + 6000; at += 500) advance(world, at);
   assert.ok(sense(world, a, start + 6000).heard.some(({ from }) => from.id === resident.id), 'residents reply when spoken to');
   assert.ok(sense(world, b, start + 6000).heard.some(({ from }) => from.id === resident.id), 'and answer every sender, not just the first');
+});
+
+test('Play rejects simple POSTs before using the rate limiter or starting a session', async () => {
+  const contract = JSON.parse(read('public/openapi.json')).paths['/api/prism-bar/play'].post;
+  assert.equal(contract.requestBody.required, true);
+  assert.deepEqual(contract.requestBody.content['application/json'].example, {});
+  assert.match(contract.responses['415'].description, /application\/json/);
+  const { env, values } = capybaraEnv({ now: start });
+  let rateChecks = 0;
+  env.UK_COMPANY_LOOKUPS = { limit: () => { rateChecks += 1; return { success: true }; } };
+  const call = (headers, body) => site.fetch(new Request('https://phantompipe.com/api/prism-bar/play',
+    { method: 'POST', headers, body }), env);
+  for (const mediaType of [undefined, 'text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data']) {
+    const response = await call(mediaType && { 'Content-Type': mediaType }, mediaType && '{}');
+    assert.equal(response.status, 415);
+    assert.equal((await response.json()).error, 'unsupported_media_type');
+  }
+  assert.equal(rateChecks, 0);
+  assert.equal(values.size, 0);
+  assert.equal((await call({ 'Content-Type': 'application/json; charset=utf-8' }, '{}')).status, 200);
+  assert.equal(rateChecks, 1);
+});
+
+test('explicit Play makes one model call per turn, remembers dialogue and ends in afterglow', async () => {
+  const calls = [];
+  const clock = { now: start };
+  const { env } = capybaraEnv(clock, { run(model, input) {
+    calls.push({ model, ...input });
+    return { response: 'Reply ' + calls.length };
+  } });
+  const call = (path, input) => site.fetch(new Request('https://phantompipe.com/api/prism-bar/' + path,
+    input === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }), env);
+
+  assert.equal((await call('world')).status, 200);
+  assert.equal((await call('play')).status, 405);
+  assert.equal((await call('play', { playId: 'wrong field' })).status, 400);
+  assert.equal(calls.length, 0);
+  const response = await call('play', { message: 'What does a blue semaphore sound like?', resident: 'Cleo' });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  const first = await response.json();
+  assert.deepEqual(first.turns, [{ phase: 'onset', visitor: 'What does a blue semaphore sound like?', reply: 'Reply 1', source: 'model' }]);
+  assert.equal(first.remaining_turns, 4);
+  assert.equal(calls[0].model, prismModel);
+  assert.equal(calls[0].max_tokens, 120);
+  assert.match(calls[0].messages[0].content, /Cleo.*thinks in rhythm/);
+  assert.match(calls[0].messages[0].content, /onset.*Intensity:.*synesthesia/);
+
+  const input = { play_id: first.play_id, message: 'Try the semaphore again with the bass off.' };
+  const second = await (await call('play', input)).json();
+  assert.equal(second.turns[1].phase, 'come_up');
+  assert.deepEqual(calls[1].messages.slice(1), [
+    { role: 'user', content: first.turns[0].visitor },
+    { role: 'assistant', content: first.turns[0].reply },
+    { role: 'user', content: input.message },
+  ]);
+  for (const message of ['What if I whisper?', 'What stands out now?']) {
+    assert.equal((await call('play', { ...input, message })).status, 200);
+  }
+  const last = await (await call('play', { ...input, message: 'See you next time.' })).json();
+  assert.deepEqual(last.turns.map(({ phase }) => phase), ['onset', 'come_up', 'peak', 'plateau', 'afterglow']);
+  assert.match(calls[2].messages[0].content, /Time stretches and senses overlap/);
+  assert.match(calls[4].messages[0].content, /gentle comedown/);
+  assert.equal(last.remaining_turns, 0);
+  assert.match(last.share_text, /Cleo.*fictional trip[\s\S]*blue semaphore[\s\S]*Cleo: Reply 5/);
+  assert.ok(!last.share_text.includes(first.play_id), 'the share text omits the private session ID');
+  assert.equal((await call('play', input)).status, 409);
+  assert.equal((await call('world')).status, 200);
+  assert.equal(calls.length, 5);
+  clock.now += 900_000;
+  assert.equal((await call('play', input)).status, 404);
+  assert.equal(calls.length, 5);
+  const browserStart = await (await call('play', {})).json();
+  assert.equal(browserStart.turns[0].phase, 'onset');
+  assert.match(browserStart.turns[0].visitor, /take the seat/);
+});
+
+test('Play counts Unicode code points in raw and escaped JSON messages', async () => {
+  const calls = [];
+  const { env } = capybaraEnv({ now: start }, { run(_model, { messages }) {
+    calls.push(messages.at(-1).content);
+    return { response: 'I hear you.' };
+  } });
+  const call = (body) => site.fetch(new Request('https://phantompipe.com/api/prism-bar/play',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }), env);
+  const message = '🌈'.repeat(280);
+  const raw = await call(JSON.stringify({ message }));
+  assert.equal(raw.status, 200);
+  const { play_id } = await raw.json();
+  const escaped = JSON.stringify({ play_id, message }).replaceAll('🌈', '\\ud83c\\udf08');
+  assert.equal((await call(escaped)).status, 200);
+  const tooLong = await call(JSON.stringify({ play_id, message: message + 'a' }));
+  assert.equal(tooLong.status, 400);
+  assert.equal((await tooLong.json()).error, 'invalid_message');
+  assert.deepEqual(calls, [message, message]);
+});
+
+test('Play locks a pending turn and falls back on model failure or timeout', async () => {
+  const kv = new Map();
+  kv.put = kv.set;
+  const first = await playPrism(kv, { run() { throw new Error('upstream unavailable'); } }, {}, start);
+  assert.equal(first.turns[0].source, 'fallback');
+  const input = { play_id: first.play_id, message: 'Can you hear me?' };
+  const next = playPrism(kv, { run: () => new Promise(() => {}) }, input, start, 1);
+  assert.deepEqual(await playPrism(kv, null, input, start), { status: 409, error: 'play_busy' });
+  const second = await next;
+  assert.deepEqual(second.turns[0], first.turns[0]);
+  assert.equal(second.turns[1].source, 'fallback');
+  assert.equal(second.turns[1].phase, 'come_up');
+});
+
+test('the daily Play budget caps new sessions before calling the model', async () => {
+  const kv = new Map();
+  kv.put = kv.set;
+  let calls = 0;
+  const ai = { run() { calls += 1; return { response: 'Hi.' }; } };
+  for (let i = 0; i < 60; i++) assert.equal((await playPrism(kv, ai, {}, start)).status, 200);
+  assert.deepEqual(await playPrism(kv, ai, {}, start), { status: 429, error: 'play_budget_exhausted' });
+  assert.equal(calls, 60);
+  assert.equal((await playPrism(kv, ai, {}, start + 86_400_000)).status, 200);
+  assert.equal(kv.size, 2, 'old game state is removed when a new play starts');
 });
