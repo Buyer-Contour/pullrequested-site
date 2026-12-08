@@ -125,7 +125,7 @@ function receipt(id, play, retreat, remaining) {
     ]),
     `https://phantompipe.com/${retreat ? 'prism-retreat/' : 'prism-bar'}`].join('\n');
   return { status: 200, play_id: id, resident, turns, remaining_turns: remaining, expires_at: new Date(expires).toISOString(), share_text,
-    ...(retreat ? { guide, lens, visibility: public_id ? 'public' : 'private', ended: remaining === 0,
+    ...(retreat ? { guide, lens, lens_details: lenses[lens].details, visibility: public_id ? 'public' : 'private', ended: remaining === 0,
       ...(streamCue ? { stream_cue: streamCue } : {}),
     } : {}) };
 }
@@ -242,7 +242,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
   let phase, systemPrompt, fallbackText;
   if (retreat) {
     phase = beat;
-    systemPrompt = retreatPrompt(phase, mustSpeak);
+    systemPrompt = retreatPrompt(phase, mustSpeak, play.lens);
     fallbackText = mustSpeak ? retreatPresenceReply(phase, line) : retreatPhases[phase].fallback;
   } else {
     const seconds = (beat.from + beat.to) / 2 * tripSeconds;
