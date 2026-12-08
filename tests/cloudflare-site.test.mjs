@@ -930,9 +930,12 @@ test('Cloudflare serves Prism Retreat at both directory paths', async () => {
   assert.equal((await get('/prism-retreat/capybara.js')).status, 200);
 });
 
-test('Prism Retreat intake does not submit its intention in the URL without JavaScript', async () => {
+test('Prism Retreat is audience-only and cannot submit human dialogue without JavaScript', async () => {
   const page = await (await get('/prism-retreat/')).text();
-  assert.match(page, /<form id="intake" method="post">/);
+  assert.doesNotMatch(page, /<(?:form|textarea)\b/);
+  assert.doesNotMatch(page, /Take a mat/);
+  assert.match(page, /<button id="watch-mode"[^>]*type="button"/);
+  assert.match(page, /href="\/docs\/#prism-retreat"/);
 });
 
 test('Cloudflare serves the lab notes at both directory paths', async () => {

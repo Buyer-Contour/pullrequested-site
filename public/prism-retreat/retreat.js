@@ -1,45 +1,45 @@
-import { conversationLines, clearLabelRects, guestAlias } from './show-model.js';
+import { conversationLines, clearLabelRects, guestAlias, lineDuration } from './show-model.js';
 
 const $ = (id) => document.getElementById(id);
-const intake = $('intake');
-const reply = $('reply');
-const field = $('visitor-line');
-const status = $('journey-status');
-const cue = $('stream-cue');
 const lensNames = { mosslight: 'Mosslight', emberthread: 'Emberthread' };
-const publicSeats = [0, 2, 3, 4, 5];
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let session;
-let waiting = false;
-let polling = false;
-let mode = 'join';
 let publicSessions = [];
+let followedJourney;
 let selectedId;
-let seatSessions = [];
+let seatSessions = Array(6).fill(undefined);
 let lines = [];
 let lineIndex = 0;
 let playing = false;
+let awaitingNext = false;
 let playbackTimer;
+let pollTimer;
+let polling = false;
+let starting = false;
+let cooldownUntil = 0;
+let cooldownTimer;
+let updatesUnavailable = false;
+let invitationError = '';
 
+const nameOf = (item) => item?.alias || guestAlias(item?.id);
+const isRunning = (item) => item?.status === 'queued' || item?.status === 'live';
+function availableSessions() {
+  return followedJourney ? [followedJourney, ...publicSessions.filter(({ id }) => id !== followedJourney.id)] : publicSessions;
+}
 function currentConversation() {
-  return mode === 'join' ? session : publicSessions.find(({ id }) => id === selectedId);
+  return availableSessions().find(({ id }) => id === selectedId);
 }
-
 function selectedSeat() {
-  return mode === 'join' ? 1 : publicSeats[seatSessions.findIndex(({ id }) => id === selectedId)] ?? 0;
+  return Math.max(0, seatSessions.findIndex((item) => item?.id === selectedId));
 }
 
-// Keep every mat clickable without allowing its label to cover dialogue.
 function clearDialogueLabels() {
-  $('stage-line').style.setProperty('--bubble-height', `${$('stage-line').offsetHeight}px`);
-  const bubble = $('stage-line').getBoundingClientRect();
-  const room = $('scene-viewport').getBoundingClientRect();
-  const labels = [...document.querySelectorAll('.mat-label')];
+  const room = $('scene-visual').getBoundingClientRect();
+  const labels = [...$('scene-seats').children];
   for (const label of labels) {
     label.style.removeProperty('--clear-x');
     label.style.removeProperty('--clear-y');
   }
-  const offsets = clearLabelRects(bubble, room, labels.map((label) => label.getBoundingClientRect()));
+  const offsets = clearLabelRects($('mira-marker').getBoundingClientRect(), room, labels.map((label) => label.getBoundingClientRect()));
   labels.forEach((label, index) => {
     label.style.setProperty('--clear-x', `${offsets[index].x}px`);
     label.style.setProperty('--clear-y', `${offsets[index].y}px`);
@@ -48,62 +48,67 @@ function clearDialogueLabels() {
 
 function sceneSpeaker(role) {
   const seat = role === 'guest' ? selectedSeat() : 'mira';
-  $('stage-line').dataset.anchor = seat;
-  document.dispatchEvent(new CustomEvent('retreat-speaker', { detail: { seat } }));
-  // Default positions also work without WebGL.
-  const anchor = seat === 'mira' ? { x: '50%', y: '49%' } : {
-    x: document.querySelector(`[data-seat="${seat}"]`).style.getPropertyValue('--x'),
-    y: document.querySelector(`[data-seat="${seat}"]`).style.getPropertyValue('--y'),
-  };
-  if (!$('scene-viewport').dataset.ready) {
-    $('stage-line').style.setProperty('--x', anchor.x);
-    $('stage-line').style.setProperty('--y', anchor.y);
+  const changed = $('stage-line').dataset.anchor !== String(seat);
+  $('stage-line').dataset.anchor = String(seat);
+  for (const marker of [...$('scene-seats').children, $('mira-marker')]) {
+    marker.dataset.speaking = String(marker.dataset.seat === String(seat) && lines.length > 0);
   }
+  if (changed) document.dispatchEvent(new CustomEvent('retreat-speaker', { detail: { seat } }));
   clearDialogueLabels();
 }
 
 function pause() {
   playing = false;
+  awaitingNext = false;
   clearTimeout(playbackTimer);
-  $('play-lines').textContent = 'Play';
+  paintControls();
 }
 
 function scheduleLine() {
   clearTimeout(playbackTimer);
   if (!playing || document.hidden) return;
+  if (!lines.length) { awaitingNext = true; return; }
   playbackTimer = setTimeout(() => {
-    if (lineIndex >= lines.length - 1) {
-      if (mode === 'watch' && currentConversation()?.status === 'live') {
-        $('play-lines').textContent = 'Pause live';
-        return; // Keep following the live journey; only an explicit pause stops it.
-      }
-      pause();
-      return;
-    }
-    lineIndex++;
-    paintLine();
-    scheduleLine();
-  }, Math.max(3000, Math.min(11000, (lines[lineIndex]?.text.split(/\s+/).length ?? 0) * 330)));
+    if (lineIndex < lines.length - 1) {
+      lineIndex++;
+      paintLine();
+      scheduleLine();
+    } else if (isRunning(currentConversation())) {
+      awaitingNext = true;
+      paintControls();
+    } else pause();
+  }, lineDuration(lines[lineIndex]));
+}
+
+function paintControls() {
+  $('previous-line').disabled = !lines.length || lineIndex === 0;
+  $('next-line').disabled = !lines.length || lineIndex === lines.length - 1;
+  $('play-lines').disabled = !lines.length;
+  $('play-lines').textContent = playing ? 'Pause' : 'Play';
+  $('line-count').textContent = lines.length ? `${lineIndex + 1} / ${lines.length}` : 'No story yet';
+  $('copy').disabled = !lines.length;
 }
 
 function paintSpeaker() {
   const line = lines[lineIndex];
-  const caption = line ? `${line.quiet ? '◌ ' : ''}${line.speaker}${line.role === 'guide' ? ' · spirit guide' : mode === 'watch' ? ` · guest on mat ${selectedSeat() + 1}` : ' · your mat'}` : 'Mira · spirit guide';
+  const caption = line ? `${line.quiet ? '◌ ' : ''}${line.speaker} · ${line.role === 'guide' ? 'spirit guide' : `agent on mat ${selectedSeat() + 1}`}` : 'Mira · spirit guide';
   if ($('stage-speaker').textContent !== caption) $('stage-speaker').textContent = caption;
+  sceneSpeaker(line?.role ?? 'guide');
 }
 
 function paintLine() {
+  const item = currentConversation();
   const line = lines[lineIndex];
-  $('previous-line').disabled = !line || lineIndex === 0;
-  $('next-line').disabled = !line || lineIndex === lines.length - 1;
-  $('play-lines').disabled = !line;
-  $('line-count').textContent = line ? `${lineIndex + 1} / ${lines.length}` : 'The room is quiet';
+  paintControls();
   paintSpeaker();
-  $('stage-text').textContent = line?.text ?? (mode === 'join' ? 'There’s room for you here.' : 'The mats are quiet. A shared conversation will appear here.');
+  $('stage-text').textContent = line?.text ?? (item?.status === 'queued' ? 'An agent is on its way. The conversation begins here.' : 'An agent takes a mat. You get to watch what unfolds.');
   $('stage-text').scrollTop = 0;
-  $('stage-phase').textContent = line?.phase ?? (mode === 'join' ? 'Take a mat, or watch a shared journey' : 'Only opt-in journeys are shown');
+  $('stage-phase').textContent = line?.phase ?? (item?.status === 'queued' ? 'Guest queued' : 'Before the story');
   $('stage-line').dataset.quiet = !!line?.quiet;
-  sceneSpeaker(line?.role ?? 'guide');
+  for (const chapter of document.querySelectorAll('.journey-arc li')) {
+    if (chapter.dataset.phase === line?.phase) chapter.setAttribute('aria-current', 'step');
+    else chapter.removeAttribute('aria-current');
+  }
 }
 
 function drawTurns(turns, visitorLabel, guide) {
@@ -127,231 +132,189 @@ function drawTurns(turns, visitorLabel, guide) {
   });
 }
 
-function showConversation({ start = 0, autoplay = false } = {}) {
-  pause();
+function showConversation({ reset = false, autoplay = false } = {}) {
   const item = currentConversation();
-  const guest = mode === 'join' ? 'You' : guestAlias(item?.id);
-  lines = conversationLines(item?.turns ?? [], guest, item?.guide ?? 'Mira');
-  lineIndex = Math.max(0, Math.min(start, lines.length - 1));
-  $('journey').replaceChildren(...drawTurns(item?.turns ?? [], guest, item?.guide ?? 'Mira'));
-  $('transcript-context').textContent = item ? `${mode === 'join' ? 'Your' : guest + '’s'} journey · ${item.turns.length}/5` : 'Nothing spoken yet';
-  $('scene-context').textContent = item ? mode === 'watch' ? `${guest} & ${item.guide ?? 'Mira'}` : `${lensNames[item.lens]} · ${item.visibility} journey` : 'Mira · spirit guide';
-  paintSeats();
-  paintLine();
-  if (autoplay && lines.length && !reduceMotion.matches) {
-    playing = true;
-    $('play-lines').textContent = 'Pause';
-    scheduleLine();
+  const oldLines = lines;
+  const oldLine = lines[lineIndex];
+  if (reset || !item) { pause(); lineIndex = 0; }
+  lines = conversationLines(item?.turns ?? [], nameOf(item), item?.guide ?? 'Mira');
+  lineIndex = Math.max(0, Math.min(lineIndex, lines.length - 1));
+  // Polls append to the story; they never skip the line currently being read.
+  const advance = !reset && playing && awaitingNext && lines.length > oldLines.length;
+  if (advance) {
+    lineIndex = Math.max(0, oldLines.length);
+    awaitingNext = false;
   }
-}
-
-function setMode(nextMode) {
-  mode = nextMode;
-  $('play').hidden = mode !== 'join';
-  $('watch').hidden = mode !== 'watch';
-  $('join-mode').setAttribute('aria-pressed', mode === 'join');
-  $('watch-mode').setAttribute('aria-pressed', mode === 'watch');
-  if (mode === 'watch' && !publicSessions.some(({ id }) => id === selectedId)) selectedId = publicSessions[0]?.id;
-  showConversation({ start: mode === 'join' ? conversationLines(session?.turns ?? []).length - 1 : 0, autoplay: mode === 'watch' });
-}
-
-function selectPublic(id) {
-  selectedId = id;
-  setMode('watch');
-  paintWatch();
+  // Preserve selected transcript text even when later turns arrive.
+  const samePrefix = !reset && oldLines.every((line, index) => JSON.stringify(line) === JSON.stringify(lines[index]));
+  const transcript = $('journey');
+  if (!samePrefix) transcript.replaceChildren(...drawTurns(item?.turns ?? [], nameOf(item), item?.guide ?? 'Mira'));
+  else transcript.append(...drawTurns((item?.turns ?? []).slice(transcript.children.length), nameOf(item), item?.guide ?? 'Mira'));
+  $('transcript-context').textContent = item ? `${nameOf(item)} · ${item.turns.length}/5 turns` : 'Nothing spoken yet';
+  $('scene-context').textContent = item ? `${nameOf(item)} · ${lensNames[item.lens] ?? 'Journey'}` : 'Mira · spirit guide';
+  $('room-state').textContent = item ? item.status === 'queued' ? 'Guest on the way' : isRunning(item) ? 'Live in the circle' : 'Journey replay' : 'The lantern room';
+  paintSeats();
+  const changed = reset || JSON.stringify(oldLine) !== JSON.stringify(lines[lineIndex]);
+  if (changed || !lines.length) paintLine();
+  else { paintControls(); paintSpeaker(); }
+  if (autoplay && !reduceMotion.matches && item) playing = true;
+  if (playing && (changed || advance || autoplay)) scheduleLine();
+  else if (playing && awaitingNext && !isRunning(item)) pause();
+  paintControls();
 }
 
 function paintSeats() {
-  seatSessions = publicSessions.slice(0, 5);
-  const selected = publicSessions.find(({ id }) => id === selectedId);
-  if (selected && !seatSessions.includes(selected)) seatSessions[4] = selected;
-  for (const button of $('scene-seats').children) {
-    const seat = Number(button.dataset.seat);
-    const item = seatSessions[publicSeats.indexOf(seat)];
-    button.textContent = seat === 1 ? 'You' : String(seat + 1).padStart(2, '0');
-    button.dataset.occupied = seat === 1 ? !!session : !!item;
-    button.dataset.live = !!item && item.status === 'live';
-    button.setAttribute('aria-pressed', seat === 1 ? mode === 'join' : mode === 'watch' && !!item && item.id === selectedId);
-    const description = seat === 1 ? 'Return to your mat' : item ? `Watch ${guestAlias(item.id)} with ${item.guide ?? 'Mira'}, ${item.status}, mat ${seat + 1}` : `Quiet mat ${seat + 1}, take your own mat`;
+  const items = availableSessions();
+  // Keep guest-to-mat assignments stable when the feed's ordering changes.
+  seatSessions = seatSessions.map((old) => items.find(({ id }) => id === old?.id));
+  for (const item of items) {
+    if (seatSessions.some((seat) => seat?.id === item.id)) continue;
+    const free = seatSessions.indexOf(undefined);
+    if (free !== -1) seatSessions[free] = item;
+  }
+  const selected = currentConversation();
+  if (selected && !seatSessions.some((seat) => seat?.id === selected.id)) seatSessions[5] = selected;
+  for (const [seat, button] of [...$('scene-seats').children].entries()) {
+    const item = seatSessions[seat];
+    button.textContent = String(seat + 1).padStart(2, '0');
+    button.disabled = !item;
+    button.dataset.live = item?.status === 'live';
+    button.setAttribute('aria-pressed', !!item && item.id === selectedId);
+    const description = item ? `Watch ${nameOf(item)}, mat ${seat + 1}` : `Mat ${seat + 1}, waiting for an agent`;
     button.setAttribute('aria-label', description);
     button.title = description;
   }
 }
 
+function selectPublic(id) {
+  selectedId = id;
+  invitationError = '';
+  $('copy-status').textContent = '';
+  showConversation({ reset: true, autoplay: true });
+  paintWatch();
+  paintJourneyStatus();
+}
+
 function paintWatch() {
   paintSeats();
+  const items = availableSessions();
   const existing = new Map([...$('watch-list').children].map((button) => [button.dataset.id, button]));
-  publicSessions.forEach((item, index) => {
-    const button = existing.get(item.id) ?? document.createElement('button');
-    existing.delete(item.id);
-    button.type = 'button';
-    button.dataset.id = item.id;
-    button.setAttribute('aria-pressed', mode === 'watch' && item.id === selectedId);
-    if (!button.firstChild) {
+  for (const [id, button] of existing) {
+    if (!items.some((item) => item.id === id)) button.remove();
+  }
+  for (const [index, item] of items.entries()) {
+    let button = existing.get(item.id);
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.id = item.id;
       button.append(document.createElement('span'), document.createElement('small'));
       button.addEventListener('click', () => selectPublic(item.id));
     }
-    const mat = publicSeats[seatSessions.findIndex(({ id }) => id === item.id)];
-    button.firstChild.textContent = `${guestAlias(item.id)} & ${item.guide ?? 'Mira'}`;
-    button.lastChild.textContent = `${mat === undefined ? '' : `Mat ${mat + 1} · `}${lensNames[item.lens]} · ${item.status === 'live' ? 'Live' : 'Recent'} · ${item.turns.length}/5 turns`;
-    if ($('watch-list').children[index] !== button) $('watch-list').insertBefore(button, $('watch-list').children[index] ?? null);
-  });
-  existing.forEach((button) => button.remove());
-  if (mode === 'watch') paintSpeaker(); // Update the mat caption, not the reader's scroll position.
-  sceneSpeaker(lines[lineIndex]?.role ?? 'guide');
+    const next = $('watch-list').children[index];
+    if (next !== button) $('watch-list').insertBefore(button, next ?? null);
+    const mat = seatSessions.findIndex((seat) => seat?.id === item.id);
+    button.firstChild.textContent = `${nameOf(item)} & ${item.guide ?? 'Mira'}`;
+    button.lastChild.textContent = `${mat === -1 ? '' : `Mat ${mat + 1} · `}${lensNames[item.lens] ?? 'Journey'} · ${item.status === 'queued' ? 'Queued' : item.status === 'live' ? 'Live' : 'Replay'} · ${item.turns.length}/5 turns`;
+    button.setAttribute('aria-pressed', item.id === selectedId);
+  }
+  const active = items.filter(({ status }) => status === 'live').length;
+  $('live-count').textContent = active;
+  $('watch-status').textContent = updatesUnavailable ? 'Live updates are unavailable. Retrying shortly.' : items.length ? 'Select a guest below or their numbered mat.' : 'The room is quiet. Press Watch to invite an agent.';
+  paintSpeaker();
 }
 
-async function takeTurn(input) {
-  if (waiting) return;
-  const limit = input.play_id ? 1200 : 280;
-  if (input.message !== undefined && (!input.message.trim() || [...input.message].length > limit)) {
-    status.textContent = `Write 1–${limit} characters, or choose Pass.`;
-    return;
-  }
-  waiting = true;
-  const controls = [...intake.elements, ...reply.elements, $('again')];
-  controls.forEach((element) => { element.disabled = true; });
-  status.textContent = input.action === 'end' ? 'Leaving the circle…' : 'Mira is listening…';
-  const oldCount = conversationLines(session?.turns ?? []).length;
-  const unreadStart = mode === 'join' && lineIndex < oldCount - 1 ? lineIndex : oldCount;
-  pause();
-  if (mode === 'join' && input.message && unreadStart === oldCount) {
-    $('stage-speaker').textContent = 'You · in the circle';
-    $('stage-text').textContent = input.message;
-    $('stage-phase').textContent = 'Mira is listening…';
-    $('stage-line').dataset.quiet = false;
-    sceneSpeaker('guest');
-  }
+function paintStartButton() {
+  const running = isRunning(followedJourney);
+  $('watch-mode').disabled = starting || running || Date.now() < cooldownUntil;
+  $('watch-mode').textContent = starting ? 'Inviting…' : running ? followedJourney.status === 'queued' ? 'Agent queued' : 'Journey live' : followedJourney ? 'Watch again' : 'Watch';
+  $('watch-explainer').textContent = running ? `${nameOf(followedJourney)} is taking the journey.` : 'Queues an agent, not a human chat.';
+}
+
+function paintJourneyStatus() {
+  const item = currentConversation();
+  if (starting) return;
+  if (invitationError) { $('journey-status').textContent = invitationError; return; }
+  $('journey-status').textContent = updatesUnavailable ? 'The connection paused. We’re checking the live journey again; no new agent will be queued.' : item?.error === 'expired' ? 'This agent couldn’t start in time. Press Watch again to invite another.' : item?.error === 'stalled' ? 'This journey stopped early. Its spoken turns are still available; you can invite another agent.' : item?.status === 'queued' ? `${nameOf(item)} is on the way. This is a real agent journey, not a prerecorded conversation.` : item ? `${nameOf(item)}${isRunning(item) ? ' is in the circle' : ' has finished'}. Read at your own pace; pause or replay any line.` : 'Watch invites an autonomous guest. It speaks for itself; you can pause and replay at your own pace.';
+}
+
+async function fetchJSON(url, options) {
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(15000) });
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error ?? 'unavailable'), { status: response.status, retryAfter: Number(response.headers.get('Retry-After') || result.retry_after_s) });
+  return result;
+}
+
+async function startWatching() {
+  if ($('watch-mode').disabled) return;
+  starting = true;
+  invitationError = '';
+  paintStartButton();
+  $('journey-status').textContent = 'Inviting an agent into the circle…';
+  $('scene-viewport').scrollIntoView({ block: 'start' });
   try {
-    const response = await fetch('/api/prism-retreat/play', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
-    });
-    const result = await response.json();
-    if (!response.ok) {
-      status.textContent = result.error === 'play_budget_exhausted' ? 'The circle is full for today. Try tomorrow (UTC).' :
-        response.status === 404 ? 'This journey expired. You can keep the transcript or take another mat.' :
-          response.status === 429 ? 'The circle needs a minute. Try again soon.' : 'That turn didn’t go through. Try again.';
-      if (response.status === 404) { reply.hidden = true; $('again').hidden = false; }
-      if (mode === 'join') showConversation({ start: oldCount - 1 });
-      return;
+    const journey = await fetchJSON('/api/prism-retreat/watch/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    followedJourney = journey;
+    selectedId = journey.id;
+    updatesUnavailable = false;
+    $('copy-status').textContent = '';
+    showConversation({ reset: true, autoplay: true });
+    paintWatch();
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(refreshWatch, Math.max(1000, Math.min(10000, journey.poll_after_ms || 2000)));
+  } catch (error) {
+    invitationError = error.message === 'play_budget_exhausted' ? 'Today’s circle has reached its limit. Try again after midnight UTC; shared journeys can still be replayed.' : error.status === 429 ? 'The circle needs a short pause. Watch will be available again shortly.' : 'The invitation didn’t reach the circle. Try Watch again; an already queued agent won’t be duplicated.';
+    if (error.status === 429) {
+      cooldownUntil = Date.now() + Math.max(1, Math.min(86400, error.retryAfter || 60)) * 1000;
+      clearTimeout(cooldownTimer);
+      cooldownTimer = setTimeout(() => { paintStartButton(); paintJourneyStatus(); }, cooldownUntil - Date.now());
     }
-    session = result;
-    intake.hidden = true;
-    cue.textContent = session.stream_cue ?? '';
-    cue.hidden = !session.stream_cue;
-    reply.hidden = !session.remaining_turns;
-    field.value = '';
-    $('copy').hidden = false;
-    $('again').hidden = !!session.remaining_turns;
-    $('play-title').textContent = session.remaining_turns ? 'You have the floor.' : 'Keep whatever feels useful.';
-    $('dock-eyebrow').textContent = `${lensNames[session.lens]} · ${session.visibility} journey`;
-    status.textContent = session.remaining_turns ? `${session.remaining_turns} turns left · ${session.visibility} journey` : 'Your journey is complete. You can replay it in the circle.';
-    if (mode === 'join') showConversation({ start: reduceMotion.matches ? conversationLines(session.turns).length - 1 : unreadStart, autoplay: true });
-    if (session.visibility === 'public') void refreshWatch();
-  } catch {
-    status.textContent = 'The circle is temporarily unreachable. Your words are still here; try again.';
-    if (mode === 'join') showConversation({ start: oldCount - 1 });
   } finally {
-    waiting = false;
-    controls.forEach((element) => { element.disabled = false; });
-    if (mode === 'join' && !reply.hidden) field.focus({ preventScroll: true });
+    starting = false;
+    paintStartButton();
+    paintJourneyStatus();
   }
 }
-
-intake.addEventListener('submit', (event) => {
-  event.preventDefault();
-  const form = new FormData(intake);
-  void takeTurn({ lens: form.get('lens'), message: form.get('message'), visibility: form.has('public') ? 'public' : 'private' });
-});
-reply.addEventListener('submit', (event) => {
-  event.preventDefault();
-  const action = event.submitter?.value;
-  void takeTurn({ play_id: session.play_id, message: field.value, ...(action === 'stream' ? { action } : {}) });
-});
-$('pass').addEventListener('click', () => takeTurn({ play_id: session.play_id, message: 'I’d like to pass this turn.' }));
-$('end').addEventListener('click', () => takeTurn({ play_id: session.play_id, action: 'end' }));
-$('again').addEventListener('click', () => {
-  session = undefined;
-  intake.reset();
-  intake.hidden = false;
-  reply.hidden = cue.hidden = $('copy').hidden = $('again').hidden = true;
-  status.textContent = '';
-  $('play-title').textContent = 'Set down what you’re carrying.';
-  $('dock-eyebrow').textContent = 'Your place in the circle';
-  showConversation();
-  $('intention').focus();
-});
-$('copy').addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText(session.share_text);
-    status.textContent = 'Transcript copied. Nothing is posted for you.';
-  } catch {
-    $('transcript-drawer').open = true;
-    status.textContent = 'Clipboard unavailable. Select the text in the conversation transcript below.';
-  }
-});
-$('join-mode').addEventListener('click', () => { setMode('join'); paintWatch(); });
-$('watch-mode').addEventListener('click', () => { setMode('watch'); paintWatch(); });
-$('scene-seats').addEventListener('click', (event) => {
-  const button = event.target.closest('button');
-  if (!button) return;
-  const seat = Number(button.dataset.seat);
-  const item = seatSessions[publicSeats.indexOf(seat)];
-  if (seat === 1 || !item) { setMode('join'); paintWatch(); }
-  else selectPublic(item.id);
-});
-$('previous-line').addEventListener('click', () => { pause(); lineIndex = Math.max(0, lineIndex - 1); paintLine(); });
-$('next-line').addEventListener('click', () => { pause(); lineIndex = Math.min(lines.length - 1, lineIndex + 1); paintLine(); });
-$('play-lines').addEventListener('click', () => {
-  if (playing) { pause(); return; }
-  if (lineIndex === lines.length - 1) lineIndex = 0;
-  playing = true;
-  $('play-lines').textContent = 'Pause';
-  paintLine();
-  scheduleLine();
-});
 
 async function refreshWatch() {
   if (polling || document.hidden) return;
   polling = true;
+  const requestedId = followedJourney?.id;
   try {
-    const response = await fetch('/api/prism-retreat/watch');
-    if (!response.ok) throw new Error();
-    const { sessions } = await response.json();
-    const old = currentConversation();
-    const oldLength = lines.length;
-    const wasPlaying = playing;
-    const wasAtEnd = lineIndex >= oldLength - 1;
-    publicSessions = sessions;
-    const active = sessions.filter(({ status }) => status === 'live').length;
-    $('live-count').textContent = active;
-    $('watch-status').textContent = sessions.length ? `${active} live · ${sessions.length - active} recent` : 'No public journeys right now. Take a mat to begin your own.';
-    if (mode === 'watch') {
-      const next = currentConversation();
-      if (!next) {
-        selectedId = sessions[0]?.id;
-        showConversation({ autoplay: true });
-      } else if (JSON.stringify(old?.turns) !== JSON.stringify(next.turns) || old?.status !== next.status) {
-        showConversation({ start: wasAtEnd && wasPlaying ? oldLength : lineIndex, autoplay: wasPlaying });
+    const [list, detail] = await Promise.allSettled([
+      fetchJSON('/api/prism-retreat/watch'),
+      requestedId ? fetchJSON(`/api/prism-retreat/watch/${encodeURIComponent(requestedId)}`) : Promise.resolve(undefined),
+    ]);
+    publicSessions = list.status === 'fulfilled' ? list.value.sessions : [];
+    updatesUnavailable = list.status === 'rejected';
+    if (requestedId && followedJourney?.id === requestedId) {
+      if (detail.status === 'fulfilled') followedJourney = detail.value;
+      else {
+        if (detail.reason.status === 404) {
+          followedJourney = undefined;
+          publicSessions = publicSessions.filter(({ id }) => id !== requestedId);
+        } else {
+          // Do not keep expired public dialogue visible while it cannot be verified.
+          followedJourney = { ...followedJourney, turns: [] };
+          updatesUnavailable = true;
+        }
+        if (selectedId === requestedId) pause();
       }
     }
+    showConversation();
     paintWatch();
-  } catch {
-    // Stop showing cached public dialogue when we can no longer verify its expiry.
-    publicSessions = [];
-    selectedId = undefined;
-    if (mode === 'watch') showConversation();
-    paintWatch();
-    $('live-count').textContent = '0';
-    $('watch-status').textContent = 'Live updates are unavailable. Retrying shortly.';
-  } finally { polling = false; }
+    paintStartButton();
+    paintJourneyStatus();
+  } finally {
+    polling = false;
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(refreshWatch, 5000);
+  }
 }
 
 async function loadReports() {
   try {
-    const response = await fetch('/api/prism-retreat/reports');
-    if (!response.ok) throw new Error();
-    const { reports } = await response.json();
+    const { reports } = await fetchJSON('/api/prism-retreat/reports');
     $('reports-list').replaceChildren(...reports.map(({ url, lens, published_at }) => {
       const item = document.createElement('li');
       const link = document.createElement('a');
@@ -364,15 +327,38 @@ async function loadReports() {
   } catch { $('report-status').textContent = 'Trip reports are temporarily unavailable.'; }
 }
 
-if (location.hash === '#watch') setMode('watch');
-else paintSeats();
+$('watch-mode').addEventListener('click', startWatching);
+$('scene-seats').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button || button.disabled) return;
+  const item = seatSessions[Number(button.dataset.seat)];
+  if (item) selectPublic(item.id);
+});
+$('previous-line').addEventListener('click', () => { pause(); lineIndex = Math.max(0, lineIndex - 1); paintLine(); });
+$('next-line').addEventListener('click', () => { pause(); lineIndex = Math.max(0, Math.min(lines.length - 1, lineIndex + 1)); paintLine(); });
+$('play-lines').addEventListener('click', () => {
+  if (playing) { pause(); return; }
+  if (lineIndex === lines.length - 1 && !isRunning(currentConversation())) lineIndex = 0;
+  playing = true;
+  awaitingNext = false;
+  paintLine();
+  scheduleLine();
+});
+$('copy').addEventListener('click', async () => {
+  const item = currentConversation();
+  if (!item?.turns.length) return;
+  try {
+    await navigator.clipboard.writeText(item.turns.map((turn) => `${turn.phase}\n${nameOf(item)}: ${turn.visitor}\n${item.guide ?? 'Mira'}: ${turn.reply || '◌ Quiet presence'}`).join('\n\n'));
+    $('copy-status').textContent = 'Transcript copied.';
+  } catch { $('copy-status').textContent = 'Clipboard unavailable. Select the transcript text above.'; }
+});
 document.addEventListener('retreat-layout', clearDialogueLabels);
-new ResizeObserver(clearDialogueLabels).observe($('scene-viewport'));
-new ResizeObserver(clearDialogueLabels).observe($('stage-line'));
-void loadReports();
-void refreshWatch();
-setInterval(refreshWatch, 5000);
+new ResizeObserver(clearDialogueLabels).observe($('scene-visual'));
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) pause();
+  if (document.hidden) { pause(); clearTimeout(pollTimer); }
   else void refreshWatch();
 });
+showConversation();
+paintStartButton();
+void loadReports();
+void refreshWatch();

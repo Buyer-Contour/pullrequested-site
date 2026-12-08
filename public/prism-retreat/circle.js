@@ -4,12 +4,25 @@ import { recliningCapybara } from './capybara.js';
 const canvas = document.getElementById('retreat-scene');
 const assets = '/prism-bar/assets/';
 
+function textMode() {
+  canvas.hidden = true;
+  document.getElementById('scene-fallback').hidden = false;
+}
+canvas.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+  textMode();
+});
+
 async function renderCircle() {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // This is an on-demand scene: retain the last frame between speaking turns.
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // All shadow-casting geometry and the sun are static.
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x131e18);
   const camera = new THREE.PerspectiveCamera(41, 1, .1, 40);
@@ -17,7 +30,6 @@ async function renderCircle() {
   camera.lookAt(0, .26, 0);
   const anchors = {};
   const seatHighlights = [];
-  let activeSeat = 'mira';
 
   const loader = new THREE.TextureLoader();
   const texture = async (path, color = true) => {
@@ -155,8 +167,10 @@ async function renderCircle() {
 
   const draw = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
-    if (!width || !height) return;
-    renderer.setSize(width, height, false);
+    if (!width || !height || canvas.hidden) return;
+    if (canvas.width !== Math.floor(width * renderer.getPixelRatio()) || canvas.height !== Math.floor(height * renderer.getPixelRatio())) {
+      renderer.setSize(width, height, false);
+    }
     camera.aspect = width / height;
     camera.fov = camera.aspect < 1 ? 53 : 41;
     camera.updateProjectionMatrix();
@@ -170,31 +184,25 @@ async function renderCircle() {
         label.style.setProperty('--x', x);
         label.style.setProperty('--y', y);
       }
-      if (String(activeSeat) === seat) {
-        const bubble = document.getElementById('stage-line');
-        bubble.style.setProperty('--x', x);
-        bubble.style.setProperty('--y', y);
-      }
     }
     document.dispatchEvent(new CustomEvent('retreat-layout'));
     renderer.render(scene, camera);
   };
   document.getElementById('scene-viewport').dataset.ready = 'true';
-  activeSeat = document.getElementById('stage-line').dataset.anchor ?? 'mira';
-  document.addEventListener('retreat-speaker', ({ detail: { seat } }) => {
-    activeSeat = seat;
+  const lightSpeaker = (seat) => {
     for (const [index, material] of seatHighlights.entries()) {
-      material.emissive.setHex(index === seat ? 0xc5a05e : 0x000000);
+      material.emissive.setHex(String(index) === String(seat) ? 0xc5a05e : 0x000000);
       material.emissiveIntensity = .25;
     }
     mira.intensity = seat === 'mira' ? 18 : 10;
+  };
+  lightSpeaker(document.getElementById('stage-line').dataset.anchor ?? 'mira');
+  document.addEventListener('retreat-speaker', ({ detail: { seat } }) => {
+    lightSpeaker(seat);
     draw();
   });
   draw();
   new ResizeObserver(draw).observe(canvas);
 }
 
-renderCircle().catch(() => {
-  canvas.hidden = true;
-  document.getElementById('scene-fallback').hidden = false;
-});
+renderCircle().catch(textMode);
