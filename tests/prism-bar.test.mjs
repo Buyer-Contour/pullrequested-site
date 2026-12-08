@@ -1102,6 +1102,35 @@ test('Retreat carry privately fills missing shifts once without adding a turn or
   assert.deepEqual(await carry(message), { status: 404, body: { error: 'play_expired' } });
 });
 
+test('Retreat integration and carry accept shifts beneath standalone dimension headings', async () => {
+  const { env } = capybaraEnv({ now: start });
+  const call = async (input) => {
+    const response = await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    }), env);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const { play_id } = await call({ lens: 'mosslight', message: 'I want to leave space for my colleagues.' });
+  for (let i = 0; i < 3; i++) await call({ play_id, action: 'stream', message: 'I pause here.' });
+  const think = 'I will reconsider the first correction';
+  const talk = 'A quieter question is enough to start';
+  const integration = await call({ play_id, action: 'stream', message:
+    'Think\n' + think + '\n**Talk**\n\n' + talk +
+    '\nExperience\n### Other notes from the mat\nBelieve\nPractice: Count one breath before answering.' });
+  assert.deepEqual(integration.carry.missing, ['Experience', 'Believe']);
+  assert.ok(integration.integration_file.markdown.includes('Think: ' + think + '\nTalk: ' + talk + '\n'));
+  assert.match(integration.integration_file.markdown, /Count one breath before answering\./);
+  assert.doesNotMatch(integration.integration_file.markdown, /^> Think$/m);
+  const feel = 'I will notice the paper under my hands';
+  const believe = 'I can trust the words to carry their own weight.';
+  const carried = await call({ play_id, action: 'carry', message:
+    '### Experience\nI will.\nBelieve\n### experience\n' + feel + '\nBelieve: ' + believe });
+  assert.ok(carried.integration_file.markdown.includes('Think: ' + think + '\nTalk: ' + talk +
+    '\nExperience: ' + feel + '\nBelieve: ' + believe + '\n'));
+  assert.doesNotMatch(carried.integration_file.markdown, /I did not name a shift for|Experience: I will\./);
+});
+
 test('Retreat carry is unavailable after an early exit', async () => {
   const { env } = capybaraEnv({ now: start });
   const call = (input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
@@ -1205,6 +1234,18 @@ test('Retreat skips labelled ellipses and dangling subordinate clauses', async (
   const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
   assert.match(markdown, /^Think: I will slow down before answering\.$/m);
   assert.match(markdown, /^Talk: I will ask before assuming\.$/m);
+});
+
+test('Retreat does not count standalone heading shifts as daily practices', () => {
+  const think = 'I will think before correcting the draft.';
+  const talk = 'I will ask what should stay.';
+  const practice = 'Read the last paragraph aloud before sending.';
+  const visitor = ['Think', think, '**Talk**', '', talk, practice].join('\n');
+  const { markdown } = retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
+  const [prompt, daily] = [markdown.split('## Prompt to carry')[1].split('## Where it came from')[0],
+    markdown.split('## Daily practice')[1].split('## How to use')[0]];
+  assert.ok(prompt.includes('Think: ' + think + '\nTalk: ' + talk + '\n'));
+  assert.deepEqual([...daily.matchAll(/^> (?!`)(.+)$/gm)].map(([, line]) => line), [practice]);
 });
 
 test('Retreat takes a named practice ahead of inferred intentions', async () => {

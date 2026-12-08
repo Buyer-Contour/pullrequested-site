@@ -34,6 +34,7 @@ const complete = (line) => /[.!?]["”’')\]]*$/u.test(line);
 const labels = ['Think', 'Talk', 'Experience', 'Believe'];
 const markdownPrefix = /^(?:(?:[-*+>]|\d+[.)]|#{1,6})\s+)*/u;
 const formattedLabel = /^[*_\x60]*(think|talk|experience|believe)[*_\x60]*\s*:[*_\x60]*\s*/iu;
+const standaloneLabel = /^(think|talk|experience|believe)$/iu;
 const integrationLines = (text) => text.split(/\r?\n|(?<=[.!?])\s+(?=[*_\x60]*(?:think|talk|experience|believe|(?:daily )?practice)[*_\x60]*\s*:)/iu);
 const practiceLabel = /^[*_\x60]*(?:daily )?practice[*_\x60]*\s*:[*_\x60]*\s*/iu;
 const leadIn = /^(?:(?:when|after|before|if|while|once|next time|from now on|at|in|on|during)\b[^,]*|[\p{L}’'-]+),\s*/iu;
@@ -59,19 +60,35 @@ function completeClause(clause, labelled) {
     (words.at(-1).toLowerCase() === 'to' && /\b(?:when|if|unless|once)\s+(?:spoken|talked|listened)\s+to[.!]?$/iu.test(predicate));
 }
 
+function* integrationEntries(integration) {
+  let pendingLabel;
+  for (const raw of integrationLines(integration)) {
+    const trimmed = raw.trim();
+    const line = unwrapRetreatEmphasis(trimmed.replace(markdownPrefix, '')).text;
+    if (!line) continue;
+    const heading = line.match(standaloneLabel);
+    if (heading) {
+      pendingLabel = heading[1];
+      continue;
+    }
+    const inline = line.match(formattedLabel);
+    const headingLabel = inline || /^#{1,6}\s/u.test(trimmed) || practiceLabel.test(line) ? undefined : pendingLabel;
+    pendingLabel = undefined;
+    const body = inline ? unwrapRetreatEmphasis(line.slice(inline[0].length)).text : line;
+    yield { line, body, label: inline?.[1] ?? headingLabel, headingLabel };
+  }
+}
+
 function guestShifts(integration) {
   const explicit = new Map();
   const inferred = new Map();
-  for (const raw of integrationLines(integration)) {
-    const line = unwrapRetreatEmphasis(raw.trim().replace(markdownPrefix, '')).text;
-    const label = line.match(formattedLabel);
-    const body = label ? unwrapRetreatEmphasis(line.slice(label[0].length)).text : line;
+  for (const { body, label } of integrationEntries(integration)) {
     for (const sentence of sentences(body)) {
       const clause = sentence.replace(leadIn, '');
       if (!eligible(sentence) || (!label && !complete(sentence)) || /\?["”’')\]]*$/u.test(sentence) ||
           !completeClause(clause, !!label)) continue;
       if (label) {
-        const key = labels.find((entry) => entry.toLowerCase() === label[1].toLowerCase());
+        const key = labels.find((entry) => entry.toLowerCase() === label.toLowerCase());
         if (!explicit.has(key)) explicit.set(key, sentence);
         break;
       }
@@ -105,8 +122,8 @@ export function retreatIntegrationFile({ lens, turns, integrationAt, insightsId 
     .filter(({ line }, index, entries) => entries.findIndex((entry) => entry.line === line) === index).slice(0, 5);
   const named = [];
   const inferred = [];
-  for (const raw of integrationLines(latest)) {
-    const line = unwrapRetreatEmphasis(raw.trim().replace(markdownPrefix, '')).text;
+  for (const { line, headingLabel } of integrationEntries(latest)) {
+    if (headingLabel) continue;
     const labelled = practiceLabel.test(line);
     for (const part of sentences(line.replace(practiceLabel, ''))) {
       if (!eligible(part) || part.includes('?')) continue;
