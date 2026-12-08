@@ -1043,7 +1043,10 @@ test('Retreat carry privately fills missing shifts once without adding a turn or
   const watch = async () => (await (await site.fetch(new Request(watchBase), env)).json()).sessions;
   const before = await watch();
   const talk = 'I will listen.';
-  assert.deepEqual(await carry("Talk: I'll try to...\nThink: I will rethink this all."), { status: 400, body: { error: 'no_new_shifts' } });
+  assert.deepEqual(await carry("Talk: I will.\nTalk: I'll try to...\nThink: I will rethink this all."), {
+    status: 400,
+    body: { error: 'no_new_shifts', integration_file: finished.integration_file, carry: finished.carry },
+  });
   const message = 'Think: I will rethink this all.\n- **talk:** ' + talk + '\nExperience: I will notice the paper under my hands.';
   const results = await Promise.all([carry(message), carry(message)]);
   assert.deepEqual(results.map(({ status }) => status).sort(), [200, 409]);

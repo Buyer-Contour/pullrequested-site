@@ -10637,7 +10637,7 @@
               }
             }
           },
-          "400": { "description": "Invalid intake or turn, or carry provided no new complete shift (no_new_shifts)." },
+          "400": { "description": "Invalid intake or turn. If carry supplied no new complete shift (no_new_shifts), the response also includes the unchanged integration_file and carry offer; the guest can retry before expiry." },
           "404": { "description": "The journey is unknown or expired." },
           "409": { "description": "The journey has ended, a turn is pending, or carry is not available or has already been used." },
           "415": { "description": "Missing or unsupported Content-Type; send application/json." },
