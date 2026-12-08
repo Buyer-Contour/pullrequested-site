@@ -5370,13 +5370,14 @@ test('company card refuses off-domain redirects and reports missing evidence wit
   ledger.put(account, { ...ledger.get(account), balanceUnits: '10000' });
   const headers = { Authorization: 'Bearer ' + key };
   let hasDns = true;
+  let dnsStatus = 0;
   const sources = t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(input);
     assert.equal(init.redirect, 'manual');
     if (url.href === 'https://acme.co.uk/') return new Response(null, { status: 302, headers: { Location: 'https://unrelated.com/' } });
     assert.equal(url.origin, 'https://cloudflare-dns.com');
     const replies = { A: [{ type: 1, data: '1.1.1.1' }], AAAA: [], NS: [{ type: 2, data: 'ns1.acme.co.uk.' }], MX: [] };
-    return Response.json({ Status: 0, Answer: hasDns ? replies[url.searchParams.get('type')] : [] });
+    return Response.json({ Status: dnsStatus, Answer: hasDns ? replies[url.searchParams.get('type')] : [] });
   });
   const screen = t.mock.fn(() => assert.fail('unexpected screening'));
   env.SANCTIONS_SNAPSHOTS = { getByName: screen };
@@ -5395,6 +5396,11 @@ test('company card refuses off-domain redirects and reports missing evidence wit
   const missing = await request(path, { headers });
   assert.equal(missing.status, 503);
   assert.equal((await missing.json()).charged, false);
+  dnsStatus = 3;
+  const nonexistent = await request(path, { headers });
+  assert.equal(nonexistent.status, 404);
+  assert.equal(nonexistent.headers.get('Prepaid-Receipt'), null);
+  assert.equal((await nonexistent.json()).error, 'domain_not_found');
   assert.equal(ledger.get(account).balanceUnits, '5000');
 });
 

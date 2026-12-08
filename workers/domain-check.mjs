@@ -136,11 +136,12 @@ async function dnsQuery(base, name, type, signal) {
   if (data?.TC || ![0, 3].includes(data?.Status) || (data.Answer !== undefined && !Array.isArray(data.Answer))) {
     throw new Error();
   }
-  if (data.Status === 3) return [];
-  return (data.Answer ?? []).filter((item) => item.type === dnsTypes[type]).map(({ data }) => {
+  if (data.Status === 3) return { records: [], nxdomain: !data.Answer?.length };
+  const records = (data.Answer ?? []).filter((item) => item.type === dnsTypes[type]).map(({ data }) => {
     if (typeof data !== 'string') throw new Error();
     return data;
   });
+  return { records, nxdomain: false };
 }
 
 function txtRecord(value) {
@@ -163,13 +164,14 @@ async function readDns(domain, includeMailPolicy = true) {
     try {
       const [ns, mx, txt, dmarc] = await Promise.all([
         dnsQuery(url, domain, 'NS', signal), dnsQuery(url, domain, 'MX', signal),
-        ...(includeMailPolicy ? [dnsQuery(url, domain, 'TXT', signal), dnsQuery(url, '_dmarc.' + domain, 'TXT', signal)] : [[], []]),
+        ...(includeMailPolicy ? [dnsQuery(url, domain, 'TXT', signal), dnsQuery(url, '_dmarc.' + domain, 'TXT', signal)] : []),
       ]);
       return {
-        nameservers: [...new Set(ns.map(normalizeDomain))].sort(),
-        mx: mx.map(mxRecord).sort((a, b) => a.priority - b.priority || a.host.localeCompare(b.host)),
-        spf: txt.map(txtRecord).filter((text) => /^v=spf1(?:\s|$)/i.test(text)),
-        dmarc: dmarc.map(txtRecord).filter((text) => /^v=DMARC1\s*(?:;|$)/i.test(text)),
+        nxdomain: ns.nxdomain && mx.nxdomain,
+        nameservers: [...new Set(ns.records.map(normalizeDomain))].sort(),
+        mx: mx.records.map(mxRecord).sort((a, b) => a.priority - b.priority || a.host.localeCompare(b.host)),
+        spf: (txt?.records ?? []).map(txtRecord).filter((text) => /^v=spf1(?:\s|$)/i.test(text)),
+        dmarc: (dmarc?.records ?? []).map(txtRecord).filter((text) => /^v=DMARC1\s*(?:;|$)/i.test(text)),
         source: { name, url, terms_url },
       };
     } catch { continue; }
@@ -191,14 +193,14 @@ export async function readDomainFacts(domain) {
     gaps: [
       ...(rdap.status === 'rejected' ? ['rdap_unavailable'] : registration === undefined ? ['rdap_registry_unsupported'] :
         registration === null ? ['rdap_not_found'] : []),
-      ...(dns.status === 'rejected' ? ['dns_unavailable'] : []),
+      ...(dns.status === 'rejected' ? ['dns_unavailable'] : dns.value.nxdomain ? ['dns_nxdomain'] : []),
     ],
   };
 }
 
 export async function readWebAddresses(domain, signal) {
   const [, url] = resolvers[0];
-  return (await Promise.all(['A', 'AAAA'].map((type) => dnsQuery(url, domain, type, signal)))).flat();
+  return (await Promise.all(['A', 'AAAA'].map((type) => dnsQuery(url, domain, type, signal)))).flatMap(({ records }) => records);
 }
 
 const providers = [

@@ -207,7 +207,7 @@ async function buildCard(request, env, domain) {
   ]);
   if (!page) gaps.push('website_unavailable');
   if (!page && !rdap && !dns?.nameservers.length && !dns?.mx.length) {
-    if (gaps.includes('rdap_not_found')) return fail('domain_not_found', 404);
+    if (gaps.includes('rdap_not_found') || gaps.includes('dns_nxdomain')) return fail('domain_not_found', 404);
     return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 30 } },
       503, { 'Retry-After': '30' });
   }
