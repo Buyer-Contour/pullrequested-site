@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { act, advance, createWorld, drug, exitTrip, order, possess, sense, snapshot, tip, tripSeconds, tripState } from '../workers/prism-engine.mjs';
 import { playPrism } from '../workers/prism-dialogue.mjs';
+import { advanceWatchJourney } from '../workers/prism-autonomous-watch.mjs';
 import { retreatIntegrationFile } from '../workers/prism-integration.mjs';
 import {
   PrismWorld, createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, hashToken, capybaraBodyDiscovery, capybaraBodyPath, capybaraBodyPrice,
@@ -16,15 +17,150 @@ const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf
 
 function capybaraEnv(clock, AI) {
   const values = new Map();
-  const object = new PrismWorld({ storage: { kv: {
+  const storage = { kv: {
     get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)), delete: (key) => values.delete(key),
-  } } }, { AI });
+  }, setAlarm: async (at) => { clock.alarm = at; } };
+  let barrier = Promise.resolve();
+  const blockConcurrencyWhile = (fn) => {
+    const next = barrier.then(fn);
+    barrier = next.catch(() => {});
+    return next;
+  };
+  const object = new PrismWorld({ storage, blockConcurrencyWhile }, { AI });
   object.now = () => clock.now;
   return { values, object, env: { PRISM_WORLD: { getByName: (name) => {
     assert.equal(name, 'main');
     return { fetch: (url, init) => object.fetch(new Request(url, init)) };
   } } } };
 }
+
+const watchBase = 'https://phantompipe.com/api/prism-retreat/watch';
+function queueWatch(env, ip = '192.0.2.1', body = '{}', type = 'application/json') {
+  return site.fetch(new Request(watchBase + '/start', {
+    method: 'POST', body, headers: { 'Content-Type': type, 'CF-Connecting-IP': ip },
+  }), env);
+}
+
+test('Watch validates its request, atomically dedupes, and publishes five alarm turns', async () => {
+  const clock = { now: start };
+  const invocations = [];
+  const { env, object } = capybaraEnv(clock, { run: async (model, input) => {
+    const guest = input.messages[0].content.startsWith('Roleplay Fern');
+    invocations.push({ model, guest });
+    return { choices: [{ message: { content: guest ? 'I want to leave the spine room to bend.' : '[SILENCE]' } }] };
+  } });
+  assert.equal((await queueWatch(env, undefined, '{}', 'text/plain')).status, 415);
+  for (const invalid of ['', '[]', '{"message":"hello"}']) assert.equal((await queueWatch(env, undefined, invalid)).status, 400);
+  const responses = await Promise.all([queueWatch(env), queueWatch(env, '192.0.2.2')]);
+  assert.deepEqual(responses.map((response) => response.status).sort(), [200, 202]);
+  const [queued, duplicate] = await Promise.all(responses.map((response) => response.json()));
+  assert.deepEqual(queued, duplicate);
+  assert.deepEqual(Object.keys(queued).sort(), ['alias', 'guide', 'id', 'lens', 'poll_after_ms', 'status', 'turns', 'watch_url'].sort());
+  const { id, alias, watch_url } = queued;
+  assert.equal(queued.status, 'queued');
+  assert.equal(alias, 'Fern');
+  assert.deepEqual(queued.turns, []);
+  assert.equal(watch_url, '/api/prism-retreat/watch/' + id);
+  assert.equal(invocations.length, 0);
+  const detail = async () => (await site.fetch(new Request('https://phantompipe.com' + watch_url), env)).json();
+  assert.deepEqual(await detail(), queued);
+  for (let i = 1; i <= 5; i++) {
+    clock.now += 10_000;
+    assert.equal(clock.alarm, clock.now);
+    await object.alarm();
+    const current = await detail();
+    assert.equal(current.turns.length, i);
+    assert.equal(current.status, i === 5 ? 'ended' : 'live');
+    if (i === 1) {
+      assert.equal(current.turns[0].reply, '');
+      assert.equal((await queueWatch(env)).status, 200);
+    }
+  }
+  const finished = await detail();
+  assert.equal(finished.error, undefined);
+  assert.equal(invocations.filter(({ guest }) => guest).length, 5);
+  assert.deepEqual(finished.turns.map(({ phase }) => phase), ['preparation', 'onset', 'peak', 'return', 'integration']);
+  assert.ok(finished.turns.slice(2).every(({ reply }) => reply));
+  const watch = await (await site.fetch(new Request(watchBase), env)).json();
+  assert.equal(watch.sessions[0].alias, alias);
+  assert.deepEqual(watch.sessions[0].turns, finished.turns);
+  assert.equal(watch.sessions[0].play_id, undefined);
+  assert.equal(watch.sessions[0].integration_file, undefined);
+  clock.now += 899_999;
+  assert.equal((await detail()).status, 'ended');
+  clock.now++;
+  assert.deepEqual(await detail(), { error: 'watch_not_found' });
+});
+
+test('Watch expires an unstarted queue and preserves partial turns after failed alarm retries', async () => {
+  const clock = { now: start };
+  const { env, object, values } = capybaraEnv(clock);
+  const queued = await (await queueWatch(env)).json();
+  clock.now += 120_000;
+  const detail = async (id) => (await site.fetch(new Request(watchBase + '/' + id), env)).json();
+  assert.deepEqual(await detail(queued.id), { ...queued, status: 'ended', error: 'expired' });
+  const next = await (await queueWatch(env)).json();
+  clock.now += 10_000;
+  await object.alarm();
+  const { id } = values.get('prism-retreat:autonomous');
+  const playKey = 'prism-play:' + id;
+  values.set(playKey, { ...values.get(playKey), expires: clock.now });
+  for (let i = 0; i < 3; i++) { clock.now += 10_000; await object.alarm(); }
+  const ended = await detail(next.id);
+  assert.equal(ended.status, 'ended');
+  assert.equal(ended.error, 'stalled');
+  assert.equal(ended.turns.length, 1);
+});
+
+test('Watch aborts a stalled guest call and uses the persona fallback without ending', async () => {
+  const clock = { now: start };
+  let signal;
+  const { env, object } = capybaraEnv(clock, { run: async (_, input, options) => {
+    if (input.messages[0].content.startsWith('Roleplay')) {
+      signal = options.signal;
+      return new Promise(() => {});
+    }
+    return { choices: [{ message: { content: 'Welcome to the mat.' } }] };
+  } });
+  const { id } = await (await queueWatch(env)).json();
+  clock.now += 10_000;
+  await advanceWatchJourney(object.storage, object.env.AI, object.now, 1);
+  assert.equal(signal.aborted, true);
+  const live = await (await site.fetch(new Request(watchBase + '/' + id), env)).json();
+  assert.equal(live.status, 'live');
+  assert.equal(live.error, undefined);
+  assert.equal(live.turns[0].visitor, 'I want to leave room for what I cannot repair.');
+});
+
+test('Watch enforces IP, autonomous and shared start caps', async () => {
+  const clock = { now: start };
+  const { env, object, values } = capybaraEnv(clock);
+  const { id } = await (await queueWatch(env)).json();
+  const queueKey = 'prism-retreat:autonomous';
+  const budgetKey = queueKey + ':budget';
+  const active = values.get(queueKey);
+  values.set(queueKey, { ...active, queuedAt: start - 120_000 });
+  await object.alarm();
+  const limited = await queueWatch(env);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get('Retry-After'), '60');
+  assert.deepEqual(await limited.json(), { error: 'watch_busy', retry_after_s: 60 });
+  values.set(budgetKey, { ...values.get(budgetKey), used: 40 });
+  const capped = await queueWatch(env, '192.0.2.2');
+  assert.equal(capped.status, 429);
+  assert.deepEqual(await capped.json(), { error: 'play_budget_exhausted', retry_after_s: 7200 });
+  assert.equal(values.get('prism-play:index').started, 1);
+  values.set(budgetKey, { ...values.get(budgetKey), used: 1 });
+  values.set('prism-play:index', { ...values.get('prism-play:index'), started: 200 });
+  const shared = await queueWatch(env, '192.0.2.2');
+  assert.equal(shared.status, 429);
+  assert.equal((await shared.json()).error, 'play_budget_exhausted');
+  clock.now += 7200_000;
+  const newDay = await queueWatch(env);
+  assert.equal(newDay.status, 202);
+  assert.notEqual((await newDay.json()).id, id);
+  assert.equal(values.get('prism-play:index').started, 1);
+});
 
 function serve(world, capy, now) {
   order(world, capy, now);
@@ -428,11 +564,10 @@ test('Play cancels in-flight inference at the deadline and persists the fallback
   t.mock.method(console, 'warn', () => {});
   let markStarted;
   const started = new Promise((resolve) => { markStarted = resolve; });
-  let signal;
-  let calls = 0;
+  const signals = [];
   const ai = { run(_model, _input, options) {
-    calls += 1;
-    signal = options?.signal;
+    const signal = options.signal;
+    signals.push(signal);
     return new Promise((_, reject) => {
       signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
       markStarted();
@@ -443,13 +578,13 @@ test('Play cancels in-flight inference at the deadline and persists the fallback
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }), env);
   await started;
   t.mock.timers.tick(11_999);
-  assert.equal(signal?.aborted, false);
+  assert.deepEqual(signals.map(({ aborted }) => aborted), [false, false]);
   t.mock.timers.tick(1);
   const result = await response;
   assert.equal(result.status, 200);
   const { play_id, turns } = await result.json();
-  assert.equal(signal.aborted, true);
-  assert.equal(calls, 1);
+  assert.deepEqual(signals.map(({ aborted }) => aborted), [true, true]);
+  assert.equal(values.get('prism-play:index').started, 1);
   assert.equal(turns[0].source, 'fallback');
   assert.deepEqual(values.get('prism-play:' + play_id).turns, turns);
   assert.equal(values.get('prism-play:' + play_id).pending, undefined);
@@ -493,6 +628,7 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
   const calls = [];
   const { env } = capybaraEnv({ now: start }, { run(_, input) {
     calls.push(input);
+    if (input.max_completion_tokens === 96) return { choices: [{ message: { content: '[0,1,2]' } }] };
     return { choices: [{ message: { content: '*The lantern flickers.* Take your time. ' + 'The room is quiet '.repeat(17) } }] };
   } });
   const call = (input, path = '/api/prism-retreat/play', type = 'application/json') => site.fetch(new Request('https://phantompipe.com' + path,
@@ -852,7 +988,7 @@ test('Retreat returns whole guest-authored shifts privately and lets the model s
       '3. **Experience: ' + experience + '**', believe,
       'I will leave time to review. I will ask before changing a draft. I will not discuss MDMA.',
     ].join('\n') });
-    assert.equal(distillations, 1);
+    assert.equal(distillations, expectedOrigins === 3 ? 1 : 2);
     const { filename, markdown } = result.integration_file;
     assert.equal(filename, 'insights.md');
     assert.match(markdown, /^---\ndate: 2026-12-07\nlens: emberthread\njourney_id: [0-9a-f-]+\n---/);
@@ -1085,7 +1221,7 @@ test('Retreat continuations finish after the IP start quota is exhausted', async
   assert.equal(rateChecks, 2);
 });
 
-test('Retreat integration aborts its only inference at the existing deadline', async (t) => {
+test('Retreat integration aborts both dialogue attempts at the existing deadline without selecting origins', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const warn = t.mock.method(console, 'warn', () => {});
   let calls = 0;
@@ -1118,7 +1254,7 @@ test('Retreat integration aborts its only inference at the existing deadline', a
   t.mock.timers.tick(1);
   const result = await (await response).json();
   assert.equal(signal.aborted, true);
-  assert.equal(calls, 5);
+  assert.equal(calls, 6);
   assert.equal(result.remaining_turns, 0);
   assert.equal(result.turns.at(-1).source, 'fallback');
   assert.match(result.turns.at(-1).reply, /I can rest\..*carry into your work\?/);
@@ -1147,6 +1283,7 @@ test('Retreat watch only returns consenting, unexpired dialogue and leaving is f
   const [item] = live.sessions;
   assert.notEqual(item.id, shared.play_id);
   assert.deepEqual(item, { id: item.id, guide: 'Mira', lens: 'emberthread', status: 'live',
+    alias: 'Guest ' + item.id.slice(0, 6).toUpperCase(),
     turns: [{ phase: 'preparation', visitor: 'Public intention.', reply: 'We can stay here quietly.' }] });
   assert.equal((await call('play', { play_id: item.id, message: 'Not your turn.' })).status, 404);
   const ended = await (await call('play', { play_id: shared.play_id, action: 'end' })).json();

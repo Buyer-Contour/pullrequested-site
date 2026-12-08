@@ -1,11 +1,10 @@
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
+import { prismModel, runPrismAI, timeoutMs } from './prism-ai.mjs';
 import { retreatIntegrationFile } from './prism-integration.mjs';
 import { guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPresenceReply, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
 
-const prismModel = '@cf/google/gemma-4-26b-a4b-it';
 const sessionMs = 15 * 60_000;
 const playsPerDay = 200;
-const timeoutMs = 12_000;
 const indexKey = 'prism-play:index';
 const playKey = (id) => 'prism-play:' + id;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
@@ -65,7 +64,6 @@ function retreatMessages(turns, line) {
 }
 
 async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat) {
-  const started = Date.now();
   const input = {
     messages: [{ role: 'system', content: systemPrompt }, ...messages],
     max_completion_tokens: 120,
@@ -75,43 +73,26 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
     prompt_chars: input.messages.reduce((total, { content }) => total + content.length, 0),
     max_completion_tokens: input.max_completion_tokens,
   } : {};
-  const fallbackReply = (reason) => {
-    console.warn('prism_model_fallback', { reason, phase, model: prismModel, elapsed_ms: Date.now() - started, ...metrics });
-    return { text: retreat && reason === 'timeout' ? '' : fallbackText, source: 'fallback', reason };
-  };
-  if (!ai) return fallbackReply('missing_binding');
-  const controller = new AbortController();
-  const deadline = Symbol();
-  let timer;
-  try {
-    const result = await Promise.race([
-      ai.run(prismModel, input, { signal: controller.signal }),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(deadline), timeout); }),
-    ]);
-    if (result === deadline) {
-      controller.abort();
-      return fallbackReply('timeout');
-    }
+  const { value, reason, winner, hedged, elapsed_ms } = await runPrismAI(ai, prismModel, input, (result) => {
     const content = result?.choices?.[0]?.message?.content;
     const output = tidy(content);
     const spoken = retreat ? retreatReply(output) : output.slice(0, 280).trim();
     const silent = retreat && typeof content === 'string' && (isRetreatSilence(output) || isRetreatSilence(spoken));
     const text = silent ? '' : spoken;
-    if (!silent && !text) return fallbackReply('empty_response');
-    if (retreat) {
-      console.info(phase === 'integration' ? 'prism_model_integration' : 'prism_model_retreat', {
-        phase, model: prismModel, elapsed_ms: Date.now() - started, ...metrics,
-        prompt_tokens: result?.usage?.prompt_tokens,
-        completion_tokens: result?.usage?.completion_tokens,
-        reasoning_tokens: result?.usage?.completion_tokens_details?.reasoning_tokens,
-      });
-    }
-    return { text, source: 'model' };
-  } catch {
-    return fallbackReply('provider_error');
-  } finally {
-    clearTimeout(timer);
+    if (silent || text) return { text, usage: result?.usage };
+  }, { timeout });
+  const timing = { phase, model: prismModel, winner, hedged, elapsed_ms, ...metrics };
+  if (!value) {
+    console.warn('prism_model_fallback', { ...timing, reason });
+    return { text: retreat && reason === 'timeout' ? '' : fallbackText, source: 'fallback', reason };
   }
+  console.info(retreat ? (phase === 'integration' ? 'prism_model_integration' : 'prism_model_retreat') : 'prism_model_bar', {
+    ...timing,
+    prompt_tokens: value.usage?.prompt_tokens,
+    completion_tokens: value.usage?.completion_tokens,
+    reasoning_tokens: value.usage?.completion_tokens_details?.reasoning_tokens,
+  });
+  return { text: value.text, source: 'model' };
 }
 
 function receipt(id, play, retreat, remaining) {
@@ -130,19 +111,88 @@ function receipt(id, play, retreat, remaining) {
     } : {}) };
 }
 
+function watchSnapshot(play) {
+  const { lens, turns, ended, alias, public_id: id, watchError } = play;
+  return { id, guide, lens, alias: alias ?? 'Guest ' + id.slice(0, 6).toUpperCase(),
+    status: ended || turns.length === Object.keys(retreatPhases).length ? 'ended' : turns.length ? 'live' : 'queued',
+    turns: turns.map(({ phase, visitor, reply }) => ({ phase, visitor, reply: isRetreatSilence(reply) ? '' : reply })),
+    ...(watchError && { error: watchError }),
+  };
+}
+
 export function watchPrismRetreat(kv, now) {
   const sessions = [];
-  const index = kv.get(indexKey);
-  for (const { id, expires, public_id } of (index?.sessions ?? []).slice().reverse()) {
+  for (const { id, expires, public_id } of (kv.get(indexKey)?.sessions ?? []).slice().reverse()) {
     if (!public_id || now >= expires) continue;
     const play = kv.get(playKey(id));
-    if (!play?.turns.length) continue;
-    const { lens, turns, ended } = play;
-    sessions.push({ id: public_id, guide, lens, status: ended || turns.length === Object.keys(retreatPhases).length ? 'ended' : 'live',
-      turns: turns.map(({ phase, visitor, reply }) => ({ phase, visitor, reply: isRetreatSilence(reply) ? '' : reply })) });
+    if (!play || (!play.turns.length && !play.ended)) continue;
+    sessions.push(watchSnapshot(play));
     if (sessions.length === 12) break;
   }
   return { sessions };
+}
+
+export function watchRetreatJourney(kv, publicId, now) {
+  const seat = kv.get(indexKey)?.sessions.find(({ public_id }) => public_id === publicId);
+  if (!seat || now >= seat.expires) return;
+  const play = kv.get(playKey(seat.id));
+  if (play) return watchSnapshot(play);
+}
+
+function reservePrismPlay(kv, now, { resident, lens, visibility, alias } = {}) {
+  const day = Math.floor(now / 86_400_000);
+  const index = kv.get(indexKey) ?? { day, started: 0, sessions: [] };
+  if (index.day !== day) { index.day = day; index.started = 0; }
+  if (index.started >= playsPerDay) return;
+  index.sessions = index.sessions.filter(({ id, expires }) => {
+    if (now < expires + timeoutMs) return true;
+    kv.delete(playKey(id));
+    return false;
+  });
+  const id = crypto.randomUUID();
+  const play = {
+    resident: lens ? guide : resident ?? Object.keys(residents)[index.started % Object.keys(residents).length],
+    expires: now + sessionMs, turns: [],
+    ...(lens && { lens }),
+    ...(lens && visibility === 'public' && { public_id: crypto.randomUUID() }),
+    ...(alias && { alias }),
+  };
+  index.sessions.push({ id, expires: play.expires, ...(play.public_id ? { public_id: play.public_id } : {}) });
+  index.started += 1;
+  kv.put(indexKey, index);
+  return { id, play };
+}
+
+export function reserveWatchRetreat(kv, now, persona) {
+  const seat = reservePrismPlay(kv, now, { ...persona, visibility: 'public' });
+  if (!seat) return;
+  kv.put(playKey(seat.id), seat.play);
+  return { id: seat.id, publicId: seat.play.public_id };
+}
+
+export function watchRetreatProgress(kv, id) {
+  return kv.get(playKey(id));
+}
+
+export function recoverWatchRetreat(kv, id, play) {
+  if (play?.pending) {
+    delete play.pending;
+    kv.put(playKey(id), play);
+  }
+}
+
+export function finishWatchRetreat(kv, id, now, error) {
+  const play = kv.get(playKey(id));
+  if (!play) return;
+  const index = kv.get(indexKey);
+  const seat = index?.sessions.find((candidate) => candidate.id === id);
+  if (!seat) return;
+  seat.expires = play.expires = now + sessionMs;
+  play.ended = true;
+  if (error) play.watchError = error;
+  delete play.pending;
+  kv.put(playKey(id), play);
+  kv.put(indexKey, index);
 }
 
 export function saveRetreatReport(kv, { play_id, markdown, visibility = 'private' }, now) {
@@ -213,25 +263,9 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
     if (retreat && (!Object.hasOwn(lenses, lens) || (visibility !== undefined && !['private', 'public'].includes(visibility)) || !latest)) {
       return { status: 400, error: 'invalid_intake' };
     }
-    const day = Math.floor(now / 86_400_000);
-    const index = kv.get(indexKey) ?? { day, started: 0, sessions: [] };
-    if (index.day !== day) { index.day = day; index.started = 0; }
-    if (index.started >= playsPerDay) return { status: 429, error: 'play_budget_exhausted' };
-    index.sessions = index.sessions.filter(({ id: expired, expires }) => {
-      if (now < expires + timeoutMs) return true;
-      kv.delete(playKey(expired));
-      return false;
-    });
-    id = crypto.randomUUID();
-    play = {
-      resident: retreat ? guide : resident ?? Object.keys(residents)[index.started % Object.keys(residents).length],
-      expires: now + sessionMs, turns: [],
-      ...(retreat ? { lens } : {}),
-      ...(retreat && visibility === 'public' ? { public_id: crypto.randomUUID() } : {}),
-    };
-    index.sessions.push({ id, expires: play.expires, ...(play.public_id ? { public_id: play.public_id } : {}) });
-    index.started += 1;
-    kv.put(indexKey, index);
+    const seat = reservePrismPlay(kv, now, { resident, lens: retreat ? lens : undefined, visibility });
+    if (!seat) return { status: 429, error: 'play_budget_exhausted' };
+    ({ id, play } = seat);
   }
 
   const beat = phases[play.turns.length];
