@@ -401,7 +401,28 @@ test('Play counts Unicode code points in raw and escaped JSON messages', async (
   assert.deepEqual(calls, [message, message]);
 });
 
-test('Play locks a pending turn and falls back on model failure or timeout', async () => {
+test('Play keeps a plateau model reply that arrives after the old 4.5-second deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const kv = new Map();
+  kv.put = kv.set;
+  const answer = (content) => ({ choices: [{ message: { content } }] });
+  const ai = { run: () => answer('I hear you.') };
+  const first = await playPrism(kv, ai, {}, start);
+  const input = { play_id: first.play_id, message: 'How does the room sound now?' };
+  await playPrism(kv, ai, input, start);
+  await playPrism(kv, ai, input, start);
+  const delayed = { run: () => new Promise((resolve) => {
+    setTimeout(() => resolve(answer('The bass is settling.')), 5000);
+  }) };
+  const next = playPrism(kv, delayed, input, start);
+  t.mock.timers.tick(5000);
+  assert.deepEqual((await next).turns.at(-1), {
+    phase: 'plateau', visitor: input.message, reply: 'The bass is settling.', source: 'model',
+  });
+});
+
+test('Play locks a pending turn and falls back on model failure or timeout', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
   const kv = new Map();
   kv.put = kv.set;
   const first = await playPrism(kv, { run() { throw new Error('upstream unavailable'); } }, {}, start);
@@ -413,6 +434,13 @@ test('Play locks a pending turn and falls back on model failure or timeout', asy
   assert.deepEqual(second.turns[0], first.turns[0]);
   assert.equal(second.turns[1].source, 'fallback');
   assert.equal(second.turns[1].phase, 'come_up');
+  const empty = await playPrism(kv, { run: () => ({ choices: [{ message: { content: ' ' } }] }) }, input, start);
+  assert.equal(empty.turns[2].source, 'fallback');
+  assert.deepEqual(warn.mock.calls.map(({ arguments: [event, { reason, phase }] }) => [event, reason, phase]), [
+    ['prism_model_fallback', 'provider_error', 'onset'],
+    ['prism_model_fallback', 'timeout', 'come_up'],
+    ['prism_model_fallback', 'empty_response', 'peak'],
+  ]);
 });
 
 test('the daily Play budget caps new sessions before calling the model', async () => {
