@@ -40,6 +40,15 @@ const practiceLabel = /^[*_\x60]*(?:daily )?practice[*_\x60]*\s*:[*_\x60]*\s*/iu
 const leadIn = /^(?:(?:when|after|before|if|while|once|next time|from now on|at|in|on|during)\b[^,]*|[\p{L}’'-]+),\s*/iu;
 const ownClause = /^(?:I['’]m\s+going to|I(?:['’](?:ll|m|ve|d))?|we)\s+/iu;
 const firstPerson = /\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b/iu;
+const taskFrame = /\b(?:(?:when|whenever|next time|before|after)\s+(?:I|we)\s+|(?:on|during) the next\s+)([^,.;!?]+)/giu;
+const retreatPosture = /\b(?:lie|lies|lying|lay|laid)\s+down\b|\b(?:rest|recline|sit)\s+(?:back\s+)?on\s+(?:(?:my|the|this)\s+)?mat\b/iu;
+const nonWorkWord = /^(?:about|again|also|another|been|before|being|both|could|does|doing|everything|from|have|here|into|just|like|might|mira|more|much|next|nothing|only|other|ours|prism|quite|rather|really|retreat|said|should|some|someone|something|still|than|that|their|them|then|there|these|they|thing|this|those|very|want|were|what|when|whenever|where|which|while|will|with|would|your)$/iu;
+const contentWords = (text) => (text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((word) => !nonWorkWord.test(word));
+
+function workGrounded(sentence, earlierWords) {
+  if ([...sentence.matchAll(taskFrame)].some(([, task]) => !retreatPosture.test(task) && contentWords(task).length)) return true;
+  return !retreatPosture.test(sentence) && contentWords(sentence).some((word) => earlierWords.has(word));
+}
 const modal = /^(?:will|would|can|could|may|might|must|should|shall|won['’]t|wouldn['’]t|can['’]t|couldn['’]t|shouldn['’]t)(?:\s+|(?=[.!?]*["”’')\]]*$))/iu;
 const trailingFunction = /^(?:to|and|or|the|a|of|with|for|but|because|so|when|if|until|while|unless|is|are|was|were|be|been|being)$/iu;
 const statedShift = /^I(?:['’]ll|['’]m going to|\s+(?:will|won['’]t|now|no longer|(?:plan|intend|choose|want) to))\s+(?:not\s+)?(\p{L}+)/iu;
@@ -80,7 +89,7 @@ function* integrationEntries(integration) {
   }
 }
 
-function guestShifts(integration, firstPersonRequired = new Set()) {
+function guestShifts(integration, accept = () => true) {
   const explicit = new Map();
   const inferred = new Map();
   for (const { body, label } of integrationEntries(integration)) {
@@ -90,14 +99,14 @@ function guestShifts(integration, firstPersonRequired = new Set()) {
           !completeClause(clause, !!label)) continue;
       if (label) {
         const key = labels.find((entry) => entry.toLowerCase() === label.toLowerCase());
-        if (firstPersonRequired.has(key) && !firstPerson.test(sentence)) continue;
+        if (!accept(key, sentence)) continue;
         if (!explicit.has(key)) explicit.set(key, sentence);
         break;
       }
       if (!/\b(?:will|won['’]t|I['’]ll|I['’]m going to|now|no longer|next time|when|plan to|intend to|choose to|want to|I believe)\b/iu.test(sentence)) continue;
       const verb = (clause.match(statedShift) ?? clause.match(presentShift))?.[1].toLowerCase();
       const key = Object.keys(dimension).find((entry) => dimension[entry].test(verb));
-      if (key && !inferred.has(key)) inferred.set(key, sentence);
+      if (key && !inferred.has(key) && accept(key, sentence)) inferred.set(key, sentence);
     }
   }
   return labels.flatMap((label) => {
@@ -106,24 +115,27 @@ function guestShifts(integration, firstPersonRequired = new Set()) {
   });
 }
 
-export function integrationShifts(visitor, carry = '') {
+export function integrationShifts(turns, carry = '') {
+  const visitor = turns.at(-1)?.visitor ?? '';
+  const earlierWords = new Set(turns.slice(0, -1).flatMap((turn) => contentWords(turn.visitor)));
+  const strong = (sentence) => firstPerson.test(sentence) && workGrounded(sentence, earlierWords);
   const original = guestShifts(visitor);
-  const weakOriginal = new Set(original.filter(({ sentence }) => !firstPerson.test(sentence)).map(({ label }) => label));
+  const weakOriginal = new Set(original.filter(({ sentence }) => !strong(sentence)).map(({ label }) => label));
   const named = new Map(original.map(({ label, sentence }) => [label, sentence]));
-  for (const { label, sentence } of guestShifts(carry, weakOriginal)) {
+  for (const { label, sentence } of guestShifts(carry, (key, text) => !weakOriginal.has(key) || strong(text))) {
     if (!named.has(label) || weakOriginal.has(label)) named.set(label, sentence);
   }
   const shifts = labels.filter((label) => named.has(label)).map((label) => ({ label, sentence: named.get(label) }));
   return {
     shifts,
     missing: labels.filter((label) => !named.has(label)),
-    weak: shifts.filter(({ sentence }) => !firstPerson.test(sentence)).map(({ label }) => label),
+    weak: shifts.filter(({ sentence }) => !strong(sentence)).map(({ label }) => label),
   };
 }
 
 export function retreatIntegrationFile({ lens, turns, integrationAt, insightsId = crypto.randomUUID() }, now, parsed) {
   const latest = turns.at(-1)?.visitor ?? '';
-  const { shifts, missing } = parsed ?? integrationShifts(latest);
+  const { shifts, missing } = parsed ?? integrationShifts(turns);
   const earlier = turns.slice(0, -1).reverse().flatMap(({ phase, visitor }) =>
     visitor.split(/\r?\n/).flatMap(sentences).filter((line) => eligible(line) && complete(line))
       .map((line) => ({ phase, line })))
