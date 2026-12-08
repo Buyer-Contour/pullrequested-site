@@ -37,8 +37,9 @@ const formattedLabel = /^[*_\x60]*(think|talk|experience|believe)[*_\x60]*\s*:[*
 const integrationLines = (text) => text.split(/\r?\n|(?<=[.!?])\s+(?=[*_\x60]*(?:think|talk|experience|believe|(?:daily )?practice)[*_\x60]*\s*:)/iu);
 const practiceLabel = /^[*_\x60]*(?:daily )?practice[*_\x60]*\s*:[*_\x60]*\s*/iu;
 const leadIn = /^(?:(?:when|after|before|if|while|once|next time|from now on|at|in|on|during)\b[^,]*|[\p{L}’'-]+),\s*/iu;
-const ownClause = /^(?:I(?:['’](?:ll|m|ve|d))?\s+|my\s+(?:(?!(?:I|you|he|she|we|they|it)\b)[\p{L}’'-]+\s+){1,3}?(?=(?:will|can|could|should|must|is|are|has|have|no longer|now)\b))(?:(?:now|no longer)\s+)?\p{L}+(?:['’]\p{L}+)?\s+(.+)$/iu;
-const dangling = /\b(?:to|not|then|and|or|but|because|if|when|before|after|with|of|for|at)\s*[.!]*$/iu;
+const ownClause = /^(?:I['’]m\s+going to|I(?:['’](?:ll|m|ve|d))?|we)\s+/iu;
+const modal = /^(?:will|would|can|could|may|might|must|should|shall|won['’]t|wouldn['’]t|can['’]t|couldn['’]t|shouldn['’]t)\s+/iu;
+const trailingFunction = /^(?:to|and|or|the|a|of|with|for|but)$/iu;
 const statedShift = /^I(?:['’]ll|['’]m going to|\s+(?:will|won['’]t|now|no longer|(?:plan|intend|choose|want) to))\s+(?:not\s+)?(\p{L}+)/iu;
 const presentShift = /^I\s+(\p{L}+)/iu;
 const dimension = {
@@ -47,6 +48,16 @@ const dimension = {
   Experience: /^(?:experience|notice|feel|sense|savor|taste|hear|attend|enjoy|observe)$/,
   Think: /^(?:think|rethink|consider|question|reflect|check|test|weigh|compare|reason|examine)$/,
 };
+
+function completeOwnClause(clause) {
+  const subject = clause.match(ownClause);
+  if (!subject) return false;
+  const predicate = clause.slice(subject[0].length).replace(modal, '');
+  const words = predicate.match(/[\p{L}\p{N}]+(?:['’\x2d][\p{L}\p{N}]+)*/gu) ?? [];
+  if (words.length < 2) return false;
+  return !trailingFunction.test(words.at(-1)) ||
+    (words.at(-1).toLowerCase() === 'to' && /\b(?:when|if|unless|once)\s+(?:spoken|talked|listened)\s+to[.!]?$/iu.test(predicate));
+}
 
 function guestShifts(integration) {
   const explicit = new Map();
@@ -57,10 +68,8 @@ function guestShifts(integration) {
     const body = label ? unwrapRetreatEmphasis(line.slice(label[0].length)).text : line;
     for (const sentence of sentences(body)) {
       const clause = sentence.replace(leadIn, '');
-      const predicate = clause.match(ownClause);
       if (!eligible(sentence) || (!label && !complete(sentence)) || /\?["”’')\]]*$/u.test(sentence) ||
-          !predicate || (predicate[1].match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0) < 3 ||
-          dangling.test(clause)) continue;
+          !completeOwnClause(clause)) continue;
       if (label) {
         const key = labels.find((entry) => entry.toLowerCase() === label[1].toLowerCase());
         if (!explicit.has(key)) explicit.set(key, sentence);

@@ -922,12 +922,26 @@ test('Retreat keeps the first complete main clause in the guest’s own voice', 
     "Think: I'll try to",
     'Think: I will pause, then ask',
     'Think: I will try a different approach.',
-    'Believe: My work can be useful without being finished.',
+    'Believe: We can do useful work without finishing everything.',
   ].join('\n');
   const { markdown } = await retreatIntegrationFile({ lens: 'emberthread', turns: [{ phase: 'integration', visitor }] }, start);
   assert.match(markdown, /^Think: I will pause, then ask$/m);
-  assert.match(markdown, /^Believe: My work can be useful without being finished\.$/m);
+  assert.match(markdown, /^Believe: We can do useful work without finishing everything\.$/m);
   assert.doesNotMatch(markdown.split('## Where it came from')[0], /colleague|try to|different approach/);
+});
+
+test('Retreat accepts brief commitments and complete passive clauses but not someone else’s plan', async () => {
+  const visitor = [
+    'Think: My colleague will take more breaks.',
+    'Talk: I will listen more.',
+    "Experience: I'll try to",
+    'Experience: I will speak only when spoken to.',
+  ].join('\n');
+  const { markdown } = await retreatIntegrationFile({ lens: 'emberthread', turns: [{ phase: 'integration', visitor }] }, start);
+  const prompt = markdown.split('## Prompt to carry')[1].split('## Where it came from')[0];
+  assert.match(prompt, /^Talk: I will listen more\.$/m);
+  assert.match(prompt, /^Experience: I will speak only when spoken to\.$/m);
+  assert.doesNotMatch(prompt, /colleague|try to/);
 });
 
 test('Retreat takes a named practice ahead of inferred intentions', async () => {
