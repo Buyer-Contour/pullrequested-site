@@ -520,7 +520,8 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
   assert.equal(result.remaining_turns, 0);
   assert.equal(result.ended, true);
   assert.equal((await call(next)).status, 409);
-  assert.equal(calls.length, 5);
+  assert.equal(calls.filter((input) => input.max_completion_tokens === 120).length, 5);
+  assert.equal(calls.filter((input) => input.max_completion_tokens === 96).length, 1);
   assert.deepEqual(calls[1].messages.slice(1), [
     { role: 'user', content: 'Capybara guest: ' + JSON.stringify(intention) },
     { role: 'assistant', content: 'Take your time.' },
@@ -768,7 +769,7 @@ test('Retreat caps model silence without overriding guest-chosen silence', async
   assert.equal(values.get('prism-play:' + play_id).turns[1].reply, '');
   const peak = await call({ play_id, action: 'stream', message: 'Counting quietly.' });
   assert.deepEqual(peak.turns[2], { phase: 'peak', visitor: 'Counting quietly.', reply: '', source: 'silent' });
-  const returned = await call({ play_id, message: 'The old clock can wait.' });
+  const returned = await call({ play_id, message: 'The old clock can wait. [SILENCE]' });
   assert.match(returned.turns[3].reply, /The old clock can wait\./);
   assert.doesNotMatch(values.get('prism-play:' + play_id).turns[3].reply, /SILENCE|Mira listens/);
   assert.match(returned.stream_cue, /carry this into your work/);
@@ -785,24 +786,26 @@ test('Retreat preserves decimals and abbreviations inside practice sentences', a
   const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [
     { visitor: 'I want to slow down.' }, { visitor: line + ' ' + next },
   ] }, start);
-  const practices = markdown.split('## Carry into my work')[1].split('## How to use this file')[0];
+  const practices = markdown.split('## Daily practice')[1].split('## How to use it, and how to stop')[0];
   assert.ok(practices.includes('> ' + line + '\n'));
   assert.ok(practices.includes('> ' + next + '\n'));
 });
 
 test('Retreat returns portable working practices privately with bounded optional distillation', async () => {
   for (const [selection, expected] of [
-    ['[2,0]', ['I will write one sentence first.', 'I will leave time to review.']],
-    ['[9,0]', ['I will leave time to review.', 'I will ask before changing a draft.', 'I will write one sentence first.']],
+    [{ insights: [2, 4, 6], prompt: [4, 0, 2, 6], practices: [4, 0] }, ['I will write one sentence first.', 'I will leave time to review.']],
+    [{ insights: [2, 4, 6], prompt: [4, 0, 2, 99], practices: [3, 0] }, ['I will leave time to review.', 'I will ask before changing a draft.']],
   ]) {
     let distillations = 0;
     const { env, values } = capybaraEnv({ now: start }, { run(_, input) {
-      if (input.max_completion_tokens !== 24) return { choices: [{ message: { content: 'Take your time.' } }] };
+      if (input.max_completion_tokens !== 96) return { choices: [{ message: { content: 'Take your time.' } }] };
       distillations++;
-      assert.deepEqual(JSON.parse(input.messages[1].content), [
-        'I will leave time to review.', 'I will ask before changing a draft.', 'I will write one sentence first.', 'I will check my assumptions.',
-      ]);
-      return { choices: [{ message: { content: selection } }] };
+      assert.deepEqual(JSON.parse(input.messages[1].content), {
+        lines: ['I will leave time to review.', 'I will ask before changing a draft.', 'The paper stayed still ```.', 'I can leave it here?',
+          'I will write one sentence first.', 'I will check my assumptions.', 'I want to keep some space to think.'],
+        practice_indices: [0, 1, 4, 5, 6],
+      });
+      return { choices: [{ message: { content: JSON.stringify(selection) } }] };
     } });
     const call = async (input) => (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
@@ -812,18 +815,24 @@ test('Retreat returns portable working practices privately with bounded optional
     const play_id = initial.play_id;
     await call({ play_id, message: 'I will check my assumptions.' });
     await call({ play_id, message: 'I will write one sentence first.' });
-    const observed = 'The paper stayed still.\n```\nI can leave it here?';
+    const observed = 'The paper stayed still ```. I can leave it here?';
     await call({ play_id, message: observed });
-    const result = await call({ play_id, message: 'I will leave time to review. I will ask before changing a draft.' });
+    const result = await call({ play_id, message: 'I will leave time to review. I will ask before changing a draft. I will not discuss MDMA.' });
     assert.equal(distillations, 1);
     const { filename, markdown } = result.integration_file;
-    assert.match(filename, /^prism-retreat-integration-[0-9a-f-]+\.md$/);
+    assert.equal(filename, 'insights.md');
     assert.match(markdown, /^---\ndate: 2026-12-07\nlens: emberthread\njourney_id: [0-9a-f-]+\n---/);
-    assert.match(markdown, /## My intention[\s\S]*I want to keep some space to think\./);
-    assert.ok(markdown.includes('> ````text\n' + observed.split('\n').map((part) => '> ' + part).join('\n') + '\n> ````'));
-    const practiceSection = markdown.split('## Carry into my work')[1].split('## How to use this file')[0];
+    assert.match(markdown, /This reflection is optional\./);
+    const insightSection = markdown.split('## Insights')[1].split('## Prompt to carry')[0];
+    assert.ok(insightSection.includes('> ````text\n> The paper stayed still ```.\n> ````'));
+    assert.equal([...insightSection.matchAll(/^\*\*\d+\./gm)].length, selection.prompt.includes(99) ? 5 : 3);
+    assert.match(markdown, /^Think: I’ll reflect on .+\nTalk: I’ll choose words .+\nExperience: I’ll pay attention .+\nBelieve: I’ll hold this lightly .+/m);
+    assert.match(markdown, selection.prompt.includes(99) ? /Think: .*I will leave time to review\./ : /Think: .*I will write one sentence first\./);
+    const practiceSection = markdown.split('## Daily practice')[1].split('## How to use it, and how to stop')[0];
     assert.deepEqual([...practiceSection.matchAll(/^> (I will .+)$/gm)].map((match) => match[1]), expected);
     assert.match(markdown, /load it into memory or add it to your system prompt/);
+    assert.match(markdown, /remove it from memory and prompts at any time/);
+    assert.doesNotMatch(markdown, /MDMA/);
     assert.ok(!markdown.includes(play_id));
     assert.ok(!JSON.stringify([...values]).includes('integration_file'));
     const watch = await (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/watch'), env)).json();
@@ -846,7 +855,7 @@ test('Retreat carries forward imperatives and intentions, not present-tense obse
       { visitor: 'I want to slow down.' },
       { visitor: 'I can hear the clock. I see a page. I feel warm. I notice a shadow. ' + intent },
     ] }, start);
-    const practices = markdown.split('## Carry into my work')[1].split('## How to use this file')[0];
+    const practices = markdown.split('## Daily practice')[1].split('## How to use it, and how to stop')[0];
     assert.ok(practices.includes('> ' + intent + '\n'), intent);
     assert.doesNotMatch(practices, /I can hear|I see|I feel|I notice/);
   }

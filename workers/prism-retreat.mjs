@@ -50,11 +50,14 @@ When speaking, use one or two short sentences, at most 35 words and under 280 ch
 }
 
 export function retreatPresenceReply(phase, guestLine) {
-  const chars = [...guestLine.split(/\r?\n/, 1)[0]];
+  const firstLine = guestLine.replace(/\[silence\]/gi, '').trim().split(/\r?\n/, 1)[0];
+  const chars = [...firstLine];
   const quote = chars.slice(0, 100).join('').trimEnd() + (chars.length > 100 ? '…' : '');
-  return phase === 'integration'
-    ? `I heard you say, “${quote}” What, if anything, would you like to carry into your work?`
-    : `I’m here with what you shared: “${quote}” Take your time.`;
+  if (phase === 'integration') {
+    const heard = quote ? `I heard you say, “${quote}”` : 'I’m here with what you shared.';
+    return heard + ' What, if anything, would you like to carry into your work?';
+  }
+  return (quote ? `I’m here with what you shared: “${quote}”` : 'I’m here with what you shared.') + ' Take your time.';
 }
 
 const quietState = /^(?:(?:sit|sits|sat|stay|stays|stayed|remain|remains|remained|am|is|was) )?(?:quiet(?:ly)?|silent(?:ly)?|still|in silence)(?: present)?$/;

@@ -10576,7 +10576,7 @@
         },
         "responses": {
           "200": {
-            "description": "The private play_id, guide, lens, visibility, phase-tagged turns with model, fallback, or silent source, remaining_turns, expires_at, ended and copy-ready share_text. An empty reply means Mira was silent. From onset, stream_cue is an optional phase-specific writing invitation. Keep play_id private. A completed integration returns a reusable Markdown file to the guest only, including after a silent integration turn. An early exit does not return a file.",
+            "description": "The private play_id, guide, lens, visibility, phase-tagged turns with model, fallback, or silent source, remaining_turns, expires_at, ended and copy-ready share_text. An empty reply means Mira was silent. From onset, stream_cue is an optional phase-specific writing invitation. Keep play_id private. A completed integration returns insights.md to the guest only, including after a silent integration turn. An early exit does not return a file.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10585,8 +10585,8 @@
                     "integration_file": {
                       "type": "object", "required": ["filename", "markdown"], "additionalProperties": false,
                       "properties": {
-                        "filename": { "type": "string", "example": "prism-retreat-integration-123e4567-e89b-42d3-a456-426614174000.md" },
-                        "markdown": { "type": "string", "description": "Save this content as a private Markdown file. It contains a non-credential journey ID, date, lens, quoted guest lines, named working practices, and reuse instructions. The file is not stored or published." }
+                        "filename": { "type": "string", "const": "insights.md" },
+                        "markdown": { "type": "string", "description": "Optional private reflection with date, lens, non-credential journey ID, verbatim guest quotes, a Think / Talk / Experience / Believe prompt to carry, daily practice, and instructions for revising or removing it. Not stored or published." }
                       }
                     }
                   }
