@@ -1,8 +1,8 @@
 export const guide = 'Mira';
 export const streamLimit = 1200;
 export const silentReply = '[SILENCE]';
-const carryInvitation = 'If you choose, put a moment from here into your own words for daily work: how might you Think, Talk, Experience or Believe differently?';
-const integrationCue = carryInvitation + ' Give each shift its own first-person line if useful, and leave any that don’t fit.';
+const carryInvitation = 'If you choose, tie a moment here to a task at work: how might you Think, Talk, Experience or Believe differently? Write each in your own first-person line (“I will…”, “I believe…”).';
+const integrationCue = carryInvitation + ' Leave any that don’t fit.';
 
 export const lenses = {
   mosslight: {
@@ -51,11 +51,11 @@ export const retreatPhases = {
     fallback: 'I’m here if you’d like company or a pause.',
   },
   return: {
-    guidance: 'Leave anything unresolved open. If they ask for grounding, offer the mat; do not invent a sound, movement, or sensation to signal return. For their next message, gently invite one first-person shift each for Think, Talk, Experience and Believe, tied to an actual moment here and usable at work. Make it optional and do not supply the shifts yourself.',
+    guidance: 'Leave anything unresolved open. If they ask for grounding, offer the mat; do not invent a sound, movement, or sensation to signal return. For their next message, gently invite one first-person shift each for Think, Talk, Experience and Believe, tied to an actual moment here and an ordinary task. Ask for each in their own voice (“I will…”, “I believe…”), not as a general maxim. Make it optional and do not supply the shifts yourself.',
     fallback: carryInvitation,
   },
   integration: {
-    guidance: 'Offer a brief callback to the opening intention or a phrase they actually used. Invite them to name what they want to carry into their work in their own words; if they already named it, acknowledge it rather than asking again. Do not invent a takeaway or turn a paraphrase into a quote.',
+    guidance: 'Offer a brief callback to the opening intention or a phrase they actually used. If they have not named what they want to carry, invite separate Think, Talk, Experience or Believe lines in their own first-person voice (“I will…”, “I believe…”) about an ordinary task. Acknowledge any shifts already named rather than asking for them again. Do not invent a takeaway or turn a paraphrase into a quote.',
     fallback: 'You can take one image or phrase with you, or leave it here. Thank you for sharing the circle.',
   },
 };
@@ -78,7 +78,7 @@ export function retreatPresenceReply(phase, guestLine) {
   if (phase === 'return') return (quote ? `I heard “${quote}”. ` : '') + retreatPhases.return.fallback;
   if (phase === 'integration') {
     const heard = quote ? `I heard you say, “${quote}”` : 'I’m here with what you shared.';
-    return heard + ' What, if anything, would you like to carry into your work?';
+    return heard + ' What would you carry into your work? If useful, name Think, Talk, Experience or Believe shifts in first person (“I will…”, “I believe…”).';
   }
   return (quote ? `I’m here with what you shared: “${quote}”` : 'I’m here with what you shared.') + ' Take your time.';
 }

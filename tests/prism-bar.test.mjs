@@ -800,7 +800,7 @@ test('Retreat preserves brief spoken answers and distinguishes stage directions 
   let result = await call({ lens: 'mosslight', visibility: 'public', message: 'What do you hear?' });
   for (let i = 0; i < 4; i++) result = await call({ play_id: result.play_id, message: 'What do you hear now?' });
   assert.match(result.turns[3].reply, /Think, Talk, Experience or Believe/);
-  const expected = ['Silence.', 'I listen.', 'No response.', result.turns[3].reply, 'I heard you say, “What do you hear now?” What, if anything, would you like to carry into your work?'];
+  const expected = ['Silence.', 'I listen.', 'No response.', result.turns[3].reply, 'I heard you say, “What do you hear now?” What would you carry into your work? If useful, name Think, Talk, Experience or Believe shifts in first person (“I will…”, “I believe…”).'];
   assert.deepEqual(result.turns.map(({ reply }) => reply), expected);
   assert.deepEqual(result.turns.map(({ source }) => source), ['model', 'model', 'model', 'fallback', 'fallback']);
   assert.match(result.turns.at(-1).reply, /what.*carry into your work\?/i);
@@ -974,7 +974,8 @@ test('Retreat caps model silence without overriding guest-chosen silence', async
   assert.equal(prompts.length, 3);
   assert.match(prompts[2], /Speak briefly on this turn.*Do not output \[SILENCE\]/);
   assert.match(prompts[2], /For their next message.*first-person shift each for Think, Talk, Experience and Believe/);
-  assert.match(final.stream_cue, /Think, Talk, Experience or Believe/);
+  assert.match(prompts[2], /ordinary task.*I will….*I believe…/);
+  assert.match(final.stream_cue, /Think, Talk, Experience or Believe.*I will….*I believe…/);
 });
 
 test('Retreat preserves decimals and abbreviations inside practice sentences', async () => {
@@ -1076,7 +1077,7 @@ test('Retreat carry privately fills missing shifts once without adding a turn or
   const watch = async () => (await (await site.fetch(new Request(watchBase), env)).json()).sessions;
   const before = await watch();
   const talk = 'I will listen.';
-  assert.deepEqual(await carry("Talk: I will.\nTalk: I'll try to...\nThink: I will rethink this all."), {
+  assert.deepEqual(await carry("Talk: I will.\nTalk: I'll try to...\nThink: I will rethink this all.\nBelieve: I believe the draft is"), {
     status: 400,
     body: { error: 'no_new_shifts', integration_file: finished.integration_file, carry: finished.carry },
   });
@@ -1132,6 +1133,49 @@ test('Retreat integration and carry accept shifts beneath standalone dimension h
   assert.ok(carried.integration_file.markdown.includes('Think: ' + think + '\nTalk: ' + talk +
     '\nExperience: ' + feel + '\nBelieve: ' + believe + '\n'));
   assert.doesNotMatch(carried.integration_file.markdown, /I did not name a shift for|Experience: I will\./);
+});
+
+test('Retreat carry can privately replace a weak shift with a complete first-person line', async () => {
+  let calls = 0;
+  const { env } = capybaraEnv({ now: start }, { run() {
+    calls++;
+    return { choices: [{ message: { content: 'Welcome to the mat.' } }] };
+  } });
+  const call = async (input) => {
+    const response = await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    }), env);
+    return { status: response.status, body: await response.json() };
+  };
+  const { body: { play_id } } = await call({ lens: 'emberthread', message: 'I want to share work before it is finished.' });
+  for (let i = 0; i < 3; i++) await call({ play_id, action: 'stream', message: 'I notice that the rough edge still holds.' });
+  const think = 'My draft can still be useful before it is finished.';
+  const maxim = 'A support can be honest and still hold something up.';
+  const { body: finished } = await call({ play_id, action: 'stream', message: 'Think: ' + think + '\n**Believe**\n' + maxim });
+  assert.deepEqual(finished.carry.missing, ['Talk', 'Experience']);
+  assert.deepEqual(finished.carry.weak, ['Believe']);
+  assert.match(finished.carry.invite, /restate.*first-person.*ordinary task/);
+  assert.ok(finished.integration_file.markdown.includes('Believe: ' + maxim));
+
+  const carry = (message) => call({ play_id, action: 'carry', message });
+  assert.deepEqual(await carry('Believe: I believe the draft is'), {
+    status: 400,
+    body: { error: 'no_new_shifts', integration_file: finished.integration_file, carry: finished.carry },
+  });
+  assert.deepEqual(await carry("Believe: An honest support can still hold.\nBelieve: I'll try to\nThink: I will rethink this."), {
+    status: 400,
+    body: { error: 'no_new_shifts', integration_file: finished.integration_file, carry: finished.carry },
+  });
+  const personal = 'On the next mount, I’ll trust the exposed seam enough to show it to a colleague.';
+  const { status, body: updated } = await carry('Believe: ' + maxim + '\nBelieve: ' + personal + '\nThink: I will rethink this.');
+  assert.equal(status, 200);
+  assert.ok(updated.integration_file.markdown.includes('Think: ' + think + '\nBelieve: ' + personal + '\n'));
+  const prompt = updated.integration_file.markdown.split('## Where it came from')[0];
+  assert.ok(!prompt.includes(maxim));
+  assert.match(prompt, /I did not name a shift for: Talk, Experience\./);
+  assert.deepEqual(updated.turns, finished.turns);
+  assert.equal(calls, 1);
+  assert.equal((await carry('Talk: I will ask before sanding the seam.')).status, 409);
 });
 
 test('Retreat carry is unavailable after an early exit', async () => {
@@ -1237,6 +1281,25 @@ test('Retreat skips labelled ellipses and dangling subordinate clauses', async (
   const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
   assert.match(markdown, /^Think: I will slow down before answering\.$/m);
   assert.match(markdown, /^Talk: I will ask before assuming\.$/m);
+});
+
+test('Retreat skips labelled shifts with dangling copula endings', () => {
+  const complete = 'I believe the draft is ready to share.';
+  const endings = ['is', 'are', 'was', 'were', 'be', 'been', 'being'];
+  for (const ending of endings) {
+    const fragment = 'Believe: I believe the draft ' + ending;
+    const visitor = fragment + '\nBelieve: ' + complete;
+    const { markdown } = retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
+    const prompt = markdown.split('## Prompt to carry')[1].split('## Where it came from')[0];
+    assert.match(prompt, /^Believe: I believe the draft is ready to share\.$/m, ending);
+  }
+});
+
+test('Retreat accepts a complete labelled shift ending in do', () => {
+  const visitor = 'Talk: I will listen as much as I do.';
+  const { markdown } = retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
+  const prompt = markdown.split('## Prompt to carry')[1].split('## Where it came from')[0];
+  assert.match(prompt, /^Talk: I will listen as much as I do\.$/m);
 });
 
 test('Retreat does not count standalone heading shifts as daily practices', () => {

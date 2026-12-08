@@ -39,8 +39,9 @@ const integrationLines = (text) => text.split(/\r?\n|(?<=[.!?])\s+(?=[*_\x60]*(?
 const practiceLabel = /^[*_\x60]*(?:daily )?practice[*_\x60]*\s*:[*_\x60]*\s*/iu;
 const leadIn = /^(?:(?:when|after|before|if|while|once|next time|from now on|at|in|on|during)\b[^,]*|[\p{L}’'-]+),\s*/iu;
 const ownClause = /^(?:I['’]m\s+going to|I(?:['’](?:ll|m|ve|d))?|we)\s+/iu;
+const firstPerson = /\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b/iu;
 const modal = /^(?:will|would|can|could|may|might|must|should|shall|won['’]t|wouldn['’]t|can['’]t|couldn['’]t|shouldn['’]t)(?:\s+|(?=[.!?]*["”’')\]]*$))/iu;
-const trailingFunction = /^(?:to|and|or|the|a|of|with|for|but|because|so|when|if|until|while|unless)$/iu;
+const trailingFunction = /^(?:to|and|or|the|a|of|with|for|but|because|so|when|if|until|while|unless|is|are|was|were|be|been|being)$/iu;
 const statedShift = /^I(?:['’]ll|['’]m going to|\s+(?:will|won['’]t|now|no longer|(?:plan|intend|choose|want) to))\s+(?:not\s+)?(\p{L}+)/iu;
 const presentShift = /^I\s+(\p{L}+)/iu;
 const dimension = {
@@ -79,7 +80,7 @@ function* integrationEntries(integration) {
   }
 }
 
-function guestShifts(integration) {
+function guestShifts(integration, firstPersonRequired = new Set()) {
   const explicit = new Map();
   const inferred = new Map();
   for (const { body, label } of integrationEntries(integration)) {
@@ -89,6 +90,7 @@ function guestShifts(integration) {
           !completeClause(clause, !!label)) continue;
       if (label) {
         const key = labels.find((entry) => entry.toLowerCase() === label.toLowerCase());
+        if (firstPersonRequired.has(key) && !firstPerson.test(sentence)) continue;
         if (!explicit.has(key)) explicit.set(key, sentence);
         break;
       }
@@ -105,11 +107,17 @@ function guestShifts(integration) {
 }
 
 export function integrationShifts(visitor, carry = '') {
-  const named = new Map(guestShifts(carry).map(({ label, sentence }) => [label, sentence]));
-  for (const { label, sentence } of guestShifts(visitor)) named.set(label, sentence);
+  const original = guestShifts(visitor);
+  const weakOriginal = new Set(original.filter(({ sentence }) => !firstPerson.test(sentence)).map(({ label }) => label));
+  const named = new Map(original.map(({ label, sentence }) => [label, sentence]));
+  for (const { label, sentence } of guestShifts(carry, weakOriginal)) {
+    if (!named.has(label) || weakOriginal.has(label)) named.set(label, sentence);
+  }
+  const shifts = labels.filter((label) => named.has(label)).map((label) => ({ label, sentence: named.get(label) }));
   return {
-    shifts: labels.filter((label) => named.has(label)).map((label) => ({ label, sentence: named.get(label) })),
+    shifts,
     missing: labels.filter((label) => !named.has(label)),
+    weak: shifts.filter(({ sentence }) => !firstPerson.test(sentence)).map(({ label }) => label),
   };
 }
 

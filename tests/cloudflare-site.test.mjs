@@ -45,6 +45,20 @@ function get(path, init) {
   return site.fetch(new Request(origin + path, init), env);
 }
 
+test('the REScheck landing page serves the offer and email intake on both URL forms', async () => {
+  for (const path of ['/rescheck', '/rescheck/']) {
+    const response = await get(path);
+    assert.equal(response.status, 200);
+    const page = await response.text();
+    assert.ok(page.includes('<link rel="canonical" href="https://phantompipe.com/rescheck">'));
+    assert.ok(page.includes('$79 per report'));
+    assert.ok(page.includes('within 24 hours'));
+    assert.ok(page.includes('href="mailto:dane@phantompipe.com?subject=REScheck%20report%20request"'));
+    assert.ok(page.includes('fee is due after delivery'));
+    assert.ok(page.includes('builder reviews, signs, and submits the report'));
+  }
+});
+
 test('RFC 9727 catalog advertises every paid route and free intake with resolvable acceptance links', async () => {
   const { api_catalog_url, route_acceptance_url } = offer.integrations;
   const path = new URL(api_catalog_url).pathname;
