@@ -244,7 +244,7 @@ const site = {
     if (pathname === barDemoPath) return handleBarDemo(request, env);
     if (pathname === barPlayPath) return handleBarPlay(request, env);
     if (pathname === retreatPlayPath) return handleBarPlay(request, env, true);
-    if (pathname === retreatWatchPath) return handleRetreatWatch(request, env);
+    if (pathname === retreatWatchPath || pathname.startsWith(retreatWatchPath + '/')) return handleRetreatWatch(request, env);
     if (pathname === retreatReportsPath || pathname.startsWith(retreatReportsPath + '/')) return handleRetreatReports(request, env);
     if (pathname.startsWith(barBodiesPath + '/')) return handleBarBody(request, env, pathname.slice(barBodiesPath.length + 1));
     if (pathname.startsWith('/api/prepaid/')) {

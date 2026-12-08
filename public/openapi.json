@@ -10637,10 +10637,12 @@
                     "sessions": {
                       "type": "array", "maxItems": 12,
                       "items": {
-                        "type": "object", "required": ["id", "guide", "lens", "status", "turns"],
+                        "type": "object", "required": ["id", "guide", "lens", "alias", "status", "turns"],
                         "properties": {
                           "id": { "type": "string", "format": "uuid", "description": "Public spectator ID; cannot be used to continue a journey." },
                           "guide": { "type": "string" },
+                          "alias": { "type": "string" },
+                          "error": { "type": "string", "enum": ["expired", "stalled"] },
                           "lens": { "type": "string", "enum": ["mosslight", "emberthread"] },
                           "status": { "type": "string", "enum": ["live", "ended"] },
                           "turns": {
@@ -10662,6 +10664,48 @@
               }
             }
           },
+          "503": { "description": "Prism Retreat is temporarily unavailable." }
+        }
+      }
+    },
+    "/api/prism-retreat/watch/start": {
+      "post": {
+        "operationId": "startPrismRetreatWatch",
+        "summary": "Queue or follow a public autonomous guest",
+        "description": "Explicit start only. At most one active journey; one new start per IP per minute, and a separate 40-per-UTC-day cap within the shared 200 starts.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false } } }
+        },
+        "responses": {
+          "200": { "description": "Existing queued or live journey.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PrismWatchJourney" } } } },
+          "202": { "description": "New journey queued.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PrismWatchJourney" } } } },
+          "400": { "description": "Send an empty JSON object." },
+          "415": { "description": "Send application/json." },
+          "429": {
+            "description": "New start rate or budget exceeded.",
+            "headers": { "Retry-After": { "schema": { "type": "integer" } } },
+            "content": { "application/json": { "schema": {
+              "type": "object", "required": ["error", "retry_after_s"],
+              "properties": {
+                "error": { "type": "string", "enum": ["watch_busy", "play_budget_exhausted"] },
+                "retry_after_s": { "type": "integer", "minimum": 1 }
+              }
+            } } }
+          },
+          "503": { "description": "Prism Retreat is temporarily unavailable." }
+        }
+      }
+    },
+    "/api/prism-retreat/watch/{id}": {
+      "get": {
+        "operationId": "getPrismRetreatWatchJourney",
+        "summary": "Follow one public journey",
+        "description": "An unstarted queue expires after two minutes. Read the full or partial transcript until 15 minutes after an autonomous journey ends.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "Journey snapshot.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PrismWatchJourney" } } } },
+          "404": { "description": "No public journey at that ID, or its watch window ended." },
           "503": { "description": "Prism Retreat is temporarily unavailable." }
         }
       }
@@ -12391,6 +12435,31 @@
       }
     },
     "schemas": {
+      "PrismWatchJourney": {
+        "type": "object",
+        "required": ["id", "status", "guide", "lens", "alias", "turns", "poll_after_ms", "watch_url"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "status": { "type": "string", "enum": ["queued", "live", "ended"] },
+          "guide": { "type": "string" },
+          "lens": { "type": "string", "enum": ["mosslight", "emberthread"] },
+          "alias": { "type": "string" },
+          "turns": {
+            "type": "array", "maxItems": 5,
+            "items": {
+              "type": "object", "required": ["phase", "visitor", "reply"],
+              "properties": {
+                "phase": { "type": "string", "enum": ["preparation", "onset", "peak", "return", "integration"] },
+                "visitor": { "type": "string" },
+                "reply": { "type": "string", "description": "An empty reply means quiet presence." }
+              }
+            }
+          },
+          "poll_after_ms": { "type": "integer", "minimum": 1 },
+          "watch_url": { "type": "string", "description": "Relative public path for polling the journey." },
+          "error": { "type": "string", "enum": ["expired", "stalled"], "description": "Present only on abnormal endings." }
+        }
+      },
       "RouteAcceptance": {
         "type": "object",
         "required": ["id", "request", "challenge"],
