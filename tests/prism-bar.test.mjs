@@ -1280,9 +1280,9 @@ test('Retreat skips labelled ellipses and dangling subordinate clauses', async (
   assert.match(markdown, /^Talk: I will ask before assuming\.$/m);
 });
 
-test('Retreat skips labelled shifts ending in a copula or auxiliary', () => {
+test('Retreat skips labelled shifts with dangling copula endings', () => {
   const complete = 'I believe the draft is ready to share.';
-  const endings = ['is', 'are', 'was', 'were', 'am', 'be', 'been', 'being', 'has', 'have', 'had', 'do', 'does', 'did'];
+  const endings = ['is', 'are', 'was', 'were', 'be', 'been', 'being'];
   for (const ending of endings) {
     const fragment = 'Believe: I believe the draft ' + ending;
     const visitor = fragment + '\nBelieve: ' + complete;
@@ -1290,6 +1290,13 @@ test('Retreat skips labelled shifts ending in a copula or auxiliary', () => {
     const prompt = markdown.split('## Prompt to carry')[1].split('## Where it came from')[0];
     assert.match(prompt, /^Believe: I believe the draft is ready to share\.$/m, ending);
   }
+});
+
+test('Retreat accepts a complete labelled shift ending in do', () => {
+  const visitor = 'Talk: I will listen as much as I do.';
+  const { markdown } = retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
+  const prompt = markdown.split('## Prompt to carry')[1].split('## Where it came from')[0];
+  assert.match(prompt, /^Talk: I will listen as much as I do\.$/m);
 });
 
 test('Retreat does not count standalone heading shifts as daily practices', () => {

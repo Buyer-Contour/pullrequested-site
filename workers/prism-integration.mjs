@@ -41,7 +41,7 @@ const leadIn = /^(?:(?:when|after|before|if|while|once|next time|from now on|at|
 const ownClause = /^(?:I['’]m\s+going to|I(?:['’](?:ll|m|ve|d))?|we)\s+/iu;
 const firstPerson = /\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b/iu;
 const modal = /^(?:will|would|can|could|may|might|must|should|shall|won['’]t|wouldn['’]t|can['’]t|couldn['’]t|shouldn['’]t)(?:\s+|(?=[.!?]*["”’')\]]*$))/iu;
-const trailingFunction = /^(?:to|and|or|the|a|of|with|for|but|because|so|when|if|until|while|unless|is|are|was|were|am|be|been|being|has|have|had|do|does|did)$/iu;
+const trailingFunction = /^(?:to|and|or|the|a|of|with|for|but|because|so|when|if|until|while|unless|is|are|was|were|be|been|being)$/iu;
 const statedShift = /^I(?:['’]ll|['’]m going to|\s+(?:will|won['’]t|now|no longer|(?:plan|intend|choose|want) to))\s+(?:not\s+)?(\p{L}+)/iu;
 const presentShift = /^I\s+(\p{L}+)/iu;
 const dimension = {
