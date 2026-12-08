@@ -1,4 +1,5 @@
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
+import { guide, lenses, retreatPhases, retreatPrompt } from './prism-retreat.mjs';
 
 const prismModel = '@cf/google/gemma-4-26b-a4b-it';
 const sessionMs = 15 * 60_000;
@@ -42,11 +43,19 @@ Answer the visitor's actual latest line first. Remember useful details from earl
 Reply with just one or two short spoken sentences, under 280 characters. No speaker labels, stage directions, or phase names.`;
 }
 
-async function generate(ai, resident, trip, messages, timeout) {
+function retreatReply(output) {
+  const spoken = output.replace(/^(?:\*[^*]+\*\s*)+/, '');
+  const chars = [...spoken];
+  if (chars.length <= 280) return spoken;
+  const prefix = chars.slice(0, 279).join('');
+  return prefix.match(/^.*[.!?]["”’]?(?=\s|$)/)?.[0] ?? prefix.replace(/\s+\S*$/, '') + '…';
+}
+
+async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat) {
   const started = Date.now();
   const fallbackReply = (reason) => {
-    console.warn('prism_model_fallback', { reason, phase: trip.phase, model: prismModel, elapsed_ms: Date.now() - started });
-    return { text: fallback[trip.phase], source: 'fallback' };
+    console.warn('prism_model_fallback', { reason, phase, model: prismModel, elapsed_ms: Date.now() - started });
+    return { text: fallbackText, source: 'fallback' };
   };
   if (!ai) return fallbackReply('missing_binding');
   const controller = new AbortController();
@@ -55,7 +64,7 @@ async function generate(ai, resident, trip, messages, timeout) {
   try {
     const result = await Promise.race([
       ai.run(prismModel, {
-        messages: [{ role: 'system', content: prompt(resident, trip) }, ...messages],
+        messages: [{ role: 'system', content: systemPrompt }, ...messages],
         max_completion_tokens: 120,
         chat_template_kwargs: { enable_thinking: false },
       }, { signal: controller.signal }),
@@ -65,7 +74,8 @@ async function generate(ai, resident, trip, messages, timeout) {
       controller.abort();
       return fallbackReply('timeout');
     }
-    const text = tidy(result?.choices?.[0]?.message?.content).slice(0, 280).trim();
+    const output = tidy(result?.choices?.[0]?.message?.content);
+    const text = retreat ? retreatReply(output) : output.slice(0, 280).trim();
     return text ? { text, source: 'model' } : fallbackReply('empty_response');
   } catch {
     return fallbackReply('provider_error');
@@ -74,23 +84,68 @@ async function generate(ai, resident, trip, messages, timeout) {
   }
 }
 
-export async function playPrism(kv, ai, { play_id, message, resident }, now, timeout = timeoutMs) {
+function receipt(id, play, retreat, remaining) {
+  const { resident, turns, expires, lens, public_id } = play;
+  const share_text = [retreat ? `Prism Retreat · ${guide} · ${lens} (fictional)` : `Prism Bar · ${resident} · fictional trip`,
+    ...turns.flatMap(({ phase, visitor, reply }) => [`[${phase.replaceAll('_', ' ')}] Me: ${visitor}`, `${resident}: ${reply}`]),
+    `https://phantompipe.com/${retreat ? 'prism-retreat/' : 'prism-bar'}`].join('\n');
+  return { status: 200, play_id: id, resident, turns, remaining_turns: remaining, expires_at: new Date(expires).toISOString(), share_text,
+    ...(retreat ? { guide, lens, visibility: public_id ? 'public' : 'private', ended: remaining === 0 } : {}) };
+}
+
+export function watchPrismRetreat(kv, now) {
+  const sessions = [];
+  const index = kv.get(indexKey);
+  for (const { id, expires, public_id } of (index?.sessions ?? []).slice().reverse()) {
+    if (!public_id || now >= expires) continue;
+    const play = kv.get(playKey(id));
+    if (!play?.turns.length) continue;
+    const { lens, turns, ended } = play;
+    sessions.push({ id: public_id, guide, lens, status: ended || turns.length === Object.keys(retreatPhases).length ? 'ended' : 'live',
+      turns: turns.map(({ phase, visitor, reply }) => ({ phase, visitor, reply })) });
+    if (sessions.length === 12) break;
+  }
+  return { sessions };
+}
+
+export function playPrism(kv, ai, input, now, timeout = timeoutMs) {
+  return play(kv, ai, input, now, timeout, false);
+}
+
+export function playPrismRetreat(kv, ai, input, now, timeout = timeoutMs) {
+  return play(kv, ai, input, now, timeout, true);
+}
+
+async function play(kv, ai, { play_id, message, resident, lens, visibility, action }, now, timeout, retreat) {
   const latest = tidy(message);
   if (message !== undefined && (!latest || [...message].length > 280)) return { status: 400, error: 'invalid_message' };
+  const phases = retreat ? Object.keys(retreatPhases) : drug.phases;
+  if (action !== undefined && (!retreat || action !== 'end' || message !== undefined || play_id === undefined)) {
+    return { status: 400, error: 'invalid_turn' };
+  }
   let id = play_id;
   let play;
   if (id !== undefined) {
-    if (typeof id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(id) || resident !== undefined || !latest) {
+    if (typeof id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(id) ||
+        resident !== undefined || lens !== undefined || visibility !== undefined || (!action && !latest)) {
       return { status: 400, error: 'invalid_turn' };
     }
     play = kv.get(playKey(id));
-    if (!play || now >= play.expires) return { status: 404, error: 'play_expired' };
-    if (play.pending || play.turns.length >= drug.phases.length) {
+    if (!play || !!play.lens !== retreat || now >= play.expires) return { status: 404, error: 'play_expired' };
+    if (play.pending || play.ended || play.turns.length >= phases.length) {
       return { status: 409, error: play.pending ? 'play_busy' : 'play_complete' };
+    }
+    if (action === 'end') {
+      play.ended = true;
+      kv.put(playKey(id), play);
+      return receipt(id, play, retreat, 0);
     }
   } else {
     if (resident !== undefined && (typeof resident !== 'string' || !Object.hasOwn(residents, resident))) {
       return { status: 400, error: 'invalid_resident' };
+    }
+    if (retreat && (!Object.hasOwn(lenses, lens) || (visibility !== undefined && !['private', 'public'].includes(visibility)) || !latest)) {
+      return { status: 400, error: 'invalid_intake' };
     }
     const day = Math.floor(now / 86_400_000);
     const index = kv.get(indexKey) ?? { day, started: 0, sessions: [] };
@@ -103,17 +158,29 @@ export async function playPrism(kv, ai, { play_id, message, resident }, now, tim
     });
     id = crypto.randomUUID();
     play = {
-      resident: resident ?? Object.keys(residents)[index.started % Object.keys(residents).length],
+      resident: retreat ? guide : resident ?? Object.keys(residents)[index.started % Object.keys(residents).length],
       expires: now + sessionMs, turns: [],
+      ...(retreat ? { lens } : {}),
+      ...(retreat && visibility === 'public' ? { public_id: crypto.randomUUID() } : {}),
     };
-    index.sessions.push({ id, expires: play.expires });
+    index.sessions.push({ id, expires: play.expires, ...(play.public_id ? { public_id: play.public_id } : {}) });
     index.started += 1;
     kv.put(indexKey, index);
   }
 
-  const { from, to } = drug.phases[play.turns.length];
-  const seconds = (from + to) / 2 * tripSeconds;
-  const trip = tripState({ id, started_at: 0, subjective: 0 }, seconds * 1000);
+  const beat = phases[play.turns.length];
+  let phase, systemPrompt, fallbackText;
+  if (retreat) {
+    phase = beat;
+    systemPrompt = retreatPrompt(play.lens, phase);
+    fallbackText = retreatPhases[phase].fallback;
+  } else {
+    const seconds = (beat.from + beat.to) / 2 * tripSeconds;
+    const trip = tripState({ id, started_at: 0, subjective: 0 }, seconds * 1000);
+    phase = trip.phase;
+    systemPrompt = prompt(play.resident, trip);
+    fallbackText = fallback[phase];
+  }
   const line = latest || 'Hey. Mind if I take the seat next to you?';
   const messages = play.turns.flatMap(({ visitor, reply }) => [
     { role: 'user', content: visitor },
@@ -122,13 +189,9 @@ export async function playPrism(kv, ai, { play_id, message, resident }, now, tim
   messages.push({ role: 'user', content: line });
 
   kv.put(playKey(id), { ...play, pending: true });
-  const { text, source } = await generate(ai, play.resident, trip, messages, timeout);
-  play.turns.push({ phase: trip.phase, visitor: line, reply: text, source });
+  const { text, source } = await generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat);
+  play.turns.push({ phase, visitor: line, reply: text, source });
   kv.put(playKey(id), play);
 
-  const share_text = [`Prism Bar · ${play.resident} · fictional trip`, ...play.turns.flatMap(({ phase, visitor, reply }) => [
-    `[${phase.replaceAll('_', ' ')}] Me: ${visitor}`, `${play.resident}: ${reply}`,
-  ]), 'https://phantompipe.com/prism-bar'].join('\n');
-  return { status: 200, play_id: id, resident: play.resident, turns: play.turns, remaining_turns: drug.phases.length - play.turns.length,
-    expires_at: new Date(play.expires).toISOString(), share_text };
+  return receipt(id, play, retreat, phases.length - play.turns.length);
 }

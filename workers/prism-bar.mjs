@@ -5,13 +5,15 @@ import {
   act, advance, createWorld, demoSeconds, drug, exitTrip, maxBodies, order, places, possess, rentalSeconds, rentedBodies, sense,
   snapshot, tip, tripSeconds, tripState,
 } from './prism-engine.mjs';
-import { playPrism } from './prism-dialogue.mjs';
+import { playPrism, playPrismRetreat, watchPrismRetreat } from './prism-dialogue.mjs';
 
 const site = 'https://phantompipe.com';
 export const barPagePath = '/prism-bar';
 export const barWorldPath = '/api/prism-bar/world';
 export const barDemoPath = '/api/prism-bar/demo';
 export const barPlayPath = '/api/prism-bar/play';
+export const retreatPlayPath = '/api/prism-retreat/play';
+export const retreatWatchPath = '/api/prism-retreat/watch';
 export const barBodiesPath = '/api/prism-bar/bodies';
 export const capybaraBodyPath = '/api/mpp/capybara-body';
 export const capybaraExitPath = '/api/mpp/capybara-exit';
@@ -328,7 +330,7 @@ export async function handleBarWorld(request, env) {
   } catch { return fail('bar_unavailable', 503, retry); }
 }
 
-export async function handleBarPlay(request, env) {
+export async function handleBarPlay(request, env, retreat = false) {
   if (request.method !== 'POST') return methodNotAllowed(request, 'POST');
   const mediaType = request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
   if (mediaType !== 'application/json') return fail('unsupported_media_type', 415);
@@ -336,12 +338,21 @@ export async function handleBarPlay(request, env) {
   let input;
   try {
     if (new URL(request.url).search) throw new Error();
-    input = await readInput(request, ['play_id', 'message', 'resident'], 4096) ?? {};
+    input = await readInput(request, retreat ? ['play_id', 'message', 'lens', 'visibility', 'action'] : ['play_id', 'message', 'resident'], 4096) ?? {};
   } catch { return fail('invalid_body', 400); }
   try {
     if (!await permitted(request, env, 'play')) return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
-    const response = await worldCall(env, '/play', input);
+    const response = await worldCall(env, retreat ? '/retreat/play' : '/play', input);
     return json(await response.json(), response.status);
+  } catch { return fail('bar_unavailable', 503, retry); }
+}
+
+export async function handleRetreatWatch(request, env) {
+  if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed(request, 'GET, HEAD');
+  if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
+  try {
+    const response = await worldCall(env, '/retreat/watch');
+    return new Response(request.method === 'HEAD' ? null : response.body, { status: response.status, headers: { ...headers, 'Content-Type': 'application/json' } });
   } catch { return fail('bar_unavailable', 503, retry); }
 }
 
@@ -416,6 +427,14 @@ export class PrismWorld {
       const input = await request.json();
       const { status, ...result } = await playPrism(this.storage.kv, this.env.AI, input, this.now());
       return Response.json(result, { status });
+    }
+    if (url.pathname === '/retreat/play' && request.method === 'POST') {
+      const input = await request.json();
+      const { status, ...result } = await playPrismRetreat(this.storage.kv, this.env.AI, input, this.now());
+      return Response.json(result, { status });
+    }
+    if (url.pathname === '/retreat/watch' && request.method === 'GET') {
+      return Response.json(watchPrismRetreat(this.storage.kv, now));
     }
     const world = this.load(now);
     const body = request.method === 'POST' ? await request.json() : {};

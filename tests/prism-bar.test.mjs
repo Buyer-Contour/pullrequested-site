@@ -486,3 +486,82 @@ test('the daily Play budget caps new sessions before calling the model', async (
   assert.equal((await playPrism(kv, ai, {}, start + 86_400_000)).status, 200);
   assert.equal(kv.size, 2, 'old game state is removed when a new play starts');
 });
+
+test('Retreat requires an intention and follows a distinct five-beat journey with a human guide', async () => {
+  const calls = [];
+  const { env } = capybaraEnv({ now: start }, { run(_, input) {
+    calls.push(input);
+    return { choices: [{ message: { content: '*The lantern flickers.* Take your time. ' + 'The room is quiet '.repeat(17) } }] };
+  } });
+  const call = (input, path = '/api/prism-retreat/play', type = 'application/json') => site.fetch(new Request('https://phantompipe.com' + path,
+    { method: 'POST', headers: { 'Content-Type': type }, body: JSON.stringify(input) }), env);
+  assert.equal((await call({}, undefined, 'text/plain')).status, 415);
+  assert.equal((await call({ lens: 'mosslight' })).status, 400);
+  assert.equal((await call({ lens: 'unknown', message: 'A pause.' })).status, 400);
+  assert.equal((await call({ lens: 'mosslight', message: '🌿'.repeat(281) })).status, 400);
+  assert.equal(calls.length, 0);
+  const intention = '🌿'.repeat(280);
+  const first = await (await call({ lens: 'mosslight', message: intention })).json();
+  assert.equal(first.guide, 'Mira');
+  assert.equal(first.visibility, 'private');
+  assert.equal(first.turns[0].visitor, intention);
+  assert.equal(first.turns[0].reply, 'Take your time.');
+  assert.match(calls[0].messages[0].content, /human spirit guide[\s\S]*inward imagery[\s\S]*Nothing has been served/);
+  const next = { play_id: first.play_id, message: 'The room feels quieter.' };
+  assert.equal((await call(next, '/api/prism-bar/play')).status, 404);
+  assert.equal((await call({ ...next, visibility: 'public' })).status, 400);
+  let result;
+  for (let i = 0; i < 4; i++) result = await (await call(next)).json();
+  assert.deepEqual(result.turns.map(({ phase }) => phase), ['preparation', 'onset', 'peak', 'return', 'integration']);
+  assert.equal(result.remaining_turns, 0);
+  assert.equal(result.ended, true);
+  assert.equal((await call(next)).status, 409);
+  assert.equal(calls.length, 5);
+  assert.deepEqual(calls[1].messages.slice(1), [
+    { role: 'user', content: intention }, { role: 'assistant', content: 'Take your time.' }, { role: 'user', content: next.message },
+  ]);
+  assert.match(calls[4].messages[0].content, /opening intention/);
+  assert.ok(!result.share_text.includes(first.play_id));
+});
+
+test('Retreat watch only returns consenting, unexpired dialogue and leaving is free of inference', async () => {
+  const clock = { now: start };
+  let calls = 0;
+  const { env } = capybaraEnv(clock, { run(_, input) {
+    calls++;
+    assert.match(input.messages[0].content, calls === 1 ? /Mosslight/ : /Emberthread.*boundar/);
+    return { choices: [{ message: { content: 'We can stay here quietly.' } }] };
+  } });
+  const call = (path, input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/' + path, input && {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.5' }, body: JSON.stringify(input),
+  }), env);
+  await call('play', { lens: 'mosslight', message: 'Hidden intention.' });
+  assert.deepEqual(await (await call('watch')).json(), { sessions: [] });
+  const shared = await (await call('play', { lens: 'emberthread', visibility: 'public', message: 'Public intention.' })).json();
+  const live = await (await call('watch')).json();
+  assert.equal(live.sessions.length, 1);
+  const [item] = live.sessions;
+  assert.notEqual(item.id, shared.play_id);
+  assert.deepEqual(item, { id: item.id, guide: 'Mira', lens: 'emberthread', status: 'live',
+    turns: [{ phase: 'preparation', visitor: 'Public intention.', reply: 'We can stay here quietly.' }] });
+  assert.equal((await call('play', { play_id: item.id, message: 'Not your turn.' })).status, 404);
+  const ended = await (await call('play', { play_id: shared.play_id, action: 'end' })).json();
+  assert.equal(ended.ended, true);
+  assert.equal(ended.remaining_turns, 0);
+  assert.equal((await (await call('watch')).json()).sessions[0].status, 'ended');
+  assert.equal((await call('play', { play_id: shared.play_id, message: 'Still here?' })).status, 409);
+  clock.now += 900_000;
+  assert.deepEqual(await (await call('watch')).json(), { sessions: [] });
+  assert.equal(calls, 2);
+});
+
+test('Retreat and classic Bar share the daily model seat budget', async () => {
+  const { env } = capybaraEnv({ now: start }, { run: () => ({ choices: [{ message: { content: 'Welcome.' } }] }) });
+  const post = (path, input) => site.fetch(new Request('https://phantompipe.com/api/' + path + '/play', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }), env);
+  assert.equal((await post('prism-retreat', { lens: 'mosslight', message: 'I want to pause.' })).status, 200);
+  for (let i = 0; i < 59; i++) assert.equal((await post('prism-bar', {})).status, 200);
+  assert.equal((await post('prism-bar', {})).status, 429);
+  assert.equal((await post('prism-retreat', { lens: 'emberthread', message: 'I want to pause.' })).status, 429);
+});

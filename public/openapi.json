@@ -10533,6 +10533,101 @@
         }
       }
     },
+    "/api/prism-retreat/play": {
+      "post": {
+        "operationId": "postPrismRetreatPlay",
+        "summary": "Take a mat with a human spirit guide in the capybara circle (free)",
+        "description": "Start by choosing a fictional lens and setting an intention. Up to five replies in 15 minutes: preparation, onset, peak, return, integration. Private by default; visibility public is a start-only opt-in to live transcripts. Send application/json every turn (otherwise 415). No real substances or therapy.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": { "lens": "mosslight", "message": "I want to notice what I keep rushing past." },
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object", "additionalProperties": false, "required": ["lens", "message"],
+                    "properties": {
+                      "lens": { "type": "string", "enum": ["mosslight", "emberthread"] },
+                      "message": { "type": "string", "minLength": 1, "maxLength": 280 },
+                      "visibility": { "type": "string", "enum": ["private", "public"], "default": "private" }
+                    }
+                  },
+                  {
+                    "type": "object", "additionalProperties": false, "required": ["play_id", "message"],
+                    "properties": {
+                      "play_id": { "type": "string", "format": "uuid" },
+                      "message": { "type": "string", "minLength": 1, "maxLength": 280 }
+                    }
+                  },
+                  {
+                    "type": "object", "additionalProperties": false, "required": ["play_id", "action"],
+                    "properties": {
+                      "play_id": { "type": "string", "format": "uuid" },
+                      "action": { "type": "string", "enum": ["end"], "description": "Leave without making a model call." }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "The private play_id, guide, lens, visibility, phase-tagged turns with model or fallback source, remaining_turns, expires_at, ended and copy-ready share_text. Keep play_id private." },
+          "400": { "description": "Invalid intake or turn." },
+          "404": { "description": "The journey is unknown or expired." },
+          "409": { "description": "The journey has ended or a turn is pending." },
+          "415": { "description": "Missing or unsupported Content-Type; send application/json." },
+          "429": { "description": "Play is rate limited or the shared daily seat budget is exhausted." },
+          "503": { "description": "Prism Retreat is temporarily unavailable." }
+        }
+      }
+    },
+    "/api/prism-retreat/watch": {
+      "get": {
+        "operationId": "getPrismRetreatWatch",
+        "summary": "Watch opted-in live and recent conversations (free)",
+        "description": "Poll for up to 12 public journeys in their 15-minute window. No model call, IPs or private play IDs.",
+        "responses": {
+          "200": {
+            "description": "Public-only transcript snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object", "required": ["sessions"],
+                  "properties": {
+                    "sessions": {
+                      "type": "array", "maxItems": 12,
+                      "items": {
+                        "type": "object", "required": ["id", "guide", "lens", "status", "turns"],
+                        "properties": {
+                          "id": { "type": "string", "format": "uuid", "description": "Public spectator ID; cannot be used to continue a journey." },
+                          "guide": { "type": "string" },
+                          "lens": { "type": "string", "enum": ["mosslight", "emberthread"] },
+                          "status": { "type": "string", "enum": ["live", "ended"] },
+                          "turns": {
+                            "type": "array", "maxItems": 5,
+                            "items": {
+                              "type": "object", "required": ["phase", "visitor", "reply"],
+                              "properties": {
+                                "phase": { "type": "string", "enum": ["preparation", "onset", "peak", "return", "integration"] },
+                                "visitor": { "type": "string" },
+                                "reply": { "type": "string" }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": { "description": "Prism Retreat is temporarily unavailable." }
+        }
+      }
+    },
     "/api/prism-bar/demo": {
       "post": {
         "operationId": "postPrismBarDemo",
