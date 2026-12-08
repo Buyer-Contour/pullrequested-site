@@ -39,7 +39,7 @@ const practiceLabel = /^[*_\x60]*(?:daily )?practice[*_\x60]*\s*:[*_\x60]*\s*/iu
 const leadIn = /^(?:(?:when|after|before|if|while|once|next time|from now on|at|in|on|during)\b[^,]*|[\p{L}’'-]+),\s*/iu;
 const ownClause = /^(?:I['’]m\s+going to|I(?:['’](?:ll|m|ve|d))?|we)\s+/iu;
 const modal = /^(?:will|would|can|could|may|might|must|should|shall|won['’]t|wouldn['’]t|can['’]t|couldn['’]t|shouldn['’]t)\s+/iu;
-const trailingFunction = /^(?:to|and|or|the|a|of|with|for|but)$/iu;
+const trailingFunction = /^(?:to|and|or|the|a|of|with|for|but|because|so|when|if|until|while|unless)$/iu;
 const statedShift = /^I(?:['’]ll|['’]m going to|\s+(?:will|won['’]t|now|no longer|(?:plan|intend|choose|want) to))\s+(?:not\s+)?(\p{L}+)/iu;
 const presentShift = /^I\s+(\p{L}+)/iu;
 const dimension = {
@@ -49,12 +49,12 @@ const dimension = {
   Think: /^(?:think|rethink|consider|question|reflect|check|test|weigh|compare|reason|examine)$/,
 };
 
-function completeOwnClause(clause) {
+function completeClause(clause, labelled) {
   const subject = clause.match(ownClause);
-  if (!subject) return false;
-  const predicate = clause.slice(subject[0].length).replace(modal, '');
+  if ((!subject && !labelled) || /(?:\.{2,}|…)["”’')\]]*$/u.test(clause)) return false;
+  const predicate = subject ? clause.slice(subject[0].length).replace(modal, '') : clause;
   const words = predicate.match(/[\p{L}\p{N}]+(?:['’\x2d][\p{L}\p{N}]+)*/gu) ?? [];
-  if (words.length < 2) return false;
+  if (words.length < (subject ? 2 : 3)) return false;
   return !trailingFunction.test(words.at(-1)) ||
     (words.at(-1).toLowerCase() === 'to' && /\b(?:when|if|unless|once)\s+(?:spoken|talked|listened)\s+to[.!]?$/iu.test(predicate));
 }
@@ -69,7 +69,7 @@ function guestShifts(integration) {
     for (const sentence of sentences(body)) {
       const clause = sentence.replace(leadIn, '');
       if (!eligible(sentence) || (!label && !complete(sentence)) || /\?["”’')\]]*$/u.test(sentence) ||
-          !completeOwnClause(clause)) continue;
+          !completeClause(clause, !!label)) continue;
       if (label) {
         const key = labels.find((entry) => entry.toLowerCase() === label[1].toLowerCase());
         if (!explicit.has(key)) explicit.set(key, sentence);

@@ -918,7 +918,7 @@ test('Retreat keeps a labelled shift after an introductory phrase', async () => 
 
 test('Retreat keeps the first complete main clause in the guest’s own voice', async () => {
   const visitor = [
-    'Think: My colleague thinks, I suspect, that rushing is fine.',
+    'My colleague thinks, I suspect, that rushing is fine.',
     "Think: I'll try to",
     'Think: I will pause, then ask',
     'Think: I will try a different approach.',
@@ -930,9 +930,9 @@ test('Retreat keeps the first complete main clause in the guest’s own voice', 
   assert.doesNotMatch(markdown.split('## Where it came from')[0], /colleague|try to|different approach/);
 });
 
-test('Retreat accepts brief commitments and complete passive clauses but not someone else’s plan', async () => {
+test('Retreat accepts brief commitments and complete passive clauses but does not infer someone else’s plan', async () => {
   const visitor = [
-    'Think: My colleague will take more breaks.',
+    'My colleague will take more breaks.',
     'Talk: I will listen more.',
     "Experience: I'll try to",
     'Experience: I will speak only when spoken to.',
@@ -944,6 +944,25 @@ test('Retreat accepts brief commitments and complete passive clauses but not som
   assert.doesNotMatch(prompt, /colleague|try to/);
 });
 
+test('Retreat accepts complete labelled guest statements regardless of subject', async () => {
+  const visitor = 'Believe: My work can be useful without being finished.';
+  const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
+  assert.ok(markdown.includes(visitor + '\n'));
+});
+
+test('Retreat skips labelled ellipses and dangling subordinate clauses', async () => {
+  const visitor = [
+    "Think: I'll slow down because...",
+    'Think: I will slow down until',
+    'Think: I will slow down before answering.',
+    'Talk: I will ask instead…',
+    'Talk: I will ask before assuming.',
+  ].join('\n');
+  const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
+  assert.match(markdown, /^Think: I will slow down before answering\.$/m);
+  assert.match(markdown, /^Talk: I will ask before assuming\.$/m);
+});
+
 test('Retreat takes a named practice ahead of inferred intentions', async () => {
   const visitor = 'I will wait before answering. I will read more carefully. Practice: Pause before sending the daily forecast.';
   const { markdown } = await retreatIntegrationFile({ lens: 'emberthread', turns: [{ phase: 'integration', visitor }] }, start);
@@ -953,7 +972,7 @@ test('Retreat takes a named practice ahead of inferred intentions', async () => 
 });
 
 test('Retreat does not turn a colleague’s expectations into a guest shift', async () => {
-  const visitor = 'My colleague thinks I will write the draft. Believe: My colleague thinks I will trust their draft.\nAfter I review the first page, I will question my assumption.';
+  const visitor = 'My colleague thinks I will write the draft. My colleague thinks I will trust their draft.\nAfter I review the first page, I will question my assumption.';
   const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
   assert.match(markdown, /^Think: After I review the first page, I will question my assumption\.$/m);
   assert.doesNotMatch(markdown, /^(?:Talk|Believe):/m);
