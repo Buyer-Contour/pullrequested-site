@@ -510,7 +510,7 @@ test('Retreat requires an intention and follows a distinct five-beat journey wit
   const next = { play_id: first.play_id, message: 'The room feels quieter.' };
   assert.equal((await call(next, '/api/prism-bar/play')).status, 404);
   assert.equal((await call({ ...next, visibility: 'public' })).status, 400);
-  const lines = [next.message, 'Can I keep the map? And do you know who drew it?', 'I can leave the map here.', 'Can the corner stay blank? Is it okay not to decide?'];
+  const lines = [next.message, 'Can I keep the map? And do you know who drew it?', 'I can leave the map here.', 'Can the corner stay blank? Is it okay not to decide about who drew it?'];
   let result;
   for (const message of lines) result = await (await call({ ...next, message })).json();
   assert.deepEqual(result.turns.map(({ phase }) => phase), ['preparation', 'onset', 'peak', 'return', 'integration']);
@@ -525,7 +525,10 @@ test('Retreat requires an intention and follows a distinct five-beat journey wit
   ]);
   assert.deepEqual(calls[2].messages.at(-1), { role: 'user', content: 'Capybara guest: ' + JSON.stringify(lines[1]) });
   assert.deepEqual(calls[4].messages.slice(1), [
-    ...calls[1].messages.slice(1, 3),
+    ...calls[1].messages.slice(1),
+    { role: 'assistant', content: 'Take your time.' },
+    { role: 'user', content: 'Capybara guest: ' + JSON.stringify(lines[1]) },
+    { role: 'assistant', content: 'Take your time.' },
     { role: 'user', content: 'Capybara guest: ' + JSON.stringify(lines[2]) },
     { role: 'assistant', content: 'Take your time.' },
     { role: 'user', content: 'Capybara guest: ' + JSON.stringify(lines[3]) },

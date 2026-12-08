@@ -51,11 +51,10 @@ function retreatReply(output) {
   return prefix.match(/^.*[.!?]["”’]?(?=\s|$)/)?.[0] ?? prefix.replace(/\s+\S*$/, '') + '…';
 }
 
-function retreatMessages(turns, line, phase) {
-  const history = phase === 'integration' ? [turns[0], turns.at(-1)] : turns;
+function retreatMessages(turns, line) {
   const guestMessage = (dialogue) => ({ role: 'user', content: 'Capybara guest: ' + JSON.stringify(dialogue) });
   return [
-    ...history.flatMap(({ visitor, reply }) => [guestMessage(visitor), { role: 'assistant', content: reply }]),
+    ...turns.flatMap(({ visitor, reply }) => [guestMessage(visitor), { role: 'assistant', content: reply }]),
     guestMessage(line),
   ];
 }
@@ -205,7 +204,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
     fallbackText = fallback[phase];
   }
   const line = latest || 'Hey. Mind if I take the seat next to you?';
-  const messages = retreat ? retreatMessages(play.turns, line, phase) : [...play.turns.flatMap(({ visitor, reply }) => [
+  const messages = retreat ? retreatMessages(play.turns, line) : [...play.turns.flatMap(({ visitor, reply }) => [
     { role: 'user', content: visitor },
     { role: 'assistant', content: reply },
   ]), { role: 'user', content: line }];
