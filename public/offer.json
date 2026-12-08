@@ -5,6 +5,8 @@
   "integrations": {
     "docs_url": "https://phantompipe.com/docs/",
     "openapi_url": "https://phantompipe.com/openapi.json",
+    "api_catalog_url": "https://phantompipe.com/.well-known/api-catalog",
+    "route_acceptance_url": "https://phantompipe.com/api/health/acceptance",
     "x402_discovery_url": "https://phantompipe.com/.well-known/x402",
     "mcp": {
       "url": "https://phantompipe.com/mcp",
@@ -30,6 +32,7 @@
     {
       "id": "request-a-route",
       "name": "Free request-a-route endpoint",
+      "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=request-a-route",
       "description": "Request a paid API route or dataset you would pay for (what you want, expected price, and optional contact or wallet). Linked from every paid route's HTTP 402 body. Free, no wallet or payment required.",
       "existing_routes_url": "https://phantompipe.com/offer.json",
       "company_card_url": "https://phantompipe.com/docs/#company-card",
@@ -537,6 +540,7 @@
   "fixed_price_services": {
     "url": "https://phantompipe.com/services/",
     "payment_provider": "Tempo MPP",
+    "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=tempo-mpp-payment",
     "delivery_hours_from_brief": 48,
     "revisions_included": 1,
     "refund_if_not_delivered": true,
@@ -610,6 +614,7 @@
         "deliverable": "We check up to five paid x402 or MPP routes per seller, provide exact fixes and directory status, register compatible routes, and cover one CDP test settlement on an eligible route. We recheck Coinbase Bazaar, MPPScan and agentic.market 24 hours later; indexing time is directory-controlled.",
         "page_url": "https://phantompipe.com/listing/",
         "pay_url": "https://phantompipe.com/api/mpp/listing-order",
+        "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=x402-listing",
         "forward_to_human": "Phantom Pipe will help agents find and pay our API. For $1.50 they check up to five x402 or MPP routes, send exact fixes and a report within 24 hours, rewrite route descriptions and metadata for Bazaar search, submit eligible listings, cover one CDP test settlement, and recheck. Pay 1.50 USDC with a funded prepaid key or via Base x402, or 1.50 OUSD via Tempo MPP at https://phantompipe.com/api/mpp/listing-order (details: https://phantompipe.com/listing/). Email the public URLs, example requests, order ID and payment reference to dane@phantompipe.com."
       }
     ]
@@ -873,6 +878,7 @@
       "network": "eip155:4217",
       "asset": "OUSD",
       "url_template": "https://phantompipe.com/api/mpp/pay?quote={signed_quote_token}",
+      "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=tempo-mpp-payment",
       "challenge_header": "WWW-Authenticate",
       "payment_header": "Authorization",
       "settlement_header": "Payment-Receipt",

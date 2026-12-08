@@ -1,6 +1,8 @@
 import offer from '../public/offer.json' with { type: 'json' };
 import { fxLatestDiscovery } from './fx-rate.mjs';
 import { classifyPayer, payerConfidences } from './payer-classifications.mjs';
+import { latestFxExample, paidExamples, retrievedAt } from './route-acceptance-examples.mjs';
+import { routeRequestLink } from './route-requests.mjs';
 
 export const routeAcceptancePath = '/api/health/acceptance';
 const dialect = 'https://json-schema.org/draft/2020-12/schema';
@@ -128,27 +130,141 @@ export function exampleAcceptance({ id, example_url }, url = example_url) {
   return { paid: paid[id](query), free: id === 'rival-changes' ? rivals(true) : undefined };
 }
 
+const schema = (rule) => ({ $schema: dialect, ...rule.schema });
+const delivery = (rule, example_response, http_status = 200) => ({
+  http_status, response_schema: schema(rule), ...(rule.rules && { rules: rule.rules }),
+  ...(example_response && { example_response }),
+});
+const jsonHeaders = { Accept: 'application/json' };
+const mppHeaders = { 'WWW-Authenticate': { pattern: '^Payment\\s' } };
+const paymentProblem = { status: literal(402), type: literal('https://paymentauth.org/problems/payment-required'), challengeId: text };
+const record = field({ type: 'object' }, (value) => value !== null && typeof value === 'object' && !Array.isArray(value));
+const requestWithJson = (request) => ({ ...request, headers: jsonHeaders });
+
+function challenge(request, rule, options) {
+  return { request: requestWithJson(request), http_status: 402, content_type: 'application/problem+json',
+    headers: mppHeaders, response_schema: schema(rule), ...options };
+}
+
+function payPerCallChallenge(request, amount, { discoveryOnly = false, ...options } = {}) {
+  return challenge(request, object({
+    ...paymentProblem, amount_usd: amount ? literal(amount) : positiveDecimal, docs_url: text,
+    payment_options: object({ prepaid: record, mpp: record }),
+    request_a_route: object({ url: literal(routeRequestLink.url), method: literal(routeRequestLink.method), free: literal(true) }),
+    ...(discoveryOnly && { discovery_only: literal(true), input_schema: record, example_input: record }),
+  }), { ...options, optional_headers: { 'Payment-Required': { contentEncoding: 'base64' } } });
+}
+
+const tripRequirements = {
+  'capybara-exit': 'For a payable request, replace the example rental ID and token with those returned by capybara-body, then start a locked Prism trip. The published placeholder only illustrates the URL.',
+  'capybara-tip': 'For a payable request, replace the example rental ID and token with those returned by capybara-body, then wait for the Prism trip to end. The published placeholder only illustrates the URL.',
+};
+const freeConditions = {
+  'uk-new-companies': 'An empty Companies House result returns 200 without payment.',
+  'us-new-businesses': 'An empty business filings result returns 200 without payment.',
+  'buyer-map': 'A result with no matching account returns 200 without payment.',
+  'sec-filings': 'An empty SEC filings result returns 200 without payment.',
+  'name-lookup': 'An unresolved name returns 200 without payment.',
+  'rival-changes': 'Only a report with changed fields returns 402. A baseline or unchanged week returns 200 without payment.',
+};
+
+function paidExample(route) {
+  if (route.id !== 'payer-check') return { source_retrieved_at: retrievedAt, ...paidExamples[route.id] };
+  const address = new URL(route.example_url).searchParams.get('address').toLowerCase();
+  const match = classifyPayer(address);
+  return { source_retrieved_at: retrievedAt, snapshot_date: retrievedAt.slice(0, 10), amount_usd: route.payment.amount,
+    address, chain: 'eip155:8453', known: match !== null,
+    ...(match ?? { category: null, label: null, operator: null, confidence: null, evidence_links: [] }) };
+}
+
 function publicAcceptance(route) {
   const { paid, free } = exampleAcceptance(route);
-  const schema = (rule) => ({ $schema: dialect, ...rule.schema });
-  const delivery = (rule) => ({ http_status: 200, response_schema: schema(rule), ...(rule.rules && { rules: rule.rules }) });
+  const request = { method: route.method, url: route.example_url };
+  const bareRequest = { method: route.method, url: route.url };
+  const requirement = tripRequirements[route.id];
   return {
     id: route.id,
-    request: { method: route.method, url: route.example_url },
-    paid: delivery(paid),
+    request,
+    challenge: requirement
+      ? payPerCallChallenge(bareRequest, route.payment.amount, { discoveryOnly: true })
+      : payPerCallChallenge(request, route.payment.amount, freeConditions[route.id] ? { condition: freeConditions[route.id] } : {}),
+    paid: delivery(paid, paidExample(route)),
+    ...(requirement && {
+      prerequisites: [requirement],
+      payable_challenge: payPerCallChallenge(request, new URL(request.url).searchParams.get('amount') ?? route.payment.amount,
+        { condition: requirement }),
+    }),
     ...(free && { free: delivery(free) }),
     ...(route.bare_example && route.url !== route.example_url && {
-      bare_example: { request: { method: route.method, url: route.url }, paid: delivery(exampleAcceptance(route, route.url).paid) },
+      bare_example: { request: bareRequest, challenge: payPerCallChallenge(bareRequest, route.payment.amount),
+        paid: delivery(exampleAcceptance(route, route.url).paid, { source_retrieved_at: retrievedAt, ...latestFxExample }) },
     }),
   };
 }
 
+const routeRequestOffer = offer.free_tools.find(({ id }) => id === 'request-a-route');
+const fixedOffers = offer.fixed_price_services.services;
+const listingOffer = fixedOffers.find(({ id }) => id === 'x402-listing');
+const tempoOffer = fixedOffers.find(({ id }) => id === 'agent-bill-audit');
+const tempoUrl = new URL(tempoOffer.pay_url);
+tempoUrl.search = '';
+const requestId = '00000000-0000-4000-8000-000000000000';
+
+export const additionalAcceptanceRoutes = [
+  { id: listingOffer.id, name: listingOffer.name, url: listingOffer.pay_url, docs_url: listingOffer.page_url,
+    acceptance_test: listingOffer.acceptance_test },
+  { id: 'tempo-mpp-payment', name: 'Fixed-price and issued-quote Tempo MPP payment', url: tempoUrl.href,
+    docs_url: offer.fixed_price_services.url, acceptance_test: offer.fixed_price_services.acceptance_test },
+  routeRequestOffer,
+];
+
+function additionalAcceptance(route) {
+  if (route.id === listingOffer.id) {
+    const request = { method: 'GET', url: route.url, redirect: 'follow' };
+    const amount = listingOffer.prepaid.amount;
+    return { id: route.id, request, challenge: payPerCallChallenge(request, amount),
+      prerequisites: ['Follow the initial 303 to a unique order URL; retry that final URL with the payment credential.'],
+      paid: delivery(answer({ order_id: text, amount_usd: literal(amount), offer_url: text,
+        delivery_hours_from_brief: literal(listingOffer.delivery_hours_from_brief), brief: text }),
+      { order_id: requestId, amount_usd: amount, offer_url: route.docs_url,
+        delivery_hours_from_brief: listingOffer.delivery_hours_from_brief,
+        brief: 'Email up to five public route URLs, example requests, and your order ID and payment reference to dane@phantompipe.com.',
+        source_retrieved_at: retrievedAt }) };
+  }
+  if (route.id === 'tempo-mpp-payment') {
+    const request = { method: 'GET', url: tempoOffer.pay_url, redirect: 'follow' };
+    return { id: route.id, request, challenge: challenge(request, object(paymentProblem)),
+      prerequisites: ['Follow the initial 303 and retry the final signed quote URL with Authorization: Payment.'],
+      paid: delivery(object({ quote_id: text, payment_id: text, channel: literal('mpp'), status: literal('paid'), paid_at: date }),
+        { quote_id: requestId, payment_id: '0x' + '1'.repeat(64), channel: 'mpp', status: 'paid', paid_at: retrievedAt }) };
+  }
+  const request = { method: 'GET', url: route.url };
+  return { id: route.id, request: requestWithJson(request), challenge: null,
+    free: delivery(object({ endpoint: literal(route.url), method: literal(route.method),
+      content_type: literal(route.content_type), free: literal(true), fields: record, example: record }),
+    { endpoint: route.url, method: route.method, content_type: route.content_type, free: true,
+      fields: { want: 'What you would pay for', expected_price: 'How much you would pay' }, example: route.example_json_body }),
+    submission: {
+      request: { method: route.method, url: route.url, headers: { 'Content-Type': route.content_type }, body: route.example_json_body },
+      side_effect: 'Creates a real request. Run only for an actual route suggestion, using your own details.',
+      free: delivery(object({ request_id: text, received_at: date, status: literal('received'), docs_url: literal(route.docs_url) }),
+        { request_id: requestId, received_at: retrievedAt, ...route.example_json_body, status: 'received', docs_url: route.docs_url }, 201),
+    },
+  };
+}
+
 export function readRouteAcceptance(request) {
-  if (request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } });
+  if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+  const response = (body, status = 200) => {
+    const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' };
+    return new Response(request.method === 'HEAD' ? null : JSON.stringify(body), { status, headers });
+  };
   const id = new URL(request.url).searchParams.get('route');
   if (id !== null) {
     const route = offer.pay_per_call.find((candidate) => candidate.id === id);
-    return route ? Response.json(publicAcceptance(route)) : Response.json({ error: 'route_not_found' }, { status: 404 });
+    if (route) return response(publicAcceptance(route));
+    const extra = additionalAcceptanceRoutes.find((candidate) => candidate.id === id);
+    return extra ? response(additionalAcceptance(extra)) : response({ error: 'route_not_found' }, 404);
   }
-  return Response.json({ routes: offer.pay_per_call.map(publicAcceptance) });
+  return response({ routes: offer.pay_per_call.map(publicAcceptance), additional_routes: additionalAcceptanceRoutes.map(additionalAcceptance) });
 }

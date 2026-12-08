@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { recoverMessageAddress } from 'viem';
+import offer from '../public/offer.json' with { type: 'json' };
 import { emailCheckDiscovery, emailCheckPath, emailCheckPrice } from '../workers/email-check.mjs';
 import { fxLatestDiscovery, fxRateDescription, fxRateDiscovery, fxRatePath, fxRatePrice, fxRateQuerySchema } from '../workers/fx-rate.mjs';
 import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath, ipLookupPrice } from '../workers/ip-lookup.mjs';
@@ -43,6 +44,71 @@ const env = {
 function get(path, init) {
   return site.fetch(new Request(origin + path, init), env);
 }
+
+test('RFC 9727 catalog advertises every paid route and free intake with resolvable acceptance links', async () => {
+  const { api_catalog_url, route_acceptance_url } = offer.integrations;
+  const path = new URL(api_catalog_url).pathname;
+  const link = `<${api_catalog_url}>; rel="api-catalog"`;
+  for (const method of ['GET', 'HEAD']) {
+    const home = await get('/', { method });
+    assert.equal(home.status, 200);
+    assert.equal(home.headers.get('Link'), link);
+    if (method === 'HEAD') assert.equal(await home.text(), '');
+  }
+  const head = await get(path, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('Link'), link);
+  assert.equal(await head.text(), '');
+  assert.equal((await get(path, { method: 'POST' })).headers.get('Allow'), 'GET, HEAD');
+
+  const response = await get(path);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Content-Type'), 'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"');
+  const { linkset: [catalog, ...routes] } = await response.json();
+  assert.equal(catalog.anchor, api_catalog_url);
+  const spec = await (await get('/openapi.json')).json();
+  const llms = await (await get('/llms.txt')).text();
+  const specPaidPaths = Object.entries(spec.paths).filter(([path, operations]) =>
+    path.startsWith('/api/') && Object.values(operations).some((operation) => operation.responses?.['402']))
+    .map(([path]) => origin + path);
+  const intake = offer.free_tools.find(({ id }) => id === 'request-a-route');
+  assert.deepEqual(catalog.item.map(({ href }) => href).sort(), [...specPaidPaths, intake.url].sort());
+  assert.deepEqual(routes.map(({ anchor }) => anchor), catalog.item.map(({ href }) => href));
+  const { routes: metered, additional_routes } = await (await get(new URL(route_acceptance_url).pathname)).json();
+  const contracts = new Map([...metered, ...additional_routes].map((contract) => [contract.id, contract]));
+  assert.equal(contracts.size, routes.length);
+  const offerLinks = new Set([...offer.pay_per_call, intake, offer.fixed_price_services,
+    ...offer.fixed_price_services.services, offer.quote_payment.agent_mpp]
+    .map(({ acceptance_test }) => acceptance_test).filter(Boolean));
+  await Promise.all(routes.map(async (route) => {
+    const [{ href: acceptanceLink }] = route.describedby;
+    const url = new URL(acceptanceLink);
+    assert.equal(url.origin + url.pathname, route_acceptance_url);
+    assert.ok(offerLinks.has(acceptanceLink), acceptanceLink);
+    assert.ok(llms.includes(acceptanceLink), acceptanceLink);
+    assert.ok(route['service-desc'][0].href.startsWith(offer.integrations.openapi_url + '#/paths/'));
+    assert.match(route['service-doc'][0].href, /^https:\/\/phantompipe\.com\//);
+    const single = await get(url.pathname + url.search);
+    assert.equal(single.status, 200);
+    const contract = await single.json();
+    assert.deepEqual(contract, contracts.get(url.searchParams.get('route')));
+    assert.equal(new URL(contract.request.url).pathname, new URL(route.anchor).pathname);
+    if (contract.id === intake.id) {
+      assert.equal(contract.challenge, null);
+      const descriptor = await get(new URL(contract.request.url).pathname, contract.request);
+      assert.equal(descriptor.status, contract.free.http_status);
+      assert.equal((await descriptor.json()).free, true);
+      assert.equal(contract.submission.request.method, intake.method);
+      assert.deepEqual(contract.submission.request.body, intake.example_json_body);
+      assert.equal(contract.submission.free.example_response.status, 'received');
+    } else {
+      assert.equal(contract.challenge.http_status, 402);
+      assert.ok(contract.challenge.response_schema.required.length > 0);
+      assert.equal(contract.paid.http_status, 200);
+      assert.ok(contract.paid.example_response);
+    }
+  }));
+});
 
 test('IP dataset load routes require a dedicated write token before accessing storage', async () => {
   const binding = { idFromName() { assert.fail('unauthorized requests must not access storage'); } };

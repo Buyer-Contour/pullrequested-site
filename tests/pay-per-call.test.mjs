@@ -1861,6 +1861,44 @@ test('published acceptance schemas reject contradictory sanctions and rival repo
   assert.deepEqual(rival.paid.rules, ['changed_fields must equal the number of rows with status "changed".']);
 });
 
+test('the published paid fixtures satisfy the accepted response contracts', async () => {
+  const response = await site.fetch(new Request(origin + routeAcceptancePath), {});
+  const { routes } = await response.json();
+  for (const contract of routes) {
+    const route = offer.pay_per_call.find(({ id }) => id === contract.id);
+    assert.ok(exampleAcceptance(route).paid.accepts(contract.paid.example_response), contract.id);
+    if (contract.bare_example) {
+      assert.ok(exampleAcceptance(route, route.url).paid.accepts(contract.bare_example.paid.example_response), contract.id);
+    }
+  }
+});
+
+test('published payable and discovery requests return the documented HTTP 402 shape', async () => {
+  const { request } = fixture();
+  for (const id of ['payer-check', 'capybara-exit', 'capybara-tip', 'x402-listing']) {
+    const { challenge } = await (await request(routeAcceptancePath + '?route=' + id)).json();
+    const path = new URL(challenge.request.url);
+    let response = await request(path.pathname + path.search, challenge.request);
+    if (challenge.request.redirect === 'follow') {
+      assert.equal(response.status, 303);
+      const target = new URL(response.headers.get('Location'));
+      response = await request(target.pathname + target.search, challenge.request);
+    }
+    assert.equal(response.status, challenge.http_status, id);
+    assert.equal(response.headers.get('Content-Type'), challenge.content_type);
+    for (const [header, { pattern }] of Object.entries(challenge.headers)) {
+      assert.match(response.headers.get(header), new RegExp(pattern));
+    }
+    const result = await response.json();
+    for (const field of challenge.response_schema.required) {
+      assert.ok(Object.hasOwn(result, field), field);
+      const rule = challenge.response_schema.properties[field];
+      if (Object.hasOwn(rule, 'const')) assert.equal(result[field], rule.const);
+    }
+    assert.equal(result.discovery_only, id.startsWith('capybara') ? true : undefined);
+  }
+});
+
 function enableAlerts(env, alerts, recipient = 'dane@phantompipe.com') {
   env.AGENTMAIL_API_KEY = 'test-only AgentMail key';
   return (init, status = 200) => {
