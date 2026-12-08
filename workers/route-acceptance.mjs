@@ -213,7 +213,7 @@ const requestId = '00000000-0000-4000-8000-000000000000';
 export const additionalAcceptanceRoutes = [
   { id: listingOffer.id, name: listingOffer.name, url: listingOffer.pay_url, docs_url: listingOffer.page_url,
     acceptance_test: listingOffer.acceptance_test },
-  { id: 'tempo-mpp-payment', name: 'Fixed-price and issued-quote Tempo MPP payment', url: tempoUrl.href,
+  { id: 'tempo-mpp-payment', name: 'Fixed-price Tempo MPP payment', url: tempoUrl.href,
     docs_url: offer.fixed_price_services.url, acceptance_test: offer.fixed_price_services.acceptance_test },
   routeRequestOffer,
 ];
@@ -234,7 +234,10 @@ function additionalAcceptance(route) {
   if (route.id === 'tempo-mpp-payment') {
     const request = { method: 'GET', url: tempoOffer.pay_url, redirect: 'follow' };
     return { id: route.id, request, challenge: challenge(request, object(paymentProblem)),
-      prerequisites: ['Follow the initial 303 and retry the final signed quote URL with Authorization: Payment.'],
+      prerequisites: [
+        'This example starts a fixed-price Agent Bill Audit purchase. It does not test an already-issued quote.',
+        'Follow the initial 303 and retry the final signed quote URL with Authorization: Payment.',
+      ],
       paid: delivery(object({ quote_id: text, payment_id: text, channel: literal('mpp'), status: literal('paid'), paid_at: date }),
         { quote_id: requestId, payment_id: '0x' + '1'.repeat(64), channel: 'mpp', status: 'paid', paid_at: retrievedAt }) };
   }
