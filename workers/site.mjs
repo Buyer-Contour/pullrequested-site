@@ -117,6 +117,8 @@ const pages = new Map([
   ['/samples/', '/receipts/index.html'],
   ['/prism-bar', '/prism-bar/index.html'],
   ['/prism-bar/', '/prism-bar/index.html'],
+  ['/prism-retreat', '/prism-retreat/index.html'],
+  ['/prism-retreat/', '/prism-retreat/index.html'],
   ['/thanks', '/thanks/index.html'],
   ['/thanks/', '/thanks/index.html'],
 ]);

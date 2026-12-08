@@ -848,6 +848,14 @@ test('Cloudflare serves the canonical receipts page and its samples aliases with
   assert.doesNotMatch(await csv.text(), /<!doctype html>/i);
 });
 
+test('Cloudflare serves Prism Retreat at both directory paths', async () => {
+  for (const path of ['/prism-retreat', '/prism-retreat/']) {
+    const response = await get(path);
+    assert.equal(response.status, 200, path);
+    assert.match(await response.text(), /<title>Prism Retreat/);
+  }
+});
+
 test('Cloudflare serves the lab notes at both directory paths', async () => {
   for (const path of ['/lab-notes', '/lab-notes/']) {
     const response = await get(path);
