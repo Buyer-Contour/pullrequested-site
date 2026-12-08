@@ -124,7 +124,7 @@ export async function hashToken(token) {
   return Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex');
 }
 
-async function readInput(request, fields) {
+async function readInput(request, fields, maxBodyLength = 2048) {
   const params = new URL(request.url).searchParams;
   let input;
   if (request.method === 'GET' || params.size) {
@@ -133,7 +133,7 @@ async function readInput(request, fields) {
     if ([...params.keys()].length !== Object.keys(input).length) throw new Error('invalid_query');
   } else {
     const text = request.body ? await request.text() : '';
-    if (text.length > 2048) throw new Error('invalid_body');
+    if (text.length > maxBodyLength) throw new Error('invalid_body');
     try { input = text.trim() ? JSON.parse(text) : {}; } catch { throw new Error('invalid_body'); }
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('invalid_body');
   }
@@ -336,7 +336,7 @@ export async function handleBarPlay(request, env) {
   let input;
   try {
     if (new URL(request.url).search) throw new Error();
-    input = await readInput(request, ['play_id', 'message', 'resident']) ?? {};
+    input = await readInput(request, ['play_id', 'message', 'resident'], 4096) ?? {};
   } catch { return fail('invalid_body', 400); }
   try {
     if (!await permitted(request, env, 'play')) return fail('bar_rate_limited', 429, { 'Retry-After': '60' });

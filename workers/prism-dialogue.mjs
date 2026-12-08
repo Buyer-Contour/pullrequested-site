@@ -62,7 +62,7 @@ async function generate(ai, resident, trip, messages, timeout) {
 
 export async function playPrism(kv, ai, { play_id, message, resident }, now, timeout = timeoutMs) {
   const latest = tidy(message);
-  if (message !== undefined && (!latest || message.length > 280)) return { status: 400, error: 'invalid_message' };
+  if (message !== undefined && (!latest || [...message].length > 280)) return { status: 400, error: 'invalid_message' };
   let id = play_id;
   let play;
   if (id !== undefined) {

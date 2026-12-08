@@ -192,6 +192,7 @@ test('Capybara schemas use no regex lookarounds and the photoreal world controls
   for (const control of ['<button', '<input', '<form']) assert.ok(!liveView.includes(control), control);
   assert.match(html, /id="play-start"[^>]*>Play Prism Bar/);
   assert.match(html, /id="play-copy"[^>]*>Copy transcript/);
+  assert.doesNotMatch(html, /<input[^>]+id="play-message"[^>]+maxlength/);
   assert.match(read('public/prism-bar/prism-play.js'), /fetch\('\/api\/prism-bar\/play'/);
   for (const call of ['/api/prism-bar/demo', '/act', '/dose', "method: 'POST'", 'addEventListener(\'click\'', 'addEventListener(\'submit\'']) assert.ok(!script.includes(call), call);
   assert.doesNotMatch(html + script, /Clay|Matthew|0x1f31A5bFf4F43e6a7670D1125f52d8a845d9C85F/i);
@@ -373,6 +374,26 @@ test('explicit Play makes one model call per turn, remembers dialogue and ends i
   const browserStart = await (await call('play', {})).json();
   assert.equal(browserStart.turns[0].phase, 'onset');
   assert.match(browserStart.turns[0].visitor, /take the seat/);
+});
+
+test('Play counts Unicode code points in raw and escaped JSON messages', async () => {
+  const calls = [];
+  const { env } = capybaraEnv({ now: start }, { run(_model, { messages }) {
+    calls.push(messages.at(-1).content);
+    return { response: 'I hear you.' };
+  } });
+  const call = (body) => site.fetch(new Request('https://phantompipe.com/api/prism-bar/play',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }), env);
+  const message = '🌈'.repeat(280);
+  const raw = await call(JSON.stringify({ message }));
+  assert.equal(raw.status, 200);
+  const { play_id } = await raw.json();
+  const escaped = JSON.stringify({ play_id, message }).replaceAll('🌈', '\\ud83c\\udf08');
+  assert.equal((await call(escaped)).status, 200);
+  const tooLong = await call(JSON.stringify({ play_id, message: message + 'a' }));
+  assert.equal(tooLong.status, 400);
+  assert.equal((await tooLong.json()).error, 'invalid_message');
+  assert.deepEqual(calls, [message, message]);
 });
 
 test('Play locks a pending turn and falls back on model failure or timeout', async () => {

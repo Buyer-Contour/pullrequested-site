@@ -60,8 +60,13 @@ async function takeTurn(input) {
 start.addEventListener('click', () => takeTurn({}));
 form.addEventListener('submit', (event) => {
   event.preventDefault();
-  const message = field.value.trim();
-  if (message && play && !send.disabled) takeTurn({ play_id: play.play_id, message });
+  const message = field.value;
+  if (!message.trim() || !play || send.disabled) return;
+  if ([...message].length > 280) {
+    status.textContent = 'Keep your message to 280 characters or fewer.';
+    return;
+  }
+  takeTurn({ play_id: play.play_id, message });
 });
 copy.addEventListener('click', async () => {
   try {
