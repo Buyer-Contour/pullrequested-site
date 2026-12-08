@@ -40,7 +40,7 @@ import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath } from '../workers/ip
 import { MetWeather, parseWeather, weatherDiscovery, weatherPath } from '../workers/weather.mjs';
 import site, { IpLookupData, UkCompanyResults } from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
-import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
+import { chargeForResult, PayPerCallLedger, probePaidRoute } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc, parseX402 } from '../workers/pay-per-call-x402.mjs';
 import { cdpFacilitatorUrl, signCdpJwt } from '../workers/pay-per-call-cdp.mjs';
 import { handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../workers/prepaid.mjs';
@@ -5360,6 +5360,31 @@ test('paid company card matches EDGAR and screens its name, retaining evidence a
   assert.deepEqual(await duplicate.json(), body);
   assert.equal(edgarRequests, 2);
   assert.equal(ledger.get(account).balanceUnits, '5000');
+});
+
+test('company card decodes website metadata using the header or HTML charset', async (t) => {
+  const { env } = fixture();
+  let contentType;
+  let meta;
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    if (url.hostname === 'sample.co.uk') {
+      const html = `<head>${meta}<title>Caf\xe9</title><meta name="description" content="Price: \xa3100"></head>`;
+      return new Response(Uint8Array.from(html, (ch) => ch.charCodeAt(0)), { headers: { 'Content-Type': contentType } });
+    }
+    assert.equal(url.hostname, 'cloudflare-dns.com');
+    return Response.json({ Status: 0, Answer: url.searchParams.get('type') === 'A' ? [{ type: 1, data: '1.1.1.1' }] : [] });
+  });
+  for ([contentType, meta] of [
+    ['text/html; charset=windows-1252', '<meta charset="utf-8">'],
+    ['text/html', '<meta charset="windows-1252">'],
+  ]) {
+    const { response, result } = await probePaidRoute((probe) => site.fetch(probe, env),
+      origin + companyCardPath + '?domain=sample.co.uk', 'GET');
+    assert.equal(response.status, 402);
+    assert.equal(result.website.title, 'Café');
+    assert.equal(result.website.description, 'Price: £100');
+  }
 });
 
 test('company card refuses off-domain redirects and reports missing evidence without inventing a sanctions result', async (t) => {

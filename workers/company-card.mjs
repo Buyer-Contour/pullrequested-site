@@ -7,7 +7,7 @@ import { parseSanctionsQuery, runSanctionsCheck, sanctionsCheckDiscovery, sancti
 import { registryNameKey } from './sec-filings.mjs';
 import { companiesAttribution, companiesLicenceUrl, companiesRegisterUrl, companiesSource,
   fetchCompaniesHouse } from './uk-company-query.mjs';
-import { decodeEntities, parseAttributes, readBoundedBytes, validatePublicUrl } from './web-read.mjs';
+import { decodeBoundedText, decodeEntities, parseAttributes, readBoundedBytes, validatePublicUrl } from './web-read.mjs';
 
 export const companyCardPath = '/api/mpp/company-card';
 export const companyCardDocs = 'https://phantompipe.com/docs/#company-card';
@@ -115,9 +115,10 @@ async function readWebsite(domain) {
     const response = await fetch(url.href, { redirect: 'manual', signal, headers: {
       Accept: 'text/html, application/xhtml+xml', 'User-Agent': 'Phantom Pipe dane@phantompipe.com',
     } });
-    if (response.ok && /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(response.headers.get('Content-Type') ?? '')) {
+    const contentType = response.headers.get('Content-Type');
+    if (response.ok && /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(contentType ?? '')) {
       const { bytes } = await readBoundedBytes(response.body, 96 * 1024);
-      return websiteMetadata(new TextDecoder().decode(bytes), url.href, domain);
+      return websiteMetadata(decodeBoundedText(bytes, contentType), url.href, domain);
     }
     void response.body?.cancel().catch(() => {});
     const location = response.headers.get('Location');

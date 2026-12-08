@@ -696,7 +696,7 @@ function sniffMetaCharset(bytes) {
   return null;
 }
 
-function decodeBoundedText(bytes, contentTypeHeader) {
+export function decodeBoundedText(bytes, contentTypeHeader) {
   const label = extractHeaderCharset(contentTypeHeader) || sniffMetaCharset(bytes) || 'utf-8';
   try {
     return new TextDecoder(label, { fatal: false }).decode(bytes);
