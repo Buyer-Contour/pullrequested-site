@@ -48,6 +48,18 @@ function clearDialogueLabels() {
   });
 }
 
+function transcriptSelection() {
+  const selection = globalThis.getSelection?.();
+  return selection && !selection.isCollapsed && ($('journey').contains(selection.anchorNode) || $('journey').contains(selection.focusNode)) ? selection : undefined;
+}
+
+function followLatest() {
+  // An explicit return to the tail also ends the selection that held reading.
+  transcriptSelection()?.removeAllRanges();
+  $('feed-scroll').scrollTop = $('feed-scroll').scrollHeight;
+  $('follow-live').hidden = true;
+}
+
 function paintFocus() {
   const item = currentConversation();
   const seat = focused && item ? String(selectedSeat()) : '';
@@ -176,9 +188,7 @@ function showConversation({ reset = false } = {}) {
   const samePrefix = !reset && oldLines.every((line, index) => JSON.stringify(line) === JSON.stringify(lines[index]));
   const transcript = $('journey');
   const feed = $('feed-scroll');
-  const selection = globalThis.getSelection?.();
-  const selectingText = selection && !selection.isCollapsed && transcript.contains(selection.anchorNode);
-  const followTail = reset || (!selectingText && feed.scrollHeight - feed.scrollTop - feed.clientHeight < 64);
+  const followTail = reset || (!transcriptSelection() && feed.scrollHeight - feed.scrollTop - feed.clientHeight < 64);
   const oldTurnCount = transcript.children.length;
   if (!samePrefix) transcript.replaceChildren(...drawTurns(item?.turns ?? [], nameOf(item), item?.guide ?? 'Mira'));
   else transcript.append(...drawTurns((item?.turns ?? []).slice(transcript.children.length), nameOf(item), item?.guide ?? 'Mira'));
@@ -384,8 +394,8 @@ $('scene-seats').addEventListener('click', (event) => {
 });
 $('circle-view').addEventListener('click', () => { focused = false; paintFocus(); clearDialogueLabels(); $('scene-seats').children[selectedSeat()].focus(); });
 $('feed-scroll').addEventListener('scroll', () => { const feed = $('feed-scroll'); $('follow-live').hidden = !lines.length || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 64; });
-$('follow-live').addEventListener('click', () => { $('feed-scroll').scrollTop = $('feed-scroll').scrollHeight; $('follow-live').hidden = true; });
-$('return-live').addEventListener('click', () => { pause(); observing = true; lineIndex = Math.max(0, lines.length - 1); paintLine(); $('feed-scroll').scrollTop = $('feed-scroll').scrollHeight; $('follow-live').hidden = true; });
+$('follow-live').addEventListener('click', followLatest);
+$('return-live').addEventListener('click', () => { pause(); observing = true; lineIndex = Math.max(0, lines.length - 1); paintLine(); followLatest(); });
 $('previous-line').addEventListener('click', () => { pause(); observing = false; lineIndex = Math.max(0, lineIndex - 1); paintLine(); });
 $('next-line').addEventListener('click', () => { pause(); observing = false; lineIndex = Math.max(0, Math.min(lines.length - 1, lineIndex + 1)); paintLine(); });
 $('play-lines').addEventListener('click', () => {

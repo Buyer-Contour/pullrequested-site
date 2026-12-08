@@ -65,7 +65,7 @@ async function audience(route) {
     get, timers, requests, events, state: context.app.state,
     start: context.app.startWatching,
     select: context.app.selectPublic,
-    selectText(node) { selection = { isCollapsed: false, anchorNode: node }; },
+    selectText(node) { selection = { isCollapsed: false, anchorNode: node, removeAllRanges() { selection = undefined; } }; },
     async refresh() { await context.app.refreshWatch(); },
     async click(id) { await get(id).listeners.click({}); },
     tick(id) { const timer = timers.get(id); assert.ok(timer, `timer ${id} exists`); timers.delete(id); clock += timer.ms; timer.fn(); },
@@ -246,6 +246,11 @@ test('Reading or selecting older dialogue pauses feed scrolling without stopping
   await ui.refresh();
   assert.equal(ui.get('journey').firstChild, selectedTurn);
   assert.equal(ui.get('feed-scroll').scrollTop, 900, 'selecting text also holds the reading position');
+  await ui.click('follow-live');
+  assert.equal(ui.get('feed-scroll').scrollTop, 1500);
+  data.detail = receipt('live', [...data.detail.turns, { phase: 'return', visitor: 'Following again.', reply: 'Here together.' }]);
+  await ui.refresh();
+  assert.equal(ui.get('feed-scroll').scrollTop, 2100, 'Jump to latest resumes automatic following after a selection');
 });
 
 test('Expired public journeys clear their transcript and disable copying', async () => {
