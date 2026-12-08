@@ -201,7 +201,7 @@ function paintWatch() {
   for (const [id, button] of existing) {
     if (!items.some((item) => item.id === id)) button.remove();
   }
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
     let button = existing.get(item.id);
     if (!button) {
       button = document.createElement('button');
@@ -209,8 +209,9 @@ function paintWatch() {
       button.dataset.id = item.id;
       button.append(document.createElement('span'), document.createElement('small'));
       button.addEventListener('click', () => selectPublic(item.id));
-      $('watch-list').append(button);
     }
+    const next = $('watch-list').children[index];
+    if (next !== button) $('watch-list').insertBefore(button, next ?? null);
     const mat = seatSessions.findIndex((seat) => seat?.id === item.id);
     button.firstChild.textContent = `${nameOf(item)} & ${item.guide ?? 'Mira'}`;
     button.lastChild.textContent = `${mat === -1 ? '' : `Mat ${mat + 1} · `}${lensNames[item.lens] ?? 'Journey'} · ${item.status === 'queued' ? 'Queued' : item.status === 'live' ? 'Live' : 'Replay'} · ${item.turns.length}/5 turns`;

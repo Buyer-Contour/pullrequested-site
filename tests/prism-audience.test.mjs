@@ -19,6 +19,7 @@ async function audience(route) {
       get lastChild() { return this.children.at(-1); },
       append(...children) { this.children.push(...children); for (const child of children) if (typeof child === 'object') child.parentElement = this; },
       replaceChildren(...children) { this.replacements = (this.replacements ?? 0) + 1; this.children = []; this.append(...children); },
+      insertBefore(child, next) { if (child.parentElement) child.remove(); this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, child); child.parentElement = this; },
       remove() { this.parentElement.children = this.parentElement.children.filter((child) => child !== this); },
       setAttribute(name, value) { this.attributes[name] = String(value); },
       removeAttribute(name) { delete this.attributes[name]; },
@@ -61,7 +62,7 @@ async function audience(route) {
 }
 
 function server(initial) {
-  const data = { detail: initial, start: initial, status: 200, startStatus: 202, starts: 0 };
+  const data = { detail: initial, start: initial, status: 200, startStatus: 202, starts: 0, sessions: [] };
   data.route = async (url, options) => {
     if (url.endsWith('/reports')) return { body: { reports: [] } };
     if (url.endsWith('/start')) {
@@ -70,7 +71,7 @@ function server(initial) {
       assert.equal(options.body, '{}');
       return { status: data.startStatus, body: data.start, headers: { 'Retry-After': '60' } };
     }
-    if (url.endsWith('/watch')) return { body: { sessions: [] } };
+    if (url.endsWith('/watch')) return { body: { sessions: data.sessions } };
     if (url.endsWith('/watch/public-agent')) return { status: data.status, body: data.detail };
     throw new Error(`Unexpected route: ${url}`);
   };
@@ -138,6 +139,19 @@ test('A reader waiting at the live edge advances only when a new turn actually a
   assert.equal(ui.state().lineIndex, 2);
   assert.equal(ui.get('stage-text').textContent, data.detail.turns[1].visitor);
   assert.equal(ui.state().playing, true, 'an ended server journey still plays all unread lines');
+});
+
+test('A newly invited guest appears first without replacing older guest buttons', async () => {
+  const data = server(receipt('queued'));
+  data.sessions = [{ ...receipt('ended', [first]), id: 'older-agent' }];
+  const ui = await audience(data.route);
+  const older = ui.get('watch-list').firstChild;
+  await ui.start();
+  assert.equal(ui.get('watch-list').firstChild.dataset.id, 'public-agent');
+  assert.equal(ui.get('watch-list').children[1], older);
+  await ui.refresh();
+  assert.equal(ui.get('watch-list').firstChild.dataset.id, 'public-agent');
+  assert.equal(ui.get('watch-list').children[1], older);
 });
 
 test('Expired public journeys clear their transcript and disable copying', async () => {
