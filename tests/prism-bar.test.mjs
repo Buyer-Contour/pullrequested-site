@@ -132,6 +132,36 @@ test('Watch aborts a stalled guest call and uses the persona fallback without en
   assert.equal(live.turns[0].visitor, 'I want to leave room for what I cannot repair.');
 });
 
+test('Watch trims truncated guest and Mira output to whole sentences and falls back without one', async () => {
+  const clock = { now: start };
+  const responses = [
+    { guest: 'I want to stay a while.', mira: '“Set your paws down.” I can', miraFinish: 'length' },
+    { guest: 'The thread is taut. The next stitch and we', mira: 'I can hear the thread. You could' },
+    { guest: 'My hands feel', guestFinish: 'length', mira: 'It might be that', miraFinish: 'length' },
+  ];
+  let step = 0;
+  const { env, object } = capybaraEnv(clock, { run(_, input) {
+    const guest = input.messages[0].content.startsWith('Roleplay');
+    const turn = responses[step];
+    assert.equal(input.max_completion_tokens, guest ? 400 : 120);
+    return { choices: [{ message: { content: guest ? turn.guest : turn.mira },
+      finish_reason: guest ? turn.guestFinish : turn.miraFinish }] };
+  } });
+  const { id } = await (await queueWatch(env)).json();
+  for (; step < responses.length; step++) {
+    clock.now += 10_000;
+    await object.alarm();
+  }
+  const { turns } = await (await site.fetch(new Request(watchBase + '/' + id), env)).json();
+  assert.deepEqual(turns.slice(0, 2), [
+    { phase: 'preparation', visitor: responses[0].guest, reply: '“Set your paws down.”' },
+    { phase: 'onset', visitor: 'The thread is taut.', reply: 'I can hear the thread.' },
+  ]);
+  assert.notEqual(turns[2].visitor, responses[2].guest);
+  assert.ok(turns[2].visitor);
+  assert.equal(turns[2].reply, 'I’m here with what you shared: “' + turns[2].visitor + '” Take your time.');
+});
+
 test('Watch enforces IP, autonomous and shared start caps', async () => {
   const clock = { now: start };
   const { env, object, values } = capybaraEnv(clock);
@@ -835,7 +865,7 @@ test('Retreat distinguishes quiet actions from spoken answers across reply forma
   ];
   let content;
   const { env } = capybaraEnv({ now: start }, { run() {
-    return { choices: [{ message: { content } }] };
+    return { choices: [{ message: { content }, finish_reason: 'stop' }] };
   } });
   for (const [output, expected] of cases) {
     content = output;

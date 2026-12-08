@@ -1,6 +1,15 @@
 export const prismModel = '@cf/google/gemma-4-26b-a4b-it';
 export const timeoutMs = 12_000;
 
+export function finishPrismText(text, reason) {
+  const truncated = reason === 'length' || reason === 'max_tokens' ||
+    (reason == null && !!text && !/[.!?…"”’'»]$/u.test(text));
+  if (!truncated) return { text, truncated };
+  const sentences = text.matchAll(/[.!?]+["”’'»)\]]*(?=\s|$)/gu);
+  const last = Array.from(sentences).at(-1);
+  return { text: last ? text.slice(0, last.index + last[0].length) : '', truncated };
+}
+
 export function runPrismAI(ai, model, input, parse, { timeout = timeoutMs, hedgeAfterMs = 5000, invalidReason = 'empty_response' } = {}) {
   const started = Date.now();
   return new Promise((resolve) => {

@@ -1,5 +1,5 @@
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
-import { prismModel, runPrismAI, timeoutMs } from './prism-ai.mjs';
+import { finishPrismText, prismModel, runPrismAI, timeoutMs } from './prism-ai.mjs';
 import { integrationShifts, retreatIntegrationFile } from './prism-integration.mjs';
 import { guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPresenceReply, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
 
@@ -46,9 +46,7 @@ Answer the visitor's actual latest line first. Remember useful details from earl
 Reply with just one or two short spoken sentences, under 280 characters. No speaker labels, stage directions, or phase names.`;
 }
 
-function retreatReply(output) {
-  const { text } = unwrapRetreatEmphasis(output);
-  const spoken = text === output ? output.replace(/^(?:\*[^*]+\*\s*)+/, '') || output : text;
+function retreatReply(spoken) {
   const chars = [...spoken];
   if (chars.length <= 280) return spoken;
   const prefix = chars.slice(0, 279).join('');
@@ -73,15 +71,31 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
     prompt_chars: input.messages.reduce((total, { content }) => total + content.length, 0),
     max_completion_tokens: input.max_completion_tokens,
   } : {};
+  let rejectedTruncation = false;
   const { value, reason, winner, hedged, elapsed_ms } = await runPrismAI(ai, prismModel, input, (result) => {
-    const content = result?.choices?.[0]?.message?.content;
+    const choice = result?.choices?.[0];
+    const content = choice?.message?.content;
     const output = tidy(content);
-    const spoken = retreat ? retreatReply(output) : output.slice(0, 280).trim();
-    const silent = retreat && typeof content === 'string' && (isRetreatSilence(output) || isRetreatSilence(spoken));
-    const text = silent ? '' : spoken;
-    if (silent || text) return { text, usage: result?.usage };
+    if (!retreat) {
+      if (output) return { text: output.slice(0, 280).trim(), usage: result?.usage };
+      return;
+    }
+    const unwrapped = unwrapRetreatEmphasis(output).text;
+    const spoken = unwrapped === output ? output.replace(/^(?:\*[^*]+\*\s*)+/, '') || output : unwrapped;
+    if (typeof content === 'string' && (isRetreatSilence(output) || isRetreatSilence(spoken))) {
+      return { text: '', truncated: false, usage: result?.usage };
+    }
+    const { text, truncated } = finishPrismText(spoken, choice?.finish_reason);
+    if (!text) {
+      rejectedTruncation ||= truncated;
+      return;
+    }
+    const reply = retreatReply(text);
+    return { text: isRetreatSilence(reply) ? '' : reply, truncated, usage: result?.usage };
   }, { timeout });
-  const timing = { phase, model: prismModel, winner, hedged, elapsed_ms, ...metrics };
+  const timing = { phase, model: prismModel, winner, hedged, elapsed_ms, ...metrics,
+    ...(retreat && { truncated: value?.truncated ?? rejectedTruncation }),
+  };
   if (!value) {
     console.warn('prism_model_fallback', { ...timing, reason });
     return { text: retreat && reason === 'timeout' ? '' : fallbackText, source: 'fallback' };
