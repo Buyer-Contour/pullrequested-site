@@ -1,4 +1,4 @@
-import { conversationLines } from './show-model.js';
+import { conversationLines, clearLabelRects } from './show-model.js';
 
 const $ = (id) => document.getElementById(id);
 const intake = $('intake');
@@ -33,23 +33,16 @@ function selectedSeat() {
 function clearDialogueLabels() {
   const bubble = $('stage-line').getBoundingClientRect();
   const room = $('scene-viewport').getBoundingClientRect();
-  for (const label of document.querySelectorAll('.mat-label')) {
+  const labels = [...document.querySelectorAll('.mat-label')];
+  for (const label of labels) {
     label.style.removeProperty('--clear-x');
     label.style.removeProperty('--clear-y');
-    const rect = label.getBoundingClientRect();
-    const gap = 10;
-    if (rect.right < bubble.left - gap || rect.left > bubble.right + gap ||
-        rect.bottom < bubble.top - gap || rect.top > bubble.bottom + gap) continue;
-    const candidates = [bubble.left - gap - rect.right, bubble.right + gap - rect.left]
-      .filter((dx) => rect.left + dx >= room.left + gap && rect.right + dx <= room.right - gap)
-      .sort((a, b) => Math.abs(a) - Math.abs(b));
-    if (candidates.length) label.style.setProperty('--clear-x', `${candidates[0]}px`);
-    else {
-      const above = bubble.top - gap - rect.bottom;
-      const below = bubble.bottom + gap - rect.top;
-      label.style.setProperty('--clear-y', `${rect.top + above >= room.top + gap ? above : below}px`);
-    }
   }
+  const offsets = clearLabelRects(bubble, room, labels.map((label) => label.getBoundingClientRect()));
+  labels.forEach((label, index) => {
+    label.style.setProperty('--clear-x', `${offsets[index].x}px`);
+    label.style.setProperty('--clear-y', `${offsets[index].y}px`);
+  });
 }
 
 function sceneSpeaker(role) {

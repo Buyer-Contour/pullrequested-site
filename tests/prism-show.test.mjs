@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationLines } from '../public/prism-retreat/show-model.js';
+import { conversationLines, clearLabelRects } from '../public/prism-retreat/show-model.js';
+
+test('Wide dialogue never pushes two occupied mat labels onto each other', () => {
+  for (const width of [360, 653, 976, 1200]) {
+    const room = { left: 0, top: 0, width, height: 570 };
+    const bubble = { left: Math.max(12, width / 2 - 185), top: 210, width: Math.min(370, width - 24), height: 190 };
+    const labels = [[.65, 235], [.5, 465], [.35, 235], [.35, 140], [.5, 100], [.65, 140]]
+      .map(([x, top]) => ({ left: width * x - 80, top, width: 160, height: 30 }));
+    const offsets = clearLabelRects(bubble, room, labels);
+    const placed = labels.map((r, i) => ({ ...r, left: r.left + offsets[i].x, top: r.top + offsets[i].y }));
+    const overlaps = (a, b) => a.left < b.left + b.width && a.left + a.width > b.left && a.top < b.top + b.height && a.top + a.height > b.top;
+    placed.forEach((r, i) => {
+      assert.ok(!overlaps(r, bubble), `label ${i} covers dialogue at ${width}px`);
+      assert.ok(r.left >= 0 && r.left + r.width <= width && r.top >= 0 && r.top + r.height <= room.height);
+      placed.slice(i + 1).forEach((other) => assert.ok(!overlaps(r, other), `two labels overlap at ${width}px`));
+    });
+  }
+});
 
 test('Circle playback preserves speaker order and renders silence as presence, not invented dialogue', () => {
   assert.deepEqual(conversationLines([
