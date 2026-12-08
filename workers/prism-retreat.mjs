@@ -49,17 +49,26 @@ After preparation, listen by default. For a free-flowing stream, including fragm
 When speaking, use one or two short sentences, at most 35 words and under 280 characters. No narration, stage directions, speaker labels, or phase names.`;
 }
 
+const quietState = /^(?:(?:sit|sits|sat|stay|stays|stayed|remain|remains|remained|am|is|was) )?(?:quiet(?:ly)?|silent(?:ly)?|still|in silence)(?: present)?$/;
+const quietAction = /^(?:simply )?(?:listen(?:s|ed|ing)?|sit(?:s|ting)?|sat|breath(?:e[sd]?|ing)|nod(?:s|ded|ding)?|paus(?:e[sd]?|ing)|rest(?:s|ed|ing)?|takes? a (?:slow |deep )?breath)(?: (?:quietly|silently|slowly|still|in silence|with (?:you|the guest)|without (?:a word|speaking|replying|saying (?:a word|anything))))*$/;
+const noSpokenReply = /^(?:(?:say|says|said) nothing|(?:offers?|offered|gives?|gave) no (?:reply|response))$/;
+
 export function isRetreatSilence(reply) {
-  const text = reply.trim().toLowerCase().replaceAll('’', "'").replace(/^mira:\s*/, '');
-  const emphasis = text.match(/^(\*{1,3}|_{1,3})([^*_]+)\1[.!…]*$/);
-  const line = (emphasis?.[2] ?? text).trim();
-  if (!line || line === silentReply.toLowerCase()) return true;
-  if (emphasis || /^(?:\([^()]+\)|\[[^\[\]]+\])[.!…]*$/.test(line)) return true;
-  const narration = line.match(/^(?:mira|she) (.+?)[.!…]*$/)?.[1];
-  if (!narration) return false;
-  return /^(?:simply )?(?:listens|listened)(?:,? (?:but |and )?(?:does not|doesn't|did not|didn't) speak)?$/.test(narration)
-    || /^(?:simply )?(?:listens|listened|sits|sat|waits|waited|stays|stayed|remains|remained|is|was)(?: (?:present|with (?:you|the guest)))?,? (?:quietly(?: present)?|quiet|silently|silent|in silence|without (?:a word|speaking|replying|responding|saying (?:a word|anything)))$/.test(narration)
-    || /^(?:(?:says|said) nothing|(?:offers|offered|gives|gave) no (?:reply|response)|(?:does not|doesn't|did not|didn't) (?:speak|reply|respond))$/.test(narration);
+  const text = reply.trim().toLowerCase().replace(/^mira:\s*/, '');
+  if (!text) return true;
+  let marker = text;
+  for (let wrapped; (wrapped = marker.match(/^(\*+|_+|~~|`+)(.+)\1$/)); ) {
+    marker = wrapped[2].trim();
+  }
+  if (marker === silentReply.toLowerCase()) return true;
+
+  const stage = text.match(/^(?:\(([^()]+)\)|\[([^\[\]]+)\]|\*([^*]+)\*|_([^_]+)_)[.!…]*$/);
+  const wrappedAction = stage?.slice(1).find(Boolean);
+  const narration = text.match(/^(?:mira|she) (.+?)[.!…]*$/)?.[1];
+  if (wrappedAction === undefined && narration === undefined) return false;
+  const action = wrappedAction === undefined ? narration : wrappedAction.trim().replace(/[.!…]+$/, '').replace(/^(?:mira|she|i) /, '');
+  if (/["'‘’“”«»?]/.test(action)) return false;
+  return quietState.test(action) || quietAction.test(action) || noSpokenReply.test(action) || (wrappedAction !== undefined && action === 'silence');
 }
 
 export const retreatHistoryReply = (reply) => isRetreatSilence(reply) ? silentReply : reply;

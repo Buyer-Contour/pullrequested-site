@@ -47,7 +47,7 @@ Reply with just one or two short spoken sentences, under 280 characters. No spea
 }
 
 function retreatReply(output) {
-  const spoken = output.replace(/^(?:\*[^*]+\*\s*)+/, '');
+  const spoken = output.replace(/^(?:\*[^*]+\*\s*)+/, '') || output;
   const chars = [...spoken];
   if (chars.length <= 280) return spoken;
   const prefix = chars.slice(0, 279).join('');
