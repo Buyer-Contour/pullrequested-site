@@ -5,6 +5,11 @@
 ## First call
 
 Free hourly route status: [GET /api/health/routes](https://phantompipe.com/api/health/routes). It checks payment challenges and example answers without paying; `ok_free` means the weekly rival report correctly had no paid changes.
+
+Independent paid delivery checks: [Phantom Pipe’s Settled seller record](https://settled.tools/s/0xd95c1942dce3c8622acdb0436b4bc9e93b3e0765) shows dated checks and their Base settlement receipts.
+
+[![Checked by Settled: Phantom Pipe seller record](https://settled.tools/badge/seller/0xd95c1942dce3c8622acdb0436b4bc9e93b3e0765.svg)](https://settled.tools/s/0xd95c1942dce3c8622acdb0436b4bc9e93b3e0765)
+
 Discover endpoints in the [RFC 9727 API catalog](https://phantompipe.com/.well-known/api-catalog). The [acceptance-test index](https://phantompipe.com/api/health/acceptance) and the per-route links below are free to read. Each paid test specifies the request, expected 402 shape, and an illustrative paid response. Follow any listed prerequisites before spending. The free request-a-route test uses GET for a read-only check; POST only to submit an actual suggestion.
 
 - Company and market data: [uk-new-companies](https://phantompipe.com/api/health/acceptance?route=uk-new-companies) · [uk-company](https://phantompipe.com/api/health/acceptance?route=uk-company) · [us-new-businesses](https://phantompipe.com/api/health/acceptance?route=us-new-businesses) · [rival-changes](https://phantompipe.com/api/health/acceptance?route=rival-changes) · [buyer-map](https://phantompipe.com/api/health/acceptance?route=buyer-map) · [sec-filings](https://phantompipe.com/api/health/acceptance?route=sec-filings).

@@ -38,6 +38,17 @@ test('public assets and payment fragments use the Phantom Pipe brand', () => {
   assert.ok(read('public/sitemap.xml').includes('<loc>https://phantompipe.com/quote</loc>'));
 });
 
+test('the homepage and agent guide link the official Settled badge to the seller record', () => {
+  const wallet = '0xd95c1942dce3c8622acdb0436b4bc9e93b3e0765';
+  const record = `https://settled.tools/s/${wallet}`;
+  const badge = `https://settled.tools/badge/seller/${wallet}.svg`;
+  const alt = 'Checked by Settled: Phantom Pipe seller record';
+  assert.ok(read('public/index.html').includes(`href="${record}"><img src="${badge}" alt="${alt}"`));
+  const llms = read('public/llms.txt');
+  assert.ok(llms.includes(`[Phantom Pipe’s Settled seller record](${record})`));
+  assert.ok(llms.includes(`[![${alt}](${badge})](${record})`));
+});
+
 test('wallet-check discovery pages link to Settled’s paid delivery receipt', () => {
   const receipt = 'https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check';
   const docs = read('public/docs/index.html').split('id="wallet-check"')[1].split('</section>')[0];
