@@ -616,6 +616,23 @@ test('Retreat preserves brief spoken answers and distinguishes stage directions 
   assert.deepEqual(watch.sessions[0].turns.map(({ reply }) => reply), expected);
 });
 
+test('Retreat keeps wrapped silence markers and first-person stage directions out of dialogue', async () => {
+  const replies = [' **[SILENCE]** ', '_ [SILENCE] _', '(I sit quietly.)', '*I sit quietly.*', '[I stay quiet.]'];
+  const { env } = capybaraEnv({ now: start }, { run() {
+    return { choices: [{ message: { content: replies.shift() } }] };
+  } });
+  const call = async (input) => (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }), env)).json();
+  let result = await call({ lens: 'emberthread', visibility: 'public', message: 'Can we sit together?' });
+  for (let i = 0; i < 4; i++) result = await call({ play_id: result.play_id, message: 'Still here.' });
+  assert.equal(result.remaining_turns, 0);
+  assert.ok(result.turns.every(({ reply, source }) => reply === '' && source === 'model'));
+  assert.equal(result.share_text.match(/◌ Mira · Quiet presence/g).length, 5);
+  const watch = await (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/watch'), env)).json();
+  assert.ok(watch.sessions[0].turns.every(({ reply }) => reply === ''));
+});
+
 test('Retreat renders quiet and spoken turns differently for both transcript views', () => {
   function element() {
     return {

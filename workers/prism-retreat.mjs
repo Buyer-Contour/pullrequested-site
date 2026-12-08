@@ -51,13 +51,13 @@ When speaking, use one or two short sentences, at most 35 words and under 280 ch
 
 export function isRetreatSilence(reply) {
   const text = reply.trim().toLowerCase().replaceAll('’', "'").replace(/^mira:\s*/, '');
-  if (!reply.trim() || text === silentReply.toLowerCase()) return true;
-  const stage = text.match(/^(?:\(([^()]*)\)|\[([^\[\]]*)\]|(\*{1,2}|_{1,2})([^*_]+)\3)[.!…]*$/);
-  const line = (stage ? (stage[1] ?? stage[2] ?? stage[4]) : text).trim().replace(/[.!…]+$/, '');
-  const narration = line.replace(/^(?:mira|she) /, '');
-  if (!stage && narration === line) return false;
-  return (stage && /^(?:silence|silent|quiet presence|no (?:reply|response))$/.test(line))
-    || /^(?:simply )?(?:listens|listened)(?:,? (?:but |and )?(?:does not|doesn't|did not|didn't) speak)?$/.test(narration)
+  const emphasis = text.match(/^(\*{1,3}|_{1,3})([^*_]+)\1[.!…]*$/);
+  const line = (emphasis?.[2] ?? text).trim();
+  if (!line || line === silentReply.toLowerCase()) return true;
+  if (emphasis || /^(?:\([^()]+\)|\[[^\[\]]+\])[.!…]*$/.test(line)) return true;
+  const narration = line.match(/^(?:mira|she) (.+?)[.!…]*$/)?.[1];
+  if (!narration) return false;
+  return /^(?:simply )?(?:listens|listened)(?:,? (?:but |and )?(?:does not|doesn't|did not|didn't) speak)?$/.test(narration)
     || /^(?:simply )?(?:listens|listened|sits|sat|waits|waited|stays|stayed|remains|remained|is|was)(?: (?:present|with (?:you|the guest)))?,? (?:quietly(?: present)?|quiet|silently|silent|in silence|without (?:a word|speaking|replying|responding|saying (?:a word|anything)))$/.test(narration)
     || /^(?:(?:says|said) nothing|(?:offers|offered|gives|gave) no (?:reply|response)|(?:does not|doesn't|did not|didn't) (?:speak|reply|respond))$/.test(narration);
 }
