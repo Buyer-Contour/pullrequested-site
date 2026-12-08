@@ -3,7 +3,7 @@ import { drug, tripSeconds, tripState } from './prism-engine.mjs';
 const prismModel = '@cf/google/gemma-4-26b-a4b-it';
 const sessionMs = 15 * 60_000;
 const playsPerDay = 60;
-const timeoutMs = 4500;
+const timeoutMs = 12_000;
 const indexKey = 'prism-play:index';
 const playKey = (id) => 'prism-play:' + id;
 
@@ -43,7 +43,13 @@ Reply with just one or two short spoken sentences, under 280 characters. No spea
 }
 
 async function generate(ai, resident, trip, messages, timeout) {
-  if (!ai) return { text: fallback[trip.phase], source: 'fallback' };
+  const started = Date.now();
+  const fallbackReply = (reason) => {
+    console.warn('prism_model_fallback', { reason, phase: trip.phase, model: prismModel, elapsed_ms: Date.now() - started });
+    return { text: fallback[trip.phase], source: 'fallback' };
+  };
+  if (!ai) return fallbackReply('missing_binding');
+  const deadline = Symbol();
   let timer;
   try {
     const result = await Promise.race([
@@ -52,16 +58,16 @@ async function generate(ai, resident, trip, messages, timeout) {
         max_completion_tokens: 120,
         chat_template_kwargs: { enable_thinking: false },
       }),
-      new Promise((resolve) => { timer = setTimeout(resolve, timeout); }),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(deadline), timeout); }),
     ]);
+    if (result === deadline) return fallbackReply('timeout');
     const text = tidy(result?.choices?.[0]?.message?.content).slice(0, 280).trim();
-    if (text) return { text, source: 'model' };
+    return text ? { text, source: 'model' } : fallbackReply('empty_response');
   } catch {
-    // A provider failure should not interrupt the session.
+    return fallbackReply('provider_error');
   } finally {
     clearTimeout(timer);
   }
-  return { text: fallback[trip.phase], source: 'fallback' };
 }
 
 export async function playPrism(kv, ai, { play_id, message, resident }, now, timeout = timeoutMs) {
