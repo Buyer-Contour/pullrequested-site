@@ -430,7 +430,7 @@ function say(world, capy, text, target, now) {
   for (const other of listeners) {
     other.heard = [...(other.heard ?? []), message].slice(-heardLimit);
     if (!other.controller && target === other && !(other.replies ?? []).some(({ to }) => to === capy.id)) {
-      other.replies = [...(other.replies ?? []), { to: capy.id, at: now + 2500 }].slice(-4);
+      other.replies = [...(other.replies ?? []), { to: capy.id, at: now + 2500 }];
     }
   }
   return listeners.map(({ id, name }) => ({ id, name }));
