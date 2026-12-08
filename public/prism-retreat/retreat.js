@@ -144,7 +144,11 @@ function showConversation({ reset = false, autoplay = false } = {}) {
     lineIndex = Math.max(0, oldLines.length);
     awaitingNext = false;
   }
-  $('journey').replaceChildren(...drawTurns(item?.turns ?? [], nameOf(item), item?.guide ?? 'Mira'));
+  // Preserve selected transcript text even when later turns arrive.
+  const samePrefix = !reset && oldLines.every((line, index) => JSON.stringify(line) === JSON.stringify(lines[index]));
+  const transcript = $('journey');
+  if (!samePrefix) transcript.replaceChildren(...drawTurns(item?.turns ?? [], nameOf(item), item?.guide ?? 'Mira'));
+  else transcript.append(...drawTurns((item?.turns ?? []).slice(transcript.children.length), nameOf(item), item?.guide ?? 'Mira'));
   $('transcript-context').textContent = item ? `${nameOf(item)} · ${item.turns.length}/5 turns` : 'Nothing spoken yet';
   $('scene-context').textContent = item ? `${nameOf(item)} · ${lensNames[item.lens] ?? 'Journey'}` : 'Mira · spirit guide';
   $('room-state').textContent = item ? item.status === 'queued' ? 'Guest on the way' : isRunning(item) ? 'Live in the circle' : 'Journey replay' : 'The lantern room';
@@ -194,7 +198,10 @@ function paintWatch() {
   paintSeats();
   const items = availableSessions();
   const existing = new Map([...$('watch-list').children].map((button) => [button.dataset.id, button]));
-  $('watch-list').replaceChildren(...items.map((item) => {
+  for (const [id, button] of existing) {
+    if (!items.some((item) => item.id === id)) button.remove();
+  }
+  for (const item of items) {
     let button = existing.get(item.id);
     if (!button) {
       button = document.createElement('button');
@@ -202,13 +209,13 @@ function paintWatch() {
       button.dataset.id = item.id;
       button.append(document.createElement('span'), document.createElement('small'));
       button.addEventListener('click', () => selectPublic(item.id));
+      $('watch-list').append(button);
     }
     const mat = seatSessions.findIndex((seat) => seat?.id === item.id);
     button.firstChild.textContent = `${nameOf(item)} & ${item.guide ?? 'Mira'}`;
     button.lastChild.textContent = `${mat === -1 ? '' : `Mat ${mat + 1} · `}${lensNames[item.lens] ?? 'Journey'} · ${item.status === 'queued' ? 'Queued' : item.status === 'live' ? 'Live' : 'Replay'} · ${item.turns.length}/5 turns`;
     button.setAttribute('aria-pressed', item.id === selectedId);
-    return button;
-  }));
+  }
   const active = items.filter(({ status }) => status === 'live').length;
   $('live-count').textContent = active;
   $('watch-status').textContent = updatesUnavailable ? 'Live updates are unavailable. Retrying shortly.' : items.length ? 'Select a guest below or their numbered mat.' : 'The room is quiet. Press Watch to invite an agent.';

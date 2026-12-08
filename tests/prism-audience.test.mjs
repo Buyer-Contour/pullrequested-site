@@ -17,8 +17,9 @@ async function audience(route) {
       style: { setProperty() {}, removeProperty() {} },
       get firstChild() { return this.children[0]; },
       get lastChild() { return this.children.at(-1); },
-      append(...children) { this.children.push(...children); },
-      replaceChildren(...children) { this.children = children; },
+      append(...children) { this.children.push(...children); for (const child of children) if (typeof child === 'object') child.parentElement = this; },
+      replaceChildren(...children) { this.replacements = (this.replacements ?? 0) + 1; this.children = []; this.append(...children); },
+      remove() { this.parentElement.children = this.parentElement.children.filter((child) => child !== this); },
       setAttribute(name, value) { this.attributes[name] = String(value); },
       removeAttribute(name) { delete this.attributes[name]; },
       addEventListener(name, handler) { this.listeners[name] = handler; },
@@ -99,10 +100,16 @@ test('Live appends preserve the unread caption, reading timer and scroll before 
   const data = server(receipt('live', [first]));
   const ui = await audience(data.route);
   await ui.start();
+  const transcriptTurn = ui.get('journey').firstChild;
+  const guestButton = ui.get('watch-list').firstChild;
+  const listReplacements = ui.get('watch-list').replacements;
   ui.get('stage-text').scrollTop = 37;
   const [timer] = [...ui.timers].find(([, { ms }]) => ms === lineDuration({ text: first.visitor }));
   data.detail = receipt('live', [first, { phase: 'onset', visitor: 'The colors seem softer.', reply: '' }]);
   await ui.refresh();
+  assert.equal(ui.get('journey').firstChild, transcriptTurn, 'appended turns preserve selected transcript nodes');
+  assert.equal(ui.get('watch-list').firstChild, guestButton);
+  assert.equal(ui.get('watch-list').replacements, listReplacements, 'polling never detaches a focused guest button');
   assert.equal(ui.state().lineIndex, 0);
   assert.equal(ui.get('stage-text').textContent, first.visitor);
   assert.equal(ui.get('stage-text').scrollTop, 37);
@@ -114,6 +121,7 @@ test('Live appends preserve the unread caption, reading timer and scroll before 
   assert.equal(ui.state().playing, false);
   await ui.refresh();
   assert.equal(ui.state().lineIndex, 1, 'a paused viewer stays at the same line');
+  assert.equal(ui.get('journey').firstChild, transcriptTurn, 'unchanged polls leave selected transcript text in place');
 });
 
 test('A reader waiting at the live edge advances only when a new turn actually arrives', async () => {
