@@ -86,13 +86,19 @@ function scheduleLine() {
   }, Math.max(3000, Math.min(11000, (lines[lineIndex]?.text.split(/\s+/).length ?? 0) * 330)));
 }
 
+function paintSpeaker() {
+  const line = lines[lineIndex];
+  const caption = line ? `${line.quiet ? '◌ ' : ''}${line.speaker}${line.role === 'guide' ? ' · spirit guide' : mode === 'watch' ? ` · guest on mat ${selectedSeat() + 1}` : ' · your mat'}` : 'Mira · spirit guide';
+  if ($('stage-speaker').textContent !== caption) $('stage-speaker').textContent = caption;
+}
+
 function paintLine() {
   const line = lines[lineIndex];
   $('previous-line').disabled = !line || lineIndex === 0;
   $('next-line').disabled = !line || lineIndex === lines.length - 1;
   $('play-lines').disabled = !line;
   $('line-count').textContent = line ? `${lineIndex + 1} / ${lines.length}` : 'The room is quiet';
-  $('stage-speaker').textContent = line ? `${line.quiet ? '◌ ' : ''}${line.speaker}${line.role === 'guide' ? ' · spirit guide' : mode === 'watch' ? ` · guest on mat ${selectedSeat() + 1}` : ' · your mat'}` : 'Mira · spirit guide';
+  paintSpeaker();
   $('stage-text').textContent = line?.text ?? (mode === 'join' ? 'There’s room for you here.' : 'The mats are quiet. A shared conversation will appear here.');
   $('stage-text').scrollTop = 0;
   $('stage-phase').textContent = line?.phase ?? (mode === 'join' ? 'Take a mat, or watch a shared journey' : 'Only opt-in journeys are shown');
@@ -191,8 +197,8 @@ function paintWatch() {
     if ($('watch-list').children[index] !== button) $('watch-list').insertBefore(button, $('watch-list').children[index] ?? null);
   });
   existing.forEach((button) => button.remove());
-  if (mode === 'watch') paintLine(); // Mat number and anchor change together, even while paused.
-  else sceneSpeaker(lines[lineIndex]?.role ?? 'guide');
+  if (mode === 'watch') paintSpeaker(); // Update the mat caption, not the reader's scroll position.
+  sceneSpeaker(lines[lineIndex]?.role ?? 'guide');
 }
 
 async function takeTurn(input) {
