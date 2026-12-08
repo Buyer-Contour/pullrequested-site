@@ -269,6 +269,8 @@
                     "content_type": { "type": "string" },
                     "free": { "type": "boolean", "const": true },
                     "description": { "type": "string" },
+                    "existing_routes_url": { "type": "string", "format": "uri" },
+                    "company_card_url": { "type": "string", "format": "uri" },
                     "fields": { "type": "object" },
                     "example": { "type": "object" },
                     "docs_url": { "type": "string", "format": "uri" }
@@ -7778,6 +7780,68 @@
           "503": {
             "$ref": "#/components/responses/DomainCheckUnavailable"
           }
+        }
+      }
+    },
+    "/api/mpp/company-card": {
+      "get": {
+        "operationId": "getCompanyCard",
+        "summary": "Get an open-data company card by domain",
+        "description": "Public website metadata, DNS, .com/.net RDAP where available, a candidate registry match and an informational OFAC/UK sanctions check on the matched name. Read gaps before using the result. Partial cards can be payable. See https://phantompipe.com/docs/#company-card.",
+        "security": [{}, { "PrepaidKey": [] }, { "X402Credential": [] }, { "X402LegacyCredential": [] }, { "MppCredential": [] }],
+        "x-payment-info": {
+          "prepaid": {"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.005","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"After your first paid call, try the 0.05 USDC starter credit pack: pass ?amount=0.05 on POST /api/prepaid/keys, or on POST /api/prepaid/top-up with the Bearer key and no body. Credit equals the amount paid; unused credit is refundable. Failed lookups and empty results are not charged. For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>","instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+          "offers": [{ "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be", "amount": "5000", "description": "Open-data company-by-domain card" }],
+          "price": { "mode": "fixed", "currency": "USD", "amount": "0.005" },
+          "charge_once_per": ["payer", "normalized_domain", "utc_source_snapshot_date"],
+          "protocols": [
+            { "mpp": { "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be" } },
+            { "x402": { "scheme": "exact", "network": "eip155:8453", "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "amount": "5000", "payTo": "0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765" } }
+          ]
+        },
+        "x-example-url": "https://phantompipe.com/api/mpp/company-card?domain=apple.com",
+        "parameters": [
+          {
+            "name": "domain", "in": "query", "required": false,
+            "description": "One public ASCII domain (Punycode for IDNs). Omit only for discovery.",
+            "schema": { "type": "string", "maxLength": 254, "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.?$" },
+            "example": "apple.com"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Card; missing sections are null. Pay once per payer, normalized domain and UTC snapshot date.",
+            "content": { "application/json": { "schema": {
+              "type": "object",
+              "required": ["gaps", "domain", "website", "rdap", "dns", "company", "sanctions", "notice", "data_source", "source_retrieved_at", "snapshot_date", "amount_usd"],
+              "properties": {
+                "gaps": { "type": "array", "items": { "type": "string" } },
+                "domain": { "type": "string" },
+                "website": { "type": ["object", "null"], "properties": { "url": { "type": "string", "format": "uri" }, "title": { "type": ["string", "null"] }, "description": { "type": ["string", "null"] }, "site_name": { "type": ["string", "null"] } } },
+                "rdap": { "type": ["object", "null"], "properties": { "registrar": { "type": ["string", "null"] }, "created": { "type": ["string", "null"], "format": "date-time" }, "expires": { "type": ["string", "null"], "format": "date-time" }, "source_url": { "type": "string", "format": "uri" }, "terms_url": { "type": "string", "format": "uri" } } },
+                "dns": { "type": ["object", "null"], "properties": { "nameservers": { "type": "array", "items": { "type": "string" } }, "mx": { "type": "array", "items": { "type": "object" } }, "source": { "type": "object" } } },
+                "company": { "type": ["object", "null"], "properties": { "registry": { "type": "string" }, "id": { "type": "string" }, "name": { "type": "string" }, "source_url": { "type": "string", "format": "uri" }, "data_license": { "type": "string" }, "source_retrieved_at": { "type": "string", "format": "date-time" }, "match_basis": { "enum": ["registry_website_and_name", "unique_registry_name"] } } },
+                "sanctions": { "type": ["object", "null"], "description": "Informational only. A null result means unavailable or not run, not a clean check.", "properties": { "screened_name": { "type": "string" }, "match": { "type": "boolean" }, "matches": { "type": "array", "items": { "type": "object" } }, "list_dates": { "type": "object" }, "sources": { "type": "object" } } },
+                "notice": { "type": "string" },
+                "data_source": { "type": "string" },
+                "source_retrieved_at": { "type": "string", "format": "date-time" },
+                "snapshot_date": { "type": "string", "format": "date" },
+                "amount_usd": { "const": "0.005" },
+                "next": { "type": "array", "items": { "type": "object" } }
+              }
+            } } }
+          },
+          "400": { "description": "Invalid request; not charged." },
+          "402": {
+            "description": "Discovery-only without a domain; otherwise pay and retry the same URL. Do not pay a discovery-only response.",
+            "headers": {
+              "WWW-Authenticate": { "description": "Tempo MPP challenge", "schema": { "type": "string" } },
+              "Payment-Required": { "description": "Base x402 v2 challenge with Bazaar discovery schema", "schema": { "type": "string" } }
+            }
+          },
+          "404": { "description": "No registration or other usable evidence; not charged." },
+          "429": { "description": "Rate limited; not charged." },
+          "503": { "description": "No usable source evidence; not charged." }
         }
       }
     },

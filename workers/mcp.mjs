@@ -2,6 +2,7 @@ import serverManifest from '../server.json' with { type: 'json' };
 import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { baseGasDescription, baseGasDocs, baseGasPath, baseGasPrice } from './base-gas.mjs';
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
+import { companyCardDiscovery, companyCardDocs, companyCardPath, companyCardPrice, normalizeCompanyCardDomain } from './company-card.mjs';
 import { counterpartyCheckDiscovery, counterpartyCheckDocs, counterpartyCheckPath, counterpartyCheckPrice } from './counterparty-check.mjs';
 import { emailCheckDiscovery, emailCheckDocs, emailCheckPath, emailCheckPrice, normalizeEmail } from './email-check.mjs';
 import { nextRouteDescription, paidRouteId } from './next-routes.mjs';
@@ -175,6 +176,12 @@ const tools = [
     inputSchema: domainCheckDiscovery.querySchema,
   },
   {
+    name: 'get_company_card_link',
+    description: `Build an open-data company-by-domain card URL. The HTTP API costs ${companyCardPrice} via prepaid, Base USDC x402, or Tempo MPP. This tool does not look up data or pay.`,
+    annotations: readOnly,
+    inputSchema: companyCardDiscovery.querySchema,
+  },
+  {
     name: 'get_name_lookup_link',
     description: 'Build a Basename or ENS lookup URL: name to address, or address to verified primary names. Send name or address, not both. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP; unresolved lookups are free. This tool does not read the chain or pay.',
     annotations: readOnly,
@@ -317,6 +324,16 @@ async function callTool(name, args, siteRequest) {
     url.searchParams.set('domain', domain);
     return toolResult({ url: url.href, method: 'GET', docs_url: domainCheckDocs, prepaid: prepaidOffer,
       alternative_payment: 'Base USDC x402', amount_usdc: domainCheckPrice, payment: 'Tempo MPP', amount_ousd: domainCheckPrice,
+      charge_once_per: ['payer', 'normalized_domain', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_company_card_link') {
+    let domain;
+    try { domain = normalizeCompanyCardDomain(args.domain); }
+    catch { return toolResult({ error: 'invalid_domain' }, true); }
+    const url = new URL(companyCardPath, 'https://phantompipe.com');
+    url.searchParams.set('domain', domain);
+    return toolResult({ url: url.href, method: 'GET', docs_url: companyCardDocs, prepaid: { ...prepaidOffer, amount: companyCardPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: companyCardPrice, payment: 'Tempo MPP', amount_ousd: companyCardPrice,
       charge_once_per: ['payer', 'normalized_domain', 'utc_source_snapshot_date'] });
   }
   if (name === 'get_package_check_link') {

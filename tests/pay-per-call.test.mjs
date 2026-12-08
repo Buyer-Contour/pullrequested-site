@@ -26,6 +26,7 @@ import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { buildPackedIpData, uploadPackedIpData } from '../scripts/load-ip-lookup.mjs';
 import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
+import { companyCardDiscovery, companyCardPath } from '../workers/company-card.mjs';
 import { rivalsDiscovery, rivalsExample } from '../workers/rival-changes.mjs';
 import { rivalsPath } from '../workers/rival-sources.mjs';
 import { emailCheckDiscovery, emailCheckExample, emailCheckPath } from '../workers/email-check.mjs';
@@ -39,7 +40,7 @@ import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath } from '../workers/ip
 import { MetWeather, parseWeather, weatherDiscovery, weatherPath } from '../workers/weather.mjs';
 import site, { IpLookupData, UkCompanyResults } from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
-import { chargeForResult, PayPerCallLedger } from '../workers/pay-per-call.mjs';
+import { chargeForResult, PayPerCallLedger, probePaidRoute } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc, parseX402 } from '../workers/pay-per-call-x402.mjs';
 import { cdpFacilitatorUrl, signCdpJwt } from '../workers/pay-per-call-cdp.mjs';
 import { handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../workers/prepaid.mjs';
@@ -2112,6 +2113,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
       ['domain-check', 'domain', 'example.com'], ['sanctions-check', 'name', 'Acme'],
     ]],
     'domain-check': [{ domain: 'example.net' }, [['buyer-map', 'domain', 'example.net']]],
+    'company-card': [companyCardDiscovery.outputExample, [['sec-filings', 'cik', '0000320193']]],
     'package-check': [{ name: 'lodash' }, []],
     'email-check': [{ domain: 'example.net' }, [['domain-check', 'domain', 'example.net'], ['buyer-map', 'domain', 'example.net']]],
     'listing-check': [{ url: 'https://example.com/api/pay' }, [['domain-check', 'domain', 'example.com'], ['buyer-map', 'domain', 'example.com']]],
@@ -5270,6 +5272,204 @@ test('email check charges prepaid once per lowercase email and UTC day across GE
 });
 
 const domainQuery = '?domain=' + domainCheckExample;
+
+test('company card bare GET advertises both rails and Bazaar without fetching data', async (t) => {
+  const { request, dbs } = fixture();
+  const outbound = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
+  const response = await request(companyCardPath);
+  assert.equal(response.status, 402);
+  const { request: challenge } = Challenge.fromResponse(response);
+  assert.equal(challenge.amount, '5000');
+  const body = await response.json();
+  assert.equal(body.discovery_only, true);
+  assert.ok(body.accepts.length);
+  assert.ok(body.request_a_route.url);
+  assert.deepEqual(body.input_schema, companyCardDiscovery.querySchema);
+  const { accepts, extensions: { bazaar } } = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+  assert.equal(accepts[0].amount, '5000');
+  assertValidBazaar(bazaar);
+  assert.doesNotMatch(JSON.stringify(bazaar.schema), /\(\?[=!<]/);
+  bazaar.info.input.queryParams.domain = '127.0.0.1';
+  assert.equal(validateDiscoveryExtension(bazaar).valid, false);
+  for (const query of ['?domain=127.0.0.1', '?domain=host.internal', '?domain=https://apple.com', '?domain=apple.com&domain=tesco.com']) {
+    assert.equal((await request(companyCardPath + query)).status, 400, query);
+  }
+  assert.equal(outbound.mock.callCount(), 0);
+  assert.equal(dbs.size, 0);
+});
+
+test('paid company card matches EDGAR and screens its name, retaining evidence and deduping normalized domains', async (t) => {
+  const { env, request, dbs } = fixture();
+  bindEdgar(env);
+  const day = '2026-12-02';
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(day + 'T12:00:00Z') });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '10000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  const sanctions = t.mock.fn(async (_url, init) => {
+    assert.deepEqual(JSON.parse(init.body), { name: 'apple inc' });
+    return Response.json({ match: false, matches: [], list_dates: { ofac_sdn: day, uk_sanctions_list: day },
+      source_retrieved_at: day + 'T12:00:00.000Z', snapshot_date: day });
+  });
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: sanctions }) };
+  let edgarRequests = 0;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    assert.equal(init.redirect, 'manual');
+    if (url.href === edgarIndex || url.href === edgarSubmissions) {
+      edgarRequests++;
+      t.mock.timers.tick(125);
+      return Response.json(url.href === edgarIndex ? { 0: { title: 'Apple Inc.', cik_str: 320193 } } : edgarIssuer);
+    }
+    if (url.href === 'https://apple.com/') return new Response(null, { status: 301, headers: { Location: 'https://www.apple.com/' } });
+    if (url.href === 'https://www.apple.com/') return new Response('<head><title>Apple</title><meta name="description" content="Apple &amp; products"></head>',
+      { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    if (url.origin === 'https://rdap.verisign.com') {
+      return Response.json({ objectClassName: 'domain', ldhName: 'APPLE.COM', entities: [
+        { roles: ['registrar'], vcardArray: ['vcard', [['fn', {}, 'text', 'Example Registrar']]] },
+        { roles: ['registrant'], vcardArray: ['vcard', [['fn', {}, 'text', 'Private contact']]] },
+      ] });
+    }
+    return domainSources(input, init, { dns: (target) => {
+      const replies = { A: [{ type: 1, data: '17.253.144.10' }], AAAA: [], NS: [{ type: 2, data: 'ns1.apple.com.' }], MX: [] };
+      return Response.json({ Status: 0, Answer: replies[target.searchParams.get('type')] });
+    } });
+  });
+  const response = await request(companyCardPath + '?domain=APPLE.COM.', { headers });
+  assert.equal(response.status, 200);
+  const receipt = response.headers.get('Prepaid-Receipt');
+  assert.ok(receipt);
+  const body = await response.json();
+  assert.deepEqual(body.gaps, ['company_domain_link_unverified']);
+  assert.equal(body.domain, 'apple.com');
+  assert.deepEqual(body.website, { url: 'https://www.apple.com/', title: 'Apple', description: 'Apple & products', site_name: null });
+  assert.equal(body.rdap.registrar, 'Example Registrar');
+  assert.doesNotMatch(JSON.stringify(body), /Private contact/);
+  assert.deepEqual(body.dns.nameservers, ['ns1.apple.com']);
+  assert.equal(body.company.id, '0000320193');
+  assert.equal(body.company.match_basis, 'unique_registry_name');
+  assert.equal(body.sanctions.screened_name, body.company.name);
+  assert.deepEqual(body.sanctions.list_dates, { ofac_sdn: day, uk_sanctions_list: day });
+  assert.equal(body.sanctions.match, false);
+  assert.equal(body.next[0].url, origin + '/api/mpp/sec-filings?cik=0000320193');
+  assert.equal(sanctions.mock.callCount(), 1);
+  const duplicate = await request(companyCardPath + '?domain=apple.com', { headers });
+  assert.equal(duplicate.headers.get('Prepaid-Receipt'), receipt);
+  assert.deepEqual(await duplicate.json(), body);
+  assert.equal(edgarRequests, 2);
+  assert.equal(ledger.get(account).balanceUnits, '5000');
+});
+
+test('company card decodes website metadata using the header or HTML charset', async (t) => {
+  const { env } = fixture();
+  let contentType;
+  let meta;
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    if (url.hostname === 'sample.co.uk') {
+      const html = `<head>${meta}<title>Caf\xe9</title><meta name="description" content="Price: \xa3100"></head>`;
+      return new Response(Uint8Array.from(html, (ch) => ch.charCodeAt(0)), { headers: { 'Content-Type': contentType } });
+    }
+    assert.equal(url.hostname, 'cloudflare-dns.com');
+    return Response.json({ Status: 0, Answer: url.searchParams.get('type') === 'A' ? [{ type: 1, data: '1.1.1.1' }] : [] });
+  });
+  for ([contentType, meta] of [
+    ['text/html; charset=windows-1252', '<meta charset="utf-8">'],
+    ['text/html', '<meta charset="windows-1252">'],
+  ]) {
+    const { response, result } = await probePaidRoute((probe) => site.fetch(probe, env),
+      origin + companyCardPath + '?domain=sample.co.uk', 'GET');
+    assert.equal(response.status, 402);
+    assert.equal(result.website.title, 'Café');
+    assert.equal(result.website.description, 'Price: £100');
+  }
+});
+
+test('company card refuses off-domain redirects and reports missing evidence without inventing a sanctions result', async (t) => {
+  const { env, request, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '10000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  let hasDns = true;
+  let dnsStatus = 0;
+  const sources = t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    assert.equal(init.redirect, 'manual');
+    if (url.href === 'https://acme.co.uk/') return new Response(null, { status: 302, headers: { Location: 'https://unrelated.com/' } });
+    assert.equal(url.origin, 'https://cloudflare-dns.com');
+    const replies = { A: [{ type: 1, data: '1.1.1.1' }], AAAA: [], NS: [{ type: 2, data: 'ns1.acme.co.uk.' }], MX: [] };
+    return Response.json({ Status: dnsStatus, Answer: hasDns ? replies[url.searchParams.get('type')] : [] });
+  });
+  const screen = t.mock.fn(() => assert.fail('unexpected screening'));
+  env.SANCTIONS_SNAPSHOTS = { getByName: screen };
+  env.SEC_EDGAR = { getByName: screen };
+  const path = companyCardPath + '?domain=acme.co.uk';
+  const partial = await request(path, { headers });
+  assert.equal(partial.status, 200);
+  const body = await partial.json();
+  assert.deepEqual(body.gaps, ['rdap_registry_unsupported', 'website_unavailable', 'company_name_not_found', 'sanctions_not_run']);
+  assert.equal(body.website, null);
+  assert.equal(body.company, null);
+  assert.equal(body.sanctions, null);
+  assert.equal(screen.mock.callCount(), 0);
+  assert.ok(sources.mock.calls.every(({ arguments: [url] }) => new URL(url).hostname !== 'unrelated.com'));
+  hasDns = false;
+  const missing = await request(path, { headers });
+  assert.equal(missing.status, 503);
+  assert.equal((await missing.json()).charged, false);
+  dnsStatus = 3;
+  const nonexistent = await request(path, { headers });
+  assert.equal(nonexistent.status, 404);
+  assert.equal(nonexistent.headers.get('Prepaid-Receipt'), null);
+  assert.equal((await nonexistent.json()).error, 'domain_not_found');
+  assert.equal(ledger.get(account).balanceUnits, '5000');
+});
+
+test('company card uses Companies House for an exact UK legal name and reports sanctions source failure', async (t) => {
+  const { env, request, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '5000' });
+  let registryCalls = 0;
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: async (_url, init) => {
+    assert.deepEqual(JSON.parse(init.body), { name: 'sample trading ltd' });
+    return Response.json({ source_error: 'source_unavailable' }, { status: 503 });
+  } }) };
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    assert.equal(init.redirect, 'manual');
+    if (url.href === 'https://sampletrading.co.uk/') return new Response(
+      '<head><script type="application/ld+json">{"@type":"Organization","legalName":"Sample Trading Ltd"}</script></head>',
+      { headers: { 'Content-Type': 'text/html' } });
+    if (url.origin === 'https://api.company-information.service.gov.uk') {
+      registryCalls++;
+      assert.equal(url.pathname, '/search/companies');
+      assert.equal(url.searchParams.get('q'), 'Sample Trading Ltd');
+      return Response.json({ total_results: 2, items: [
+        { company_number: '01234567', title: 'SAMPLE TRADING LTD' },
+        { company_number: '01234568', title: 'SAMPLE TRADING (UK) LTD' },
+      ] });
+    }
+    assert.equal(url.origin, 'https://cloudflare-dns.com');
+    return Response.json({ Status: 0, Answer: url.searchParams.get('type') === 'A' ? [{ type: 1, data: '1.1.1.1' }] : [] });
+  });
+  const result = await request(companyCardPath + '?domain=sampletrading.co.uk', { headers: { Authorization: 'Bearer ' + key } });
+  assert.equal(result.status, 200);
+  assert.ok(result.headers.get('Prepaid-Receipt'));
+  const body = await result.json();
+  assert.equal(body.company.id, '01234567');
+  assert.match(body.company.data_license, /Open Government Licence v3/);
+  assert.equal(body.sanctions, null);
+  assert.deepEqual(body.gaps, ['rdap_registry_unsupported', 'company_domain_link_unverified', 'sanctions_unavailable']);
+  assert.equal(body.next[0].url, origin + '/api/mpp/uk-company?number=01234567');
+  assert.equal(registryCalls, 1);
+});
+
 const domainRdap = domainCheckDiscovery.outputExample.sources[1].url;
 
 function domainSources(input, init, { rdap, dns } = {}) {

@@ -98,6 +98,11 @@ export const nextRouteMap = {
     checkDomain(domainAnswer(result)), sanctionsName(name(result.account?.name)),
   ],
   'domain-check': (result) => [buyerMap(domainAnswer(result))],
+  'company-card': (result) => [
+    spec('sec-filings', 'cik', result.company?.registry === 'SEC EDGAR' ? result.company.id : undefined, 'Read SEC filings for the matched issuer.'),
+    spec('uk-company', 'number', companyNumber(result.company?.registry === 'Companies House public register' ? result.company.id : undefined),
+      'Read the matched Companies House profile.'),
+  ],
   'email-check': (result) => [checkDomain(domainAnswer(result)), buyerMap(domainAnswer(result))],
   'rival-changes': (result) => (result.rows ?? []).filter((row) => row.status === 'changed').flatMap((row) => [
     checkDomain(webHost(row.source_url)), buyerMap(webHost(row.source_url)),
