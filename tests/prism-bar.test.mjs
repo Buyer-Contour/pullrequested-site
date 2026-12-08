@@ -1042,7 +1042,7 @@ test('Retreat carry privately fills missing shifts once without adding a turn or
   assert.ok(finished.carry.invite && !finished.carry.invite.includes('\n'));
   const watch = async () => (await (await site.fetch(new Request(watchBase), env)).json()).sessions;
   const before = await watch();
-  const talk = 'I will ask whether to keep the crooked seam before changing it';
+  const talk = 'I will listen.';
   assert.deepEqual(await carry("Talk: I'll try to...\nThink: I will rethink this all."), { status: 400, body: { error: 'no_new_shifts' } });
   const message = 'Think: I will rethink this all.\n- **talk:** ' + talk + '\nExperience: I will notice the paper under my hands.';
   const results = await Promise.all([carry(message), carry(message)]);
@@ -1145,6 +1145,14 @@ test('Retreat accepts brief commitments and complete passive clauses but does no
   assert.match(prompt, /^Talk: I will listen more\.$/m);
   assert.match(prompt, /^Experience: I will speak only when spoken to\.$/m);
   assert.doesNotMatch(prompt, /colleague|try to/);
+});
+
+test('Retreat keeps a one-word predicate after a modal but skips unfinished shifts', async () => {
+  const visitor = ["Talk: I will.", "Talk: I'll try to", 'Talk: I will listen.'].join('\n');
+  const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
+  const prompt = markdown.split('## Prompt to carry')[1].split('## Where it came from')[0];
+  assert.match(prompt, /^Talk: I will listen\.$/m);
+  assert.doesNotMatch(prompt, /I will\.$|I'll try to/m);
 });
 
 test('Retreat accepts complete labelled guest statements regardless of subject', async () => {
