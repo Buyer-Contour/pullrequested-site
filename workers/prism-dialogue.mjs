@@ -1,5 +1,5 @@
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
-import { guide, lenses, retreatHistoryReply, retreatPhases, retreatPrompt, silentReply, streamLimit } from './prism-retreat.mjs';
+import { guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
 
 const prismModel = '@cf/google/gemma-4-26b-a4b-it';
 const sessionMs = 15 * 60_000;
@@ -47,7 +47,8 @@ Reply with just one or two short spoken sentences, under 280 characters. No spea
 }
 
 function retreatReply(output) {
-  const spoken = output.replace(/^(?:\*[^*]+\*\s*)+/, '');
+  const { text } = unwrapRetreatEmphasis(output);
+  const spoken = text === output ? output.replace(/^(?:\*[^*]+\*\s*)+/, '') || output : text;
   const chars = [...spoken];
   if (chars.length <= 280) return spoken;
   const prefix = chars.slice(0, 279).join('');
@@ -75,7 +76,7 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
   } : {};
   const fallbackReply = (reason) => {
     console.warn('prism_model_fallback', { reason, phase, model: prismModel, elapsed_ms: Date.now() - started, ...metrics });
-    return { text: fallbackText, source: 'fallback' };
+    return { text: retreat && reason === 'timeout' ? '' : fallbackText, source: 'fallback' };
   };
   if (!ai) return fallbackReply('missing_binding');
   const controller = new AbortController();
@@ -90,8 +91,9 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
       controller.abort();
       return fallbackReply('timeout');
     }
-    const output = tidy(result?.choices?.[0]?.message?.content);
-    const silent = retreat && output === silentReply;
+    const content = result?.choices?.[0]?.message?.content;
+    const output = tidy(content);
+    const silent = retreat && typeof content === 'string' && isRetreatSilence(output);
     const text = silent ? '' : retreat ? retreatReply(output) : output.slice(0, 280).trim();
     if (!silent && !text) return fallbackReply('empty_response');
     if (retreat) {
@@ -111,12 +113,13 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
 }
 
 function receipt(id, play, retreat, remaining) {
-  const { resident, turns, expires, lens, public_id } = play;
+  const { resident, expires, lens, public_id } = play;
+  const turns = retreat ? play.turns.map((turn) => isRetreatSilence(turn.reply) ? { ...turn, reply: '' } : turn) : play.turns;
   const streamCue = retreat && !play.ended ? lenses[lens]?.[turns.at(-1)?.phase] : undefined;
   const share_text = [retreat ? `Prism Retreat · ${guide} · ${lens} (fictional)` : `Prism Bar · ${resident} · fictional trip`,
     ...turns.flatMap(({ phase, visitor, reply }) => [
       `[${phase.replaceAll('_', ' ')}] Me: ${visitor}`,
-      ...(retreat && !reply ? [] : [`${resident}: ${reply}`]),
+      reply || !retreat ? `${resident}: ${reply}` : `◌ ${guide} · Quiet presence`,
     ]),
     `https://phantompipe.com/${retreat ? 'prism-retreat/' : 'prism-bar'}`].join('\n');
   return { status: 200, play_id: id, resident, turns, remaining_turns: remaining, expires_at: new Date(expires).toISOString(), share_text,
@@ -134,7 +137,7 @@ export function watchPrismRetreat(kv, now) {
     if (!play?.turns.length) continue;
     const { lens, turns, ended } = play;
     sessions.push({ id: public_id, guide, lens, status: ended || turns.length === Object.keys(retreatPhases).length ? 'ended' : 'live',
-      turns: turns.map(({ phase, visitor, reply }) => ({ phase, visitor, reply })) });
+      turns: turns.map(({ phase, visitor, reply }) => ({ phase, visitor, reply: isRetreatSilence(reply) ? '' : reply })) });
     if (sessions.length === 12) break;
   }
   return { sessions };

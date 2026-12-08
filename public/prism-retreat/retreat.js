@@ -91,7 +91,13 @@ function drawTurns(turns, visitorLabel, guide) {
     beat.textContent = phase;
     guest.textContent = `${visitorLabel}: ${visitor}`;
     spoken.textContent = reply ? `${guide}: ${reply}` : `◌ ${guide} · Quiet presence`;
-    if (!reply) spoken.className = 'retreat-quiet';
+    if (!reply) {
+      spoken.className = 'retreat-quiet';
+      const marker = document.createElement('span');
+      marker.setAttribute('aria-hidden', 'true');
+      marker.textContent = '◌ ';
+      spoken.replaceChildren(marker, `${guide} · Quiet presence`);
+    }
     turn.append(beat, guest, spoken);
     return turn;
   });
