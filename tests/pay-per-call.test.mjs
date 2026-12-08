@@ -928,6 +928,7 @@ test('FX falls back to Frankfurter ECB rates for both bare latest table and conv
       return fxFrankfurter('2025-01-03', { USD: 1.0299 });
     }
     assert.equal(url.searchParams.get('quotes'), null);
+    assert.equal(url.searchParams.get('date'), null);
     return fxFrankfurter('2025-01-03');
   });
   const bare = await request(fxRatePath);

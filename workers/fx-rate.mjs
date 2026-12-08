@@ -131,7 +131,8 @@ function ecbUrl(codes, date, recent = true) {
 
 function frankfurterUrl(codes, date) {
   const url = new URL(fallbackEndpoint);
-  const search = new URLSearchParams({ providers: 'ecb', base: 'EUR', date });
+  const search = new URLSearchParams({ providers: 'ecb', base: 'EUR' });
+  if (date) search.set('date', date);
   if (codes.length < latestCodes.length) search.set('quotes', codes.join(','));
   url.search = search;
   return url.href;
@@ -223,7 +224,7 @@ async function readFrankfurterObservations(sourceUrl, codes, end) {
   return { rateDate, rates: observations.get(rateDate) };
 }
 
-async function readObservationsWithFallback(codes, end, { allowFullHistory = false } = {}) {
+async function readObservationsWithFallback(codes, end, { allowFullHistory = false, requestedDate } = {}) {
   let primaryError;
   try {
     let sourceUrl = ecbUrl(codes, end);
@@ -238,7 +239,7 @@ async function readObservationsWithFallback(codes, end, { allowFullHistory = fal
   }
   let fallbackError;
   try {
-    const sourceUrl = frankfurterUrl(codes, end);
+    const sourceUrl = frankfurterUrl(codes, requestedDate);
     const { rateDate, rates } = await readFrankfurterObservations(sourceUrl, codes, end);
     if (rateDate) return { sourceUrl, rateDate, rates };
   } catch (error) {
@@ -251,7 +252,9 @@ async function readRate({ base, quote, amount, date }, today) {
   const codes = [...new Set([base, quote])].filter((code) => code !== 'EUR').sort();
   if (!codes.length) codes.push('USD');
   const end = date ?? today;
-  const { sourceUrl, rateDate, rates } = await readObservationsWithFallback(codes, end, { allowFullHistory: true });
+  const { sourceUrl, rateDate, rates } = await readObservationsWithFallback(codes, end, {
+    allowFullHistory: true, requestedDate: date && date < today ? date : undefined,
+  });
   const rate = (quote === 'EUR' ? 1 : rates.get(quote)) / (base === 'EUR' ? 1 : rates.get(base));
   if (!Number.isFinite(rate) || rate <= 0) throw new Error('invalid_ecb_rate');
   const converted = Number(amount) * rate;
