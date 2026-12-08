@@ -510,16 +510,30 @@ test('Retreat requires an intention and follows a distinct five-beat journey wit
   const next = { play_id: first.play_id, message: 'The room feels quieter.' };
   assert.equal((await call(next, '/api/prism-bar/play')).status, 404);
   assert.equal((await call({ ...next, visibility: 'public' })).status, 400);
+  const lines = [next.message, 'Can I keep the map? And do you know who drew it?', 'I can leave the map here.', 'Can the corner stay blank? Is it okay not to decide about who drew it?'];
   let result;
-  for (let i = 0; i < 4; i++) result = await (await call(next)).json();
+  for (const message of lines) result = await (await call({ ...next, message })).json();
   assert.deepEqual(result.turns.map(({ phase }) => phase), ['preparation', 'onset', 'peak', 'return', 'integration']);
   assert.equal(result.remaining_turns, 0);
   assert.equal(result.ended, true);
   assert.equal((await call(next)).status, 409);
   assert.equal(calls.length, 5);
   assert.deepEqual(calls[1].messages.slice(1), [
-    { role: 'user', content: intention }, { role: 'assistant', content: 'Take your time.' }, { role: 'user', content: next.message },
+    { role: 'user', content: 'Capybara guest: ' + JSON.stringify(intention) },
+    { role: 'assistant', content: 'Take your time.' },
+    { role: 'user', content: 'Capybara guest: "The room feels quieter."' },
   ]);
+  assert.deepEqual(calls[2].messages.at(-1), { role: 'user', content: 'Capybara guest: ' + JSON.stringify(lines[1]) });
+  assert.deepEqual(calls[4].messages.slice(1), [
+    ...calls[1].messages.slice(1),
+    { role: 'assistant', content: 'Take your time.' },
+    { role: 'user', content: 'Capybara guest: ' + JSON.stringify(lines[1]) },
+    { role: 'assistant', content: 'Take your time.' },
+    { role: 'user', content: 'Capybara guest: ' + JSON.stringify(lines[2]) },
+    { role: 'assistant', content: 'Take your time.' },
+    { role: 'user', content: 'Capybara guest: ' + JSON.stringify(lines[3]) },
+  ]);
+  assert.deepEqual(result.turns.map(({ visitor }) => visitor), [intention, ...lines]);
   assert.match(calls[1].messages[0].content, /inward imagery[\s\S]*one possible change to its edge, shape, or spacing[\s\S]*only beat for offering the lens/);
   for (const index of [0, 2, 3, 4]) {
     assert.doesNotMatch(calls[index].messages[0].content, /Mosslight|inward imagery/);
@@ -546,12 +560,81 @@ test('Retreat onset grounds both lenses in a feeling when concrete details are m
     const response = await call({ play_id, message: 'I feel uneasy.' });
     assert.equal(response.status, 200);
     const { messages } = calls.at(-1);
-    assert.deepEqual(messages.at(-1), { role: 'user', content: 'I feel uneasy.' });
+    assert.deepEqual(messages.at(-1), { role: 'user', content: 'Capybara guest: "I feel uneasy."' });
     assert.match(messages[0].content, lens === 'mosslight' ? /Mosslight/ : /Emberthread.*boundar/);
     assert.match(messages[0].content, /If Mosslight has no named object, or Emberthread lacks either a connection or a boundary/);
     assert.match(messages[0].content, /ground the invitation in the feeling or words they gave, or ask one gentle question/);
     assert.match(messages[0].content, /Do not invent missing details or room cues/);
   }
+});
+
+test('Retreat continuations finish after the IP start quota is exhausted', async () => {
+  let modelCalls = 0;
+  let rateChecks = 0;
+  const { env } = capybaraEnv({ now: start }, { run() {
+    modelCalls++;
+    return { choices: [{ message: { content: 'We can stay here quietly.' } }] };
+  } });
+  env.UK_COMPANY_LOOKUPS = { async limit({ key }) {
+    assert.equal(key, 'capybaras:play:192.0.2.5');
+    return { success: ++rateChecks === 1 };
+  } };
+  const call = (input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.5' }, body: JSON.stringify(input),
+  }), env);
+  const intake = { lens: 'mosslight', message: 'I want to pause.' };
+  const { play_id } = await (await call(intake)).json();
+  const blocked = await call(intake);
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get('Retry-After'), '60');
+  assert.equal((await blocked.json()).error, 'bar_rate_limited');
+  assert.equal((await call({ play_id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', message: 'Not my session.' })).status, 404);
+  const next = { play_id, message: 'I can rest.' };
+  let result;
+  for (let i = 0; i < 4; i++) result = await (await call(next)).json();
+  assert.equal(result.remaining_turns, 0);
+  assert.equal((await call(next)).status, 409);
+  assert.equal(modelCalls, 5);
+  assert.equal(rateChecks, 2);
+});
+
+test('Retreat integration aborts its only inference at the existing deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const warn = t.mock.method(console, 'warn', () => {});
+  let calls = 0;
+  let signal;
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const { env } = capybaraEnv({ now: start }, { run(_model, input, options) {
+    calls++;
+    assert.equal(input.max_completion_tokens, 120);
+    assert.deepEqual(input.chat_template_kwargs, { enable_thinking: false });
+    if (calls < 5) return { choices: [{ message: { content: 'We can stay here quietly.' } }] };
+    signal = options.signal;
+    return new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      markStarted();
+    });
+  } });
+  const call = (input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }), env);
+  const { play_id } = await (await call({ lens: 'emberthread', message: 'I want to pause.' })).json();
+  const next = { play_id, message: 'I can rest.' };
+  for (let i = 0; i < 3; i++) assert.equal((await call(next)).status, 200);
+  const response = call(next);
+  await started;
+  t.mock.timers.tick(11_999);
+  assert.equal(signal.aborted, false);
+  t.mock.timers.tick(1);
+  const result = await (await response).json();
+  assert.equal(signal.aborted, true);
+  assert.equal(calls, 5);
+  assert.equal(result.remaining_turns, 0);
+  assert.equal(result.turns.at(-1).source, 'fallback');
+  const [event, { reason, phase, prompt_chars }] = warn.mock.calls[0].arguments;
+  assert.deepEqual([event, reason, phase], ['prism_model_fallback', 'timeout', 'integration']);
+  assert.ok(prompt_chars > 0);
 });
 
 test('Retreat watch only returns consenting, unexpired dialogue and leaving is free of inference', async () => {

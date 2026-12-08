@@ -10578,7 +10578,7 @@
           "404": { "description": "The journey is unknown or expired." },
           "409": { "description": "The journey has ended or a turn is pending." },
           "415": { "description": "Missing or unsupported Content-Type; send application/json." },
-          "429": { "description": "Play is rate limited or the shared daily seat budget is exhausted." },
+          "429": { "description": "A new journey is rate limited or the shared daily seat budget is exhausted. Continuing an existing retreat does not use a new seat or the start rate limit." },
           "503": { "description": "Prism Retreat is temporarily unavailable." }
         }
       }
