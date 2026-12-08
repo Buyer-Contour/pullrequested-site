@@ -253,6 +253,22 @@ test('Reading or selecting older dialogue pauses feed scrolling without stopping
   assert.equal(ui.get('feed-scroll').scrollTop, 2100, 'Jump to latest resumes automatic following after a selection');
 });
 
+test('Watch reusing an already observed live journey focuses it without resetting selected text', async () => {
+  const data = server(receipt('live', [first]));
+  data.sessions = [receipt('live', [first])];
+  data.startStatus = 200;
+  const ui = await audience(data.route);
+  const transcript = ui.get('journey').firstChild;
+  ui.get('feed-scroll').scrollTop = 40;
+  ui.selectText(transcript);
+  await ui.start();
+  assert.equal(data.starts, 1);
+  assert.equal(ui.state().selectedId, 'public-agent');
+  assert.equal(ui.get('journey').firstChild, transcript);
+  assert.equal(ui.get('feed-scroll').scrollTop, 40);
+  assert.equal(ui.get('scene-viewport').dataset.focusSeat, '0');
+});
+
 test('Expired public journeys clear their transcript and disable copying', async () => {
   const data = server(receipt('live', [first]));
   const ui = await audience(data.route);
