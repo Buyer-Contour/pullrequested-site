@@ -54,7 +54,14 @@ function scheduleLine() {
   clearTimeout(playbackTimer);
   if (!playing || document.hidden) return;
   playbackTimer = setTimeout(() => {
-    if (lineIndex >= lines.length - 1) { pause(); return; }
+    if (lineIndex >= lines.length - 1) {
+      if (mode === 'watch' && currentConversation()?.status === 'live') {
+        $('play-lines').textContent = 'Pause live';
+        return; // Keep following the live journey; only an explicit pause stops it.
+      }
+      pause();
+      return;
+    }
     lineIndex++;
     paintLine();
     scheduleLine();
@@ -286,7 +293,7 @@ async function refreshWatch() {
       if (!next) {
         selectedId = sessions[0]?.id;
         showConversation({ autoplay: true });
-      } else if (JSON.stringify(old?.turns) !== JSON.stringify(next.turns)) {
+      } else if (JSON.stringify(old?.turns) !== JSON.stringify(next.turns) || old?.status !== next.status) {
         showConversation({ start: wasAtEnd && wasPlaying ? oldLength : lineIndex, autoplay: wasPlaying });
       }
     }
