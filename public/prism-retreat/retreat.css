@@ -32,7 +32,8 @@
 .stage-line { position: relative; min-height: 184px; padding: 1.25rem max(1.5rem, calc((100% - 780px) / 2)); border-top: 1px solid #dac39945; background: #14211a; }
 .caption-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
 .stage-speaker { color: var(--gold); font: .65rem var(--mono); letter-spacing: .05em; margin: 0; text-transform: uppercase; }
-#stage-text { margin: 0; min-height: 4.2em; font: 400 clamp(1.15rem, 1.65vw, 1.4rem)/1.4 var(--serif); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8.4em; overflow-y: auto; }
+/* Reserve caption space so Pause never moves under an audience member's pointer. */
+#stage-text { margin: 0; height: 5.6em; min-height: 5.6em; font: 400 clamp(1.15rem, 1.65vw, 1.4rem)/1.4 var(--serif); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8.4em; overflow-y: auto; }
 .stage-phase { font: .6rem var(--mono); color: #aab6a3; text-transform: capitalize; white-space: nowrap; }
 .stage-line[data-quiet="true"] #stage-text { color: #c5cdbb; font-style: italic; }
 .journey-arc { display: flex; list-style: none; padding: 0; gap: .6rem; margin: 1rem 0 0; font: .58rem var(--mono); color: #8da18f; }
@@ -91,7 +92,7 @@
   .scene-visual { height: 330px; }
   .stage-line { padding: 1rem; }
   .caption-heading { gap: .6rem; flex-wrap: wrap; }
-  #stage-text { min-height: 5.6em; }
+  #stage-text { height: 8.4em; }
   .journey-arc { gap: .35rem; font-size: .5rem; }
   .mat-label { font-size: .55rem; width: 30px; height: 28px; }
   .show-controls { padding: 1rem; justify-content: center; }
