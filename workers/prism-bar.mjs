@@ -5,7 +5,7 @@ import {
   act, advance, createWorld, demoSeconds, drug, exitTrip, maxBodies, order, places, possess, rentalSeconds, rentedBodies, sense,
   snapshot, tip, tripSeconds, tripState,
 } from './prism-engine.mjs';
-import { playPrism, playPrismRetreat, watchPrismRetreat } from './prism-dialogue.mjs';
+import { getRetreatReport, listRetreatReports, playPrism, playPrismRetreat, saveRetreatReport, watchPrismRetreat } from './prism-dialogue.mjs';
 
 const site = 'https://phantompipe.com';
 export const barPagePath = '/prism-bar';
@@ -14,6 +14,7 @@ export const barDemoPath = '/api/prism-bar/demo';
 export const barPlayPath = '/api/prism-bar/play';
 export const retreatPlayPath = '/api/prism-retreat/play';
 export const retreatWatchPath = '/api/prism-retreat/watch';
+export const retreatReportsPath = '/api/prism-retreat/reports';
 export const barBodiesPath = '/api/prism-bar/bodies';
 export const capybaraBodyPath = '/api/mpp/capybara-body';
 export const capybaraExitPath = '/api/mpp/capybara-exit';
@@ -338,7 +339,7 @@ export async function handleBarPlay(request, env, retreat = false) {
   let input;
   try {
     if (new URL(request.url).search) throw new Error();
-    input = await readInput(request, retreat ? ['play_id', 'message', 'lens', 'visibility', 'action'] : ['play_id', 'message', 'resident'], 4096) ?? {};
+    input = await readInput(request, retreat ? ['play_id', 'message', 'lens', 'visibility', 'action'] : ['play_id', 'message', 'resident'], retreat ? 16_384 : 4096) ?? {};
   } catch { return fail('invalid_body', 400); }
   try {
     if ((!retreat || input.play_id === undefined) && !await permitted(request, env, 'play')) {
@@ -356,6 +357,40 @@ export async function handleRetreatWatch(request, env) {
     const response = await worldCall(env, '/retreat/watch');
     return new Response(request.method === 'HEAD' ? null : response.body, { status: response.status, headers: { ...headers, 'Content-Type': 'application/json' } });
   } catch { return fail('bar_unavailable', 503, retry); }
+}
+
+export async function handleRetreatReports(request, env) {
+  const { pathname, search } = new URL(request.url);
+  const collection = pathname === retreatReportsPath;
+  if (!(collection ? ['GET', 'HEAD', 'POST'] : ['GET', 'HEAD']).includes(request.method)) {
+    return methodNotAllowed(request, collection ? 'GET, HEAD, POST' : 'GET, HEAD');
+  }
+  if (search) return fail('invalid_query', 400);
+  if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
+  let input;
+  if (request.method === 'POST') {
+    const mediaType = request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
+    if (mediaType !== 'application/json') return fail('unsupported_media_type', 415);
+    try { input = await readInput(request, ['play_id', 'markdown', 'visibility'], 48_256) ?? {}; }
+    catch { return fail('invalid_body', 400); }
+  }
+  try {
+    const suffix = pathname.slice(retreatReportsPath.length);
+    const response = await worldCall(env, '/retreat/reports' + suffix, input);
+    const output = { ...headers, 'X-Content-Type-Options': 'nosniff', 'Access-Control-Expose-Headers': 'Content-Disposition, Link' };
+    for (const name of ['Content-Type', 'Content-Disposition', 'Link']) {
+      if (response.headers.has(name)) output[name] = response.headers.get(name);
+    }
+    return new Response(request.method === 'HEAD' ? null : response.body, { status: response.status, headers: output });
+  } catch { return fail('bar_unavailable', 503, retry); }
+}
+
+function reportDownload({ markdown, lens }, status = 200, id) {
+  return new Response(markdown, { status, headers: {
+    'Content-Type': 'text/markdown; charset=utf-8',
+    'Content-Disposition': `attachment; filename="prism-retreat-${lens}.md"`,
+    ...(id ? { Link: `<${site}${retreatReportsPath}/${id}.md>; rel="canonical"` } : {}),
+  } });
 }
 
 export async function handleBarDemo(request, env) {
@@ -437,6 +472,22 @@ export class PrismWorld {
     }
     if (url.pathname === '/retreat/watch' && request.method === 'GET') {
       return Response.json(watchPrismRetreat(this.storage.kv, now));
+    }
+    if (url.pathname === '/retreat/reports') {
+      if (request.method === 'GET') {
+        return Response.json({ reports: listRetreatReports(this.storage.kv).map((report) => ({
+          ...report, url: site + retreatReportsPath + '/' + report.id + '.md',
+        })) });
+      }
+      if (request.method === 'POST') {
+        const { status, error, report, id } = saveRetreatReport(this.storage.kv, await request.json(), now);
+        return report ? reportDownload(report, status, id) : Response.json({ error }, { status });
+      }
+    }
+    if (url.pathname.startsWith('/retreat/reports/') && request.method === 'GET') {
+      const filename = url.pathname.slice('/retreat/reports/'.length);
+      const report = filename.endsWith('.md') ? getRetreatReport(this.storage.kv, filename.slice(0, -3)) : undefined;
+      return report ? reportDownload(report) : Response.json({ error: 'report_not_found' }, { status: 404 });
     }
     const world = this.load(now);
     const body = request.method === 'POST' ? await request.json() : {};

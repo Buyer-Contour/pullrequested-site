@@ -1,0 +1,5 @@
+Prism Retreat scene credits
+
+Reclining capybara model, procedural fur, cushions and lanterns: original geometry for Phantom Pipe, built in code.
+Cobblestone Floor 08: Rob Tuytel / Poly Haven (CC0), https://polyhaven.com/a/cobblestone_floor_08.
+Renderer: three.js r170 (MIT), bundled with Prism Bar at /prism-bar/vendor/three.bundle.js; license at /prism-bar/vendor/three.LICENSE.txt.
