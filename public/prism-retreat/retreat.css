@@ -1,0 +1,40 @@
+.retreat-page { background: #101a17; color: #eee4ce; color-scheme: dark; }
+.retreat-page .wrap { width: min(1120px, calc(100% - 2rem)); }
+.retreat-page [hidden] { display: none !important; }
+.retreat-page a { color: #ebc890; }
+.retreat-page .eyebrow { color: #aec6a9; }
+.retreat-main { padding: clamp(1rem, 4vw, 4rem) 0; }
+.retreat-hero { display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: 2rem; padding: clamp(1.4rem, 4vw, 3rem); background: radial-gradient(ellipse at 75% 48%, #2c3d2d, #182722 54%, #15211e 82%); border: 1px solid #405449; border-radius: 1.5rem; }
+.retreat-intro h1 { margin: .25rem 0 1rem; font: 500 clamp(3rem, 6vw, 6rem)/.95 Georgia, serif; letter-spacing: -.06em; }
+.retreat-intro h1 em { color: #ebc890; }
+.retreat-intro > p:not(.eyebrow) { max-width: 46ch; }
+.retreat-intro > p:not(.eyebrow, .retreat-note) { font-size: 1.15rem; }
+.retreat-circle { margin: 0; text-align: center; }
+.retreat-circle svg { display: block; width: min(100%, 420px); margin: auto; }
+.retreat-circle figcaption, .retreat-note { color: #bdc8b7; font-size: .875rem; }
+.retreat-links, .retreat-actions { display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
+.retreat-page .retreat-button, .retreat-actions button { border: 1px solid #849778; border-radius: .45rem; padding: .55rem .78rem; background: transparent; color: inherit; font: inherit; cursor: pointer; text-decoration: none; }
+.retreat-page .retreat-button { background: #ebc890; color: #1d2118; border-color: #ebc890; font-weight: 700; }
+.retreat-page button:disabled { opacity: .65; cursor: wait; }
+.retreat-page :is(button, a, input, textarea, summary):focus-visible { outline: 2px solid #f0bd77; outline-offset: 3px; }
+.retreat-layout { display: grid; grid-template-columns: 1.1fr 1fr; gap: 1rem; margin-top: 1rem; align-items: start; }
+.retreat-panel { min-width: 0; padding: clamp(1rem, 3vw, 2rem); border: 1px solid #405449; border-radius: 1.1rem; background: #182622; scroll-margin-top: 1rem; }
+.retreat-panel h2 { margin: .2rem 0 .7rem; font: 500 clamp(1.65rem, 3vw, 2.4rem)/1.1 Georgia, serif; }
+.retreat-panel form > label { display: block; font-weight: 600; margin-top: .8rem; }
+.retreat-panel textarea { box-sizing: border-box; display: block; width: 100%; margin: .35rem 0 .7rem; padding: .55rem; border: 1px solid #627365; border-radius: .45rem; background: #13201c; color: inherit; font: inherit; resize: vertical; }
+.retreat-panel textarea::placeholder { color: #aab4a6; }
+.retreat-lenses { padding: 0; margin: 0; border: 0; display: grid; gap: .5rem; }
+.retreat-lenses label { display: flex; gap: .6rem; padding: .6rem; align-items: flex-start; border: 1px solid #4e6252; border-radius: .45rem; cursor: pointer; }
+.retreat-lenses label:has(:checked) { border-color: #c3a77a; background: #2a3328; }
+.retreat-lenses strong { display: block; color: #ebc890; }
+.retreat-page input { accent-color: #e7c68d; }
+.retreat-panel .retreat-check { font-weight: 400; }
+.retreat-status { color: #aec6a9; }
+.retreat-transcript { padding: 0; list-style: none; }
+.retreat-transcript li { padding: .65rem 0; border-top: 1px solid #405449; overflow-wrap: anywhere; }
+.retreat-transcript strong { color: #ebc890; text-transform: capitalize; }
+.retreat-transcript p { margin: .4rem 0; }
+#watch-list details { padding: .65rem 0; border-top: 1px solid #405449; }
+#watch-list summary { cursor: pointer; }
+.retreat-footer { margin-top: 1rem; }
+@media (max-width: 730px) { .retreat-hero, .retreat-layout { grid-template-columns: 1fr; } .retreat-circle svg { width: min(92%, 340px); } }

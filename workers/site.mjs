@@ -44,6 +44,7 @@ import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 import {
   createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, capybaraBodyPath, capybaraExampleRental, capybaraExampleToken, capybaraExitPath, capybaraTipPath,
   barBodiesPath, barDemoPath, barPlayPath, barWorldPath, handleBarPlay,
+  retreatPlayPath, retreatWatchPath, handleRetreatWatch,
 } from './prism-bar.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
 export { RivalSnapshots } from './rival-changes.mjs';
@@ -238,6 +239,8 @@ const site = {
     if (pathname === barWorldPath) return handleBarWorld(request, env);
     if (pathname === barDemoPath) return handleBarDemo(request, env);
     if (pathname === barPlayPath) return handleBarPlay(request, env);
+    if (pathname === retreatPlayPath) return handleBarPlay(request, env, true);
+    if (pathname === retreatWatchPath) return handleRetreatWatch(request, env);
     if (pathname.startsWith(barBodiesPath + '/')) return handleBarBody(request, env, pathname.slice(barBodiesPath.length + 1));
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);
