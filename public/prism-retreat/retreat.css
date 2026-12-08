@@ -36,6 +36,7 @@
 .retreat-transcript li { padding: .65rem 0; border-top: 1px solid #405449; overflow-wrap: anywhere; }
 .retreat-transcript strong { color: #ebc890; text-transform: capitalize; }
 .retreat-transcript p { margin: .4rem 0; white-space: pre-wrap; }
+.retreat-presence { color: #b4c5b8; font-size: .85rem; }
 #watch-list details { padding: .65rem 0; border-top: 1px solid #405449; }
 #watch-list summary { cursor: pointer; }
 .retreat-footer { margin-top: 1rem; }
