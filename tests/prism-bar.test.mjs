@@ -1283,6 +1283,7 @@ test('Retreat watch only returns consenting, unexpired dialogue and leaving is f
   const [item] = live.sessions;
   assert.notEqual(item.id, shared.play_id);
   assert.deepEqual(item, { id: item.id, guide: 'Mira', lens: 'emberthread', status: 'live',
+    alias: 'Guest ' + item.id.slice(0, 6).toUpperCase(),
     turns: [{ phase: 'preparation', visitor: 'Public intention.', reply: 'We can stay here quietly.' }] });
   assert.equal((await call('play', { play_id: item.id, message: 'Not your turn.' })).status, 404);
   const ended = await (await call('play', { play_id: shared.play_id, action: 'end' })).json();
