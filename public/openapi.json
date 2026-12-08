@@ -10558,7 +10558,7 @@
                     "type": "object", "additionalProperties": false, "required": ["play_id", "message"],
                     "properties": {
                       "play_id": { "type": "string", "format": "uuid" },
-                      "message": { "type": "string", "minLength": 1, "maxLength": 1200 },
+                      "message": { "type": "string", "minLength": 1, "maxLength": 1200, "description": "At integration, optionally put trip-grounded shifts for ordinary work into whole first-person Think, Talk, Experience, or Believe lines. Leave any that do not fit." },
                       "action": { "type": "string", "enum": ["stream"], "description": "Record a guest turn without a model call or spoken reply." }
                     }
                   },
@@ -10604,7 +10604,7 @@
                       "type": "object", "required": ["filename", "markdown"], "additionalProperties": false,
                       "properties": {
                         "filename": { "type": "string", "const": "insights.md" },
-                        "markdown": { "type": "string", "description": "Optional private reflection with date, lens, non-credential journey ID, verbatim guest quotes, a Think / Talk / Experience / Believe prompt to carry, daily practice, and instructions for revising or removing it. Not stored or published." }
+                        "markdown": { "type": "string", "description": "Optional private reflection with date, lens and a non-credential journey ID. The Think / Talk / Experience / Believe prompt uses whole first-person sentences from the guest’s integration message and omits unnamed shifts. Earlier quotes are tagged by phase. Any daily practices are guest-authored. Not stored or published." }
                       }
                     }
                   }
@@ -10616,7 +10616,7 @@
           "404": { "description": "The journey is unknown or expired." },
           "409": { "description": "The journey has ended or a turn is pending." },
           "415": { "description": "Missing or unsupported Content-Type; send application/json." },
-          "429": { "description": "A new journey is rate limited or the shared daily seat budget is exhausted. Continuing an existing retreat does not use a new seat or the start rate limit." },
+          "429": { "description": "A new journey is rate limited or the shared Retreat and classic Bar budget of 200 starts per UTC day is exhausted. Continuing an existing retreat does not use a new seat or the start rate limit." },
           "503": { "description": "Prism Retreat is temporarily unavailable." }
         }
       }

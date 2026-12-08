@@ -4,7 +4,7 @@ import { guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, re
 
 const prismModel = '@cf/google/gemma-4-26b-a4b-it';
 const sessionMs = 15 * 60_000;
-const playsPerDay = 60;
+const playsPerDay = 200;
 const timeoutMs = 12_000;
 const indexKey = 'prism-play:index';
 const playKey = (id) => 'prism-play:' + id;
@@ -77,7 +77,7 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
   } : {};
   const fallbackReply = (reason) => {
     console.warn('prism_model_fallback', { reason, phase, model: prismModel, elapsed_ms: Date.now() - started, ...metrics });
-    return { text: retreat && reason === 'timeout' ? '' : fallbackText, source: 'fallback' };
+    return { text: retreat && reason === 'timeout' ? '' : fallbackText, source: 'fallback', reason };
   };
   if (!ai) return fallbackReply('missing_binding');
   const controller = new AbortController();
@@ -238,7 +238,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
   const remaining = phases.length - play.turns.length - 1;
   const line = latest || 'Hey. Mind if I take the seat next to you?';
   const previousAttempt = retreat && play.turns.findLast(({ source }) => source !== 'silent');
-  const mustSpeak = retreat && (beat === 'peak' || beat === 'integration' || (previousAttempt && isRetreatSilence(previousAttempt.reply)));
+  const mustSpeak = retreat && (beat === 'peak' || beat === 'return' || beat === 'integration' || (previousAttempt && isRetreatSilence(previousAttempt.reply)));
   let phase, systemPrompt, fallbackText;
   if (retreat) {
     phase = beat;
@@ -265,13 +265,14 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
 
   kv.put(playKey(id), { ...play, pending: true });
   const started = Date.now();
-  const { text, source } = await generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat);
+  const { text, source, reason } = await generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat);
   play.turns.push({ phase, visitor: line, reply: !text && mustSpeak ? fallbackText : text, source: !text && mustSpeak ? 'fallback' : source });
   kv.put(playKey(id), play);
 
   const result = receipt(id, play, retreat, remaining);
   if (retreat && !remaining) {
-    result.integration_file = await retreatIntegrationFile(play, now, ai, prismModel, Math.min(2500, timeout - (Date.now() - started)));
+    result.integration_file = await retreatIntegrationFile(play, now, ai, prismModel,
+      reason === 'timeout' ? 0 : Math.min(2500, timeout - (Date.now() - started)));
   }
   return result;
 }

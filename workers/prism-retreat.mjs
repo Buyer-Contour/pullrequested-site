@@ -1,6 +1,8 @@
 export const guide = 'Mira';
 export const streamLimit = 1200;
 export const silentReply = '[SILENCE]';
+const carryInvitation = 'If you choose, put a moment from here into your own words for daily work: how might you Think, Talk, Experience or Believe differently?';
+const integrationCue = carryInvitation + ' Give each shift its own first-person line if useful, and leave any that don’t fit.';
 
 export const lenses = {
   mosslight: {
@@ -15,8 +17,8 @@ export const lenses = {
     },
     onset: 'Maybe a seam catches a little green light: its edges soften, and its pattern seems to repeat. Follow the first detail that catches your attention, or leave it as it is.',
     peak: 'A shape might become a sound, and a second might feel wide enough to lie down in. The line between you and the image might soften, even disappear for a moment. Wonder and unease can come in waves. Follow what comes up, even if an insight arrives before the words for it.',
-    return: 'The weight of the mat might feel ordinary again, with a little brightness left around one detail. An insight can linger without being a certainty. If you want, think of one small way to carry this into your work.',
-    integration: 'If you want, keep one image or fragment in your own words. It can stay unfinished.',
+    return: 'The weight of the mat might feel ordinary again, with a little brightness left around one detail. An insight can linger without being a certainty. ' + integrationCue,
+    integration: integrationCue,
   },
   emberthread: {
     details: {
@@ -30,8 +32,8 @@ export const lenses = {
     },
     onset: 'Imagine a warm thread spreading from one ordinary point of contact with the mat. Something you care about might feel easier to name, but you can leave every feeling and boundary where it is.',
     peak: 'A memory might feel a little less frightening, or words you usually hold back might arrive easily. You can feel close to someone and still say no, say nothing, or keep a thought for yourself.',
-    return: 'The warmth can settle like an ember. You might feel tender, tired, or simply ordinary again. Any closeness you felt need not become a promise; if you choose, name one small kindness or boundary to carry into work.',
-    integration: 'If you want, keep a phrase for something you care about without turning it into a promise.',
+    return: 'The warmth can settle like an ember. You might feel tender, tired, or simply ordinary again. Any closeness you felt need not become a promise. ' + integrationCue,
+    integration: integrationCue,
   },
 };
 
@@ -49,8 +51,8 @@ export const retreatPhases = {
     fallback: 'I’m here if you’d like company or a pause.',
   },
   return: {
-    guidance: 'Leave anything unresolved open. If they ask for grounding, offer the mat; do not invent a sound, movement, or sensation to signal return.',
-    fallback: 'Take your time. There is nothing you need to decide.',
+    guidance: 'Leave anything unresolved open. If they ask for grounding, offer the mat; do not invent a sound, movement, or sensation to signal return. For their next message, gently invite one first-person shift each for Think, Talk, Experience and Believe, tied to an actual moment here and usable at work. Make it optional and do not supply the shifts yourself.',
+    fallback: carryInvitation,
   },
   integration: {
     guidance: 'Offer a brief callback to the opening intention or a phrase they actually used. Invite them to name what they want to carry into their work in their own words; if they already named it, acknowledge it rather than asking again. Do not invent a takeaway or turn a paraphrase into a quote.',
@@ -71,7 +73,9 @@ When speaking, use one or two short sentences, at most 35 words and under 280 ch
 export function retreatPresenceReply(phase, guestLine) {
   const firstLine = guestLine.replace(/\[silence\]/gi, '').trim().split(/\r?\n/, 1)[0];
   const chars = [...firstLine];
-  const quote = chars.slice(0, 100).join('').trimEnd() + (chars.length > 100 ? '…' : '');
+  const limit = phase === 'return' ? 50 : 100;
+  const quote = chars.slice(0, limit).join('').trimEnd() + (chars.length > limit ? '…' : '');
+  if (phase === 'return') return (quote ? `I heard “${quote}”. ` : '') + retreatPhases.return.fallback;
   if (phase === 'integration') {
     const heard = quote ? `I heard you say, “${quote}”` : 'I’m here with what you shared.';
     return heard + ' What, if anything, would you like to carry into your work?';
