@@ -695,7 +695,10 @@ test('Retreat renders quiet and spoken turns differently for both transcript vie
       addEventListener() {},
     };
   }
-  const drawTurns = runInNewContext(read('public/prism-retreat/retreat.js') + '\n drawTurns', {
+  // Evaluate the renderer alone; the page is now an ES module with stage setup.
+  const source = read('public/prism-retreat/retreat.js');
+  const renderer = source.slice(source.indexOf('function drawTurns('), source.indexOf('\nfunction showConversation('));
+  const drawTurns = runInNewContext(`(${renderer})`, {
     document: { getElementById: element, createElement: element, hidden: true, addEventListener() {} },
     fetch: () => Promise.resolve({ ok: true, json: async () => ({ reports: [] }) }),
     setInterval() {},
@@ -707,7 +710,7 @@ test('Retreat renders quiet and spoken turns differently for both transcript vie
     ], guest, 'Mira');
     assert.equal(quiet.children[1].textContent, `${guest}: Still here.`);
     const presence = quiet.children[2];
-    assert.equal(presence.className, 'retreat-presence');
+    assert.equal(presence.className, 'retreat-quiet');
     assert.equal(presence.children[0].attributes['aria-hidden'], 'true');
     assert.equal(presence.children[1], 'Mira · Quiet presence');
     assert.equal(spoken.children[2].textContent, 'Mira: Yes.');
