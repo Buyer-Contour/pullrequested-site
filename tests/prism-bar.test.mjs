@@ -897,6 +897,13 @@ test('Retreat recognizes an unlabelled going-to shift', async () => {
   assert.ok(markdown.includes('Think: ' + visitor + '\n'));
 });
 
+test('Retreat lets a complete labelled shift replace an earlier fragment', async () => {
+  const visitor = 'Talk: I want to\nTalk: I will name my uncertainty before giving an answer.';
+  const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
+  assert.match(markdown, /^Talk: I will name my uncertainty before giving an answer\.$/m);
+  assert.doesNotMatch(markdown, /^Talk: I want to$/m);
+});
+
 test('Retreat carries forward imperatives and intentions, not present-tense observations', async () => {
   const intentions = [
     'Read my draft aloud before sending.', 'I will check my assumptions.', 'I’ll leave five minutes for review.',
