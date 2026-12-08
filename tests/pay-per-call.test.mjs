@@ -5324,7 +5324,7 @@ test('paid company card matches EDGAR and screens its name, retaining evidence a
       return Response.json(url.href === edgarIndex ? { 0: { title: 'Apple Inc.', cik_str: 320193 } } : edgarIssuer);
     }
     if (url.href === 'https://apple.com/') return new Response(null, { status: 301, headers: { Location: 'https://www.apple.com/' } });
-    if (url.href === 'https://www.apple.com/') return new Response('<head><title>Apple</title><meta name="description" content="Apple &amp; products"></head>',
+    if (url.href === 'https://www.apple.com/') return new Response('<head><title>Apple – Products and services</title><meta name="description" content="Apple &amp; products"></head>',
       { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
     if (url.origin === 'https://rdap.verisign.com') {
       return Response.json({ objectClassName: 'domain', ldhName: 'APPLE.COM', entities: [
@@ -5344,12 +5344,15 @@ test('paid company card matches EDGAR and screens its name, retaining evidence a
   const body = await response.json();
   assert.deepEqual(body.gaps, ['company_domain_link_unverified']);
   assert.equal(body.domain, 'apple.com');
-  assert.deepEqual(body.website, { url: 'https://www.apple.com/', title: 'Apple', description: 'Apple & products', site_name: null });
+  assert.deepEqual(body.website, { url: 'https://www.apple.com/', title: 'Apple – Products and services', description: 'Apple & products', site_name: null });
   assert.equal(body.rdap.registrar, 'Example Registrar');
   assert.doesNotMatch(JSON.stringify(body), /Private contact/);
   assert.deepEqual(body.dns.nameservers, ['ns1.apple.com']);
   assert.equal(body.company.id, '0000320193');
   assert.equal(body.company.match_basis, 'unique_registry_name');
+  assert.equal(body.company.match_confidence, 'medium');
+  assert.equal(body.screened_name, body.company.name);
+  assert.equal(body.screened_name_source, 'registry');
   assert.equal(body.sanctions.screened_name, body.company.name);
   assert.deepEqual(body.sanctions.list_dates, { ofac_sdn: day, uk_sanctions_list: day });
   assert.equal(body.sanctions.match, false);
@@ -5387,7 +5390,7 @@ test('company card decodes website metadata using the header or HTML charset', a
   }
 });
 
-test('company card refuses off-domain redirects and reports missing evidence without inventing a sanctions result', async (t) => {
+test('company card refuses off-domain redirects and screens the domain label without a registry match', async (t) => {
   const { env, request, dbs } = fixture();
   const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
   const ledger = dbs.get('company-payment-ledger').kv;
@@ -5404,18 +5407,24 @@ test('company card refuses off-domain redirects and reports missing evidence wit
     const replies = { A: [{ type: 1, data: '1.1.1.1' }], AAAA: [], NS: [{ type: 2, data: 'ns1.acme.co.uk.' }], MX: [] };
     return Response.json({ Status: dnsStatus, Answer: hasDns ? replies[url.searchParams.get('type')] : [] });
   });
-  const screen = t.mock.fn(() => assert.fail('unexpected screening'));
-  env.SANCTIONS_SNAPSHOTS = { getByName: screen };
-  env.SEC_EDGAR = { getByName: screen };
+  const screen = t.mock.fn(async (_input, init) => {
+    assert.deepEqual(JSON.parse(init.body), { name: 'acme' });
+    return Response.json({ match: true, matches: [] });
+  });
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: screen }) };
+  env.SEC_EDGAR = { getByName: () => ({ fetch: async () => Response.json({ status: 'not_found' }) }) };
+  delete env.COMPANIES_HOUSE_API_KEY;
   const path = companyCardPath + '?domain=acme.co.uk';
   const partial = await request(path, { headers });
   assert.equal(partial.status, 200);
   const body = await partial.json();
-  assert.deepEqual(body.gaps, ['rdap_registry_unsupported', 'website_unavailable', 'company_name_not_found', 'sanctions_not_run']);
+  assert.deepEqual(body.gaps, ['rdap_registry_unsupported', 'website_unavailable', 'registry_unavailable']);
   assert.equal(body.website, null);
   assert.equal(body.company, null);
-  assert.equal(body.sanctions, null);
-  assert.equal(screen.mock.callCount(), 0);
+  assert.equal(body.sanctions.match, true);
+  assert.equal(body.sanctions.screened_name, 'acme');
+  assert.equal(body.screened_name_source, 'domain_label');
+  assert.equal(screen.mock.callCount(), 1);
   assert.ok(sources.mock.calls.every(({ arguments: [url] }) => new URL(url).hostname !== 'unrelated.com'));
   hasDns = false;
   const missing = await request(path, { headers });
@@ -5463,11 +5472,53 @@ test('company card uses Companies House for an exact UK legal name and reports s
   assert.ok(result.headers.get('Prepaid-Receipt'));
   const body = await result.json();
   assert.equal(body.company.id, '01234567');
+  assert.equal(body.screened_name, 'SAMPLE TRADING LTD');
+  assert.equal(body.screened_name_source, 'registry');
   assert.match(body.company.data_license, /Open Government Licence v3/);
   assert.equal(body.sanctions, null);
   assert.deepEqual(body.gaps, ['rdap_registry_unsupported', 'company_domain_link_unverified', 'sanctions_unavailable']);
   assert.equal(body.next[0].url, origin + '/api/mpp/uk-company?number=01234567');
   assert.equal(registryCalls, 1);
+});
+
+test('company card finds a UK group from a .com brand and screens website or RDAP names for private companies', async (t) => {
+  const { env } = fixture();
+  const names = [];
+  env.SEC_EDGAR = { getByName: () => ({ fetch: async () => Response.json({ status: 'not_found' }) }) };
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: async (_url, init) => {
+    names.push(JSON.parse(init.body).name);
+    return Response.json({ match: false, matches: [] });
+  } }) };
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    if (url.href === 'https://sample.com/') return new Response('<title>Sample | Home</title>', { headers: { 'Content-Type': 'text/html' } });
+    if (url.href === 'https://private.com/') return new Response('<meta property="og:site_name" content="Private">', { headers: { 'Content-Type': 'text/html' } });
+    if (url.href === 'https://registered.com/') return new Response(null, { status: 403 });
+    if (url.origin === 'https://rdap.verisign.com') return Response.json({ objectClassName: 'domain', ldhName: url.pathname.split('/').at(-1),
+      entities: [{ roles: ['registrant'], vcardArray: ['vcard', [['org', {}, 'text', 'Registered LLC']]] }] });
+    if (url.origin === 'https://api.company-information.service.gov.uk') {
+      const group = url.searchParams.get('q') === 'Sample Group PLC';
+      const items = group ? [{ company_number: '01234567', title: 'SAMPLE GROUP PLC', company_status: 'active' },
+        { company_number: '01234568', title: 'SAMPLE GROUP PLC', company_status: 'dissolved' }] : [];
+      return Response.json({ items, total_results: items.length });
+    }
+    return domainSources(input, init, { dns: (target) => {
+      const replies = { A: [{ type: 1, data: '1.1.1.1' }], AAAA: [], NS: [{ type: 2, data: 'ns1.example.com.' }], MX: [] };
+      return Response.json({ Status: 0, Answer: replies[target.searchParams.get('type')] });
+    } });
+  });
+  for (const [domain, source] of [['sample.com', 'registry'], ['private.com', 'website'], ['registered.com', 'rdap']]) {
+    const { response, result } = await probePaidRoute((probe) => site.fetch(probe, env), origin + companyCardPath + '?domain=' + domain, 'GET');
+    assert.equal(response.status, 402);
+    assert.equal(result.screened_name_source, source);
+    assert.equal(result.sanctions.screened_name, result.screened_name);
+    if (source === 'registry') {
+      assert.equal(result.company.id, '01234567');
+      assert.equal(result.company.match_basis, 'inferred_uk_legal_name');
+      assert.equal(result.company.match_confidence, 'low');
+    } else assert.equal(result.company, null);
+  }
+  assert.deepEqual(names, ['sample group plc', 'private', 'registered llc']);
 });
 
 const domainRdap = domainCheckDiscovery.outputExample.sources[1].url;
