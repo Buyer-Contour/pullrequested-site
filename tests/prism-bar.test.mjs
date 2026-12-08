@@ -506,7 +506,7 @@ test('Retreat requires an intention and follows a distinct five-beat journey wit
   assert.equal(first.visibility, 'private');
   assert.equal(first.turns[0].visitor, intention);
   assert.equal(first.turns[0].reply, 'Take your time.');
-  assert.match(calls[0].messages[0].content, /human spirit guide[\s\S]*inward imagery[\s\S]*Nothing has been served/);
+  assert.match(calls[0].messages[0].content, /human spirit guide[\s\S]*Nothing has been served/);
   const next = { play_id: first.play_id, message: 'The room feels quieter.' };
   assert.equal((await call(next, '/api/prism-bar/play')).status, 404);
   assert.equal((await call({ ...next, visibility: 'public' })).status, 400);
@@ -520,7 +520,12 @@ test('Retreat requires an intention and follows a distinct five-beat journey wit
   assert.deepEqual(calls[1].messages.slice(1), [
     { role: 'user', content: intention }, { role: 'assistant', content: 'Take your time.' }, { role: 'user', content: next.message },
   ]);
-  assert.match(calls[1].messages[0].content, /one possible change to its edge, shape, or spacing[\s\S]*only beat for offering the lens/);
+  assert.match(calls[1].messages[0].content, /inward imagery[\s\S]*one possible change to its edge, shape, or spacing[\s\S]*only beat for offering the lens/);
+  for (const index of [0, 2, 3, 4]) {
+    assert.doesNotMatch(calls[index].messages[0].content, /Mosslight|inward imagery/);
+    assert.match(calls[index].messages[0].content, /Do not initiate or re-offer a lens/);
+  }
+  assert.match(calls[2].messages[0].content, /actual question in your first sentence[\s\S]*say so instead of guessing or changing the subject/);
   assert.match(calls[3].messages[0].content, /do not invent a sound, movement, or sensation/);
   assert.match(calls[4].messages[0].content, /opening intention/);
   assert.match(calls[4].messages[0].content, /phrase they actually used/);
@@ -542,6 +547,7 @@ test('Retreat onset grounds both lenses in a feeling when concrete details are m
     assert.equal(response.status, 200);
     const { messages } = calls.at(-1);
     assert.deepEqual(messages.at(-1), { role: 'user', content: 'I feel uneasy.' });
+    assert.match(messages[0].content, lens === 'mosslight' ? /Mosslight/ : /Emberthread.*boundar/);
     assert.match(messages[0].content, /If Mosslight has no named object, or Emberthread lacks either a connection or a boundary/);
     assert.match(messages[0].content, /ground the invitation in the feeling or words they gave, or ask one gentle question/);
     assert.match(messages[0].content, /Do not invent missing details or room cues/);
@@ -553,7 +559,7 @@ test('Retreat watch only returns consenting, unexpired dialogue and leaving is f
   let calls = 0;
   const { env } = capybaraEnv(clock, { run(_, input) {
     calls++;
-    assert.match(input.messages[0].content, calls === 1 ? /Mosslight/ : /Emberthread.*boundar/);
+    assert.doesNotMatch(input.messages[0].content, /Mosslight|Emberthread/);
     return { choices: [{ message: { content: 'We can stay here quietly.' } }] };
   } });
   const call = (path, input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/' + path, input && {
