@@ -90,8 +90,9 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
       controller.abort();
       return fallbackReply('timeout');
     }
-    const output = tidy(result?.choices?.[0]?.message?.content);
-    const silent = retreat && isRetreatSilence(output);
+    const content = result?.choices?.[0]?.message?.content;
+    const output = tidy(content);
+    const silent = retreat && typeof content === 'string' && isRetreatSilence(output);
     const text = silent ? '' : retreat ? retreatReply(output) : output.slice(0, 280).trim();
     if (!silent && !text) return fallbackReply('empty_response');
     if (retreat) {

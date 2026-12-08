@@ -598,6 +598,24 @@ test('Retreat treats model narration as quiet presence without hiding spoken rep
   assert.deepEqual(watch.sessions[0].turns.map(({ reply }) => reply), expected);
 });
 
+test('Retreat preserves brief spoken answers and distinguishes stage directions and empty output', async () => {
+  const replies = ['Silence.', 'I listen.', 'No response.', '(silence)', ''];
+  const { env } = capybaraEnv({ now: start }, { run() {
+    return { choices: [{ message: { content: replies.shift() } }] };
+  } });
+  const call = async (input) => (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }), env)).json();
+  let result = await call({ lens: 'mosslight', visibility: 'public', message: 'What do you hear?' });
+  for (let i = 0; i < 4; i++) result = await call({ play_id: result.play_id, message: 'What do you hear now?' });
+  const expected = ['Silence.', 'I listen.', 'No response.', '', ''];
+  assert.deepEqual(result.turns.map(({ reply, source }) => [reply, source]), expected.map((reply) => [reply, 'model']));
+  assert.match(result.share_text, /Mira: Silence\.[\s\S]*Mira: I listen\.[\s\S]*Mira: No response\./);
+  assert.equal(result.share_text.match(/◌ Mira · Quiet presence/g).length, 2);
+  const watch = await (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/watch'), env)).json();
+  assert.deepEqual(watch.sessions[0].turns.map(({ reply }) => reply), expected);
+});
+
 test('Retreat renders quiet and spoken turns differently for both transcript views', () => {
   function element() {
     return {
