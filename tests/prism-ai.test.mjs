@@ -1,11 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { prismModel, runPrismAI } from '../workers/prism-ai.mjs';
+import { finishPrismText, prismModel, runPrismAI } from '../workers/prism-ai.mjs';
 
 const input = { messages: [{ role: 'user', content: 'Hello.' }] };
 const parse = (result) => result?.choices?.[0]?.message?.content;
 const answer = { choices: [{ message: { content: 'Welcome.' } }] };
 const hang = () => new Promise(() => {});
+
+test('Prism AI prefers a provider finish reason and otherwise checks the ending', () => {
+  assert.deepEqual(finishPrismText('And one more thing', 'stop'), { text: 'And one more thing', truncated: false });
+  assert.deepEqual(finishPrismText('“Here”'), { text: '“Here”', truncated: false });
+  assert.deepEqual(finishPrismText('The mat is warm.\nAnd one more thing'), { text: 'The mat is warm.', truncated: true });
+  assert.deepEqual(finishPrismText('And one more thing', 'length'), { text: '', truncated: true });
+});
+
+test('Prism AI preserves Markdown emphasis and closing quotes at sentence endings', () => {
+  for (const text of ['**I will slow down.**', '_I will slow down._', '“I will slow down.”', '(I will slow down.)']) {
+    assert.deepEqual(finishPrismText(text), { text, truncated: false });
+    assert.deepEqual(finishPrismText(text + ' And I'), { text, truncated: true });
+    assert.deepEqual(finishPrismText(text + ' And I', 'length'), { text, truncated: true });
+  }
+});
 
 test('Prism AI hedges a hanging first attempt at five seconds and aborts the loser', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });

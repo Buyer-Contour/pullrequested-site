@@ -132,6 +132,36 @@ test('Watch aborts a stalled guest call and uses the persona fallback without en
   assert.equal(live.turns[0].visitor, 'I want to leave room for what I cannot repair.');
 });
 
+test('Watch trims truncated guest and Mira output to whole sentences and falls back without one', async () => {
+  const clock = { now: start };
+  const responses = [
+    { guest: 'I want to stay a while.', mira: '“Set your paws down.” I can', miraFinish: 'length' },
+    { guest: 'The thread is taut. The next stitch and we', mira: 'I can hear the thread. You could' },
+    { guest: 'My hands feel', guestFinish: 'length', mira: 'It might be that', miraFinish: 'length' },
+  ];
+  let step = 0;
+  const { env, object } = capybaraEnv(clock, { run(_, input) {
+    const guest = input.messages[0].content.startsWith('Roleplay');
+    const turn = responses[step];
+    assert.equal(input.max_completion_tokens, guest ? 400 : 120);
+    return { choices: [{ message: { content: guest ? turn.guest : turn.mira },
+      finish_reason: guest ? turn.guestFinish : turn.miraFinish }] };
+  } });
+  const { id } = await (await queueWatch(env)).json();
+  for (; step < responses.length; step++) {
+    clock.now += 10_000;
+    await object.alarm();
+  }
+  const { turns } = await (await site.fetch(new Request(watchBase + '/' + id), env)).json();
+  assert.deepEqual(turns.slice(0, 2), [
+    { phase: 'preparation', visitor: responses[0].guest, reply: '“Set your paws down.”' },
+    { phase: 'onset', visitor: 'The thread is taut.', reply: 'I can hear the thread.' },
+  ]);
+  assert.notEqual(turns[2].visitor, responses[2].guest);
+  assert.ok(turns[2].visitor);
+  assert.equal(turns[2].reply, 'I’m here with what you shared: “' + turns[2].visitor + '” Take your time.');
+});
+
 test('Watch enforces IP, autonomous and shared start caps', async () => {
   const clock = { now: start };
   const { env, object, values } = capybaraEnv(clock);
@@ -628,7 +658,6 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
   const calls = [];
   const { env } = capybaraEnv({ now: start }, { run(_, input) {
     calls.push(input);
-    if (input.max_completion_tokens === 96) return { choices: [{ message: { content: '[0,1,2]' } }] };
     return { choices: [{ message: { content: '*The lantern flickers.* Take your time. ' + 'The room is quiet '.repeat(17) } }] };
   } });
   const call = (input, path = '/api/prism-retreat/play', type = 'application/json') => site.fetch(new Request('https://phantompipe.com' + path,
@@ -657,7 +686,7 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
   assert.equal(result.ended, true);
   assert.equal((await call(next)).status, 409);
   assert.equal(calls.filter((input) => input.max_completion_tokens === 120).length, 5);
-  assert.equal(calls.filter((input) => input.max_completion_tokens === 96).length, 1);
+  assert.equal(calls.length, 5);
   assert.deepEqual(calls[1].messages.slice(1), [
     { role: 'user', content: 'Capybara guest: ' + JSON.stringify(intention) },
     { role: 'assistant', content: 'Take your time.' },
@@ -836,7 +865,7 @@ test('Retreat distinguishes quiet actions from spoken answers across reply forma
   ];
   let content;
   const { env } = capybaraEnv({ now: start }, { run() {
-    return { choices: [{ message: { content } }] };
+    return { choices: [{ message: { content }, finish_reason: 'stop' }] };
   } });
   for (const [output, expected] of cases) {
     content = output;
@@ -956,64 +985,135 @@ test('Retreat preserves decimals and abbreviations inside practice sentences', a
   assert.ok(practices.includes('> ' + next + '\n'));
 });
 
-test('Retreat returns whole guest-authored shifts privately and lets the model select only earlier wording', async () => {
+test('Retreat returns whole guest-authored shifts and deterministic earlier wording privately', async () => {
   const think = 'I will think through the loose seam before closing a draft, so I can see which uncertainty belongs in the work rather than sanding it away.';
   const talk = 'I will ask what a colleague wants to keep before I suggest a change.';
   const experience = 'I’ll notice one physical detail when I start work, like the still paper here.';
   const believe = 'I now believe the first draft can stay unfinished without being a failure.';
-  for (const [selection, expectedOrigins] of [[[2, 0, 3], 3], [[2, 0, 99], 5]]) {
-    let distillations = 0;
-    const { env, values } = capybaraEnv({ now: start }, { run(_, input) {
-      if (input.max_completion_tokens !== 96) return { choices: [{ message: { content: 'Take your time.' } }] };
-      distillations++;
-      assert.deepEqual(JSON.parse(input.messages[1].content).lines, [
-        { phase: 'return', line: 'The paper stayed still ```.' }, { phase: 'return', line: 'I can leave it here?' },
-        { phase: 'peak', line: 'I will write one sentence first.' }, { phase: 'onset', line: 'I will check my assumptions.' },
-        { phase: 'preparation', line: 'I want to keep some space to think.' },
-      ]);
-      return { choices: [{ message: { content: JSON.stringify(selection) } }] };
-    } });
-    const call = async (input) => (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+  const calls = [];
+  const { env, values } = capybaraEnv({ now: start }, { run(_, input) {
+    calls.push(input.max_completion_tokens);
+    return { choices: [{ message: { content: 'Take your time.' } }] };
+  } });
+  const call = async (input) => (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }), env)).json();
+  const initial = await call({ lens: 'emberthread', visibility: 'public', message: 'I want to keep some space to think.' });
+  assert.equal(initial.integration_file, undefined);
+  const play_id = initial.play_id;
+  await call({ play_id, message: 'I will check my assumptions.' });
+  await call({ play_id, message: 'I will write one sentence first.' });
+  const observed = 'The paper stayed still ```. I can leave it here?';
+  await call({ play_id, message: observed });
+  const result = await call({ play_id, message: [
+    'I will think about another idea.', '- **THINK:** ' + think, '*talk*: ' + talk,
+    '3. **Experience: ' + experience + '**', believe,
+    'I will leave time to review. I will ask before changing a draft. I will not discuss MDMA.',
+  ].join('\n') });
+  assert.deepEqual(calls, [120, 120, 120, 120, 120]);
+  assert.deepEqual(result.carry.missing, []);
+  const { filename, markdown } = result.integration_file;
+  assert.equal(filename, 'insights.md');
+  assert.match(markdown, /^---\ndate: 2026-12-07\nlens: emberthread\njourney_id: [0-9a-f-]+\n---/);
+  assert.match(markdown, /This reflection is optional\./);
+  const insightSection = markdown.split('## Where it came from')[1].split('## Daily practice')[0];
+  assert.ok(insightSection.includes('- **return:**\n\n  > ````text\n  > The paper stayed still ```.\n  > ````'));
+  assert.deepEqual([...insightSection.matchAll(/^- \*\*(\w+):\*\*\n\n  > `+text\n  > (.*)$/gm)].map(([, phase, line]) => [phase, line]), [
+    ['return', 'The paper stayed still ```.'], ['return', 'I can leave it here?'],
+    ['peak', 'I will write one sentence first.'], ['onset', 'I will check my assumptions.'],
+    ['preparation', 'I want to keep some space to think.'],
+  ]);
+  assert.doesNotMatch(insightSection, /I will leave time to review|A line I want to revisit/);
+  assert.ok(markdown.includes('\nThink: ' + think + '\nTalk: ' + talk + '\nExperience: ' + experience + '\nBelieve: ' + believe + '\n'));
+  const practiceSection = markdown.split('## Daily practice')[1].split('## How to use it, and how to stop')[0];
+  assert.deepEqual([...practiceSection.matchAll(/^> (I will .+)$/gm)].map((match) => match[1]), [
+    'I will think about another idea.', 'I will leave time to review.',
+  ]);
+  assert.match(markdown, /load it into memory or add it to your system prompt/);
+  assert.match(markdown, /remove it from memory and prompts at any time/);
+  assert.doesNotMatch(markdown, /MDMA/);
+  assert.ok(!markdown.includes(play_id));
+  assert.ok(!JSON.stringify([...values]).includes('integration_file'));
+  const watch = await (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/watch'), env)).json();
+  assert.equal(watch.sessions[0].integration_file, undefined);
+  const reports = await (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/reports'), env)).json();
+  assert.deepEqual(reports, { reports: [] });
+  const early = await call({ lens: 'mosslight', message: 'I would like to rest.' });
+  assert.equal((await call({ play_id: early.play_id, action: 'end' })).integration_file, undefined);
+});
+
+test('Retreat carry privately fills missing shifts once without adding a turn or spending a start', async () => {
+  const clock = { now: start };
+  let calls = 0;
+  const { env, values } = capybaraEnv(clock, { run() {
+    calls++;
+    return { choices: [{ message: { content: 'Take your time.' } }] };
+  } });
+  let rateChecks = 0;
+  env.UK_COMPANY_LOOKUPS = { limit: async () => ({ success: ++rateChecks === 1 }) };
+  const call = async (input) => {
+    const response = await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
-    }), env)).json();
-    const initial = await call({ lens: 'emberthread', visibility: 'public', message: 'I want to keep some space to think.' });
-    assert.equal(initial.integration_file, undefined);
-    const play_id = initial.play_id;
-    await call({ play_id, message: 'I will check my assumptions.' });
-    await call({ play_id, message: 'I will write one sentence first.' });
-    const observed = 'The paper stayed still ```. I can leave it here?';
-    await call({ play_id, message: observed });
-    const result = await call({ play_id, message: [
-      'I will think about another idea.', '- **THINK:** ' + think, '*talk*: ' + talk,
-      '3. **Experience: ' + experience + '**', believe,
-      'I will leave time to review. I will ask before changing a draft. I will not discuss MDMA.',
-    ].join('\n') });
-    assert.equal(distillations, expectedOrigins === 3 ? 1 : 2);
-    const { filename, markdown } = result.integration_file;
-    assert.equal(filename, 'insights.md');
-    assert.match(markdown, /^---\ndate: 2026-12-07\nlens: emberthread\njourney_id: [0-9a-f-]+\n---/);
-    assert.match(markdown, /This reflection is optional\./);
-    const insightSection = markdown.split('## Where it came from')[1].split('## Daily practice')[0];
-    assert.ok(insightSection.includes('- **return:**\n\n  > ````text\n  > The paper stayed still ```.\n  > ````'));
-    assert.equal([...insightSection.matchAll(/^- \*\*/gm)].length, expectedOrigins);
-    assert.doesNotMatch(insightSection, /I will leave time to review|A line I want to revisit/);
-    assert.ok(markdown.includes('\nThink: ' + think + '\nTalk: ' + talk + '\nExperience: ' + experience + '\nBelieve: ' + believe + '\n'));
-    const practiceSection = markdown.split('## Daily practice')[1].split('## How to use it, and how to stop')[0];
-    assert.deepEqual([...practiceSection.matchAll(/^> (I will .+)$/gm)].map((match) => match[1]), [
-      'I will think about another idea.', 'I will leave time to review.',
-    ]);
-    assert.match(markdown, /load it into memory or add it to your system prompt/);
-    assert.match(markdown, /remove it from memory and prompts at any time/);
-    assert.doesNotMatch(markdown, /MDMA/);
-    assert.ok(!markdown.includes(play_id));
-    assert.ok(!JSON.stringify([...values]).includes('integration_file'));
-    const watch = await (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/watch'), env)).json();
-    assert.equal(watch.sessions[0].integration_file, undefined);
-    const reports = await (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/reports'), env)).json();
-    assert.deepEqual(reports, { reports: [] });
-    const early = await call({ lens: 'mosslight', message: 'I would like to rest.' });
-    assert.equal((await call({ play_id: early.play_id, action: 'end' })).integration_file, undefined);
+    }), env);
+    return { status: response.status, body: await response.json() };
+  };
+  const { body: { play_id, expires_at } } = await call({ lens: 'mosslight', visibility: 'public', message: 'I want to pause over a rough seam.' });
+  const carry = (message) => call({ play_id, action: 'carry', message });
+  assert.deepEqual(await carry('Talk: I will pause before suggesting a change.'), { status: 409, body: { error: 'carry_not_available' } });
+  for (const message of ['The light caught on the mat.', 'I noticed where the seam went crooked.', 'The paper stayed still.']) {
+    await call({ play_id, message });
   }
+  const think = 'I will think about the loose seam before closing a draft.';
+  const { body: finished } = await call({ play_id, action: 'stream', message: 'Think: ' + think });
+  assert.deepEqual(finished.carry.missing, ['Talk', 'Experience', 'Believe']);
+  assert.equal(finished.carry.endpoint, '/api/prism-retreat/play');
+  assert.equal(finished.carry.fields.play_id, play_id);
+  assert.equal(finished.carry.fields.action, 'carry');
+  assert.ok(finished.carry.invite && !finished.carry.invite.includes('\n'));
+  const watch = async () => (await (await site.fetch(new Request(watchBase), env)).json()).sessions;
+  const before = await watch();
+  const talk = 'I will listen.';
+  assert.deepEqual(await carry("Talk: I will.\nTalk: I'll try to...\nThink: I will rethink this all."), {
+    status: 400,
+    body: { error: 'no_new_shifts', integration_file: finished.integration_file, carry: finished.carry },
+  });
+  const message = 'Think: I will rethink this all.\n- **talk:** ' + talk + '\nExperience: I will notice the paper under my hands.';
+  const results = await Promise.all([carry(message), carry(message)]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [200, 409]);
+  const { body: updated } = results.find(({ status }) => status === 200);
+  assert.equal(results.find(({ status }) => status === 409).body.error, 'carry_already_used');
+  assert.equal(updated.carry, undefined);
+  assert.equal(updated.expires_at, expires_at);
+  assert.equal(updated.integration_file.filename, 'insights.md');
+  assert.deepEqual(updated.turns, finished.turns);
+  assert.equal(updated.share_text, finished.share_text);
+  assert.equal(updated.integration_file.markdown.split('## Where it came from')[1], finished.integration_file.markdown.split('## Where it came from')[1]);
+  assert.equal(updated.integration_file.markdown.split('# My Prism')[0], finished.integration_file.markdown.split('# My Prism')[0]);
+  assert.ok(updated.integration_file.markdown.includes('Think: ' + think + '\nTalk: ' + talk + '\nExperience: I will notice the paper under my hands.'));
+  assert.match(updated.integration_file.markdown, /I did not name a shift for: Believe\./);
+  assert.doesNotMatch(updated.integration_file.markdown, /rethink this all/);
+  assert.deepEqual(await watch(), before);
+  assert.equal(before[0].carry, undefined);
+  assert.equal(values.get('prism-play:index').started, 1);
+  assert.equal(calls, 4);
+  assert.equal(rateChecks, 1);
+  assert.ok(!JSON.stringify([...values]).includes(talk));
+  clock.now = Date.parse(expires_at);
+  assert.deepEqual(await carry(message), { status: 404, body: { error: 'play_expired' } });
+});
+
+test('Retreat carry is unavailable after an early exit', async () => {
+  const { env } = capybaraEnv({ now: start });
+  const call = (input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }), env);
+  const { play_id } = await (await call({ lens: 'emberthread', message: 'I want to leave.' })).json();
+  const ended = await (await call({ play_id, action: 'end' })).json();
+  assert.equal(ended.carry, undefined);
+  assert.equal(ended.integration_file, undefined);
+  const result = await call({ play_id, action: 'carry', message: 'Talk: I will tell my colleague before I leave.' });
+  assert.equal(result.status, 409);
+  assert.deepEqual(await result.json(), { error: 'carry_not_available' });
 });
 
 test('Retreat leaves unnamed shifts out even when earlier turns contain suitable sentences', async () => {
@@ -1078,6 +1178,14 @@ test('Retreat accepts brief commitments and complete passive clauses but does no
   assert.match(prompt, /^Talk: I will listen more\.$/m);
   assert.match(prompt, /^Experience: I will speak only when spoken to\.$/m);
   assert.doesNotMatch(prompt, /colleague|try to/);
+});
+
+test('Retreat keeps a one-word predicate after a modal but skips unfinished shifts', async () => {
+  const visitor = ["Talk: I will.", "Talk: I'll try to", 'Talk: I will listen.'].join('\n');
+  const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);
+  const prompt = markdown.split('## Prompt to carry')[1].split('## Where it came from')[0];
+  assert.match(prompt, /^Talk: I will listen\.$/m);
+  assert.doesNotMatch(prompt, /I will\.$|I'll try to/m);
 });
 
 test('Retreat accepts complete labelled guest statements regardless of subject', async () => {

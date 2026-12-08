@@ -1,4 +1,4 @@
-import { prismModel, runPrismAI, timeoutMs } from './prism-ai.mjs';
+import { finishPrismText, prismModel, runPrismAI, timeoutMs } from './prism-ai.mjs';
 import { finishWatchRetreat, playPrismRetreat, recoverWatchRetreat, reserveWatchRetreat,
   watchRetreatJourney, watchRetreatProgress } from './prism-dialogue.mjs';
 import { lenses, retreatPhases } from './prism-retreat.mjs';
@@ -83,19 +83,22 @@ async function guestLine(ai, persona, phase, turns, timeout) {
         'Write a short stream of thought. You may follow this optional fictional cue: ' + lenses[lens][phase]) +
       (phase === 'integration' ? ' If you choose to carry something into work, start with separate lines in your own words, such as Think:, Talk:, Experience:, or Believe:, only for shifts you actually want. Use complete first-person sentences.' : '') },
     { role: 'user', content: JSON.stringify(turns.map(({ visitor, reply }) => ({ visitor, mira: reply }))) }],
-    max_completion_tokens: 160,
+    max_completion_tokens: 400,
     chat_template_kwargs: { enable_thinking: false },
   };
+  let rejectedTruncation = false;
   const { value, reason, winner, hedged, elapsed_ms } = await runPrismAI(ai, prismModel, input, (result) => {
-    const content = result?.choices?.[0]?.message?.content;
-    const text = typeof content === 'string' ? content.trim() : '';
+    const choice = result?.choices?.[0];
+    const content = typeof choice?.message?.content === 'string' ? choice.message.content.trim() : '';
+    const { text, truncated } = finishPrismText(content, choice?.finish_reason);
     const limit = phase === 'preparation' ? 280 : 1200;
-    if (text && [...text].length <= limit) return text;
+    if (text && [...text].length <= limit) return { text, truncated };
+    rejectedTruncation ||= truncated;
   }, { timeout, invalidReason: 'invalid_response' });
-  const timing = { phase, winner, hedged, elapsed_ms };
+  const timing = { phase, winner, hedged, elapsed_ms, truncated: value?.truncated ?? rejectedTruncation };
   if (value) {
     console.info('prism_watch_guest', { ...timing, source: 'model' });
-    return value;
+    return value.text;
   }
   console.warn('prism_watch_guest', { ...timing, source: 'fallback', reason });
   return backup;
