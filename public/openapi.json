@@ -19,6 +19,8 @@
     "url": "https://phantompipe.com/docs/"
   },
   "x-discovery": {
+    "api_catalog_url": "https://phantompipe.com/.well-known/api-catalog",
+    "route_acceptance_url": "https://phantompipe.com/api/health/acceptance",
     "ownershipProofs": [
       "0x0c4d8aed24b4c70fe800925e3e51c0447856116bb28de060dfe39f367f3ec9c3579992dc673d2237d6f56eceba3480fafed047335fc818f703f9665e8132f7af1c"
     ]
@@ -34,23 +36,47 @@
     }
   },
   "paths": {
+    "/.well-known/api-catalog": {
+      "get": {
+        "operationId": "getApiCatalog",
+        "summary": "Read the RFC 9727 API catalog",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Paid API and free route intake links, with documentation and acceptance tests.",
+            "content": { "application/linkset+json": { "schema": { "type": "object", "required": ["linkset"] } } }
+          }
+        }
+      },
+      "head": {
+        "operationId": "headApiCatalog",
+        "summary": "Discover the API catalog without reading its body",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "API catalog metadata.",
+            "headers": { "Link": { "schema": { "type": "string" } } }
+          }
+        }
+      }
+    },
     "/api/health/acceptance": {
       "get": {
         "operationId": "getRouteAcceptance",
-        "summary": "Read the paid route example acceptance contracts",
-        "description": "Free to read. Each contract gives the exact published request and JSON Schema for its successful delivery, plus an alternative free delivery or payable bare-path example where applicable.",
+        "summary": "Read the route example acceptance tests",
+        "description": "Free to read. Each paid test gives the request, 402 challenge shape and illustrative paid delivery, plus any prerequisites or free outcomes. The request-a-route test describes free intake.",
         "security": [],
         "parameters": [
           {
             "name": "route",
             "in": "query",
-            "description": "An offer.json pay_per_call route ID. Omit it to list all contracts.",
+            "description": "The ID specified by an offer.json acceptance_test link. Omit it to list all tests.",
             "schema": { "type": "string" }
           }
         ],
         "responses": {
           "200": {
-            "description": "One contract when route is specified; otherwise all contracts in routes.",
+            "description": "One test when route is specified; otherwise pay-per-call tests in routes and service payment and intake tests in additional_routes.",
             "content": {
               "application/json": {
                 "schema": {
@@ -60,7 +86,8 @@
                       "type": "object",
                       "required": ["routes"],
                       "properties": {
-                        "routes": { "type": "array", "items": { "$ref": "#/components/schemas/RouteAcceptance" } }
+                        "routes": { "type": "array", "items": { "$ref": "#/components/schemas/RouteAcceptance" } },
+                        "additional_routes": { "type": "array", "items": { "$ref": "#/components/schemas/RouteAcceptance" } }
                       }
                     }
                   ]
@@ -68,7 +95,7 @@
               }
             }
           },
-          "404": { "description": "Unknown paid route ID." }
+          "404": { "description": "Unknown route ID." }
         }
       }
     },
@@ -12155,7 +12182,8 @@
     "schemas": {
       "RouteAcceptance": {
         "type": "object",
-        "required": ["id", "request", "paid"],
+        "required": ["id", "request", "challenge"],
+        "anyOf": [{ "required": ["paid"] }, { "required": ["free"] }],
         "properties": {
           "id": { "type": "string" },
           "request": {
@@ -12163,27 +12191,57 @@
             "required": ["method", "url"],
             "properties": {
               "method": { "type": "string" },
-              "url": { "type": "string", "format": "uri" }
+              "url": { "type": "string", "format": "uri" },
+              "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+              "redirect": { "const": "follow" },
+              "body": { "type": "object" }
             }
           },
+          "challenge": { "oneOf": [{ "$ref": "#/components/schemas/RouteAcceptanceChallenge" }, { "type": "null" }] },
+          "payable_challenge": { "$ref": "#/components/schemas/RouteAcceptanceChallenge" },
+          "prerequisites": { "type": "array", "items": { "type": "string" } },
           "paid": { "$ref": "#/components/schemas/RouteAcceptanceDelivery" },
           "free": { "$ref": "#/components/schemas/RouteAcceptanceDelivery" },
+          "submission": {
+            "type": "object",
+            "required": ["request", "side_effect", "free"],
+            "properties": {
+              "request": { "$ref": "#/components/schemas/RouteAcceptance/properties/request" },
+              "side_effect": { "type": "string" },
+              "free": { "$ref": "#/components/schemas/RouteAcceptanceDelivery" }
+            }
+          },
           "bare_example": {
             "type": "object",
             "required": ["request", "paid"],
             "properties": {
               "request": { "$ref": "#/components/schemas/RouteAcceptance/properties/request" },
+              "challenge": { "$ref": "#/components/schemas/RouteAcceptanceChallenge" },
               "paid": { "$ref": "#/components/schemas/RouteAcceptanceDelivery" }
             }
           }
+        }
+      },
+      "RouteAcceptanceChallenge": {
+        "type": "object",
+        "required": ["request", "http_status", "content_type", "headers", "response_schema"],
+        "properties": {
+          "request": { "$ref": "#/components/schemas/RouteAcceptance/properties/request" },
+          "http_status": { "const": 402 },
+          "content_type": { "type": "string" },
+          "headers": { "type": "object", "additionalProperties": { "type": "object" } },
+          "optional_headers": { "type": "object", "additionalProperties": { "type": "object" } },
+          "response_schema": { "type": "object" },
+          "condition": { "type": "string" }
         }
       },
       "RouteAcceptanceDelivery": {
         "type": "object",
         "required": ["http_status", "response_schema"],
         "properties": {
-          "http_status": { "const": 200 },
+          "http_status": { "enum": [200, 201] },
           "response_schema": { "type": "object", "description": "JSON Schema 2020-12 for the successful delivery body." },
+          "example_response": { "type": "object", "description": "Illustrative body; not live data or a usable credential." },
           "rules": {
             "type": "array",
             "description": "Additional acceptance rules that cannot be expressed by the response schema.",

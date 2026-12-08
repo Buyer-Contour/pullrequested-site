@@ -1,5 +1,6 @@
 import serverManifest from '../server.json' with { type: 'json' };
 import { withVariant } from '../lib/variants.mjs';
+import { apiCatalogLink, apiCatalogPath, readApiCatalog } from './api-catalog.mjs';
 import { baseGasDescription, baseGasPath, handleBaseGas } from './base-gas.mjs';
 import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { companyCardExample, companyCardPath, handleCompanyCard } from './company-card.mjs';
@@ -186,6 +187,7 @@ const site = {
       return Response.redirect(url, 308);
     }
     const { pathname } = url;
+    if (pathname === apiCatalogPath) return readApiCatalog(request);
     if (pathname === routeAcceptancePath) return readRouteAcceptance(request);
     if (pathname === routeHealthPath) return readRouteHealth(request, env);
     if (pathname === routeHealthRunPath) return startRouteHealth(request, env);
@@ -286,6 +288,7 @@ const site = {
       headers.set('Content-Type', 'application/json; charset=utf-8');
     }
     if (pathname === '/offer.json') headers.set('Access-Control-Allow-Origin', '*');
+    if (pathname === '/') headers.append('Link', apiCatalogLink);
     if (personalized) {
       headers.set('Cache-Control', 'no-store');
       headers.delete('ETag');

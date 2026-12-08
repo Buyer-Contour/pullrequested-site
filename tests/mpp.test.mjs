@@ -6,6 +6,8 @@ import { encodeAbiParameters, encodeEventTopics, parseAbi } from 'viem';
 import { createPaymentHandlers } from '../lib/payments/handlers.mjs';
 import { createMppRail, mppBlobsStore, mppConfig, mppPath, tempoOusd } from '../lib/payments/mpp.mjs';
 import { makeQuote, readQuote } from '../lib/payments/quotes.mjs';
+import { apiCatalogPath, readApiCatalog } from '../workers/api-catalog.mjs';
+import { readRouteAcceptance } from '../workers/route-acceptance.mjs';
 
 const origin = new URL('https://phantompipe.com');
 const signingSecret = 'test quote secret at least 32 bytes';
@@ -130,6 +132,30 @@ test('fixed-price service products redirect to signed Tempo MPP quotes and issue
     assert.equal(challenge.request.methodDetails.chainId, 4217);
   }
   assert.equal(values.size, 0);
+});
+
+test('the Tempo catalog item and acceptance request lead to a payable 402', async () => {
+  const { linkset: [catalog, ...routes] } = await readApiCatalog(new Request(new URL(apiCatalogPath, origin))).json();
+  const item = catalog.item.find(({ href }) => new URL(href).pathname === mppPath);
+  assert.ok(item);
+  const route = routes.find(({ anchor }) => anchor === item.href);
+  const contract = await readRouteAcceptance(new Request(route.describedby[0].href)).json();
+  const { challenge } = contract;
+  assert.equal(contract.id, 'tempo-mpp-payment');
+  assert.equal(contract.request.url, item.href);
+  assert.equal(challenge.request.url, item.href);
+  assert.equal(challenge.request.redirect, 'follow');
+
+  const { handler } = setup(createMppRail({ origin, recipient, secretKey, testnet: false, store: Store.memory() }));
+  const redirect = await handler(new Request(item.href, challenge.request));
+  assert.equal(redirect.status, 303);
+  const response = await handler(new Request(new URL(redirect.headers.get('Location'), item.href), challenge.request));
+  assert.equal(response.status, challenge.http_status);
+  assert.equal(response.status, 402);
+  assert.equal(response.headers.get('Content-Type'), challenge.content_type);
+  const payment = Challenge.fromResponse(response);
+  assert.equal(payment.method, 'tempo');
+  assert.equal(payment.request.amount, '750000');
 });
 
 test('MPP atomically rejects a replay, excludes other live rails, and isolates testnet', async () => {
