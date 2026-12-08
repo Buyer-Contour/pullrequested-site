@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { act, advance, createWorld, drug, exitTrip, order, possess, sense, snapshot, tip, tripSeconds, tripState } from '../workers/prism-engine.mjs';
 import { playPrism } from '../workers/prism-dialogue.mjs';
+import { retreatIntegrationFile } from '../workers/prism-integration.mjs';
 import {
   PrismWorld, createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, hashToken, capybaraBodyDiscovery, capybaraBodyPath, capybaraBodyPrice,
   capybaraExitPath, capybaraExitPrice, capybaraTipDiscovery, capybaraTipPath,
@@ -776,6 +777,17 @@ test('Retreat caps model silence without overriding guest-chosen silence', async
   assert.match(final.integration_file.markdown, /I will check the clock only after drafting\./);
   assert.equal(prompts.length, 3);
   assert.match(prompts[2], /Speak briefly on this turn.*Do not output \[SILENCE\]/);
+});
+
+test('Retreat preserves decimals and abbreviations inside practice sentences', async () => {
+  const line = 'I will wait 2.5 minutes before reviewing, e.g. Read the notes first, i.e. Keep the context close, etc. Then check the draft vs. Yesterday’s version.';
+  const next = 'I will make one correction.';
+  const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [
+    { visitor: 'I want to slow down.' }, { visitor: line + ' ' + next },
+  ] }, start);
+  const practices = markdown.split('## Carry into my work')[1].split('## How to use this file')[0];
+  assert.ok(practices.includes('> ' + line + '\n'));
+  assert.ok(practices.includes('> ' + next + '\n'));
 });
 
 test('Retreat returns portable working practices privately with bounded optional distillation', async () => {

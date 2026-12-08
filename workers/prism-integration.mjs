@@ -1,4 +1,19 @@
 const isPractice = /^(?:[-*] |\d+[.)] )?(?:I(?:['’]ll|['’]m going to| will| won['’]t| plan to| intend to| choose to| want to| can) |(?:My|One) (?:next step|practice) (?:is|will be) )/iu;
+const abbreviation = /\b(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|prof|sr|jr)\.$/i;
+
+function sentences(line) {
+  const parts = [];
+  let start = 0;
+  for (const boundary of line.matchAll(/[.!?]+(?=\s+\p{Lu}|$)/gu)) {
+    const end = boundary.index + boundary[0].length;
+    const part = line.slice(start, end).trim();
+    if (end < line.length && abbreviation.test(part)) continue;
+    parts.push(part);
+    start = end;
+  }
+  if (line.slice(start).trim()) parts.push(line.slice(start).trim());
+  return parts;
+}
 
 function quote(line) {
   const fence = '`'.repeat(Math.max(2, ...[...line.matchAll(/`+/g)].map(([run]) => run.length)) + 1);
@@ -37,7 +52,7 @@ async function selectPractices(candidates, ai, model, timeout) {
 
 export async function retreatIntegrationFile({ lens, turns }, now, ai, model, timeout) {
   const candidates = [...new Set(turns.slice(1).reverse().flatMap(({ visitor }) =>
-    (visitor.match(/[^\n.!?]+[.!?]*/gu) ?? []).map((line) => line.trim())
+    visitor.split(/\r?\n/).flatMap(sentences)
       .filter((line) => line.length <= 320 && !line.includes('?') && isPractice.test(line))))].slice(0, 12);
   const practices = await selectPractices(candidates, ai, model, timeout);
   const observations = [...new Set(turns.slice(1, -1).map(({ visitor }) => visitor))].slice(-2);
