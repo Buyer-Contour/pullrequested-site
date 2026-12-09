@@ -1,4 +1,4 @@
-import { conversationLines, clearLabelRects, guestAlias, lineDuration } from './show-model.js';
+import { conversationLines, clearLabelRects, guestAlias, guestStanceShift, lineDuration } from './show-model.js';
 
 const $ = (id) => document.getElementById(id);
 const lensNames = { mosslight: 'Mosslight', emberthread: 'Emberthread' };
@@ -35,7 +35,11 @@ function selectedSeat() {
 }
 
 function clearDialogueLabels() {
-  const room = $('scene-visual').getBoundingClientRect();
+  const scene = $('scene-visual').getBoundingClientRect();
+  const hint = $('scene-hint').getBoundingClientRect();
+  // The closing cue shortens the canvas. Keep mat labels above its bottom hint.
+  const room = { left: scene.left, top: scene.top, width: scene.width,
+    height: hint.height ? Math.max(0, Math.min(scene.height, hint.top - scene.top - 8)) : scene.height };
   const labels = [...$('scene-seats').children].filter((label) => !label.hidden);
   for (const label of labels) {
     label.style.removeProperty('--clear-x');
@@ -172,6 +176,15 @@ function drawTurns(turns, visitorLabel, guide) {
 
 function showConversation({ reset = false } = {}) {
   const item = currentConversation();
+  const shift = guestStanceShift(item?.turns);
+  $('stance-shift').hidden = !shift;
+  for (const [id, text] of [
+    ['shift-title', `What shifted for ${nameOf(item)}`],
+    ['shift-before', shift?.before ?? ''],
+    ['shift-after', shift?.after ?? ''],
+  ]) {
+    if ($(id).textContent !== text) $(id).textContent = text;
+  }
   const oldLines = lines;
   const oldLine = lines[lineIndex];
   if (reset || !item) { pause(); observing = true; lineIndex = 0; }
