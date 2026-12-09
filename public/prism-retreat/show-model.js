@@ -43,6 +43,35 @@ export function lineDuration(line) {
   return Math.max(6500, Math.min(30000, words * 500 + 2500));
 }
 
+// Quote a guest's explicit retrospective contrast, never infer one from Mira's
+// reply, a phase name, or two unrelated turns. No contrast is also a valid ending.
+export function guestStanceShift(turns = []) {
+  const closing = turns.findLast(({ phase }) => phase === 'integration')?.visitor;
+  if (typeof closing !== 'string') return undefined;
+  const passages = closing.split(/(?=\b(?:Think|Talk|Experience|Believe):\s*)/i);
+  const past = /^I (?:used to|once (?:thought|believed)|was trying|kept trying)\b/i;
+  const present = /^(?:(?:But\s+)?now[,\s]+I\b|Instead[,]?\s+I\b)/i;
+  const excerpt = (text) => text.length <= 240 ? text : `${text.slice(0, text.lastIndexOf(' ', 240) > 0 ? text.lastIndexOf(' ', 240) : 240).trimEnd()}…`;
+  for (const passage of passages) {
+    // A continuing habit plus a later plan is not an expressed stance change.
+    if (/\bstill\b|\bcontinue(?:s|d)? to\b|\bunchanged\b|\bnot changed\b/i.test(passage)) continue;
+    const sentences = (passage.match(/[^.!?;]+(?:[.!?;]+["”’']*(?=\s|$)|$)/gu) ?? [])
+      .map((sentence) => sentence.trim().replace(/^(?:Think|Talk|Experience|Believe):\s*/i, ''));
+    for (const [index, sentence] of sentences.entries()) {
+      if (!past.test(sentence)) continue;
+      const pivot = sentence.search(/\b(?:but now[,\s]+I|now[,\s]+I|instead[,]?\s+I)\b/i);
+      if (pivot > 0) return {
+        before: excerpt(sentence.slice(0, pivot).trim().replace(/,$/, '')),
+        after: excerpt(sentence.slice(pivot)),
+      };
+      const later = sentences.slice(index + 1);
+      const after = later.find((line) => present.test(line));
+      if (after) return { before: excerpt(sentence), after: excerpt(after) };
+    }
+  }
+  return undefined;
+}
+
 // Short, readable beats keep long streams inside the circle, not a chat sidebar.
 export function conversationLines(turns, visitor = 'You', guide = 'Mira') {
   return turns.flatMap((turn) => {

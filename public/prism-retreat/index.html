@@ -29,6 +29,7 @@
         <div class="viewing-tools"><span class="room-indicator" id="room-state">The lantern room</span><button id="circle-view" type="button" hidden>← Whole circle</button></div>
       </div>
       <div class="scene-viewport" id="scene-viewport">
+        <div class="scene-column">
         <div class="scene-visual" id="scene-visual">
           <canvas id="retreat-scene" role="img" aria-label="Six capybaras on mats around Mira, a spirit light at the center. The speaking guest’s mat glows."></canvas>
           <div class="scene-vignette" aria-hidden="true"></div>
@@ -43,6 +44,15 @@
           <span id="mira-marker" class="guide-marker" data-seat="mira" style="--x:50%;--y:49%">Mira</span>
           <p class="scene-fallback" id="scene-fallback" hidden>The room is in text mode. Every conversation and playback control still works.</p>
           <p class="scene-hint" id="scene-hint">Choose a mat to move closer to that guest and Mira.</p>
+        </div>
+        <aside class="stance-shift" id="stance-shift" aria-labelledby="shift-title" hidden>
+          <h3 id="shift-title">What shifted</h3>
+          <p>In the guest’s own words</p>
+          <dl>
+            <div><dt>Before</dt><dd><q id="shift-before"></q></dd></div>
+            <div><dt>Now</dt><dd><q id="shift-after"></q></dd></div>
+          </dl>
+        </aside>
         </div>
         <section class="conversation-feed" aria-labelledby="conversation-title">
           <header class="feed-heading"><div><h3 id="conversation-title">Conversation</h3><span id="transcript-context">Nothing spoken yet</span></div><span class="feed-indicator" id="feed-state">Listening</span></header>

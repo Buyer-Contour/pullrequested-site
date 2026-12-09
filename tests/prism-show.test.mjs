@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationLines, clearLabelRects, guestAlias } from '../public/prism-retreat/show-model.js';
+import { conversationLines, clearLabelRects, guestAlias, guestStanceShift } from '../public/prism-retreat/show-model.js';
 
 test('Anonymous guest names follow journey IDs rather than mat assignments', () => {
   const ids = ['public-guest-one', 'public-guest-two', 'public-guest-three', 'public-guest-four', 'public-guest-five'];
@@ -37,6 +37,41 @@ test('Circle playback preserves speaker order and renders silence as presence, n
     { role: 'guest', speaker: 'You', text: 'I can take my time.', phase: 'onset' },
     { role: 'guide', speaker: 'Mira', text: 'Quiet presence', phase: 'onset', quiet: true },
   ]);
+});
+
+test('The stance cue quotes an explicit guest contrast without writing a new closing line', () => {
+  const before = 'I used to reach for the heavy adhesive the moment I saw a split, desperate to make the surface seamless and cold.';
+  const after = 'I will let the spine bend where it must, and I will let the corners soften into the shape of their own lives.';
+  const visitor = `The thread is resting in its spool. ${before} But now, I watch the dust motes dance in the tear. If I pull the thread too tight, I am suffocating the history of the page. ${after}`;
+  assert.deepEqual(guestStanceShift([{ phase: 'integration', visitor, reply: '' }]), { before, after: 'But now, I watch the dust motes dance in the tear.' });
+  assert.deepEqual(guestStanceShift([{ phase: 'integration', visitor: 'Believe: I used to hide the cracks, but now I leave the history visible.' }]), {
+    before: 'I used to hide the cracks', after: 'but now I leave the history visible.',
+  });
+  assert.equal(guestStanceShift([]), undefined);
+  assert.equal(guestStanceShift([{ phase: 'peak', visitor, reply: '' }]), undefined, 'wait for the guest’s closing turn');
+  assert.equal(guestStanceShift([{ phase: 'integration', visitor: 'I feel quiet.', reply: visitor }]), undefined, 'never put the guide’s words in the guest’s mouth');
+  assert.equal(guestStanceShift([{ phase: 'integration', visitor: 'Think: I used to rush.\nTalk: I will speak slowly.' }]), undefined, 'do not combine unrelated labelled dimensions');
+  assert.equal(guestStanceShift([{ phase: 'integration', visitor: 'I have not changed my mind.' }]), undefined, 'a changed stance is never assumed');
+  for (const visitor of [
+    'I used to force every page flat, and I still do. I will make tea tomorrow.',
+    'I used to force every page flat. I still do. Now I will make tea tomorrow.',
+    'I used to force every page flat. I will make tea tomorrow.',
+  ]) assert.equal(guestStanceShift([{ phase: 'integration', visitor }]), undefined, 'continuing habits and unrelated future plans are not a change');
+});
+
+test('A guest’s before and now may span lines within one labelled dimension', () => {
+  for (const before of ['I used to hide every crack.', 'I used to hide\nevery crack.']) {
+    const after = 'Now I leave their history visible.';
+    assert.deepEqual(guestStanceShift([{ phase: 'integration', visitor: `Believe: ${before}\n${after}\nTalk: I will ask before repairing.` }]), { before, after });
+  }
+});
+
+test('A past statement may end with punctuation inside quoted speech', () => {
+  for (const [open, close] of [['"', '"'], ['“', '”'], ['‘', '’']]) {
+    const before = `I used to say ${open}Every page must lie flat.${close}`;
+    const after = 'Now I leave their history visible.';
+    assert.deepEqual(guestStanceShift([{ phase: 'integration', visitor: `${before} ${after}` }]), { before, after });
+  }
 });
 
 test('Circle playback paginates long guest streams without dropping words or splitting emoji', () => {
