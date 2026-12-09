@@ -555,7 +555,7 @@ async function callTool(name, args, siteRequest) {
       alternative_payment: 'Base USDC x402', amount_usdc: companiesPrice, empty_results_free: true,
       prepaid: { ...prepaidOffer, sample_query: 'sample=true', sample_requires_top_up: true,
         sample_once_per: ['buyer_id', 'funding_wallet'] },
-      charge_once_per: ['payer', 'normalized_filter', 'utc_source_snapshot_date'] });
+      charge_once_per: ['payer', 'normalized_filter', 'since_or_absent', 'utc_source_snapshot_date'] });
   }
   if (name === 'submit_brief' || name === 'get_quote_request_status') {
     if (name === 'get_quote_request_status' && !/^[a-f0-9-]{36}$/.test(args.request_id)) {

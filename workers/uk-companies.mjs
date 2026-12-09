@@ -62,9 +62,10 @@ export async function handleUkCompanies(request, env) {
   const secret = env.MPP_SECRET_KEY;
   const previous = since === null ? null : secret && readSince(secret, scope, since);
   if (since !== null && !previous) return fail('invalid_since', 400);
+  const paymentScope = previous ? scope + ':since:' + since.split('.', 1)[0] : scope;
   const wantsHtml = acceptsBrowserHtml(request);
   const response = await chargeForResult(request, env, {
-    amount: companiesPrice, scope, description, challengeMetadata: { change_check: changeCheck },
+    amount: companiesPrice, scope: paymentScope, description, challengeMetadata: { change_check: changeCheck },
     source: companiesSource, filter: query, free: (result) => result.companies.length === 0, sample, legacyTempoFallback: true,
     docsUrl: 'https://phantompipe.com/docs/#uk-new-companies', supportsSample: true, discovery: companiesDiscovery,
     browserPaywall: wantsHtml ? renderCompanyPaywall : (response) => response,

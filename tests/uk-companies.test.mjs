@@ -393,7 +393,7 @@ test('exact multi-town query issues a query-bound 0.0015 OUSD challenge and paid
   assert.equal(retry.status, 200);
   assert.equal(retry.headers.get('Payment-Receipt'), paid.headers.get('Payment-Receipt'));
   assert.deepEqual(await retry.json(), paidBody);
-  const freePoll = await call(query + '&since=' + paidBody.next_since, init);
+  const freePoll = await call(query + '&since=' + paidBody.next_since);
   assert.equal(freePoll.status, 200);
   assert.equal(freePoll.headers.get('Payment-Receipt'), null);
   assert.equal((await freePoll.json()).changed, false);
@@ -846,7 +846,9 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const preparedNonces = [];
   const recoveringNonce = '0x' + '6'.repeat(64);
   let receiptAvailable = false;
+  let newCompany = false;
   let removeCompanies = false;
+  const startedAt = Date.now();
   const usedNonces = new Set();
   const call = client({ baseRail: {
     authorizationUsed: async ({ nonce }) => {
@@ -874,9 +876,11 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
     const town = new URL(input).searchParams.get('location');
     if (town === 'emptytown') return new Response(null, { status: 404 });
     if (removeCompanies) return new Response(null, { status: 404 });
-    return Response.json({ hits: 1, items: [{ company_number: '01234567', company_name: 'EXAMPLE',
+    const row = { company_number: '01234567', company_name: 'EXAMPLE',
       date_of_creation: day, company_status: 'active', sic_codes: ['62012'], registered_office_address: { locality: town },
-    }] });
+    };
+    const items = newCompany ? [row, { ...row, company_number: '01234568' }] : [row];
+    return Response.json({ hits: items.length, items });
   });
   const filter = '?sic=62012&town=London';
   const quote = await call(filter);
@@ -960,6 +964,19 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.equal(JSON.parse(Buffer.from(recovered.headers.get('Payment-Response'), 'base64')).transaction, tx);
   assert.ok(!usedNonces.has('0x' + '7'.repeat(64)));
 
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(startedAt + 121_000) });
+  newCompany = funded = true;
+  assert.equal((await call(since)).status, 402);
+  const incremental = await call(since, await authHeader('a', 2));
+  assert.equal(incremental.status, 200);
+  assert.ok(incremental.headers.has('Payment-Response'));
+  const incrementalBody = await incremental.json();
+  assert.equal(incrementalBody.snapshot_date, bodies[0].snapshot_date);
+  assert.deepEqual(incrementalBody.companies.map((row) => row.company_number), ['01234567', '01234568']);
+  assert.notEqual(incrementalBody.next_since, bodies[0].next_since);
+  const incrementalRetry = await call(since, await authHeader('b', 2));
+  assert.deepEqual(await incrementalRetry.json(), incrementalBody);
+  assert.equal(settles, 2);
   delayedNonce = '0x' + '4'.repeat(64);
   const pending = await call('?sic=62012&town=Manchester', await authHeader('4', 2));
   assert.equal(pending.status, 503);
@@ -968,9 +985,9 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const rejected = await call('?sic=62012&town=Birmingham', await authHeader('5', 2));
   assert.equal(rejected.status, 402);
   assert.equal((await rejected.json()).error, 'insufficient_base_usdc');
-  assert.equal(settles, 1);
-  t.mock.timers.enable({ apis: ['Date'], now: new Date(Date.now() + 121_000) });
+  assert.equal(settles, 2);
   removeCompanies = true;
+  t.mock.timers.tick(121_000);
   const removed = await call(since);
   assert.equal(removed.status, 200);
   const removedBody = await removed.json();
