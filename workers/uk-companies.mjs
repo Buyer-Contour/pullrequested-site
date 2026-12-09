@@ -63,27 +63,27 @@ export async function handleUkCompanies(request, env) {
   const previous = since === null ? null : secret && readSince(secret, scope, since);
   if (since !== null && !previous) return fail('invalid_since', 400);
   const paymentScope = previous ? scope + ':since:' + since.split('.', 1)[0] : scope;
+  const unchanged = (tags) => previous && tags.every((tag) => previous.has(tag));
   const wantsHtml = acceptsBrowserHtml(request);
   const response = await chargeForResult(request, env, {
     amount: companiesPrice, scope: paymentScope, description, challengeMetadata: { change_check: changeCheck },
-    source: companiesSource, filter: query, free: (result) => result.companies.length === 0, sample, legacyTempoFallback: true,
+    source: companiesSource, filter: query, sample, legacyTempoFallback: true, recoverX402: Boolean(previous),
+    free: (result) => result.companies.length === 0 || Boolean(previous && unchanged(companyTags(secret, scope, result))),
     docsUrl: 'https://phantompipe.com/docs/#uk-new-companies', supportsSample: true, discovery: companiesDiscovery,
     browserPaywall: wantsHtml ? renderCompanyPaywall : (response) => response,
     result: () => lookup(request, env, query, scope),
-    beforePayment: previous ? (result) => {
-      const tags = companyTags(secret, scope, result);
-      if (tags.some((tag) => !previous.has(tag))) return;
-      const { data_source, source_retrieved_at, filter, snapshot_date } = result;
-      return Response.json({ changed: false, next_since: since,
-        data_source, source_retrieved_at, filter, snapshot_date }, { headers: { 'Cache-Control': 'no-store' } });
-    } : undefined,
   });
   if (!response.ok || !secret) return response;
   const result = await response.json();
   const headers = new Headers(response.headers);
   headers.delete('Content-Length');
-  if (result.changed === false) return Response.json(result, { headers });
-  const withCursor = Response.json({ ...result, next_since: nextSince(secret, scope, companyTags(secret, scope, result)) }, { headers });
+  const tags = companyTags(secret, scope, result);
+  if (unchanged(tags) && !['Prepaid-Receipt', 'Payment-Receipt', 'Payment-Response', 'X-Payment-Response']
+    .some((header) => headers.has(header))) {
+    const { data_source, source_retrieved_at, filter, snapshot_date } = result;
+    return Response.json({ changed: false, next_since: since, data_source, source_retrieved_at, filter, snapshot_date }, { headers });
+  }
+  const withCursor = Response.json({ ...result, next_since: nextSince(secret, scope, tags) }, { headers });
   return wantsHtml && request.headers.has('Payment-Signature')
     ? renderCompanyResults(withCursor) : withCursor;
 }

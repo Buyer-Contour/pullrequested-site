@@ -821,8 +821,9 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const blockTime = Math.floor(Date.now() / 1000);
   const day = new Date().toISOString().slice(0, 10);
   const authHeader = async (nonce, version, value = 1500n) => {
-    const authorization = { from: account.address, to: basePayTo, value, validAfter: BigInt(blockTime - 15),
-      validBefore: BigInt(blockTime + 240), nonce: '0x' + nonce.repeat(64) };
+    const signedAt = Math.floor(Date.now() / 1000);
+    const authorization = { from: account.address, to: basePayTo, value, validAfter: BigInt(signedAt - 15),
+      validBefore: BigInt(signedAt + 240), nonce: '0x' + nonce.repeat(64) };
     const signature = await account.signTypedData({
       domain: { name: 'USD Coin', version: '2', chainId: 8453, verifyingContract: baseUsdc },
       primaryType: 'TransferWithAuthorization',
@@ -846,7 +847,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const preparedNonces = [];
   const recoveringNonce = '0x' + '6'.repeat(64);
   let receiptAvailable = false;
-  let newCompany = false;
+  let newCompanies = 0;
   let removeCompanies = false;
   const startedAt = Date.now();
   const usedNonces = new Set();
@@ -879,7 +880,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
     const row = { company_number: '01234567', company_name: 'EXAMPLE',
       date_of_creation: day, company_status: 'active', sic_codes: ['62012'], registered_office_address: { locality: town },
     };
-    const items = newCompany ? [row, { ...row, company_number: '01234568' }] : [row];
+    const items = [row, ...Array.from({ length: newCompanies }, (_, i) => ({ ...row, company_number: String(1234568 + i).padStart(8, '0') }))];
     return Response.json({ hits: items.length, items });
   });
   const filter = '?sic=62012&town=London';
@@ -965,7 +966,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.ok(!usedNonces.has('0x' + '7'.repeat(64)));
 
   t.mock.timers.enable({ apis: ['Date'], now: new Date(startedAt + 121_000) });
-  newCompany = funded = true;
+  newCompanies = 1;
   assert.equal((await call(since)).status, 402);
   const incremental = await call(since, await authHeader('a', 2));
   assert.equal(incremental.status, 200);
@@ -977,6 +978,32 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const incrementalRetry = await call(since, await authHeader('b', 2));
   assert.deepEqual(await incrementalRetry.json(), incrementalBody);
   assert.equal(settles, 2);
+  const pendingCursor = filter + '&since=' + incrementalBody.next_since;
+  t.mock.timers.tick(121_000);
+  newCompanies = 2;
+  delayedNonce = '0x' + 'c'.repeat(64);
+  const pendingProof = await authHeader('c', 2);
+  const pendingRefresh = await call(pendingCursor, pendingProof);
+  assert.equal(pendingRefresh.status, 503);
+  assert.equal((await pendingRefresh.json()).error, 'company_receipt_pending');
+  t.mock.timers.tick(121_000);
+  removeCompanies = true;
+  delayedNonce = undefined;
+  const recoveredRefresh = await call(pendingCursor, pendingProof);
+  assert.equal(recoveredRefresh.status, 200);
+  assert.ok(recoveredRefresh.headers.has('Payment-Response'));
+  const recoveredBody = await recoveredRefresh.json();
+  assert.equal(recoveredBody.companies.length, 3);
+  const alreadyPaid = await call(since, await authHeader('a', 2));
+  assert.equal(alreadyPaid.status, 200);
+  assert.equal(alreadyPaid.headers.get('Payment-Response'), incremental.headers.get('Payment-Response'));
+  assert.deepEqual(await alreadyPaid.json(), incrementalBody);
+  const unchangedProof = await call(filter + '&since=' + recoveredBody.next_since, await authHeader('d', 2));
+  assert.equal(unchangedProof.status, 200);
+  assert.equal(unchangedProof.headers.get('Payment-Response'), null);
+  assert.equal((await unchangedProof.json()).changed, false);
+  assert.ok(!preparedNonces.includes('0x' + 'd'.repeat(64)));
+  removeCompanies = false;
   delayedNonce = '0x' + '4'.repeat(64);
   const pending = await call('?sic=62012&town=Manchester', await authHeader('4', 2));
   assert.equal(pending.status, 503);
@@ -985,7 +1012,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const rejected = await call('?sic=62012&town=Birmingham', await authHeader('5', 2));
   assert.equal(rejected.status, 402);
   assert.equal((await rejected.json()).error, 'insufficient_base_usdc');
-  assert.equal(settles, 2);
+  assert.equal(settles, 3);
   removeCompanies = true;
   t.mock.timers.tick(121_000);
   const removed = await call(since);
