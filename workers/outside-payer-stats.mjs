@@ -20,6 +20,7 @@ const hash = (value) => createHash('sha256').update(value).digest('hex');
 
 function normalizedQuery(route, scope) {
   const query = scope.slice(scope.indexOf(':') + 1);
+  if (route === 'uk-new-companies') return query.split(':since:', 1)[0];
   if (route === 'sanctions-check' && query.startsWith('{')) return JSON.parse(query).address ?? query;
   const address = /^(?:address:)?(0x[0-9a-f]{40})$/i.exec(query);
   return address ? address[1].toLowerCase() : query;

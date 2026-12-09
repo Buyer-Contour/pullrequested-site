@@ -145,6 +145,7 @@ export const companiesOutputSchema = {
   required: ['companies', 'data_source', 'source_retrieved_at', 'attribution', 'licence_url', 'filter', 'snapshot_date'],
   properties: {
     companies: { type: 'array', maxItems: limit, items: companyRowSchema },
+    next_since: { type: 'string', description: 'Opaque cursor for a free no-change check with the same filter.' },
     next: nextLinksSchema,
     data_source: { type: 'string', const: companiesSource },
     source_retrieved_at: { type: 'string', format: 'date-time' },
@@ -190,6 +191,7 @@ export const companiesDiscovery = {
         description: `1–${maxSicCodes} comma-separated Companies House condensed UK SIC codes` },
       town: { type: 'string', description: '1–3 comma-separated registered-office localities' },
       days: { type: 'string', pattern: '^(?:[1-9]|[1-8][0-9]|90)$', description: 'UTC calendar days to search, default 30' },
+      since: { type: 'string', maxLength: 483, description: 'Copy next_since from your last result for the same filter. No new companies returns 200 with changed=false at no charge.' },
     },
   },
   outputExample: companiesOutputExample,

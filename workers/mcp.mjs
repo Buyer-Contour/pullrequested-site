@@ -81,7 +81,7 @@ const tools = [
   },
   {
     name: 'get_uk_new_companies_link',
-    description: `Build a Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town. Use a refundable prepaid Bearer key, Base USDC x402, or Tempo MPP over HTTP; this tool does not retrieve results or pay. ${prepaidOffer.deposit_quote} ${prepaidOffer.balance_policy}`,
+    description: `Build a Companies House lookup URL for lead lists of recent UK incorporations by SIC code, date range, and optional registered-office town. Over HTTP, append since=<next_since from your last result> to check the same filter for free; changed=false means no new companies. Use a refundable prepaid Bearer key, Base USDC x402, or Tempo MPP to buy results. This tool does not retrieve results or pay. ${prepaidOffer.deposit_quote} ${prepaidOffer.balance_policy}`,
     annotations: readOnly,
     inputSchema: {
       type: 'object',
@@ -555,7 +555,7 @@ async function callTool(name, args, siteRequest) {
       alternative_payment: 'Base USDC x402', amount_usdc: companiesPrice, empty_results_free: true,
       prepaid: { ...prepaidOffer, sample_query: 'sample=true', sample_requires_top_up: true,
         sample_once_per: ['buyer_id', 'funding_wallet'] },
-      charge_once_per: ['payer', 'normalized_filter', 'utc_source_snapshot_date'] });
+      charge_once_per: ['payer', 'normalized_filter', 'since_or_absent', 'utc_source_snapshot_date'] });
   }
   if (name === 'submit_brief' || name === 'get_quote_request_status') {
     if (name === 'get_quote_request_status' && !/^[a-f0-9-]{36}$/.test(args.request_id)) {

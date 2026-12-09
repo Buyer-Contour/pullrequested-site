@@ -2444,7 +2444,7 @@
       "get": {
         "operationId": "getUkNewCompanies",
         "summary": "Find recently incorporated UK companies from Companies House by SIC code and registered-office town",
-        "description": "Build lead lists of recent UK incorporations from Companies House. Filter by 1 to 10 five-digit SIC codes, a 1–90 day incorporation window (default 30), and optionally up to 3 registered-office towns. Returns up to 10 active companies, newest first, with company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record. Empty results are free. Non-empty results cost 0.0015 USDC with a prepaid Bearer key or via Base x402 (gas paid by the service), or 0.0015 OUSD via Tempo MPP (network fees extra). An authenticated repeat for the same payer, normalized filter and UTC snapshot date gets the original saved result without another charge. Open a valid lookup URL in a browser to pay via Base x402.",
+        "description": "Build lead lists of recent UK incorporations from Companies House. Filter by 1 to 10 five-digit SIC codes, a 1–90 day incorporation window (default 30), and optionally up to 3 registered-office towns. Returns up to 10 active companies, newest first, with company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record. Empty results are free. Non-empty results cost 0.0015 USDC with a prepaid Bearer key or via Base x402 (gas paid by the service), or 0.0015 OUSD via Tempo MPP (network fees extra). An authenticated repeat for the same payer, normalized filter, since value (or no cursor) and UTC snapshot date gets the original saved result without another charge. Open a valid lookup URL in a browser to pay via Base x402.",
         "x-example-url": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
         "security": [
           {},
@@ -2516,6 +2516,7 @@
           "charge_once_per": [
             "payer",
             "normalized_filter",
+            "since_or_absent",
             "utc_source_snapshot_date"
           ]
         },
@@ -2578,6 +2579,15 @@
             }
           },
           {
+            "name": "since",
+            "in": "query",
+            "description": "Copy next_since from your last results response for the same normalized filter. Send without credentials. If there are no new company numbers in the current top 10, get a free 200 with changed=false. If there are new companies, the usual 402 flow applies. Invalid or wrong-filter cursors get 400.",
+            "schema": {
+              "type": "string",
+              "maxLength": 483
+            }
+          },
+          {
             "name": "sample",
             "in": "query",
             "description": "Set to true for one free non-empty sample. Requires a prepaid Bearer key with a credited Base USDC top-up. The sample is limited by buyer account and all funding wallet addresses, including across keys.",
@@ -2589,7 +2599,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Saved results after payment, or an empty list with no charge or challenge.",
+            "description": "Saved results after payment, an empty list with no charge, or a free since check with changed=false and no companies field.",
             "headers": {
               "Payment-Receipt": {
                 "description": "Tempo MPP receipt for a settled lookup.",
@@ -2624,20 +2634,40 @@
               },
               "application/json": {
                 "schema": {
-                  "allOf": [
+                  "oneOf": [
                     {
-                      "$ref": "#/components/schemas/CompaniesHouseSource"
+                      "type": "object",
+                      "allOf": [
+                        { "$ref": "#/components/schemas/CompaniesHouseSource" }
+                      ],
+                      "required": ["changed", "next_since", "filter", "snapshot_date", "data_source", "source_retrieved_at"],
+                      "properties": {
+                        "changed": { "const": false },
+                        "next_since": { "type": "string", "description": "The same cursor supplied in since." },
+                        "filter": { "type": "object" },
+                        "snapshot_date": { "type": "string", "format": "date" },
+                        "data_source": { "type": "string" },
+                        "source_retrieved_at": { "type": "string", "format": "date-time" }
+                      }
                     },
                     {
+                      "allOf": [
+                        { "$ref": "#/components/schemas/CompaniesHouseSource" }
+                      ],
                       "type": "object",
                       "required": [
                         "companies",
                         "attribution",
                         "licence_url",
                         "filter",
-                        "snapshot_date"
+                        "snapshot_date",
+                        "next_since"
                       ],
                       "properties": {
+                        "next_since": {
+                          "type": "string",
+                          "description": "Opaque cursor for a free no-change check with the same filter."
+                        },
                         "companies": {
                           "type": "array",
                           "maxItems": 10,
@@ -2699,7 +2729,7 @@
             }
           },
           "400": {
-            "description": "Invalid query or credential; unknown or extra SIC codes do not trigger payment.",
+            "description": "Invalid query, since cursor or credential; unknown or extra SIC codes do not trigger payment.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2745,7 +2775,7 @@
             }
           },
           "402": {
-            "description": "Payment required for non-empty results. The initial and insufficient-prepaid JSON challenges include amount_usd, payment_options, and docs_url. If x402 is enabled they include pay_in_browser. Unauthenticated browser requests accepting text/html get the Base USDC paywall.",
+            "description": "Payment required for non-empty results (with since, only if new companies appear). The bare path returns a discovery-only 402; supply sic before paying. Initial and insufficient-prepaid JSON challenges include amount_usd, payment_options, docs_url, and change_check instructions. If x402 is enabled they include pay_in_browser. Unauthenticated browser requests accepting text/html get the Base USDC paywall.",
             "headers": {
               "WWW-Authenticate": {
                 "description": "Tempo MPP signed-pull challenge on the initial request.",

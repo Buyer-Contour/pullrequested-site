@@ -160,7 +160,7 @@ const tripRequirements = {
   'capybara-tip': 'For a payable request, replace the example rental ID and token with those returned by capybara-body, then wait for the Prism trip to end. The published placeholder only illustrates the URL.',
 };
 const freeConditions = {
-  'uk-new-companies': 'An empty Companies House result returns 200 without payment.',
+  'uk-new-companies': 'An empty Companies House result returns 200 without payment. A poll with no new companies also returns 200 without payment.',
   'us-new-businesses': 'An empty business filings result returns 200 without payment.',
   'buyer-map': 'A result with no matching account returns 200 without payment.',
   'sec-filings': 'An empty SEC filings result returns 200 without payment.',
@@ -189,6 +189,14 @@ function publicAcceptance(route) {
       ? payPerCallChallenge(bareRequest, route.payment.amount, { discoveryOnly: true })
       : payPerCallChallenge(request, route.payment.amount, freeConditions[route.id] ? { condition: freeConditions[route.id] } : {}),
     paid: delivery(paid, paidExample(route)),
+    ...(route.change_check && {
+      change_check: {
+        request: { ...requestWithJson(request), query: { since: '<next_since from the results>' } },
+        instructions: route.change_check.instructions,
+        no_change: delivery(answer({ changed: literal(false), next_since: text, filter: record,
+          snapshot_date: date, data_source: text })),
+      },
+    }),
     ...(requirement && {
       prerequisites: [requirement],
       payable_challenge: payPerCallChallenge(request, new URL(request.url).searchParams.get('amount') ?? route.payment.amount,

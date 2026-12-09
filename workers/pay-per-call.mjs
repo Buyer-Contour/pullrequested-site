@@ -263,7 +263,7 @@ async function charge(request, env, {
   amount, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
   sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
   oncePerOrder = false, perPayment = false,
-  recoverX402 = false, replaySnapshot, perBlock = false,
+  recoverX402 = false, replaySnapshot, perBlock = false, challengeMetadata,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -466,7 +466,7 @@ async function charge(request, env, {
         docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: {
           prepaid, ...(x402Enabled && { x402: { ...x402Steps, amount } }), mpp,
         },
-        filter: result.filter, snapshot_date: result.snapshot_date, sources: result.sources,
+        filter: result.filter, snapshot_date: result.snapshot_date, sources: result.sources, ...challengeMetadata,
       });
     if (payInBrowser) {
       response.headers.set('Vary', 'Accept');
