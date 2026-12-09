@@ -43,7 +43,7 @@ test('The stance cue quotes an explicit guest contrast without writing a new clo
   const before = 'I used to reach for the heavy adhesive the moment I saw a split, desperate to make the surface seamless and cold.';
   const after = 'I will let the spine bend where it must, and I will let the corners soften into the shape of their own lives.';
   const visitor = `The thread is resting in its spool. ${before} But now, I watch the dust motes dance in the tear. If I pull the thread too tight, I am suffocating the history of the page. ${after}`;
-  assert.deepEqual(guestStanceShift([{ phase: 'integration', visitor, reply: '' }]), { before, after });
+  assert.deepEqual(guestStanceShift([{ phase: 'integration', visitor, reply: '' }]), { before, after: 'But now, I watch the dust motes dance in the tear.' });
   assert.deepEqual(guestStanceShift([{ phase: 'integration', visitor: 'Believe: I used to hide the cracks, but now I leave the history visible.' }]), {
     before: 'I used to hide the cracks', after: 'but now I leave the history visible.',
   });
@@ -52,6 +52,11 @@ test('The stance cue quotes an explicit guest contrast without writing a new clo
   assert.equal(guestStanceShift([{ phase: 'integration', visitor: 'I feel quiet.', reply: visitor }]), undefined, 'never put the guide’s words in the guest’s mouth');
   assert.equal(guestStanceShift([{ phase: 'integration', visitor: 'Think: I used to rush.\nTalk: I will speak slowly.' }]), undefined, 'do not combine unrelated labelled dimensions');
   assert.equal(guestStanceShift([{ phase: 'integration', visitor: 'I have not changed my mind.' }]), undefined, 'a changed stance is never assumed');
+  for (const visitor of [
+    'I used to force every page flat, and I still do. I will make tea tomorrow.',
+    'I used to force every page flat. I still do. Now I will make tea tomorrow.',
+    'I used to force every page flat. I will make tea tomorrow.',
+  ]) assert.equal(guestStanceShift([{ phase: 'integration', visitor }]), undefined, 'continuing habits and unrelated future plans are not a change');
 });
 
 test('Circle playback paginates long guest streams without dropping words or splitting emoji', () => {

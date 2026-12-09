@@ -50,9 +50,11 @@ export function guestStanceShift(turns = []) {
   if (typeof closing !== 'string') return undefined;
   const passages = closing.split(/\n+|(?=\b(?:Think|Talk|Experience|Believe):\s*)/i);
   const past = /^I (?:used to|once (?:thought|believed)|was trying|kept trying)\b/i;
-  const present = /^(?:(?:But\s+)?now[,\s]+I\b|Instead[,]?\s+I\b|I (?:will|choose|can|am learning)\b|I'm learning\b)/i;
+  const present = /^(?:(?:But\s+)?now[,\s]+I\b|Instead[,]?\s+I\b)/i;
   const excerpt = (text) => text.length <= 240 ? text : `${text.slice(0, text.lastIndexOf(' ', 240) > 0 ? text.lastIndexOf(' ', 240) : 240).trimEnd()}…`;
   for (const passage of passages) {
+    // A continuing habit plus a later plan is not an expressed stance change.
+    if (/\bstill\b|\bcontinue(?:s|d)? to\b|\bunchanged\b|\bnot changed\b/i.test(passage)) continue;
     const sentences = (passage.match(/[^.!?;\n]+(?:[.!?;]+(?=\s|$)|$)/gu) ?? [])
       .map((sentence) => sentence.trim().replace(/^(?:Think|Talk|Experience|Believe):\s*/i, ''));
     for (const [index, sentence] of sentences.entries()) {
@@ -63,8 +65,7 @@ export function guestStanceShift(turns = []) {
         after: excerpt(sentence.slice(pivot)),
       };
       const later = sentences.slice(index + 1);
-      // A stated choice is clearer than an incidental observation beginning Now.
-      const after = later.find((line) => /^I (?:will|choose)\b/i.test(line)) ?? later.find((line) => present.test(line));
+      const after = later.find((line) => present.test(line));
       if (after) return { before: excerpt(sentence), after: excerpt(after) };
     }
   }
