@@ -1,8 +1,33 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { acceptsBrowserHtml, renderCompanyPaywall, renderCompanyResults } from './uk-company-paywall.mjs';
 import { CompaniesHouseThrottle, companiesDiscovery, companiesPath, companiesPrice, companiesSource, parseCompanyQuery, searchCompanies } from './uk-company-query.mjs';
 
 const fail = (error, status, sourceAt, headers) => failure(error, status, sourceAt, headers, companiesSource);
+const description = 'Recent UK company incorporations from Companies House by SIC code and town. Poll for free with since=next_since from your last result.';
+const changeCheck = {
+  query_parameter: 'since',
+  response_field: 'next_since',
+  instructions: 'Send the last next_since as since with the same filter. HTTP 200 with changed=false means no new companies and no charge. If new companies appear, the usual payment flow applies.',
+};
+
+function companyTags(secret, scope, result) {
+  return result.companies.map(({ company_number }) => sign(secret, 'company', scope, company_number)).sort();
+}
+
+function sign(secret, purpose, scope, payload) {
+  return createHmac('sha256', secret).update(JSON.stringify(['uk-companies-since-v1', purpose, scope, payload])).digest('base64url');
+}
+
+function readSince(secret, scope, since) {
+  if (!/^[\w-]{43}(?:\.[\w-]{43}){0,10}$/.test(since)) return null;
+  const [signature, ...tags] = since.split('.');
+  return timingSafeEqual(Buffer.from(signature), Buffer.from(sign(secret, 'cursor', scope, tags))) ? new Set(tags) : null;
+}
+
+function nextSince(secret, scope, tags) {
+  return [sign(secret, 'cursor', scope, tags), ...tags].join('.');
+}
 
 export async function handleUkCompanies(request, env) {
   if (request.method !== 'GET') {
@@ -12,7 +37,7 @@ export async function handleUkCompanies(request, env) {
   const params = new URL(request.url).searchParams;
   if (!params.size) {
     return chargeForResult(request, env, {
-      amount: companiesPrice, scope: companiesPath + ':discovery', description: 'Recent UK company incorporations from Companies House by SIC code and town',
+      amount: companiesPrice, scope: companiesPath + ':discovery', description, challengeMetadata: { change_check: changeCheck },
       source: companiesSource, docsUrl: 'https://phantompipe.com/docs/#uk-new-companies', supportsSample: true,
       discovery: companiesDiscovery,
       discoveryOnly: {
@@ -23,7 +48,10 @@ export async function handleUkCompanies(request, env) {
   }
   let query;
   let sample;
+  const since = params.get('since');
   try {
+    if (params.getAll('since').length > 1) return fail('invalid_since', 400);
+    params.delete('since');
     sample = params.getAll('sample').length === 1 && params.get('sample') === 'true';
     if (sample) params.delete('sample');
     query = parseCompanyQuery(params);
@@ -31,16 +59,32 @@ export async function handleUkCompanies(request, env) {
     return fail(error, 400);
   }
   const scope = companiesPath + ':' + JSON.stringify(query);
+  const secret = env.MPP_SECRET_KEY;
+  const previous = since === null ? null : secret && readSince(secret, scope, since);
+  if (since !== null && !previous) return fail('invalid_since', 400);
   const wantsHtml = acceptsBrowserHtml(request);
   const response = await chargeForResult(request, env, {
-    amount: companiesPrice, scope, description: 'Recent UK company incorporations from Companies House by SIC code and town',
+    amount: companiesPrice, scope, description, challengeMetadata: { change_check: changeCheck },
     source: companiesSource, filter: query, free: (result) => result.companies.length === 0, sample, legacyTempoFallback: true,
     docsUrl: 'https://phantompipe.com/docs/#uk-new-companies', supportsSample: true, discovery: companiesDiscovery,
     browserPaywall: wantsHtml ? renderCompanyPaywall : (response) => response,
     result: () => lookup(request, env, query, scope),
+    beforePayment: previous ? (result) => {
+      const tags = companyTags(secret, scope, result);
+      if (tags.some((tag) => !previous.has(tag))) return;
+      const { data_source, source_retrieved_at, filter, snapshot_date } = result;
+      return Response.json({ changed: false, next_since: since,
+        data_source, source_retrieved_at, filter, snapshot_date }, { headers: { 'Cache-Control': 'no-store' } });
+    } : undefined,
   });
-  return wantsHtml && request.headers.has('Payment-Signature') && response.ok
-    ? renderCompanyResults(response) : response;
+  if (!response.ok || !secret) return response;
+  const result = await response.json();
+  const headers = new Headers(response.headers);
+  headers.delete('Content-Length');
+  if (result.changed === false) return Response.json(result, { headers });
+  const withCursor = Response.json({ ...result, next_since: nextSince(secret, scope, companyTags(secret, scope, result)) }, { headers });
+  return wantsHtml && request.headers.has('Payment-Signature')
+    ? renderCompanyResults(withCursor) : withCursor;
 }
 
 async function lookup(request, env, query, scope) {
