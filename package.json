@@ -18,10 +18,15 @@
     "mppx": "0.22.0",
     "ox": "0.14.67",
     "stripe": "^23.2.0",
-    "viem": "^2.58.6"
+    "viem": "^2.58.10"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@x402/extensions": "2.33.0"
+  },
+  "overrides": {
+    "@modelcontextprotocol/sdk": {
+      "cross-spawn": "^7.1.1"
+    }
   }
 }
