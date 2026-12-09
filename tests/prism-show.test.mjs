@@ -66,6 +66,14 @@ test('A guest’s before and now may span lines within one labelled dimension', 
   }
 });
 
+test('A past statement may end with punctuation inside quoted speech', () => {
+  for (const [open, close] of [['"', '"'], ['“', '”'], ['‘', '’']]) {
+    const before = `I used to say ${open}Every page must lie flat.${close}`;
+    const after = 'Now I leave their history visible.';
+    assert.deepEqual(guestStanceShift([{ phase: 'integration', visitor: `${before} ${after}` }]), { before, after });
+  }
+});
+
 test('Circle playback paginates long guest streams without dropping words or splitting emoji', () => {
   for (const visitor of ['A small thought. '.repeat(70).trim(), '🌿'.repeat(600), 'a'.repeat(279) + '🌿' + 'b'.repeat(300)]) {
     const lines = conversationLines([{ phase: 'peak', visitor, reply: '' }], 'Capybara');

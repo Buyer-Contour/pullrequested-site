@@ -55,7 +55,7 @@ export function guestStanceShift(turns = []) {
   for (const passage of passages) {
     // A continuing habit plus a later plan is not an expressed stance change.
     if (/\bstill\b|\bcontinue(?:s|d)? to\b|\bunchanged\b|\bnot changed\b/i.test(passage)) continue;
-    const sentences = (passage.match(/[^.!?;]+(?:[.!?;]+(?=\s|$)|$)/gu) ?? [])
+    const sentences = (passage.match(/[^.!?;]+(?:[.!?;]+["”’']*(?=\s|$)|$)/gu) ?? [])
       .map((sentence) => sentence.trim().replace(/^(?:Think|Talk|Experience|Believe):\s*/i, ''));
     for (const [index, sentence] of sentences.entries()) {
       if (!past.test(sentence)) continue;
