@@ -59,6 +59,13 @@ test('The stance cue quotes an explicit guest contrast without writing a new clo
   ]) assert.equal(guestStanceShift([{ phase: 'integration', visitor }]), undefined, 'continuing habits and unrelated future plans are not a change');
 });
 
+test('A guest’s before and now may span lines within one labelled dimension', () => {
+  for (const before of ['I used to hide every crack.', 'I used to hide\nevery crack.']) {
+    const after = 'Now I leave their history visible.';
+    assert.deepEqual(guestStanceShift([{ phase: 'integration', visitor: `Believe: ${before}\n${after}\nTalk: I will ask before repairing.` }]), { before, after });
+  }
+});
+
 test('Circle playback paginates long guest streams without dropping words or splitting emoji', () => {
   for (const visitor of ['A small thought. '.repeat(70).trim(), '🌿'.repeat(600), 'a'.repeat(279) + '🌿' + 'b'.repeat(300)]) {
     const lines = conversationLines([{ phase: 'peak', visitor, reply: '' }], 'Capybara');

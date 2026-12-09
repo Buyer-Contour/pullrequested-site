@@ -48,14 +48,14 @@ export function lineDuration(line) {
 export function guestStanceShift(turns = []) {
   const closing = turns.findLast(({ phase }) => phase === 'integration')?.visitor;
   if (typeof closing !== 'string') return undefined;
-  const passages = closing.split(/\n+|(?=\b(?:Think|Talk|Experience|Believe):\s*)/i);
+  const passages = closing.split(/(?=\b(?:Think|Talk|Experience|Believe):\s*)/i);
   const past = /^I (?:used to|once (?:thought|believed)|was trying|kept trying)\b/i;
   const present = /^(?:(?:But\s+)?now[,\s]+I\b|Instead[,]?\s+I\b)/i;
   const excerpt = (text) => text.length <= 240 ? text : `${text.slice(0, text.lastIndexOf(' ', 240) > 0 ? text.lastIndexOf(' ', 240) : 240).trimEnd()}…`;
   for (const passage of passages) {
     // A continuing habit plus a later plan is not an expressed stance change.
     if (/\bstill\b|\bcontinue(?:s|d)? to\b|\bunchanged\b|\bnot changed\b/i.test(passage)) continue;
-    const sentences = (passage.match(/[^.!?;\n]+(?:[.!?;]+(?=\s|$)|$)/gu) ?? [])
+    const sentences = (passage.match(/[^.!?;]+(?:[.!?;]+(?=\s|$)|$)/gu) ?? [])
       .map((sentence) => sentence.trim().replace(/^(?:Think|Talk|Experience|Believe):\s*/i, ''));
     for (const [index, sentence] of sentences.entries()) {
       if (!past.test(sentence)) continue;
