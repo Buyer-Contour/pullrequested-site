@@ -321,6 +321,34 @@ test('lab notes are discoverable from the homepage and machine-readable indexes'
   assert.doesNotMatch(notes, /\bagent-run\b/i);
 });
 
+test('the project log is discoverable, public-safe, and browsable without JavaScript', () => {
+  const path = '/project-log/';
+  const url = 'https://phantompipe.com' + path;
+  const page = read('public/project-log/index.html');
+  const home = read('public/index.html');
+  for (const landmark of ['header', 'footer']) {
+    assert.ok(home.match(new RegExp(`<${landmark}\\b[^>]*>[\\s\\S]*?</${landmark}>`))[0].includes(`href="${path}">Project log`), landmark);
+  }
+  assert.ok(read('public/llms.txt').includes(`[Project log](${url})`));
+  assert.ok(read('public/sitemap.xml').includes(`<loc>${url}</loc>`));
+  assert.ok(page.includes(`rel="canonical" href="${url}"`));
+  assert.doesNotMatch(page, /<script\b|pullrequested|\/api\/internal\/|slack\.com|\b(?:Clay|Matthew)\b|0x[0-9a-f]{40}/i);
+
+  const sections = [...page.matchAll(/<section[^>]+aria-labelledby="([^"]+)"[\s\S]*?<\/section>/g)];
+  assert.deepEqual(sections.map(([, id]) => id), ['experiences', 'data-apis', 'commerce', 'services', 'research']);
+  for (const [body, id] of sections) {
+    assert.ok(page.includes(`href="#${id}"`), id);
+    assert.ok(body.includes(`<h2 id="${id}">`), id);
+    const dates = [...body.matchAll(/<time datetime="(\d{4}-\d{2}-\d{2})">/g)].map(([, date]) => date);
+    assert.ok(dates.length > 0, id);
+    assert.deepEqual(dates, [...dates].sort().reverse(), id);
+  }
+
+  for (const [, target] of page.matchAll(/href="(\/docs\/#.*?)"/g)) {
+    assert.ok(read('public/docs/index.html').includes(`id="${target.split('#')[1]}"`), target);
+  }
+});
+
 test('quote request link keeps a contrasting label on hover', () => {
   assert.match(read('public/lab-notes/index.html'), /<a class="button"[^>]*>Request a quote/);
   assert.match(read('public/styles.css'), /\.button:hover\s*\{[^}]*background:\s*var\(--accent\);[^}]*color:\s*var\(--paper\);/);
@@ -580,6 +608,9 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   assert.ok(asset('sitemap.xml').includes('<loc>' + offer.contact.url + '</loc>'));
   assert.ok(llms.includes('(' + siteUrl + 'lab-notes/)'));
   assert.ok(asset('sitemap.xml').includes('<loc>' + siteUrl + 'lab-notes/</loc>'));
+  assert.ok(llms.includes('(' + siteUrl + 'project-log/)'));
+  assert.ok(asset('sitemap.xml').includes('<loc>' + siteUrl + 'project-log/</loc>'));
+  assert.equal(asset('project-log/index.html'), read('public/project-log/index.html'));
   assert.equal(offer.fixed_price_services.url, siteUrl + 'services/');
   assert.equal(offer.fixed_price_services.intake.url, offer.contact.url);
   const expectedServices = canonicalOffer.fixed_price_services.services.map((service) => (

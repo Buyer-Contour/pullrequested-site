@@ -114,6 +114,8 @@ const pages = new Map([
   ['/quote/', '/quote/index.html'],
   ['/lab-notes', '/lab-notes/index.html'],
   ['/lab-notes/', '/lab-notes/index.html'],
+  ['/project-log', '/project-log/index.html'],
+  ['/project-log/', '/project-log/index.html'],
   ['/services', '/services/index.html'],
   ['/services/', '/services/index.html'],
   ['/agent-bill-audit', '/agent-bill-audit/index.html'],

@@ -987,6 +987,17 @@ test('Cloudflare serves the lab notes at both directory paths', async () => {
   assert.equal(await head.text(), '');
 });
 
+test('Cloudflare serves the project log at both directory paths', async () => {
+  for (const path of ['/project-log', '/project-log/']) {
+    const response = await get(path);
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /<title>Project log — Phantom Pipe<\/title>/);
+  }
+  const head = await get('/project-log/', { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+});
+
 test('browser and agent quote submissions keep their path, query, headers, body and upstream response', async (t) => {
   const body = 'form-name=quote&bot-field=&name=Test+Requester&email=example%40example.com&company=A%2BB&service=not-sure&brief=Montr%C3%A9al';
   const headers = {
