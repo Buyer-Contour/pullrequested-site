@@ -39,11 +39,12 @@ async function baseActivity(wallet, now, fetcher) {
     }]);
     if (!Array.isArray(logs)) throw new Error('Invalid Base logs');
     for (const log of logs) {
-      if (!hexQuantity.test(log?.blockNumber) || !/^0x[0-9a-f]{64}$/i.test(log?.data) ||
+      if (!hexQuantity.test(log?.blockNumber) || !hexQuantity.test(log?.logIndex) || !/^0x[0-9a-f]{64}$/i.test(log?.data) ||
           !/^0x[0-9a-f]{64}$/i.test(log?.topics?.[1]) ||
           !/^0x[0-9a-f]{64}$/i.test(log?.transactionHash)) throw new Error('Invalid Base transfer');
       if (!log.removed && BigInt(log.data) > 0 && log.topics[1].slice(-40).toLowerCase() !== wallet.slice(2) &&
-          (!latest || BigInt(log.blockNumber) > BigInt(latest.blockNumber))) latest = log;
+          (!latest || BigInt(log.blockNumber) > BigInt(latest.blockNumber) ||
+            (BigInt(log.blockNumber) === BigInt(latest.blockNumber) && BigInt(log.logIndex) > BigInt(latest.logIndex)))) latest = log;
     }
     end = start - 1n;
   }

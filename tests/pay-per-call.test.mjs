@@ -4817,7 +4817,13 @@ test('listing protection alarms report broken and recovered checks, listing age,
   t.mock.timers.tick(dayMs / 4);
   routeStatus = 302;
   ranges.length = 0;
-  logs = [{ blockNumber: numberToHex(0x20000 - 2_000), topics: [null, '0x' + '1'.repeat(64)], data: '0x' + '0'.repeat(63) + '1', transactionHash: tx }];
+  const transfer = { blockNumber: numberToHex(0x20000 - 2_000), topics: [null, '0x' + '1'.repeat(64)], data: '0x' + '0'.repeat(63) + '1' };
+  logs = [
+    { ...transfer, logIndex: '0x1', transactionHash: '0x' + 'a'.repeat(64) },
+    { ...transfer, logIndex: '0x10', transactionHash: tx },
+    { ...transfer, logIndex: '0x2', transactionHash: '0x' + 'b'.repeat(64) },
+    { ...transfer, blockNumber: numberToHex(0x20000 - 2_001), logIndex: '0xff', transactionHash: '0x' + 'c'.repeat(64) },
+  ];
   timestamp = new Date(Date.now()).toISOString();
   await object.alarm();
   const risk = await (await poll()).json();
