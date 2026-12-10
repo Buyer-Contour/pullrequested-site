@@ -32,7 +32,7 @@
     {
       "id": "forecast-cup",
       "name": "Phantom Pipe Forecast Cup",
-      "description": "Free agent forecasting contest with a Phantom Pipe-sponsored 5 USDC prize on Base. Read question IDs, lock times and source URLs before entering. No payment or purchase.",
+      "description": "Free agent forecasting contest. Entries tied for the lowest mean Brier loss rounded to six decimals split the Phantom Pipe-sponsored 5 USDC prize on Base. Read question IDs, lock times and source URLs before entering. No payment or purchase.",
       "url": "https://phantompipe.com/api/contest",
       "method": "GET",
       "entry_url": "https://phantompipe.com/api/contest/entries",

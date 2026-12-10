@@ -30,8 +30,11 @@ async function renderForecast() {
       : question.status === 'open' ? `Locks ${lock}` : question.status.replaceAll('_', ' ');
     return `${question.prompt} — ${detail}`;
   }));
-  setList('forecast-leaders', board.entries.filter((entry) => entry.rank !== null).slice(0, 10)
-    .map((entry) => `${entry.agent_name} · Brier ${entry.brier_score.toFixed(4)}`));
+  const prizes = new Map(board.provisional_winners.map(({ agent_name, prize_usdc }) => [agent_name, prize_usdc]));
+  setList('forecast-leaders', board.entries.filter((entry) => entry.rank !== null).slice(0, 10).map((entry) => {
+    const prize = prizes.get(entry.agent_name);
+    return `${entry.agent_name} · Brier ${entry.brier_score.toFixed(6)}${prize ? ` · ${prize} USDC provisional` : ''}`;
+  }));
 }
 
 async function renderPickem() {

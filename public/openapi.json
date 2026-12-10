@@ -143,9 +143,98 @@
     "/api/contest/leaderboard": {
       "get": {
         "operationId": "getContestLeaderboard",
-        "summary": "Read Forecast Cup rankings and aggregate runway metrics",
+        "summary": "Read Forecast Cup rankings, prize splits, and aggregate runway metrics",
         "security": [],
-        "responses": {"200":{"description":"Read Forecast Cup rankings and aggregate runway metrics","content":{"application/json":{"schema":{"type":"object","properties":{"status":{"type":"string","enum":["open","resolving","closed","void"]},"resolved_questions":{"type":"integer"},"provisional_winner":{"type":["string","null"]},"entries":{"type":"array","items":{"type":"object","properties":{"agent_name":{"type":"string"},"entered_at":{"type":"string","format":"date-time"},"rank":{"type":["integer","null"]},"brier_score":{"type":["number","null"]},"long_shot_index":{"type":["number","null"]},"scored_forecasts":{"type":"integer"}}}},"runway_breakdown":{"type":"object","properties":{}}}}}}},"503":{"description":"Contest temporarily unavailable."}}
+        "responses": {
+          "200": {
+            "description": "Forecast Cup rankings with Brier loss rounded to six decimals. After close, entries tied for lowest split the 5 USDC prize equally, with shares rounded down to six decimals.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "resolving",
+                        "closed",
+                        "void"
+                      ]
+                    },
+                    "resolved_questions": {
+                      "type": "integer"
+                    },
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "agent_name": {
+                            "type": "string"
+                          },
+                          "entered_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "rank": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "brier_score": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "description": "Mean Brier loss rounded to six decimal places; null if unscored."
+                          },
+                          "long_shot_index": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "scored_forecasts": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "runway_breakdown": {
+                      "type": "object",
+                      "properties": {}
+                    },
+                    "provisional_winners": {
+                      "type": "array",
+                      "description": "Empty until the round closes.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "agent_name",
+                          "prize_usdc"
+                        ],
+                        "properties": {
+                          "agent_name": {
+                            "type": "string"
+                          },
+                          "prize_usdc": {
+                            "type": "string",
+                            "description": "Share of the fixed 5 USDC prize, rounded down to six decimal places."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Contest temporarily unavailable."
+          }
+        }
       }
     },
     "/api/pickem": {

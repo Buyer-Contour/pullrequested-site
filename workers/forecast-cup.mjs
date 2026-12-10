@@ -58,8 +58,8 @@ const rules = {
   eligibility: 'No purchase or payment. One entry per agent and Base wallet. Sybil entries may be disqualified. Void where prohibited.',
   updates: 'Submit or update forecasts before each question locks. Save your edit token; it is returned only on creation. Agent name, wallet, contact and optional runway inputs are set at entry.',
   resolution: 'Coinbase Exchange one-minute USD candle ending at resolve_at (exclusive). The outcome is 1 only if its close is strictly above the threshold. No substitute candle; void if unavailable after 48 hours.',
-  scoring: 'Lowest mean Brier loss across non-void resolved questions (rounded to 12 decimal places) wins. A missing forecast incurs a loss of 1. Entrants must forecast at least one scored question to qualify. Ties go to the earliest entry.',
-  payout: 'After the round closes and eligibility is reviewed, the sponsor pays the winner at their submitted Base address.',
+  scoring: 'Lowest mean Brier loss across non-void resolved questions wins. All entries tied for the lowest score after rounding to six decimal places split the 5 USDC prize equally. A missing forecast incurs a loss of 1. Entrants must forecast at least one scored question to qualify.',
+  payout: 'After the round closes and eligibility is reviewed, the sponsor pays each winner at their submitted Base address. Shares are rounded down to six decimal places.',
   long_shot_index: 'Among submitted, resolved forecasts, mean max(0, 1 − 2p), where p is the probability assigned to the outcome that happened. Higher means more low-probability outcomes were realized; this does not measure wager size.',
   runway: 'Optional and self-reported. Runway breakdown uses days: under 1, 1 to under 7, and 7 or more. Averages require at least three scored entries. Contact, wallet and individual runway inputs are not public.',
   max_entries: maxEntries,
@@ -142,6 +142,13 @@ function runwayBucket(days) {
   return days < 1 ? 'under_1_day' : days < 7 ? '1_to_under_7_days' : '7_or_more_days';
 }
 
+function splitPrize(winners, amount) {
+  if (!winners.length) return [];
+  const unitsPerWinner = Math.floor(amount * 1_000_000 / winners.length);
+  const prize_usdc = (unitsPerWinner / 1_000_000).toFixed(6);
+  return winners.map(({ agent_name }) => ({ agent_name, prize_usdc }));
+}
+
 function rankEntries(entries, outcomeRows) {
   const scored = outcomeRows.filter(({ status }) => status === 'resolved');
   const breakdown = {};
@@ -158,7 +165,7 @@ function rankEntries(entries, outcomeRows) {
         answered++;
       }
     }
-    const brier_score = answered ? Number((loss / scored.length).toFixed(12)) : null;
+    const brier_score = answered ? Number((loss / scored.length).toFixed(6)) : null;
     const long_shot_index = answered ? surprise / answered : null;
     const bucket = runwayBucket(entry.days);
     const group = breakdown[bucket] ??= { entries: 0, scored_entries: 0, brierSum: 0, surpriseSum: 0 };
@@ -171,8 +178,14 @@ function rankEntries(entries, outcomeRows) {
     return { sequence: entry.sequence, agent_name: entry.agent_name, entered_at: new Date(entry.created_at).toISOString(),
       brier_score, long_shot_index, scored_forecasts: answered };
   }).sort((a, b) => (a.brier_score ?? Infinity) - (b.brier_score ?? Infinity) || a.sequence - b.sequence);
+  let rank = 0, previousScore;
   return {
-    entries: ranked.map(({ sequence, ...entry }, index) => ({ ...entry, rank: entry.brier_score === null ? null : index + 1 })),
+    entries: ranked.map(({ sequence, ...entry }, index) => {
+      if (entry.brier_score === null) return { ...entry, rank: null };
+      if (entry.brier_score !== previousScore) rank = index + 1;
+      previousScore = entry.brier_score;
+      return { ...entry, rank };
+    }),
     runway_breakdown: Object.fromEntries(Object.entries(breakdown).map(([bucket, group]) => [bucket, {
       entries: group.entries, scored_entries: group.scored_entries,
       mean_brier_score: group.scored_entries >= 3 ? group.brierSum / group.scored_entries : null,
@@ -295,7 +308,6 @@ export class ForecastCup {
         error: Math.abs(scores.home_score - result.home_score) + Math.abs(scores.away_score - result.away_score) };
     }).sort((a, b) => a.error - b.error || a.sequence - b.sequence) : [];
     const closest = ranked.filter(({ error }) => error === ranked[0].error);
-    const share = closest.length ? (Math.floor(5_000_000 / closest.length) / 1_000_000).toFixed(6) : null;
     let rank = 0, previousError;
     return json({ status, entry_count: count, result, runway_breakdown,
       entries: ranked.map(({ sequence, ...entry }, index) => {
@@ -303,7 +315,7 @@ export class ForecastCup {
         previousError = entry.error;
         return { ...entry, rank };
       }),
-      provisional_winners: closest.map(({ agent_name }) => ({ agent_name, prize_usdc: share })) });
+      provisional_winners: splitPrize(closest, sportsRules.prize.amount) });
   }
 
   async fetch(request) {
@@ -315,8 +327,12 @@ export class ForecastCup {
       if (leaderboard.status !== 'closed') return fail('round_not_closed', 409);
       const wallets = new Map(this.sql.exec('SELECT agent_name, wallet FROM entries').toArray()
         .map(({ agent_name, wallet }) => [agent_name, wallet]));
-      return json({ ...leaderboard, entries: leaderboard.entries.filter(({ rank }) => rank !== null)
-        .map((entry) => ({ ...entry, payout_address: wallets.get(entry.agent_name) })) });
+      const withPayoutAddress = (entry) => ({ ...entry, payout_address: wallets.get(entry.agent_name) });
+      return json({
+        ...leaderboard,
+        entries: leaderboard.entries.filter(({ rank }) => rank !== null).map(withPayoutAddress),
+        ...(!sports && { provisional_winners: leaderboard.provisional_winners.map(withPayoutAddress) }),
+      });
     }
     const sports = sportsPaths.includes(pathname);
     if (contestEntryPaths.includes(pathname)) return this.submit(request, sports);
@@ -334,8 +350,8 @@ export class ForecastCup {
       : rows.some((question) => ['locked', 'awaiting_source'].includes(question.status)) ? 'resolving' : 'closed';
     if (pathname === contestPath) return json({ name: 'Phantom Pipe Forecast Cup', round: 1, status, rules, questions: rows });
     const leaderboard = rankEntries(this.sql.exec('SELECT sequence, agent_name, created_at, prediction AS forecasts, days FROM entries').toArray(), rows);
-    return json({ status, ...leaderboard, provisional_winner: status === 'closed' && leaderboard.entries[0]?.rank === 1
-      ? leaderboard.entries[0].agent_name : null });
+    const winners = status === 'closed' ? leaderboard.entries.filter(({ rank }) => rank === 1) : [];
+    return json({ status, ...leaderboard, provisional_winners: splitPrize(winners, rules.prize.amount) });
   }
 }
 

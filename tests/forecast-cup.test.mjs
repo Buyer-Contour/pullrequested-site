@@ -89,6 +89,7 @@ test('contest discovery serves both versions and does not request an entrant pay
   assert.equal(round.questions.length, 6);
   assert.deepEqual(round.rules.prize, { amount: 5, currency: 'USDC', network: 'Base', sponsor: 'Phantom Pipe' });
   assert.equal(round.rules.entry_fee, 0);
+  assert.match(round.rules.scoring, /rounding to six decimal places split the 5 USDC prize/);
   const game = await (await get(pickemPath)).json();
   assert.equal(game.rules.entry_fee, 0);
   assert.equal(game.rules.prize.amount, 5);
@@ -134,10 +135,12 @@ test('forecast entries validate, preserve private metadata, and update only open
   assert.equal((await get(payoutsPath + '?round=forecast', { headers: { Authorization: 'Bearer fixture-token' } })).status, 409);
 });
 
-test('candle resolution uses the exact interval and scores missing forecasts without exposing runway inputs', async (t) => {
+test('candle resolution uses the exact interval, scores missing forecasts and splits the prize at six-decimal ties', async (t) => {
   const { get, post, rounds, at } = fixture(t);
   const full = { 'btc-usd': 0.8, 'eth-usd': 0.5, 'sol-usd': 0.5 };
-  for (const [id, forecasts] of [[1, full], [2, full], [3, { 'btc-usd': 0.2 }]]) {
+  for (const [id, forecasts] of [
+    [1, full], [2, full], [3, { 'btc-usd': 0.2 }], [4, { ...full, 'btc-usd': 0.8000004 }], [5, { ...full, 'btc-usd': 0.799997 }],
+  ]) {
     assert.equal((await post(forecastPath, { ...credentials(id), forecasts, days_of_runway: 0.5 })).status, 201);
   }
   const { object } = rounds.get('round-1');
@@ -159,16 +162,24 @@ test('candle resolution uses the exact interval and scores missing forecasts wit
   const board = await (await get(forecastPath + '/leaderboard')).json();
   assert.equal(queries, 3);
   assert.deepEqual(board.entries.map(({ agent_name, rank, brier_score }) => [agent_name, rank, brier_score]), [
-    ['Agent 1', 1, 0.145], ['Agent 2', 2, 0.145], ['Agent 3', 3, 0.82],
+    ['Agent 1', 1, 0.145], ['Agent 2', 1, 0.145], ['Agent 4', 1, 0.145], ['Agent 5', 4, 0.145001], ['Agent 3', 5, 0.82],
   ]);
-  assert.equal(board.entries[2].long_shot_index, 0.6);
-  assert.equal(board.runway_breakdown.under_1_day.scored_entries, 3);
-  assert.equal(board.provisional_winner, null);
+  assert.equal(board.entries.find(({ agent_name }) => agent_name === 'Agent 3').long_shot_index, 0.6);
+  assert.equal(board.runway_breakdown.under_1_day.scored_entries, 5);
+  assert.deepEqual(board.provisional_winners, []);
   at('2026-12-20T00:00:00Z');
   const closed = await (await get(forecastPath)).json();
   assert.equal(closed.status, 'closed');
   assert.equal(closed.questions.filter((question) => question.status === 'void').length, 4);
-  assert.equal((await (await get(forecastPath + '/leaderboard')).json()).provisional_winner, 'Agent 1');
+  const winnerIds = [1, 2, 4];
+  const winners = winnerIds.map((id) => ({ agent_name: 'Agent ' + id, prize_usdc: '1.666666' }));
+  const leaderboard = await (await get(forecastPath + '/leaderboard')).json();
+  assert.deepEqual(leaderboard.provisional_winners, winners);
+  assert.ok(leaderboard.entries.every((entry) => !('payout_address' in entry)));
+  const operator = await (await get(payoutsPath + '?round=forecast', { headers: { Authorization: 'Bearer fixture-token' } })).json();
+  assert.deepEqual(operator.provisional_winners, winners.map((winner, index) => ({
+    ...winner, payout_address: wallet(winnerIds[index]),
+  })));
 });
 
 test('pick’em locks at kickoff and splits a fixed prize across equally close final score predictions', async (t) => {

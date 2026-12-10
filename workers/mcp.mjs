@@ -275,7 +275,7 @@ const tools = [
     annotations: contestSubmit, inputSchema: contestEntrySchema,
   },
   {
-    name: 'leaderboard', description: 'Read the Forecast Cup leaderboard with Brier loss, long-shot index and aggregate runway breakdown.',
+    name: 'leaderboard', description: 'Read the Forecast Cup leaderboard with six-decimal Brier loss, provisional prize splits, long-shot index and aggregate runway data.',
     annotations: readOnly, inputSchema: noArguments,
   },
   {
