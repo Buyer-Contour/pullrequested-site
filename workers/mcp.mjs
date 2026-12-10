@@ -10,6 +10,7 @@ import { domainCheckDiscovery, domainCheckDocs, domainCheckPath, domainCheckPric
 import { packageCheckDiscovery, packageCheckDocs, packageCheckPath, packageCheckPrice, parsePackageCheck } from './package-check.mjs';
 import { fxRateDocs, fxRatePath, fxRatePrice, fxRateQuerySchema, parseFxRate } from './fx-rate.mjs';
 import { ipLookupChargeOncePer, ipLookupDiscovery, ipLookupDocs, ipLookupPath, ipLookupPrice } from './ip-lookup.mjs';
+import { parseProtection, protectionDiscovery, protectionDocs, protectionPath, protectionPrice } from './listing-protection.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
 import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
@@ -159,6 +160,12 @@ const tools = [
     description: 'Build a seven-day Base wallet watch URL. Pay over HTTP with a prepaid key, Base USDC x402, or Tempo MPP, then poll for changes. This tool does not create a watch or pay.',
     annotations: readOnly,
     inputSchema: walletWatchDiscovery.querySchema,
+  },
+  {
+    name: 'get_listing_protection_link',
+    description: 'Build a purchase URL for 30 days of opt-in payment-route, wallet and Bazaar monitoring. Poll for alerts after paying over HTTP. This tool does not enroll a watch or pay.',
+    annotations: readOnly,
+    inputSchema: protectionDiscovery.querySchema,
   },
   {
     name: 'get_token_check_link',
@@ -343,6 +350,15 @@ async function callTool(name, args, siteRequest) {
       payment: 'Tempo MPP', amount_ousd: walletWatchPrice,
       check_interval_seconds: 3600, period_seconds: 604800, delivery: 'poll',
       charge_once_per: ['payer', 'normalized_address', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_listing_protection_link') {
+    const watch = parseProtection(args);
+    if (!watch) return toolResult({ error: 'invalid_watch_inputs' }, true);
+    const url = new URL(protectionPath, 'https://phantompipe.com');
+    url.search = new URLSearchParams(watch);
+    return toolResult({ url: url.href, method: 'GET', docs_url: protectionDocs,
+      alternative_payment: 'Base USDC x402', amount_usdc: protectionPrice,
+      payment: 'Tempo MPP', amount_ousd: protectionPrice, delivery: 'poll' });
   }
   if (name === 'get_email_check_link') {
     let email;

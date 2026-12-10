@@ -1,0 +1,141 @@
+import { checkMppChallenge, findBazaarListing, probeBarePath, readBoundedJson } from '../lib/x402-probe.mjs';
+import { baseNetwork, baseUsdc } from './pay-per-call-x402.mjs';
+
+export const dayMs = 24 * 60 * 60 * 1000;
+const rpcUrl = 'https://base-rpc.publicnode.com';
+const transferTopic = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const hexQuantity = /^0x[0-9a-f]{1,16}$/i;
+const logWindow = 2000n;
+const logConcurrency = 4;
+const asDate = (time) => new Date(time).toISOString();
+
+async function baseActivity(wallet, now, fetcher) {
+  const signal = AbortSignal.timeout(8000);
+  async function rpc(method, params) {
+    const response = await fetcher(rpcUrl, {
+      method: 'POST', redirect: 'manual', signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error('Base RPC unavailable');
+    }
+    const data = await readBoundedJson(response.body, 512 * 1024);
+    if (data.id !== 1 || data.error || !Object.hasOwn(data, 'result')) throw new Error('Invalid Base RPC response');
+    return data.result;
+  }
+  const head = await rpc('eth_getBlockByNumber', ['finalized', false]);
+  if (!hexQuantity.test(head?.number) || !hexQuantity.test(head?.timestamp)) throw new Error('Invalid Base head');
+  const through = Number(BigInt(head.timestamp)) * 1000;
+  if (through > now + 60_000 || through < now - dayMs / 12) throw new Error('Stale Base head');
+  const lastBlock = BigInt(head.number);
+  const firstBlock = lastBlock >= 43199n ? lastBlock - 43199n : 0n;
+  async function latestInWindow(start, end) {
+    const logs = await rpc('eth_getLogs', [{
+      fromBlock: '0x' + start.toString(16), toBlock: '0x' + end.toString(16), address: baseUsdc,
+      topics: [transferTopic, null, '0x' + wallet.slice(2).padStart(64, '0')],
+    }]);
+    if (!Array.isArray(logs)) throw new Error('Invalid Base logs');
+    let latest = null;
+    for (const log of logs) {
+      if (!hexQuantity.test(log?.blockNumber) || !hexQuantity.test(log?.logIndex) || !/^0x[0-9a-f]{64}$/i.test(log?.data) ||
+          !/^0x[0-9a-f]{64}$/i.test(log?.topics?.[1]) ||
+          !/^0x[0-9a-f]{64}$/i.test(log?.transactionHash)) throw new Error('Invalid Base transfer');
+      if (!log.removed && BigInt(log.data) > 0 && log.topics[1].slice(-40).toLowerCase() !== wallet.slice(2) &&
+          (!latest || BigInt(log.blockNumber) > BigInt(latest.blockNumber) ||
+            (BigInt(log.blockNumber) === BigInt(latest.blockNumber) && BigInt(log.logIndex) > BigInt(latest.logIndex)))) latest = log;
+    }
+    return latest;
+  }
+  let latest = null;
+  let coveredFrom = lastBlock + 1n;
+  scan: for (let end = lastBlock; end >= firstBlock && !signal.aborted;) {
+    const windows = [];
+    while (end >= firstBlock && windows.length < logConcurrency) {
+      const start = end - firstBlock < logWindow ? firstBlock : end - logWindow + 1n;
+      const result = latestInWindow(start, end).then((value) => ({ value }), (error) => ({ error }));
+      windows.push({ start, result });
+      end = start - 1n;
+    }
+    for (const { start, result } of windows) {
+      const outcome = await result;
+      if ('error' in outcome) {
+        const { error } = outcome;
+        if (signal.aborted && coveredFrom <= lastBlock &&
+            (error === signal.reason || error?.name === 'TimeoutError' || error?.name === 'AbortError')) break scan;
+        throw error;
+      }
+      coveredFrom = start;
+      if (outcome.value) {
+        latest = outcome.value;
+        break scan;
+      }
+    }
+  }
+  if (coveredFrom > lastBlock) throw new Error('No Base logs checked');
+  let latestTransfer = null;
+  if (latest) {
+    const block = await rpc('eth_getBlockByNumber', [latest.blockNumber, false]);
+    if (!hexQuantity.test(block?.timestamp)) throw new Error('Invalid Base transfer block');
+    latestTransfer = { at: asDate(Number(BigInt(block.timestamp)) * 1000), tx_hash: latest.transactionHash };
+  }
+  return {
+    status: latest ? 'activity_seen' : coveredFrom === firstBlock ? 'no_recent_activity' : 'partial_no_activity',
+    latest_transfer: latestTransfer,
+    from_block: Number(coveredFrom), to_block: Number(lastBlock),
+    through: asDate(through),
+  };
+}
+
+async function bazaar(watch, now, fetcher) {
+  if (watch.rail === 'mpp') return { status: 'not_applicable' };
+  const listing = await findBazaarListing(watch.wallet, watch.url, { fetcher });
+  if (!listing) return { status: 'not_listed' };
+  const called = Date.parse(listing.quality?.lastCalledAt);
+  if (!Number.isFinite(called) || called > now) return { status: 'age_unknown' };
+  const drop = called + 30 * dayMs;
+  return {
+    status: now >= drop ? 'past_retention_window' : now >= drop - 5 * dayMs ? 'at_risk' : 'listed',
+    last_called_at: asDate(called), estimated_drop_at: asDate(drop),
+  };
+}
+
+async function routeHealth(watch, now, fetcher) {
+  const probe = await probeBarePath(watch.url, { fetcher });
+  const http_status = probe.bare_path?.http_status ?? null;
+  const checks = { route: http_status === null ? 'unreachable' : http_status !== 402 ? 'not_402' : 'ok', http_status };
+  if (http_status !== 402) return checks;
+  if (watch.rail !== 'mpp') {
+    checks.x402 = probe.requirements.status !== 'valid' ? 'invalid_challenge'
+      : probe.requirements.offers.some(({ network, pay_to }) =>
+        (network === baseNetwork || network === 'base') && pay_to.toLowerCase() === watch.wallet) ? 'ok' : 'wallet_mismatch';
+  }
+  if (watch.rail !== 'x402') checks.mpp = checkMppChallenge(probe, { now }).pass ? 'ok' : 'invalid_challenge';
+  return checks;
+}
+
+export async function inspectProtection(watch, { now = Date.now(), fetcher = fetch } = {}) {
+  const [route, listing, wallet] = await Promise.all([
+    routeHealth(watch, now, fetcher).catch(() => ({ route: 'unreachable', http_status: null })),
+    bazaar(watch, now, fetcher).catch(() => ({ status: 'source_unavailable' })),
+    baseActivity(watch.wallet, now, fetcher).catch(() => ({ status: 'source_unavailable' })),
+  ]);
+  return {
+    checked_at: asDate(now), route, bazaar: listing, wallet,
+    x402scan: { status: 'not_checked', reason: 'The documented lookup requires a separate x402 payment.' },
+  };
+}
+
+export function protectionAlert(previous, current) {
+  const statuses = ({ route, bazaar, wallet }) => ({
+    route: route.route, x402: route.x402, mpp: route.mpp, bazaar: bazaar.status, wallet: wallet.status,
+  });
+  const old = previous ? statuses(previous) : {};
+  const healthy = new Set(['ok', 'listed', 'activity_seen', 'not_applicable']);
+  const changes = Object.entries(statuses(current)).flatMap(([check, status]) => {
+    if (!status || status === old[check] || (!old[check] && healthy.has(status))) return [];
+    return [{ check, status, previous: old[check] ?? null }];
+  });
+  return changes.length ? { id: current.checked_at, message: 'A heads-up from the family: your watch has an update.', changes } : null;
+}

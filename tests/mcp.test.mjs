@@ -51,7 +51,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
     'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
-    'get_payer_check_link', 'get_wallet_watch_link', 'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_domain_check_link', 'get_company_card_link', 'get_name_lookup_link', 'get_package_check_link', 'get_sec_filings_link', 'get_sanctions_check_link', 'get_counterparty_check_link', 'get_web_read_link',
+    'get_payer_check_link', 'get_wallet_watch_link', 'get_listing_protection_link', 'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_domain_check_link', 'get_company_card_link', 'get_name_lookup_link', 'get_package_check_link', 'get_sec_filings_link', 'get_sanctions_check_link', 'get_counterparty_check_link', 'get_web_read_link',
     'get_weather_link',
     'get_fx_rate_link',
     'get_ip_lookup_link',
@@ -185,6 +185,14 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(watchLink.amount_ousd, walletWatch.payment.amount);
   assert.equal(watchLink.delivery, 'poll');
   assert.equal((await call('get_wallet_watch_link', { address: 'example.eth' })).isError, true);
+  const protection = offer.pay_per_call.find(({ id }) => id === 'listing-protection');
+  const params = Object.fromEntries(new URL(protection.example_url).searchParams);
+  const { structuredContent: protectionLink } = await call('get_listing_protection_link', params);
+  assert.equal(protectionLink.url, protection.example_url);
+  assert.equal(protectionLink.amount_ousd, protection.payment.amount);
+  assert.equal(protectionLink.amount_usdc, protection.alternative_payment.amount);
+  assert.equal(protectionLink.delivery, 'poll');
+  assert.equal((await call('get_listing_protection_link', { ...params, url: 'https://127.0.0.1/api' })).isError, true);
   const tokenCheck = offer.pay_per_call.find(({ id }) => id === 'token-check');
   assert.deepEqual((await call('get_offer', { id: 'token-check' })).structuredContent, tokenCheck);
   const tokenLink = (await call('get_token_check_link', { address: tokenCheck.example_json_body.address.toLowerCase() })).structuredContent;

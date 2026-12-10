@@ -1,4 +1,5 @@
 import { fxLatestDiscovery } from './fx-rate.mjs';
+import { protectionDiscovery } from './listing-protection.mjs';
 
 const date = '2026-12-08';
 export const retrievedAt = date + 'T12:00:00Z';
@@ -49,6 +50,7 @@ export const paidExamples = {
   'listing-check': { url: 'https://phantompipe.com/api/mpp/uk-new-companies?sic=62012',
     fix_offer_url: 'https://phantompipe.com/listing/',
     checks: [{ id: 'bare_path_402', pass: true, detail: 'Bare GET returned HTTP 402.' }] },
+  'listing-protection': protectionDiscovery.outputExample,
   'capybara-body': { rental_id: rentalId, rental_token: 'A'.repeat(43),
     sense_url: 'https://phantompipe.com/api/prism-bar/bodies/' + rentalId, rental_seconds: 600,
     drug: { name: 'Prism', trip_seconds: 180 } },

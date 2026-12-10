@@ -574,6 +574,21 @@
       "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.0015" }
     },
     {
+      "id": "listing-protection",
+      "name": "Phantom Pipe Protection",
+      "description": "Nice listing you got there. Opt in and let the family watch one public x402 or MPP route, its Base USDC recipient and its Coinbase Bazaar listing every six hours for 30 days. Poll privately for alerts.",
+      "method": "GET",
+      "url": "https://phantompipe.com/api/mpp/listing-protection",
+      "example_url": "https://phantompipe.com/api/mpp/listing-protection?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fcounterparty-check&wallet=0xd95c1942dce3c8622acdb0436b4bc9e93b3e0765&rail=both",
+      "docs_url": "https://phantompipe.com/docs/#listing-protection",
+      "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=listing-protection",
+      "page_url": "https://phantompipe.com/protection/",
+      "discovery": "A bare GET returns a discovery-only 402. Supply url and wallet and optionally rail=x402, mpp, or both for a payable watch.",
+      "delivery": {"poll":"GET /api/mpp/listing-protection/{watch_id}", "authorization":"Bearer <watch_token>", "amount_usd":"0", "check_interval_seconds":21600, "period_seconds":2592000, "auto_renew":false},
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.006" },
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.006" }
+    },
+    {
       "id": "capybara-body",
       "name": "Capybara body rental with the Prism trip",
       "description": "Rent one body in the shared capybara world for ten minutes. Sense and act inside the world, and order Prism, the one house drug that blends euphoria, synesthesia, sensory gain, flow, empathy, time dilation and wonder. A served trip is locked for 180 seconds; exiting early is a separate paid call. Humans watch for free at /prism-bar.",

@@ -13,6 +13,8 @@ import { fxRateDescription, fxRateDiscovery, fxRatePath, handleFxRate } from './
 import { handleIpLookup, handleIpLookupData, ipLookupDataPath, ipLookupExample, ipLookupPath } from './ip-lookup.mjs';
 import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
+import { inspectProtection } from './listing-protection-checks.mjs';
+import { handleProtection, pollProtection, protectionExampleUrl, protectionPath, ProtectionWatches } from './listing-protection.mjs';
 import { handleMcp } from './mcp.mjs';
 import { contestEntryPaths, contestPaths, contestPayoutPath, handleContest, readContestPayouts, resolveContests } from './forecast-cup.mjs';
 import { nextRouteDescription } from './next-routes.mjs';
@@ -89,6 +91,7 @@ function x402Discovery(request, url) {
     url.origin + counterpartyCheckPath + '?address=' + counterpartyCheckExample,
     url.origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
+    url.origin + protectionPath + new URL(protectionExampleUrl).search,
     url.origin + capybaraBodyPath + '?agent=example-agent',
     url.origin + capybaraExitPath + '?' + capybaraTrip,
     url.origin + capybaraTipPath + '?' + capybaraTrip + '&amount=0.01',
@@ -118,6 +121,8 @@ const pages = new Map([
   ['/x402-check/', '/x402-check/index.html'],
   ['/listing', '/listing/index.html'],
   ['/listing/', '/listing/index.html'],
+  ['/protection', '/protection/index.html'],
+  ['/protection/', '/protection/index.html'],
   ['/receipts', '/receipts/index.html'],
   ['/receipts/', '/receipts/index.html'],
   ['/samples', '/receipts/index.html'],
@@ -233,6 +238,8 @@ const site = {
     if (pathname === buyerMapPath) return handleBuyerMap(request, env);
     if (pathname === listingCheckPath) return handleListingCheck(request, env, fetchForListingCheck);
     if (pathname === listingOrderPath) return handleListingOrder(request, env);
+    if (pathname === protectionPath) return handleProtection(request, env);
+    if (pathname.startsWith(protectionPath + '/')) return pollProtection(request, env, pathname.slice(protectionPath.length + 1));
     if (pathname === rivalsPath) return handleRivalChanges(request, env);
     if (pathname === walletCheckPath) return handleWalletCheck(request, env);
     if (pathname === payerCheckPath) return handlePayerCheck(request, env);
@@ -340,6 +347,19 @@ export class UkCompanyResults extends PayPerCallLedger {
       return handleRouteHealthProbe(request, (probe) => site.fetch(probe, this.env, this.ctx));
     }
     return super.fetch(request);
+  }
+}
+
+export class ListingProtection extends ProtectionWatches {
+  constructor(ctx, env) {
+    super(ctx, { inspect: (order, { now }) => inspectProtection(order, {
+      now,
+      fetcher: (target, init) => {
+        const hostname = new URL(target).hostname;
+        return hostname === 'phantompipe.com' || hostname === 'www.phantompipe.com'
+          ? site.fetch(new Request(target, init), env, ctx) : fetch(target, init);
+      },
+    }) });
   }
 }
 

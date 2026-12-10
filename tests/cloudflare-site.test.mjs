@@ -826,6 +826,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + counterpartyCheckPath + '?address=' + counterpartyCheckDiscovery.queryParams.address,
     origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
+    resources.find(({ path }) => path === '/api/mpp/listing-protection').url,
     ...['/api/mpp/capybara-body', '/api/mpp/capybara-exit', '/api/mpp/capybara-tip'].map((route) => resources.find(({ path }) => path === route).url),
   ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription } });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');

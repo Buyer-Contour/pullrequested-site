@@ -53,6 +53,8 @@ import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../wo
 import { payerCheckDiscovery, payerCheckPath } from '../workers/payer-check.mjs';
 import { payerCheckExample } from '../workers/payer-classifications.mjs';
 import { WalletWatches, walletWatchDiscovery, walletWatchPath, walletWatchPrice } from '../workers/wallet-watch.mjs';
+import { ProtectionWatches, protectionDiscovery, protectionExampleUrl, protectionPath } from '../workers/listing-protection.mjs';
+import { dayMs, inspectProtection } from '../workers/listing-protection-checks.mjs';
 import { nameLookupDiscovery, nameLookupExample, nameLookupPath } from '../workers/name-lookup.mjs';
 import { sanctionsCheckDiscovery, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from '../workers/sanctions-check.mjs';
 import { counterpartyCheckDiscovery, counterpartyCheckExample, counterpartyCheckPath, counterpartyCheckPrice, counterpartySources } from '../workers/counterparty-check.mjs';
@@ -2246,6 +2248,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
     'sanctions-check': [{ query: { address } }, [['wallet-check', 'address', address], ['name-lookup', 'address', address]]],
     'counterparty-check': [{ address }, [['token-check', 'address', address]]],
     'listing-order': [{ order_id: 'test' }, []],
+    'listing-protection': [protectionDiscovery.outputExample, []],
     'capybara-body': [{ rental_id: 'test' }, []],
     'capybara-exit': [{ rental_id: 'test' }, []],
     'capybara-tip': [{ rental_id: 'test' }, []],
@@ -4655,6 +4658,232 @@ test('Base gas settles x402 once per payer and block and shares the purchase wit
   assert.equal(mpp.status, 200, await mpp.clone().text());
   assert.deepEqual(await mpp.json(), result);
   assert.equal(fetchMock.mock.callCount(), reads);
+});
+
+test('listing protection publishes small dual-rail discovery and only activates on settled payment', async (t) => {
+  let transfers = 0;
+  let ready = false;
+  const { env, request } = fixture({
+    authorizationUsed: async () => transfers > 0, canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => {
+      if (!ready) return { status: 'pending' };
+      transfers++;
+      return { status: 'paid', hash: tx };
+    },
+  });
+  const store = storage();
+  store.transaction = (fn) => fn(store);
+  store.get = store.kv.get;
+  store.put = store.kv.put;
+  const object = new ProtectionWatches({ storage: store });
+  let unavailable = true;
+  env.LISTING_PROTECTION = { getByName: () => ({ fetch: (url, init) => unavailable
+    ? new Response(null, { status: 503 }) : object.fetch(new Request(url, init)) }) };
+  const ledger = env.PAY_PER_CALL_STATE.getByName.bind(env.PAY_PER_CALL_STATE);
+  const nativeFetch = globalThis.fetch;
+  const { url: ledgerUrl } = await ipLoadServer(t, (path, init) =>
+    ledger(decodeURIComponent(path.slice(1))).fetch('https://results.internal/settle', init));
+  env.PAY_PER_CALL_STATE.getByName = (name) => ({
+    fetch(url, init) {
+      if (url !== 'https://results.internal/settle') return ledger(name).fetch(url, init);
+      return nativeFetch(ledgerUrl + '/' + encodeURIComponent(name), init);
+    },
+  });
+  const outbound = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected outbound request'));
+  const path = protectionExampleUrl.slice(origin.length);
+  const bare = await request(protectionPath);
+  assert.equal(bare.status, 402);
+  const discovery = await bare.json();
+  assert.equal(discovery.discovery_only, true);
+  assert.equal(discovery.prepaid, undefined);
+  assert.equal(discovery.payment_options.prepaid, null);
+  assert.deepEqual(discovery.input_schema, protectionDiscovery.querySchema);
+  const bareOffer = JSON.parse(Buffer.from(bare.headers.get('Payment-Required'), 'base64'));
+  assertValidBazaar(bareOffer.extensions.bazaar);
+  assert.equal(bareOffer.accepts[0].amount, '6000');
+  assert.equal(Challenge.fromResponse(bare).request.amount, '6000');
+  assert.equal((await request(path + '&rail=mpp')).status, 400);
+  assert.equal((await request(path.replace(protectionDiscovery.queryParams.wallet, zeroAddress))).status, 400);
+  assert.equal((await request(path, { headers: { Authorization: 'Bearer unsupported' } })).status, 400);
+  const health = await runRouteHealth((probe) => site.fetch(probe, env), offer.pay_per_call.filter(({ id }) => id === 'listing-protection'));
+  assert.equal(health.routes[0].status, 'ok');
+  const quote = await request(path);
+  assert.equal(quote.status, 402);
+  assert.equal((await quote.clone().json()).discovery_only, undefined);
+  assert.equal(store.alarmAt, null);
+
+  const terms = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const auth = await signX402V2(payer, terms, 'a', '6000', { includeExtensions: true });
+  assert.ok(auth['Payment-Signature'].length < 16 * 1024);
+  const settling = await request(path, { headers: auth });
+  assert.equal(settling.status, 503);
+  assert.equal((await settling.json()).error, 'company_receipt_pending');
+  assert.equal(settling.headers.get('Retry-After'), '5');
+  const settlingToken = settling.headers.get('Protection-Token');
+  assert.match(settlingToken, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(store.alarmAt, null);
+  ready = true;
+  const pending = await request(path, { headers: { ...auth, 'Protection-Token': settlingToken } });
+  assert.equal(pending.status, 503, await pending.clone().text());
+  assert.equal((await pending.json()).charged, true);
+  const token = pending.headers.get('Protection-Token');
+  assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(token, settlingToken);
+  assert.equal(store.alarmAt, null);
+  unavailable = false;
+  const paid = await request(path, { headers: { ...auth, 'Protection-Token': token } });
+  assert.equal(paid.status, 200, await paid.clone().text());
+  assert.ok(paid.headers.get('Payment-Response'));
+  const purchase = await paid.json();
+  assert.equal(purchase.watch_token, token);
+  assert.equal(purchase.amount_usd, '0.006');
+  assert.ok(store.alarmAt);
+  assert.equal((await request(path, { headers: auth }).then((reply) => reply.json())).watch_token, undefined);
+  const poll = purchase.poll_url.slice(origin.length);
+  assert.equal((await request(poll, { headers: { Authorization: 'Bearer ' + 'z'.repeat(43) } })).status, 404);
+  assert.equal((await request(poll, { headers: { Authorization: 'Bearer ' + token } }).then((reply) => reply.json())).status, 'pending');
+  assert.equal(transfers, 1);
+  assert.equal(outbound.mock.callCount(), 0);
+});
+
+test('listing protection alarms report broken and recovered checks, listing age, and finalized wallet activity', async (t) => {
+  const now = Date.parse('2026-12-08T12:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { env, request } = fixture();
+  const { url, wallet } = protectionDiscovery.queryParams;
+  const response = await request('/api/mpp/counterparty-check');
+  assert.equal(response.status, 402);
+  const challenge = new Headers(response.headers);
+  let routeStatus = 402;
+  let calledAt = new Date(now - 24.9 * dayMs).toISOString();
+  let timestamp = new Date(now).toISOString();
+  let logs = [];
+  const ranges = [];
+  let activeLogRequests = 0;
+  let peakLogRequests = 0;
+  let rpcDeadline;
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', (ms) => ms === 8000 && rpcDeadline ? rpcDeadline.signal : realTimeout(ms));
+  let indexAvailable = true;
+  const fetcher = t.mock.fn(async (target, init) => {
+    assert.equal(init.redirect, 'manual');
+    assert.equal(new Headers(init.headers).has('Authorization'), false);
+    if (target === url) {
+      const headers = new Headers(challenge);
+      const mpp = Challenge.fromResponse(await request('/api/mpp/counterparty-check'));
+      headers.set('WWW-Authenticate', Challenge.serialize(mpp));
+      return new Response(null, { status: routeStatus, headers });
+    }
+    if (target.startsWith('https://api.cdp.coinbase.com/')) {
+      assert.equal(new URL(target).searchParams.get('payTo'), wallet);
+      return indexAvailable ? Response.json({ resources: [{ resource: url, lastUpdated: timestamp, quality: { lastCalledAt: calledAt } }] })
+        : new Response(null, { status: 503 });
+    }
+    assert.equal(target, 'https://base-rpc.publicnode.com');
+    const { id, method, params } = JSON.parse(init.body);
+    if (method === 'eth_getLogs') {
+      assert.equal(params[0].topics[2].slice(-40), wallet.slice(2));
+      const from = Number(BigInt(params[0].fromBlock));
+      const to = Number(BigInt(params[0].toBlock));
+      ranges.push([from, to]);
+      peakLogRequests = Math.max(peakLogRequests, ++activeLogRequests);
+      await Promise.resolve();
+      activeLogRequests--;
+      if (rpcDeadline && to !== 0x20000) {
+        rpcDeadline.abort(new DOMException('RPC deadline', 'TimeoutError'));
+        throw rpcDeadline.signal.reason;
+      }
+      return Response.json({ jsonrpc: '2.0', id, result: to - from >= 4_000 && logs.length
+        ? Array(2_000).fill(logs[0])
+        : logs.filter(({ blockNumber }) => Number(BigInt(blockNumber)) >= from && Number(BigInt(blockNumber)) <= to) });
+    }
+    const result = { number: '0x20000', timestamp: numberToHex(Date.parse(timestamp) / 1000) };
+    return Response.json({ jsonrpc: '2.0', id, result });
+  });
+  const store = storage();
+  store.transaction = (fn) => fn(store);
+  store.get = store.kv.get;
+  store.put = store.kv.put;
+  store.deleteAll = () => store.values.clear();
+  const object = new ProtectionWatches({ storage: store }, { inspect: (watch, options) => inspectProtection(watch, { ...options, fetcher }) });
+  const purchase = protectionDiscovery.outputExample;
+  const activate = () => object.fetch(new Request('https://protection.internal/activate', { method: 'POST', body: JSON.stringify(purchase) }));
+  const poll = () => object.fetch(new Request('https://protection.internal/poll', { headers: { Authorization: 'Bearer ' + purchase.watch_token } }));
+  assert.equal((await activate()).status, 204);
+  assert.equal(store.alarmAt, now);
+  await object.alarm();
+  const first = await (await poll()).json();
+  assert.deepEqual(first.current.route, { route: 'ok', http_status: 402, x402: 'ok', mpp: 'ok' });
+  assert.equal(first.status, 'active');
+  assert.match(first.status_message, /the family/i);
+  assert.equal(first.current.bazaar.status, 'listed');
+  assert.equal(first.alerts[0].changes[0].status, 'no_recent_activity');
+  assert.equal(ranges[0][1], 0x20000);
+  assert.equal(ranges.at(-1)[0], 0x20000 - 43199);
+  assert.ok(ranges.every(([from, to], i) => to - from < 4_000 && (!i || to + 1 === ranges[i - 1][0])));
+  assert.ok(peakLogRequests > 1 && peakLogRequests <= 4);
+  assert.equal(first.watch_token, undefined);
+  assert.equal(store.alarmAt, now + dayMs / 4);
+
+  t.mock.timers.tick(dayMs / 4);
+  routeStatus = 302;
+  ranges.length = 0;
+  const transfer = { blockNumber: numberToHex(0x20000 - 2_000), topics: [null, '0x' + '1'.repeat(64)], data: '0x' + '0'.repeat(63) + '1' };
+  logs = [
+    { ...transfer, logIndex: '0x1', transactionHash: '0x' + 'a'.repeat(64) },
+    { ...transfer, logIndex: '0x10', transactionHash: tx },
+    { ...transfer, logIndex: '0x2', transactionHash: '0x' + 'b'.repeat(64) },
+    { ...transfer, blockNumber: numberToHex(0x20000 - 2_001), logIndex: '0xff', transactionHash: '0x' + 'c'.repeat(64) },
+  ];
+  timestamp = new Date(Date.now()).toISOString();
+  await object.alarm();
+  const risk = await (await poll()).json();
+  assert.equal(risk.current.bazaar.status, 'at_risk');
+  assert.equal(risk.current.bazaar.estimated_drop_at, new Date(Date.parse(calledAt) + 30 * dayMs).toISOString());
+  assert.equal(risk.current.wallet.status, 'activity_seen');
+  assert.equal(risk.current.wallet.latest_transfer.tx_hash, tx);
+  assert.equal(ranges.length, 4);
+  assert.match(risk.alerts.at(-1).message, /heads-up from the family/);
+  assert.deepEqual(risk.alerts.at(-1).changes.map(({ status }) => status), ['not_402', 'at_risk', 'activity_seen']);
+
+  t.mock.timers.tick(dayMs / 4);
+  routeStatus = 402;
+  timestamp = new Date(Date.now()).toISOString();
+  indexAvailable = false;
+  await object.alarm();
+  assert.equal((await (await poll()).json()).current.bazaar.status, 'source_unavailable');
+  t.mock.timers.tick(dayMs / 4);
+  indexAvailable = true;
+  timestamp = new Date(Date.now()).toISOString();
+  calledAt = undefined;
+  await object.alarm();
+  assert.equal((await (await poll()).json()).current.bazaar.status, 'age_unknown');
+
+  logs = [];
+  t.mock.timers.tick(dayMs / 4);
+  timestamp = new Date(Date.now()).toISOString();
+  rpcDeadline = new AbortController();
+  await object.alarm();
+  const partial = await (await poll()).json();
+  assert.deepEqual(partial.current.wallet, {
+    status: 'partial_no_activity', latest_transfer: null,
+    from_block: 0x20000 - 1_999, to_block: 0x20000, through: timestamp,
+  });
+  assert.deepEqual(partial.alerts.at(-1).changes, [
+    { check: 'wallet', status: 'partial_no_activity', previous: 'activity_seen' },
+  ]);
+  const calls = fetcher.mock.callCount();
+  t.mock.timers.tick(Date.parse(purchase.expires_at) - Date.now());
+  await object.alarm();
+  assert.equal(fetcher.mock.callCount(), calls);
+  assert.equal((await (await poll()).json()).status, 'expired');
+  assert.equal(store.alarmAt, Date.parse(purchase.retain_until));
+  t.mock.timers.tick(7 * dayMs);
+  await object.alarm();
+  assert.equal((await poll()).status, 404);
+  assert.equal(store.values.size, 0);
 });
 
 test('bare wallet watches pass Bazaar validation with two payment headers and never read or charge', async (t) => {

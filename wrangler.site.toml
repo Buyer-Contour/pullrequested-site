@@ -77,6 +77,10 @@ name = "WALLET_WATCHES"
 class_name = "WalletWatches"
 
 [[durable_objects.bindings]]
+name = "LISTING_PROTECTION"
+class_name = "ListingProtection"
+
+[[durable_objects.bindings]]
 name = "MET_WEATHER"
 class_name = "MetWeather"
 
@@ -128,6 +132,10 @@ new_sqlite_classes = ["AgentScroll"]
 [[migrations]]
 tag = "forecast-cup-v1"
 new_sqlite_classes = ["ForecastCup"]
+
+[[migrations]]
+tag = "listing-protection-v1"
+new_sqlite_classes = ["ListingProtection"]
 
 [[ratelimits]]
 name = "FORECAST_ENTRY_LIMIT"
