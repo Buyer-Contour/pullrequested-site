@@ -148,6 +148,15 @@ test('Complete excerpts keep quoted punctuation and decimal numbers, not a trail
     'Dr. Moss taught me to let pages rest.');
 });
 
+test('Line-wrapped complete sentences retain every word before the wrap', () => {
+  const opening = 'I want to leave\nroom for what I cannot repair.';
+  const closing = 'I believe the binding\r\ncan bend without snapping.';
+  assert.deepEqual(guestBeliefQuotes([
+    { phase: 'preparation', visitor: `${opening}\nA trailing fragment` },
+    { phase: 'integration', visitor: `Believe: ${closing}\nAnother fragment` },
+  ]), { opening: { text: opening, kind: 'words' }, closing: { text: closing, kind: 'belief' } });
+});
+
 test('Circle playback paginates long guest streams without dropping words or splitting emoji', () => {
   for (const visitor of ['A small thought. '.repeat(70).trim(), '🌿'.repeat(600), 'a'.repeat(279) + '🌿' + 'b'.repeat(300)]) {
     const lines = conversationLines([{ phase: 'peak', visitor, reply: '' }], 'Capybara');

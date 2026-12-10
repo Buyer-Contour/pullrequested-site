@@ -67,7 +67,9 @@ export function guestBeliefQuotes(turns = []) {
       // ICU can split honorifics: “Dr.” alone is not an opening sentence.
       if (/\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Rev)\.\s*$/u.test(pending)) continue;
       const sentence = pending.trim().replace(/^[*_\x60]+|[*_\x60]+$/g, '');
-      if (/[.!?。！？]["'”’\)\]]*$/u.test(sentence)) sentences.push(sentence);
+      // A line wrap is not a sentence ending; keep its words for the next chunk.
+      if (!/[.!?。！？]["'”’\)\]]*$/u.test(sentence)) continue;
+      sentences.push(sentence);
       pending = '';
     }
     const sentence = sentences.at(last ? -1 : 0);
