@@ -81,7 +81,8 @@ async function baseActivity(wallet, now, fetcher) {
     latestTransfer = { at: asDate(Number(BigInt(block.timestamp)) * 1000), tx_hash: latest.transactionHash };
   }
   return {
-    status: latest ? 'activity_seen' : 'no_recent_activity', latest_transfer: latestTransfer,
+    status: latest ? 'activity_seen' : coveredFrom === firstBlock ? 'no_recent_activity' : 'partial_no_activity',
+    latest_transfer: latestTransfer,
     from_block: Number(coveredFrom), to_block: Number(lastBlock),
     through: asDate(through),
   };

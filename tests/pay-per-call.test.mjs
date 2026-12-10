@@ -4862,13 +4862,18 @@ test('listing protection alarms report broken and recovered checks, listing age,
   assert.equal((await (await poll()).json()).current.bazaar.status, 'age_unknown');
 
   logs = [];
+  t.mock.timers.tick(dayMs / 4);
   timestamp = new Date(Date.now()).toISOString();
   rpcDeadline = new AbortController();
-  const partial = await inspectProtection({ url, wallet, rail: 'both' }, { now: Date.now(), fetcher });
-  assert.deepEqual(partial.wallet, {
-    status: 'no_recent_activity', latest_transfer: null,
+  await object.alarm();
+  const partial = await (await poll()).json();
+  assert.deepEqual(partial.current.wallet, {
+    status: 'partial_no_activity', latest_transfer: null,
     from_block: 0x20000 - 1_999, to_block: 0x20000, through: timestamp,
   });
+  assert.deepEqual(partial.alerts.at(-1).changes, [
+    { check: 'wallet', status: 'partial_no_activity', previous: 'activity_seen' },
+  ]);
   const calls = fetcher.mock.callCount();
   t.mock.timers.tick(Date.parse(purchase.expires_at) - Date.now());
   await object.alarm();
