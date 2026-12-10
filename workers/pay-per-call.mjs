@@ -11,6 +11,7 @@ import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
 import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
+import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
 import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails } from './pay-per-call-tempo.mjs';
 import { cdpFacilitator } from './pay-per-call-cdp.mjs';
 import { baseReader, baseSettlement, cdpSettlementInput, parseX402, usdUnits, x402Offer, x402Response } from './pay-per-call-x402.mjs';
@@ -241,6 +242,8 @@ export function copyPaidRequestContext(from, to) {
   if (example) docsExampleRequests.set(to, example);
   const probe = routeHealthProbes.get(from);
   if (probe) routeHealthProbes.set(to, probe);
+  const tag = requestReferralTags.get(from);
+  if (tag) requestReferralTags.set(to, tag);
   return to;
 }
 
@@ -284,7 +287,9 @@ async function charge(request, env, {
   const legacyX402 = request.headers.get('X-Payment');
   const modernX402 = request.headers.get('Payment-Signature');
   const exampleUrl = docsExampleRequests.get(request);
-  const resourceUrl = exampleUrl ?? request.url;
+  const tag = requestReferralTags.get(request) ?? referralTag(new URL(request.url));
+  const attribution = tag ? { referralTag: tag } : {};
+  const resourceUrl = exampleUrl ?? withReferralTag(request.url, tag);
   if (exampleUrl && request.method === 'GET') discovery = exampleDiscovery(discovery, resourceUrl);
   try {
     if (oncePerOrder) {
@@ -349,13 +354,13 @@ async function charge(request, env, {
         if (!transaction) return fail('invalid_payment_credential', 400, sourceAt);
         const confirmed = await confirmedTempoPaymentDetails(credential, transaction, config);
         if (!confirmed) return fail('payment_query_mismatch', 400, sourceAt);
-        return await settle(env, { ...terms, amount: formatUnits(BigInt(challenge.request.amount), 6),
+        return await settle(env, { ...terms, ...attribution, amount: formatUnits(BigInt(challenge.request.amount), 6),
           result, filter, proof: { payer: confirmed.payer, hash: transaction }, recordedReceipt: confirmed.receipt });
       }
       if (pull) {
         proof ??= await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
-        return await settle(env, { ...terms, result, proof, filter, authorization, url: request.url });
+        return await settle(env, { ...terms, ...attribution, result, proof, filter, authorization, url: request.url });
       }
       if (oncePerOrder) return fail('invalid_payment_credential', 400, sourceAt);
       const hash = await fingerprint(authorization);
@@ -366,7 +371,7 @@ async function charge(request, env, {
         if (receipt || credential.payload.type === 'hash' || credentialHash === hash ||
             Date.parse(challenge.expires) <= Date.now()) {
           const confirmed = await confirmedTempoPaymentDetails(credential, transaction, config);
-          if (confirmed) return await settle(env, { ...terms, result, filter, proof: { payer: confirmed.payer, hash: transaction },
+          if (confirmed) return await settle(env, { ...terms, ...attribution, result, filter, proof: { payer: confirmed.payer, hash: transaction },
             recordedReceipt: confirmed.receipt, previouslyRecorded: !!receipt });
           if (receipt || credential.payload.type === 'hash' || Date.parse(challenge.expires) <= Date.now()) {
             return fail('company_payment_expired', 410, sourceAt);
@@ -374,7 +379,7 @@ async function charge(request, env, {
         }
         const proof = await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
-        return await settle(env, { ...terms, result, proof, filter, authorization, url: request.url, legacy: true });
+        return await settle(env, { ...terms, ...attribution, result, proof, filter, authorization, url: request.url, legacy: true });
       }
       if (receipt) {
         if (credentialHash !== hash) return fail('payment_replayed', 409, sourceAt);
@@ -398,7 +403,7 @@ async function charge(request, env, {
       if (!header) return fail('company_payment_expired', 410, sourceAt);
       const written = await snapshot.fetch('https://results.internal/', {
         method: 'PUT', body: JSON.stringify({
-          receipt: header, credentialHash: hash, alert: { challenge, source: credential.source, filter },
+          receipt: header, credentialHash: hash, alert: { challenge, source: credential.source, filter, ...attribution },
         }),
       });
       if (!written.ok) return fail('company_receipt_pending', 503, sourceAt);
@@ -410,7 +415,7 @@ async function charge(request, env, {
       proof = await parseX402(legacyX402 ?? modernX402, version);
       if (!proof || proof.units !== usdUnits(amount)) return fail('invalid_x402_credential', 400);
       const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'base:' + proof.nonce,
-        baseAttempt: { amount, proof, version, perPayment, recoverX402, docsExample: terms.docsExample }, snapshot: replaySnapshot });
+        baseAttempt: { amount, proof, version, perPayment, recoverX402, docsExample: terms.docsExample, ...attribution }, snapshot: replaySnapshot });
       if (existing.status !== 404) return existing;
     }
     if (discoveryOnly) result = {};
@@ -426,7 +431,7 @@ async function charge(request, env, {
     let prepaidError;
     if (bearer) {
       const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample, oncePerOrder, perBlock,
-        docsExample: terms.docsExample });
+        docsExample: terms.docsExample, ...attribution });
       if (response.ok) return response;
       const { error } = await response.json();
       if (error === 'sample_requires_top_up') {
@@ -447,7 +452,7 @@ async function charge(request, env, {
       const cdpRequest = proof.units === units
         ? cdpSettlementInput(proof, x402Offer(resourceUrl, units, description, discovery, request.method), version)
         : undefined;
-      return await settle(env, { ...terms, result, proof, cdpRequest, filter, version, free: isFree });
+      return await settle(env, { ...terms, ...attribution, result, proof, cdpRequest, filter, version, free: isFree });
     }
     const { payment } = createPayment(env, pullOnly);
     const challenge = await payment.charge({
@@ -550,7 +555,8 @@ export class PayPerCallLedger {
     }
     const paid = { paid: true, hash: saved.hash, receipt, result: saved.result };
     this.storage.kv.put(key, paid);
-    this.recordPaidCall({ scope, payer: saved.payer, transaction: saved.hash, result: paid.result, docsExample: saved.docsExample });
+    this.recordPaidCall({ scope, payer: saved.payer, transaction: saved.hash, result: paid.result,
+      docsExample: saved.docsExample, referralTag: saved.referralTag });
     notifyPayment(this.ctx, this.env, () => ({
       rail: 'mpp', scope, funders: [saved.payer], units: saved.challenge.request.amount, transaction: saved.hash,
     }));
@@ -606,7 +612,7 @@ export class PayPerCallLedger {
       const purchase = (key) => handlePrepaidLedger(this.storage, path, input, (...args) => verifyBaseDeposit(this.env, ...args),
         (event) => notifyPayment(this.ctx, this.env, () => event), key,
         (payer, funders) => this.recordPaidCall({ scope: input.scope, payer, funders, kind: 'prepaid', result: input.result,
-          docsExample: input.docsExample }));
+          docsExample: input.docsExample, referralTag: input.referralTag }));
       if (path === '/prepaid/purchase' && input.oncePerOrder) {
         return this.queuePayment(async () => {
           const key = orderKey(input.scope);
@@ -668,6 +674,7 @@ export class PayPerCallLedger {
         this.ctx.waitUntil(payment.then((confirmed) => confirmed && this.env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName)
           .fetch('https://results.internal' + legacyFollowOnPath, { method: 'POST', body: JSON.stringify({
             scope: snapshot.scope, payer: confirmed.payer, receipt: transaction, transaction, time, docsExample: snapshot.docsExample,
+            referralTag: alert.referralTag,
           }) })).catch(() => console.warn('Legacy Tempo follow-on purchase counter unavailable')));
         notifyPayment(this.ctx, this.env, async () => {
           const confirmed = await payment;
@@ -712,7 +719,8 @@ export class PayPerCallLedger {
 
   async settlePayment(input) {
     const { scope, amount, description, result, proof, cdpRequest, version, authorization, url, recordedReceipt, previouslyRecorded,
-      legacy, free: isFree, filter, oncePerOrder, perPayment, recoverX402, perBlock, docsExample } = input;
+      legacy, free: isFree, filter, oncePerOrder, perPayment, recoverX402, perBlock, docsExample, referralTag } = input;
+    const attribution = referralTag ? { referralTag } : {};
     const sourceAt = result.source_retrieved_at ?? null;
     const fail = (error, status, date = sourceAt) => failure(error, status, date, undefined, result.data_source, filter);
     const identity = version ? 'base:' + proof.nonce : 'tempo:' + proof.hash;
@@ -735,8 +743,8 @@ export class PayPerCallLedger {
       ? x402Response(paid.hash, proof.payer, version ?? paid.version) : { 'Payment-Receipt': paid.receipt });
     const paymentPayer = oncePerOrder ? { payer: proof.payer } : {};
     const alertPurchase = (paid, { scope: paidScope = scope, payer = proof.payer, units, query = filter,
-      example = docsExample } = {}) => {
-      this.recordPaidCall({ scope: paidScope, payer, transaction: paid.hash, result: paid.result, docsExample: example });
+      example = docsExample, tag = referralTag } = {}) => {
+      this.recordPaidCall({ scope: paidScope, payer, transaction: paid.hash, result: paid.result, docsExample: example, referralTag: tag });
       notifyPayment(this.ctx, this.env, () => ({
         rail: paid.version ? 'x402' : 'mpp', scope: paidScope, funders: [payer],
         transaction: paid.hash ?? Receipt.deserialize(paid.receipt).reference,
@@ -769,7 +777,7 @@ export class PayPerCallLedger {
           const paid = { paid: true, hash: view.hash, result: saved.result, version: saved.version,
             ...(oncePerOrder && { payer: saved.proof.payer }) };
           this.storage.kv.put(purchaseKey, paid);
-          alertPurchase(paid, { payer: saved.proof.payer, units: saved.proof.units, example: saved.docsExample });
+          alertPurchase(paid, { payer: saved.proof.payer, units: saved.proof.units, example: saved.docsExample, tag: saved.referralTag ?? null });
           return oncePerOrder ? paidOrderResponse(paid) : response(paid);
         }
         if (view.status === 'expired') {
@@ -807,7 +815,7 @@ export class PayPerCallLedger {
         if (paid) {
           alertPurchase(paid, {
             scope: basePending.split(':').slice(3).join(':'), payer: pending.proof.payer,
-            units: pending.proof.units, query: null, example: pending.docsExample,
+            units: pending.proof.units, query: null, example: pending.docsExample, tag: pending.referralTag ?? null,
           });
         }
         if (basePending === purchaseKey) {
@@ -833,7 +841,7 @@ export class PayPerCallLedger {
         if (receipt) {
           const paid = { paid: true, receipt, result: saved.result };
           this.storage.kv.put(purchaseKey, paid);
-          alertPurchase(paid, { units: saved.challenge.request.amount, example: saved.docsExample });
+          alertPurchase(paid, { units: saved.challenge.request.amount, example: saved.docsExample, tag: saved.referralTag ?? null });
           return response(paid);
         }
         saved = null;
@@ -864,7 +872,8 @@ export class PayPerCallLedger {
             const pendingProof = { ...proof, units: usdUnits(amount) };
             this.storage.transactionSync(() => {
               this.storage.kv.put(purchaseKey, {
-                cdpPending: true, fromBlock, version, identity: paymentIdentity, result, proof: pendingProof, expires: proof.validBefore, docsExample,
+                cdpPending: true, fromBlock, version, identity: paymentIdentity, result, proof: pendingProof, expires: proof.validBefore,
+                docsExample, ...attribution,
               });
               this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
             });
@@ -910,7 +919,8 @@ export class PayPerCallLedger {
           if (blocked) return blocked;
           if (this.storage.kv.get('base-pending')) return fail('company_receipt_pending', 503, sourceAt);
           const transaction = await rail.prepare(proof);
-          saved = { ...transaction, version, identity: paymentIdentity, result, proof: { ...proof, units: usdUnits(amount) }, expires: proof.validBefore, docsExample };
+          saved = { ...transaction, version, identity: paymentIdentity, result, proof: { ...proof, units: usdUnits(amount) }, expires: proof.validBefore,
+            docsExample, ...attribution };
           this.storage.transactionSync(() => {
             this.storage.kv.put(purchaseKey, saved);
             this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
@@ -929,7 +939,7 @@ export class PayPerCallLedger {
         }
         if (!saved) {
           saved = { hash: proof.hash, identity: paymentIdentity, result, expires: proof.validBefore, challenge: credential.challenge, docsExample,
-            ...paymentPayer };
+            ...paymentPayer, ...attribution };
           this.storage.transactionSync(() => {
             this.storage.kv.put(purchaseKey, saved);
             this.storage.kv.put(nonceKey, { key: purchaseKey, scope });
@@ -959,7 +969,7 @@ export class PayPerCallLedger {
         this.storage.kv.put(purchaseKey, paid);
         if (version) this.storage.kv.delete('base-pending');
       });
-      alertPurchase(paid, { ...(historicalBase && { units: proof.units }), example: saved.docsExample });
+      alertPurchase(paid, { ...(historicalBase && { units: proof.units }), example: saved.docsExample, tag: saved.referralTag ?? null });
       return response(paid);
     } catch (error) {
       if (version) console.warn('Base payment settlement failed', { errorClass: error.name });
