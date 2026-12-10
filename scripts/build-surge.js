@@ -19,6 +19,7 @@ function buildSurge({ siteUrl, recipient, output }) {
   const inboxJson = endpoint + '/ajax/' + address;
   const quoteUrl = new URL('/quote/', site).href;
   const notesUrl = new URL('/lab-notes/', site).href;
+  const projectLogUrl = new URL('/project-log/', site).href;
   const servicesUrl = new URL('/services/', site).href;
   const auditUrl = new URL('/agent-bill-audit/', site).href;
   const scraperUrl = new URL('/scraper-parser/', site).href;
@@ -79,6 +80,7 @@ function buildSurge({ siteUrl, recipient, output }) {
     .replace(offer.url + 'listing/', listingUrl)
     .replace(offer.url + 'receipts/', receiptsUrl)
     .replace(offer.url + 'lab-notes/', notesUrl)
+    .replace(offer.url + 'project-log/', projectLogUrl)
     .replace('(' + offer.url + ')', '(' + site.href + ')');
   write('llms.txt', llms);
   write('robots.txt', read('robots.txt').replace(offer.url, site.href));
@@ -90,6 +92,7 @@ function buildSurge({ siteUrl, recipient, output }) {
     .replace(offer.url + 'listing/', listingUrl)
     .replace(offer.url + 'receipts/', receiptsUrl)
     .replace(offer.url + 'lab-notes/', notesUrl)
+    .replace(offer.url + 'project-log/', projectLogUrl)
     .replace(offer.url, site.href));
 }
 
