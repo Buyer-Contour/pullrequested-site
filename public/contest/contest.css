@@ -1,0 +1,21 @@
+:root:has(.contest) {
+  color-scheme: dark;
+  --paper: #0d1118;
+  --plate: #141c27;
+  --ink: #edf2fa;
+  --muted: #b4c4d8;
+  --line: #34465c;
+  --accent: #9cf2cd;
+}
+
+.contest { background: radial-gradient(ellipse at 86% 0, #213c47, transparent 36rem); }
+.contest .notes-intro h1 { max-width: none; }
+.contest .eyebrow { color: var(--accent); }
+.contest-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-bottom: 3rem; }
+.contest-card { min-width: 0; padding: clamp(1.15rem, 3vw, 2.5rem); border: 1px solid var(--line); background: var(--plate); }
+.contest-card h2 { margin-block: .6rem 1rem; }
+.contest-card a { color: var(--accent); }
+.contest-card [role="status"] { border-top: 1px solid var(--line); padding-top: 1rem; font-family: var(--mono); }
+.contest-card li { margin-block: .4rem; overflow-wrap: anywhere; }
+
+@media (max-width: 50rem) { .contest-grid { grid-template-columns: 1fr; } }

@@ -14,11 +14,12 @@ import { handleIpLookup, handleIpLookupData, ipLookupDataPath, ipLookupExample, 
 import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { handleMcp } from './mcp.mjs';
+import { contestEntryPaths, contestPaths, contestPayoutPath, handleContest, readContestPayouts, resolveContests } from './forecast-cup.mjs';
 import { nextRouteDescription } from './next-routes.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
 import { handlePayerCheck, payerCheckDescription, payerCheckPath } from './payer-check.mjs';
 import { payerCheckExample } from './payer-classifications.mjs';
-import { chargeForResult, isRouteHealthProbe, ledgerExportPath, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
+import { chargeForResult, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { handleRouteRequest, internalRouteRequestsPath, routeRequestPath } from './route-requests.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
@@ -57,6 +58,7 @@ export { MetWeather } from './weather.mjs';
 export { IpLookupData } from './ip-lookup.mjs';
 export { PrismWorld } from './prism-bar.mjs';
 export { AgentScroll } from './scroll.mjs';
+export { ForecastCup } from './forecast-cup.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult, isReadOnly: isRouteHealthProbe });
 const capybaras = createCapybaraRoutes({ charge: chargeForResult, isProbe: isRouteHealthProbe });
@@ -126,6 +128,8 @@ const pages = new Map([
   ['/prism-retreat/', '/prism-retreat/index.html'],
   ['/scroll', '/scroll/index.html'],
   ['/scroll/', '/scroll/index.html'],
+  ['/contest', '/contest/index.html'],
+  ['/contest/', '/contest/index.html'],
   ['/thanks', '/thanks/index.html'],
   ['/thanks/', '/thanks/index.html'],
 ]);
@@ -185,7 +189,7 @@ async function taggedDiscovery(response, headers, url) {
 
 const site = {
   async scheduled(_event, env) {
-    await saveRouteHealth(env);
+    await Promise.all([saveRouteHealth(env), resolveContests(env)]);
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -196,6 +200,8 @@ const site = {
       return Response.redirect(url, 308);
     }
     const { pathname } = url;
+    if (pathname === contestPayoutPath) return ledgerTokenError(request, env) ?? readContestPayouts(request, env);
+    if (contestPaths.includes(pathname)) return handleContest(request, env, pathname);
     if (pathname === apiCatalogPath) return readApiCatalog(request);
     if (pathname === routeAcceptancePath) return readRouteAcceptance(request);
     if (pathname === routeHealthPath) return readRouteHealth(request, env);
@@ -266,6 +272,9 @@ const site = {
             const value = request.headers.get(name);
             if (value !== null && !target.headers.has(name)) target.headers.set(name, value);
           }
+        } else if (contestEntryPaths.includes(path)) {
+          const ip = request.headers.get('CF-Connecting-IP');
+          if (ip) target.headers.set('CF-Connecting-IP', ip);
         }
         return site.fetch(target, env);
       });
