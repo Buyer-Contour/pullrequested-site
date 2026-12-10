@@ -108,7 +108,11 @@ export async function handleProtection(request, env) {
     if (!paid.ok) {
       if (x402 && paid.status === 503) {
         const detail = await paid.clone().json();
-        if (detail.error === 'company_receipt_pending') paid.headers.set(tokenHeader, draft.watch_token);
+        if (detail.error === 'company_receipt_pending') {
+          const headers = new Headers(paid.headers);
+          headers.set(tokenHeader, draft.watch_token);
+          return new Response(paid.body, { status: paid.status, statusText: paid.statusText, headers });
+        }
       }
       return paid;
     }

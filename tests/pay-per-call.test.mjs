@@ -4662,10 +4662,15 @@ test('Base gas settles x402 once per payer and block and shares the purchase wit
 
 test('listing protection publishes small dual-rail discovery and only activates on settled payment', async (t) => {
   let transfers = 0;
+  let ready = false;
   const { env, request } = fixture({
     authorizationUsed: async () => transfers > 0, canPay: async () => true,
     prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
-    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+    confirm: async () => {
+      if (!ready) return { status: 'pending' };
+      transfers++;
+      return { status: 'paid', hash: tx };
+    },
   });
   const store = storage();
   store.transaction = (fn) => fn(store);
@@ -4675,6 +4680,16 @@ test('listing protection publishes small dual-rail discovery and only activates 
   let unavailable = true;
   env.LISTING_PROTECTION = { getByName: () => ({ fetch: (url, init) => unavailable
     ? new Response(null, { status: 503 }) : object.fetch(new Request(url, init)) }) };
+  const ledger = env.PAY_PER_CALL_STATE.getByName.bind(env.PAY_PER_CALL_STATE);
+  const nativeFetch = globalThis.fetch;
+  const { url: ledgerUrl } = await ipLoadServer(t, (path, init) =>
+    ledger(decodeURIComponent(path.slice(1))).fetch('https://results.internal/settle', init));
+  env.PAY_PER_CALL_STATE.getByName = (name) => ({
+    fetch(url, init) {
+      if (url !== 'https://results.internal/settle') return ledger(name).fetch(url, init);
+      return nativeFetch(ledgerUrl + '/' + encodeURIComponent(name), init);
+    },
+  });
   const outbound = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected outbound request'));
   const path = protectionExampleUrl.slice(origin.length);
   const bare = await request(protectionPath);
@@ -4702,11 +4717,20 @@ test('listing protection publishes small dual-rail discovery and only activates 
   const payer = privateKeyToAccount('0x' + '2'.repeat(64));
   const auth = await signX402V2(payer, terms, 'a', '6000', { includeExtensions: true });
   assert.ok(auth['Payment-Signature'].length < 16 * 1024);
-  const pending = await request(path, { headers: auth });
+  const settling = await request(path, { headers: auth });
+  assert.equal(settling.status, 503);
+  assert.equal((await settling.json()).error, 'company_receipt_pending');
+  assert.equal(settling.headers.get('Retry-After'), '5');
+  const settlingToken = settling.headers.get('Protection-Token');
+  assert.match(settlingToken, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(store.alarmAt, null);
+  ready = true;
+  const pending = await request(path, { headers: { ...auth, 'Protection-Token': settlingToken } });
   assert.equal(pending.status, 503, await pending.clone().text());
   assert.equal((await pending.json()).charged, true);
   const token = pending.headers.get('Protection-Token');
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(token, settlingToken);
   assert.equal(store.alarmAt, null);
   unavailable = false;
   const paid = await request(path, { headers: { ...auth, 'Protection-Token': token } });
