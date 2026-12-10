@@ -62,7 +62,8 @@ const sampleScopes = {
 const examples = new Map(Object.entries(sampleScopes).map(([route, scopes]) => [route, new Set(scopes.map(hash))]));
 const allRivals = 'milo,botto,infinite-objects';
 
-export function isDocsExample({ route, query_hash, ts, docs_example }) {
+export function isDocsExample({ route, query_hash, ts, docs_example, change_poll }) {
+  if (change_poll) return false;
   if (docs_example) return true;
   if (route === 'rival-changes') {
     return [isoWeek(ts), '2026-W50'].some((week) => query_hash === hash(week + ':' + allRivals));

@@ -42,6 +42,7 @@ export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wall
   const date = ts.slice(0, 10);
   const seenKey = (date) => seenPrefix + date + ':' + route + ':' + digest;
   const countKey = (date) => countPrefix + date + ':' + route;
+  const changePoll = route === 'uk-new-companies' && scope.includes(':since:');
   return storage.transactionSync(() => {
     const { kv } = storage;
     kv.put(callPrefix + date + ':' + ts.slice(11) + ':' + crypto.randomUUID(), {
@@ -49,6 +50,7 @@ export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wall
       ...(kind === 'prepaid' && { buyer_id: id, funding_wallets: wallets }),
       query_hash: hash(normalizedQuery(route, scope)),
       ts, outside, ...(transaction && { tx: transaction }), ...(docsExample && { docs_example: true }),
+      ...(changePoll && { change_poll: true }),
     });
     if (!outside) return expiry(date);
     const today = kv.get(seenKey(date));
