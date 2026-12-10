@@ -611,6 +611,11 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   assert.ok(llms.includes('(' + siteUrl + 'project-log/)'));
   assert.ok(asset('sitemap.xml').includes('<loc>' + siteUrl + 'project-log/</loc>'));
   assert.equal(asset('project-log/index.html'), read('public/project-log/index.html'));
+  const projectLogHrefs = [...asset('project-log/index.html').matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
+  for (const endpoint of ['/.well-known/api-catalog', '/api/health/acceptance', '/api/health/routes']) {
+    assert.ok(projectLogHrefs.includes(`https://phantompipe.com${endpoint}`), endpoint);
+    assert.ok(!projectLogHrefs.includes(endpoint), endpoint);
+  }
   assert.equal(offer.fixed_price_services.url, siteUrl + 'services/');
   assert.equal(offer.fixed_price_services.intake.url, offer.contact.url);
   const expectedServices = canonicalOffer.fixed_price_services.services.map((service) => (
