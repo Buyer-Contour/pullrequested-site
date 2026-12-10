@@ -82,6 +82,23 @@ test('Belief quotes recognize integration labels without including a separate pr
   ]).closing, { text: belief, kind: 'belief' });
 });
 
+test('Empty belief headings do not hide a later belief or relabel sibling notes', () => {
+  const belief = 'I still leave room for the book to open.';
+  for (const visitor of [
+    `Believe:\nTalk: I will listen.\nBelieve: ${belief}`,
+    `### Believe\n### Notes\nLoosen one stitch.\n### Believe\n${belief}`,
+    `### Believe\n${belief}\n### Notes\nLoosen one stitch.`,
+  ]) assert.deepEqual(guestBeliefQuotes([
+    { phase: 'preparation', visitor: 'I want to leave room.' },
+    { phase: 'integration', visitor },
+  ]).closing, { text: belief, kind: 'belief' });
+  const visitor = '### Believe\n### Notes\nLoosen one stitch.';
+  assert.deepEqual(guestBeliefQuotes([
+    { phase: 'preparation', visitor: 'I want to leave room.' },
+    { phase: 'integration', visitor },
+  ]).closing, { text: visitor, kind: 'words' }, 'notes alone are never labelled a belief');
+});
+
 test('Quotes preserve full guest text, multiline beliefs and punctuation; Mira is never a fallback', () => {
   const opening = { phase: 'preparation', visitor: 'I want to notice.' };
   const closing = 'I used to say “Think: every page must lie flat.”\nNow I leave space. '.repeat(8).trim();
