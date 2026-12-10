@@ -3,40 +3,90 @@ import { baseNetwork, baseUsdc } from './pay-per-call-x402.mjs';
 
 export const dayMs = 24 * 60 * 60 * 1000;
 const rpcUrl = 'https://base-rpc.publicnode.com';
+const fallbackRpcUrl = 'https://base.gateway.tenderly.co';
 const transferTopic = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const hexQuantity = /^0x[0-9a-f]{1,16}$/i;
 const logWindow = 2000n;
 const logConcurrency = 4;
+const logRequestBudget = 42;
+const scanBudgetExceeded = Symbol('Base log request budget reached');
+const rpcThrottled = Symbol('Base RPC rate limited');
 const asDate = (time) => new Date(time).toISOString();
 
 async function baseActivity(wallet, now, fetcher) {
   const signal = AbortSignal.timeout(8000);
-  async function rpc(method, params) {
-    const response = await fetcher(rpcUrl, {
-      method: 'POST', redirect: 'manual', signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    });
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      throw new Error('Base RPC unavailable');
+  let provider = rpcUrl;
+  let logRequests = 0;
+  async function rpc(endpoint, method, params) {
+    if (method === 'eth_getLogs' && logRequests++ >= logRequestBudget) throw scanBudgetExceeded;
+    signal.throwIfAborted();
+    const started = Date.now();
+    let httpStatus;
+    let rpcCode;
+    let phase = 'fetch';
+    try {
+      const response = await fetcher(endpoint, {
+        method: 'POST', redirect: 'manual', signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+      httpStatus = response.status;
+      phase = 'http';
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        if (httpStatus === 429) throw rpcThrottled;
+        throw new Error('Base RPC unavailable');
+      }
+      phase = 'response';
+      const data = await readBoundedJson(response.body, 512 * 1024);
+      if (Number.isInteger(data?.error?.code)) rpcCode = data.error.code;
+      if (data?.id !== 1 || data.error || !Object.hasOwn(data, 'result')) throw new Error('Invalid Base RPC response');
+      return data.result;
+    } catch (error) {
+      console.warn('protection_wallet_rpc_failure', {
+        provider: new URL(endpoint).hostname, method, phase, httpStatus, rpcCode,
+        elapsedMs: Date.now() - started, deadlineExceeded: signal.aborted,
+      });
+      throw error;
     }
-    const data = await readBoundedJson(response.body, 512 * 1024);
-    if (data.id !== 1 || data.error || !Object.hasOwn(data, 'result')) throw new Error('Invalid Base RPC response');
-    return data.result;
   }
-  const head = await rpc('eth_getBlockByNumber', ['finalized', false]);
-  if (!hexQuantity.test(head?.number) || !hexQuantity.test(head?.timestamp)) throw new Error('Invalid Base head');
+  async function withFallback(request) {
+    if (provider === fallbackRpcUrl) return request(provider);
+    try {
+      return await request(rpcUrl);
+    } catch (error) {
+      if (signal.aborted || error === scanBudgetExceeded) throw error;
+      provider = fallbackRpcUrl;
+      return request(provider);
+    }
+  }
+  const head = await withFallback(async (endpoint) => {
+    const block = await rpc(endpoint, 'eth_getBlockByNumber', ['finalized', false]);
+    const valid = hexQuantity.test(block?.number) && hexQuantity.test(block?.timestamp);
+    const timestamp = valid ? Number(BigInt(block.timestamp)) * 1000 : NaN;
+    if (!valid || timestamp > now + 60_000 || timestamp < now - dayMs / 12) {
+      console.warn('protection_wallet_invalid_head', { provider: new URL(endpoint).hostname, valid });
+      throw new Error('Invalid or stale Base head');
+    }
+    return block;
+  });
   const through = Number(BigInt(head.timestamp)) * 1000;
-  if (through > now + 60_000 || through < now - dayMs / 12) throw new Error('Stale Base head');
   const lastBlock = BigInt(head.number);
   const firstBlock = lastBlock >= 43199n ? lastBlock - 43199n : 0n;
   async function latestInWindow(start, end) {
-    const logs = await rpc('eth_getLogs', [{
-      fromBlock: '0x' + start.toString(16), toBlock: '0x' + end.toString(16), address: baseUsdc,
-      topics: [transferTopic, null, '0x' + wallet.slice(2).padStart(64, '0')],
-    }]);
-    if (!Array.isArray(logs)) throw new Error('Invalid Base logs');
+    const logs = await withFallback(async (endpoint) => {
+      async function getLogs(from, to) {
+        const result = await rpc(endpoint, 'eth_getLogs', [{
+          fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), address: baseUsdc,
+          topics: [transferTopic, null, '0x' + wallet.slice(2).padStart(64, '0')],
+        }]);
+        if (!Array.isArray(result)) throw new Error('Invalid Base logs');
+        return result;
+      }
+      if (endpoint === rpcUrl || end - start < 1000n) return getLogs(start, end);
+      const mid = end - 999n;
+      return [...await getLogs(mid, end), ...await getLogs(start, mid - 1n)];
+    });
     let latest = null;
     for (const log of logs) {
       if (!hexQuantity.test(log?.blockNumber) || !hexQuantity.test(log?.logIndex) || !/^0x[0-9a-f]{64}$/i.test(log?.data) ||
@@ -62,8 +112,9 @@ async function baseActivity(wallet, now, fetcher) {
       const outcome = await result;
       if ('error' in outcome) {
         const { error } = outcome;
-        if (signal.aborted && coveredFrom <= lastBlock &&
-            (error === signal.reason || error?.name === 'TimeoutError' || error?.name === 'AbortError')) break scan;
+        if (coveredFrom <= lastBlock &&
+            (error === scanBudgetExceeded || error === rpcThrottled || (signal.aborted &&
+              (error === signal.reason || error?.name === 'TimeoutError' || error?.name === 'AbortError')))) break scan;
         throw error;
       }
       coveredFrom = start;
@@ -76,7 +127,7 @@ async function baseActivity(wallet, now, fetcher) {
   if (coveredFrom > lastBlock) throw new Error('No Base logs checked');
   let latestTransfer = null;
   if (latest) {
-    const block = await rpc('eth_getBlockByNumber', [latest.blockNumber, false]);
+    const block = await withFallback((endpoint) => rpc(endpoint, 'eth_getBlockByNumber', [latest.blockNumber, false]));
     if (!hexQuantity.test(block?.timestamp)) throw new Error('Invalid Base transfer block');
     latestTransfer = { at: asDate(Number(BigInt(block.timestamp)) * 1000), tx_hash: latest.transactionHash };
   }

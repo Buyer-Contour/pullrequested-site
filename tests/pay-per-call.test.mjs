@@ -4886,6 +4886,51 @@ test('listing protection alarms report broken and recovered checks, listing age,
   assert.equal(store.values.size, 0);
 });
 
+test('listing protection fails over from a throttled Base RPC within its log request budget', async (t) => {
+  const now = Date.parse('2026-12-08T12:00:00Z');
+  const { url, wallet } = protectionDiscovery.queryParams;
+  const primary = 'https://base-rpc.publicnode.com';
+  const backup = 'https://base.gateway.tenderly.co';
+  const logRequests = [];
+  let throttleBackup = false;
+  const warn = t.mock.method(console, 'warn', () => {});
+  const fetcher = async (target, init) => {
+    if (target === url) return new Response(null, { status: 503 });
+    assert.equal(init.redirect, 'manual');
+    const { id, method, params } = JSON.parse(init.body);
+    if (method === 'eth_getBlockByNumber') {
+      assert.equal(target, primary);
+      return Response.json({ id, result: { number: '0x20000', timestamp: numberToHex(now / 1000) } });
+    }
+    assert.equal(method, 'eth_getLogs');
+    const from = Number(BigInt(params[0].fromBlock));
+    const to = Number(BigInt(params[0].toBlock));
+    logRequests.push({ target, from, to });
+    if (target === primary) return new Response(null, { status: 429 });
+    assert.equal(target, backup);
+    assert.ok(to - from < 1000);
+    if (throttleBackup && to <= 0x20000 - 2_000) return new Response(null, { status: 429 });
+    return Response.json({ id, result: [] });
+  };
+  const result = await inspectProtection({ url, wallet, rail: 'mpp' }, { now, fetcher });
+  assert.deepEqual(result.wallet, {
+    status: 'partial_no_activity', latest_transfer: null,
+    from_block: 0x20000 - 35_999, to_block: 0x20000, through: new Date(now).toISOString(),
+  });
+  assert.equal(logRequests.length, 42);
+  const backupRanges = logRequests.filter(({ target }) => target === backup).sort((a, b) => b.to - a.to);
+  assert.equal(backupRanges.length, 38);
+  assert.equal(backupRanges[0].to, 0x20000);
+  const covered = backupRanges.filter(({ from }) => from >= result.wallet.from_block);
+  assert.equal(covered.at(-1).from, result.wallet.from_block);
+  assert.ok(covered.every(({ to }, i) => !i || to + 1 === covered[i - 1].from));
+  assert.ok(warn.mock.calls.some(({ arguments: [event, details] }) =>
+    event === 'protection_wallet_rpc_failure' && details.httpStatus === 429 && !details.deadlineExceeded));
+  throttleBackup = true;
+  const throttled = await inspectProtection({ url, wallet, rail: 'mpp' }, { now, fetcher });
+  assert.deepEqual(throttled.wallet, { ...result.wallet, from_block: 0x20000 - 1_999 });
+});
+
 test('bare wallet watches pass Bazaar validation with two payment headers and never read or charge', async (t) => {
   const { request, dbs } = fixture();
   const rpc = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected outbound request'));
