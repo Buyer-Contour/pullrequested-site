@@ -49,6 +49,14 @@ test('The guest’s opening stays visible while closing words are still arriving
   assert.equal(guestBeliefQuotes([{ phase: 'preparation', visitor: '', reply: opening }]), undefined);
 });
 
+test('Missing optional sentence segmentation never crashes the observer feed', () => {
+  const original = Intl.Segmenter;
+  try {
+    Intl.Segmenter = undefined;
+    assert.equal(guestBeliefQuotes([{ phase: 'preparation', visitor: 'I want to notice.' }]), undefined);
+  } finally { Intl.Segmenter = original; }
+});
+
 test('The live Fern failure case now shows both literal bookends without inventing a shift', () => {
   const opening = 'I want to leave room for what I cannot repair.';
   const closing = 'I believe that the strength of a binding lies in its ability to bend without snapping.';

@@ -47,6 +47,8 @@ export function lineDuration(line) {
 // Prefer an explicitly labelled belief; never turn Mira's words into theirs or
 // decide whether two different statements mean that a belief changed.
 export function guestBeliefQuotes(turns = []) {
+  // Excerpts are optional; older browsers must still receive the full live feed.
+  if (typeof Intl.Segmenter !== 'function') return undefined;
   const quote = (text, last = false) => {
     if (typeof text !== 'string' || !text.trim()) return undefined;
     text = text.replace(/\bEND OF (?:OPENING|CLOSING)\.?(?=\s|$)/gu, '');

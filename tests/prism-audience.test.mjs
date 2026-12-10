@@ -123,6 +123,22 @@ test('Literal bookends update automatically, preserve selected transcript nodes 
   assert.equal(ui.get('closing-pending').hidden, false);
 });
 
+test('The full conversation still arrives when optional sentence segmentation is absent', async () => {
+  const original = Intl.Segmenter;
+  try {
+    Intl.Segmenter = undefined;
+    const data = server(receipt('live', [first]));
+    const ui = await audience(data.route);
+    await ui.start();
+    assert.equal(ui.get('guest-bookends').hidden, true);
+    assert.equal(ui.get('journey').children.length, 1);
+    data.detail = receipt('ended', [first, { phase: 'integration', visitor: 'I can leave room.', reply: 'There is room.' }]);
+    await ui.refresh();
+    assert.equal(ui.get('journey').children.length, 2);
+    assert.equal(ui.get('viewing-pair').textContent, 'Cedar Finch & Mira');
+  } finally { Intl.Segmenter = original; }
+});
+
 test('Watch explicitly queues one agent and follows its ID even before the public feed includes it', async () => {
   const data = server(receipt('queued'));
   const ui = await audience(data.route);
