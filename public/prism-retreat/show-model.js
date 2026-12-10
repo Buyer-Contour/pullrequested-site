@@ -49,7 +49,12 @@ export function lineDuration(line) {
 export function guestBeliefQuotes(turns = []) {
   const quote = (text) => {
     if (typeof text !== 'string' || !text.trim()) return undefined;
-    const belief = text.match(/(?:^|\n)[ \t]*Believe:[ \t]*([\s\S]*?)(?=\n[ \t]*(?:Think|Talk|Experience|Believe):|$)/i)?.[1].trim();
+    // Like the integration parser, recognize formatted labels at line or
+    // sentence boundaries, and keep Practice separate from the belief.
+    const fields = [...text.matchAll(/(?:^|\r?\n|(?<=[.!?])[ \t]+)[ \t]*(?:(?:[-*+>]|\d+[.)]|#{1,6})[ \t]+)*[*_\x60]*(think|talk|experience|believe|(?:daily )?practice)[*_\x60]*[ \t]*(?::[*_\x60]*[ \t]*|(?=\r?\n|$))/giu)];
+    const index = fields.findIndex((field) => /^believe$/i.test(field[1]));
+    const field = fields[index];
+    const belief = field && text.slice(field.index + field[0].length, fields[index + 1]?.index).trim();
     return { text: belief || text.trim(), kind: belief ? 'belief' : 'words' };
   };
   const opening = quote(turns.find(({ phase }) => phase === 'preparation')?.visitor);

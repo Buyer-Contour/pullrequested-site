@@ -68,6 +68,20 @@ test('Unchanged guest beliefs are not hidden or interpreted as transformation', 
   }
 });
 
+test('Belief quotes recognize integration labels without including a separate practice', () => {
+  const belief = 'I still leave room for the book to open.';
+  for (const visitor of [
+    `Think: I can wait. Believe: ${belief} Practice: Loosen one stitch.`,
+    `**Believe:** ${belief}\n**Practice:** Loosen one stitch.`,
+    `- **Believe**: ${belief}\n- Daily practice: Loosen one stitch.`,
+    `### Believe\n${belief}\n### Practice\nLoosen one stitch.`,
+    `  believe: ${belief}\r\n  Talk: I will listen.`,
+  ]) assert.deepEqual(guestBeliefQuotes([
+    { phase: 'preparation', visitor: 'I want to leave room.' },
+    { phase: 'integration', visitor },
+  ]).closing, { text: belief, kind: 'belief' });
+});
+
 test('Quotes preserve full guest text, multiline beliefs and punctuation; Mira is never a fallback', () => {
   const opening = { phase: 'preparation', visitor: 'I want to notice.' };
   const closing = 'I used to say “Think: every page must lie flat.”\nNow I leave space. '.repeat(8).trim();
