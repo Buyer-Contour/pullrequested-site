@@ -424,7 +424,7 @@ curl -i 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&amp;rivals=
         <pre><code>curl -sS https://phantompipe.com/tools/x402-check \
   -H 'Content-Type: application/json' \
   -d '{"url":"https://phantompipe.com/api/mpp/uk-new-companies"}'</code></pre>
-        <p>Read <code>bare_path</code>, <code>requirements</code>, and <code>coinbase</code> separately. An unavailable or skipped Coinbase lookup is not evidence that a route is unlisted. The checker does not pay, submit a listing, or check other directories.</p>
+        <p>Read <code>bare_path</code>, <code>requirements</code>, and <code>coinbase</code> separately. The Bazaar result gives <code>listed</code>, <code>last_called_at</code>, <code>estimated_drop_at</code>, and <code>days_left</code> before the estimated 30-day inactivity cutoff. Days round up, with zero at or past the cutoff. A missing last call leaves the estimate unknown; a skipped or unavailable lookup is not evidence that a route is unlisted. The checker is rate-limited and does not pay, submit a listing, or check other directories. Want the family to keep checking? See <a href="#listing-protection">the paid 30-day watch</a> or the response’s <code>protection_watch_url</code>. In MCP, use <code>get_offer</code> with ID <code>x402-check</code>.</p>
       </section>
 
       <section class="notes-section notes-prose" aria-labelledby="request-a-route">

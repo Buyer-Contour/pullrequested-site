@@ -29,6 +29,12 @@ function showCheck(title, check, index) {
   row.append(element('p', '0' + index + ' / ' + title, 'eyebrow'),
     element('h3', labels[check.status] + (check.status === 'not_402' ? ' (' + check.http_status + ')' : '')));
   if (check.message) row.append(element('p', check.message));
+  if (check.listed === true) {
+    row.append(element('p', check.days_left === null ? 'Bazaar did not report a usable last-call date.' :
+      (check.days_left === 0 ? 'At or past the estimated 30-day cutoff.' :
+        check.days_left + (check.days_left === 1 ? ' day' : ' days') + ' left before the estimated cutoff.') +
+      ' Last settled call reported by Bazaar: ' + check.last_called_at + '.'));
+  }
   if (check.offers?.length) {
     const versions = [...new Set(check.offers.map(({ version }) => 'v' + version))];
     row.append(element('p', 'Parsed x402 ' + versions.join(' and ') + ' payment requirements.'));
@@ -60,6 +66,11 @@ form.addEventListener('submit', async (event) => {
     showCheck('Bare path', data.bare_path, 1);
     showCheck('Payment requirements', data.requirements, 2);
     showCheck('Coinbase Bazaar', data.coinbase, 3);
+    const next = element('a', 'Let the family keep watch for 30 days', 'text-link');
+    next.href = '/protection/';
+    const nextStep = element('li', '', 'note');
+    nextStep.append(next);
+    results.append(nextStep);
     report.hidden = false;
     status.textContent = 'Check complete. Coinbase Bazaar: ' + labels[data.coinbase.status] + '.';
   } catch (error) {

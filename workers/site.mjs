@@ -222,7 +222,7 @@ const site = {
       }
       return fetch(target, init);
     };
-    if (pathname === x402CheckPath) return handleX402Check(request, fetchForListingCheck);
+    if (pathname === x402CheckPath) return handleX402Check(request, env, fetchForListingCheck);
     if (pathname === routeRequestPath) return handleRouteRequest(request, env);
     if (pathname === internalRouteRequestsPath) return readInternalRouteRequests(request, env);
     if (pathname === ledgerExportPath) return readLedgerExport(request, env);

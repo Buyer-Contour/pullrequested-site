@@ -1,4 +1,4 @@
-import { checkMppChallenge, findBazaarListing, probeBarePath, readBoundedJson } from '../lib/x402-probe.mjs';
+import { bazaarCutoff, checkMppChallenge, findBazaarListing, probeBarePath, readBoundedJson } from '../lib/x402-probe.mjs';
 import { baseNetwork, baseUsdc } from './pay-per-call-x402.mjs';
 
 export const dayMs = 24 * 60 * 60 * 1000;
@@ -236,12 +236,12 @@ async function bazaar(watch, now, fetcher) {
   if (watch.rail === 'mpp') return { status: 'not_applicable' };
   const listing = await findBazaarListing(watch.wallet, watch.url, { fetcher });
   if (!listing) return { status: 'not_listed' };
-  const called = Date.parse(listing.quality?.lastCalledAt);
-  if (!Number.isFinite(called) || called > now) return { status: 'age_unknown' };
-  const drop = called + 30 * dayMs;
+  const { last_called_at, estimated_drop_at } = bazaarCutoff(listing, now);
+  if (!estimated_drop_at) return { status: 'age_unknown' };
+  const drop = Date.parse(estimated_drop_at);
   return {
     status: now >= drop ? 'past_retention_window' : now >= drop - 5 * dayMs ? 'at_risk' : 'listed',
-    last_called_at: asDate(called), estimated_drop_at: asDate(drop),
+    last_called_at, estimated_drop_at,
   };
 }
 
