@@ -96,17 +96,41 @@ test('Empty belief headings do not hide a later belief or relabel sibling notes'
   assert.deepEqual(guestBeliefQuotes([
     { phase: 'preparation', visitor: 'I want to leave room.' },
     { phase: 'integration', visitor },
-  ]).closing, { text: visitor, kind: 'words' }, 'notes alone are never labelled a belief');
+  ]).closing, { text: 'Loosen one stitch.', kind: 'words' }, 'notes alone are never labelled a belief');
 });
 
-test('Quotes preserve full guest text, multiline beliefs and punctuation; Mira is never a fallback', () => {
+test('Excerpts keep first/last complete sentences and punctuation; Mira is never a fallback', () => {
   const opening = { phase: 'preparation', visitor: 'I want to notice.' };
   const closing = 'I used to say “Think: every page must lie flat.”\nNow I leave space. '.repeat(8).trim();
   assert.deepEqual(guestBeliefQuotes([opening, { phase: 'integration', visitor: `Believe: ${closing}\nTalk: I will listen.` }]).closing,
-    { text: closing, kind: 'belief' });
+    { text: 'Now I leave space.', kind: 'belief' });
   assert.deepEqual(guestBeliefQuotes([opening, { phase: 'integration', visitor: 'My belief is unchanged.' }]).closing,
     { text: 'My belief is unchanged.', kind: 'words' });
   assert.equal(guestBeliefQuotes([opening, { phase: 'integration', visitor: '', reply: closing }]).closing, undefined);
+});
+
+test('Bookends exclude markers and repeated sentences without changing the guest transcript', () => {
+  const first = 'I leave the old seam open, protect its story, and let the book breathe.';
+  const last = 'I make space at the frayed edge and let the spine stay flexible.';
+  const turns = [
+    { phase: 'preparation', visitor: `END OF OPENING.\n${first} ${first}\nAn unfinished thought` },
+    { phase: 'integration', visitor: `Believe: I can let go. ${last} ${last}\nEND OF CLOSING.\nAn unfinished thought`, reply: 'Use my sentence instead.' },
+  ];
+  const original = structuredClone(turns);
+  assert.deepEqual(guestBeliefQuotes(turns), {
+    opening: { text: first, kind: 'words' }, closing: { text: last, kind: 'belief' },
+  });
+  assert.deepEqual(turns, original);
+  assert.equal(guestBeliefQuotes([{ phase: 'preparation', visitor: 'END OF OPENING.\nStill a fragment' }]), undefined);
+});
+
+test('Complete excerpts keep quoted punctuation and decimal numbers, not a trailing fragment', () => {
+  assert.deepEqual(guestBeliefQuotes([
+    { phase: 'preparation', visitor: 'I measured 1.5 inches. Then I waited.' },
+    { phase: 'integration', visitor: 'Believe: I can wait. I say “The seam can rest.”\nAn unfinished thought' },
+  ]), { opening: { text: 'I measured 1.5 inches.', kind: 'words' }, closing: { text: 'I say “The seam can rest.”', kind: 'belief' } });
+  assert.equal(guestBeliefQuotes([{ phase: 'preparation', visitor: 'Dr. Moss taught me to let pages rest. Then I waited.' }]).opening.text,
+    'Dr. Moss taught me to let pages rest.');
 });
 
 test('Circle playback paginates long guest streams without dropping words or splitting emoji', () => {

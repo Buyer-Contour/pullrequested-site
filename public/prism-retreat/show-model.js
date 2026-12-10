@@ -43,22 +43,38 @@ export function lineDuration(line) {
   return Math.max(6500, Math.min(30000, words * 500 + 2500));
 }
 
-// Keep the guest's actual bookends, including intentions and unchanged beliefs.
+// Keep one complete guest sentence at each end, including unchanged beliefs.
 // Prefer an explicitly labelled belief; never turn Mira's words into theirs or
 // decide whether two different statements mean that a belief changed.
 export function guestBeliefQuotes(turns = []) {
-  const quote = (text) => {
+  const quote = (text, last = false) => {
     if (typeof text !== 'string' || !text.trim()) return undefined;
+    text = text.replace(/\bEND OF (?:OPENING|CLOSING)\.?(?=\s|$)/gu, '');
     // Labelled fields and Markdown headings delimit literal quote bodies.
     // Empty headings aren't beliefs, and unrelated notes aren't part of one.
     const fields = [...text.matchAll(/(?:^|\r?\n|(?<=[.!?])[ \t]+)[ \t]*(?:(?:(?:[-*+>]|\d+[.)]|#{1,6})[ \t]+)*[*_\x60]*(think|talk|experience|believe|(?:daily )?practice)[*_\x60]*[ \t]*(?::[*_\x60]*[ \t]*|(?=\r?\n|$))|#{1,6}[ \t]+[^\r\n]*)/giu)];
     const belief = fields.flatMap((field, index) => /^believe$/i.test(field[1])
       ? [text.slice(field.index + field[0].length, fields[index + 1]?.index).trim()] : []).find(Boolean);
-    return { text: belief || text.trim(), kind: belief ? 'belief' : 'words' };
+    const body = (belief || text)
+      .replace(/^[ \t]*#{1,6}[ \t]+[^\r\n]*$/gm, '')
+      .replace(/^[ \t]*(?:[-*+>]|\d+[.)])[ \t]+/gm, '');
+    const sentences = [];
+    let pending = '';
+    for (const { segment } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(body)) {
+      pending += segment;
+      // ICU can split honorifics: “Dr.” alone is not an opening sentence.
+      if (/\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Rev)\.\s*$/u.test(pending)) continue;
+      const sentence = pending.trim().replace(/^[*_\x60]+|[*_\x60]+$/g, '');
+      if (/[.!?。！？]["'”’\)\]]*$/u.test(sentence)) sentences.push(sentence);
+      pending = '';
+    }
+    const sentence = sentences.at(last ? -1 : 0);
+    if (!sentence) return undefined;
+    return { text: sentence, kind: belief ? 'belief' : 'words' };
   };
   const opening = quote(turns.find(({ phase }) => phase === 'preparation')?.visitor);
   if (!opening) return undefined;
-  const closing = quote(turns.findLast(({ phase }) => phase === 'integration')?.visitor);
+  const closing = quote(turns.findLast(({ phase }) => phase === 'integration')?.visitor, true);
   return { opening, closing };
 }
 
