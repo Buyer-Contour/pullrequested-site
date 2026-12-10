@@ -5,6 +5,7 @@ export const dayMs = 24 * 60 * 60 * 1000;
 const rpcUrl = 'https://base-rpc.publicnode.com';
 const transferTopic = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const hexQuantity = /^0x[0-9a-f]{1,16}$/i;
+const logWindow = 2000n;
 const asDate = (time) => new Date(time).toISOString();
 
 async function baseActivity(wallet, now, fetcher) {
@@ -29,18 +30,22 @@ async function baseActivity(wallet, now, fetcher) {
   if (through > now + 60_000 || through < now - dayMs / 12) throw new Error('Stale Base head');
   const lastBlock = BigInt(head.number);
   const firstBlock = lastBlock >= 43199n ? lastBlock - 43199n : 0n;
-  const logs = await rpc('eth_getLogs', [{
-    fromBlock: '0x' + firstBlock.toString(16), toBlock: head.number, address: baseUsdc,
-    topics: [transferTopic, null, '0x' + wallet.slice(2).padStart(64, '0')],
-  }]);
-  if (!Array.isArray(logs)) throw new Error('Invalid Base logs');
   let latest = null;
-  for (const log of logs) {
-    if (!hexQuantity.test(log?.blockNumber) || !/^0x[0-9a-f]{64}$/i.test(log?.data) ||
-        !/^0x[0-9a-f]{64}$/i.test(log?.topics?.[1]) ||
-        !/^0x[0-9a-f]{64}$/i.test(log?.transactionHash)) throw new Error('Invalid Base transfer');
-    if (!log.removed && BigInt(log.data) > 0 && log.topics[1].slice(-40).toLowerCase() !== wallet.slice(2) &&
-        (!latest || BigInt(log.blockNumber) > BigInt(latest.blockNumber))) latest = log;
+  for (let end = lastBlock; end >= firstBlock && !latest;) {
+    const start = end - firstBlock < logWindow ? firstBlock : end - logWindow + 1n;
+    const logs = await rpc('eth_getLogs', [{
+      fromBlock: '0x' + start.toString(16), toBlock: '0x' + end.toString(16), address: baseUsdc,
+      topics: [transferTopic, null, '0x' + wallet.slice(2).padStart(64, '0')],
+    }]);
+    if (!Array.isArray(logs)) throw new Error('Invalid Base logs');
+    for (const log of logs) {
+      if (!hexQuantity.test(log?.blockNumber) || !/^0x[0-9a-f]{64}$/i.test(log?.data) ||
+          !/^0x[0-9a-f]{64}$/i.test(log?.topics?.[1]) ||
+          !/^0x[0-9a-f]{64}$/i.test(log?.transactionHash)) throw new Error('Invalid Base transfer');
+      if (!log.removed && BigInt(log.data) > 0 && log.topics[1].slice(-40).toLowerCase() !== wallet.slice(2) &&
+          (!latest || BigInt(log.blockNumber) > BigInt(latest.blockNumber))) latest = log;
+    }
+    end = start - 1n;
   }
   let latestTransfer = null;
   if (latest) {

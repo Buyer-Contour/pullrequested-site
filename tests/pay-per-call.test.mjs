@@ -4760,6 +4760,7 @@ test('listing protection alarms report broken and recovered checks, listing age,
   let calledAt = new Date(now - 24.9 * dayMs).toISOString();
   let timestamp = new Date(now).toISOString();
   let logs = [];
+  const ranges = [];
   let indexAvailable = true;
   const fetcher = t.mock.fn(async (target, init) => {
     assert.equal(init.redirect, 'manual');
@@ -4778,10 +4779,15 @@ test('listing protection alarms report broken and recovered checks, listing age,
     assert.equal(target, 'https://base-rpc.publicnode.com');
     const { id, method, params } = JSON.parse(init.body);
     if (method === 'eth_getLogs') {
-      assert.equal(BigInt(params[0].toBlock) - BigInt(params[0].fromBlock), 43199n);
       assert.equal(params[0].topics[2].slice(-40), wallet.slice(2));
+      const from = Number(BigInt(params[0].fromBlock));
+      const to = Number(BigInt(params[0].toBlock));
+      ranges.push([from, to]);
+      return Response.json({ jsonrpc: '2.0', id, result: to - from >= 4_000 && logs.length
+        ? Array(2_000).fill(logs[0])
+        : logs.filter(({ blockNumber }) => Number(BigInt(blockNumber)) >= from && Number(BigInt(blockNumber)) <= to) });
     }
-    const result = method === 'eth_getLogs' ? logs : { number: '0x20000', timestamp: numberToHex(Date.parse(timestamp) / 1000) };
+    const result = { number: '0x20000', timestamp: numberToHex(Date.parse(timestamp) / 1000) };
     return Response.json({ jsonrpc: '2.0', id, result });
   });
   const store = storage();
@@ -4802,12 +4808,16 @@ test('listing protection alarms report broken and recovered checks, listing age,
   assert.match(first.status_message, /the family/i);
   assert.equal(first.current.bazaar.status, 'listed');
   assert.equal(first.alerts[0].changes[0].status, 'no_recent_activity');
+  assert.equal(ranges[0][1], 0x20000);
+  assert.equal(ranges.at(-1)[0], 0x20000 - 43199);
+  assert.ok(ranges.every(([from, to], i) => to - from < 4_000 && (!i || to + 1 === ranges[i - 1][0])));
   assert.equal(first.watch_token, undefined);
   assert.equal(store.alarmAt, now + dayMs / 4);
 
   t.mock.timers.tick(dayMs / 4);
   routeStatus = 302;
-  logs = [{ blockNumber: '0x1ffff', topics: [null, '0x' + '1'.repeat(64)], data: '0x' + '0'.repeat(63) + '1', transactionHash: tx }];
+  ranges.length = 0;
+  logs = [{ blockNumber: numberToHex(0x20000 - 2_000), topics: [null, '0x' + '1'.repeat(64)], data: '0x' + '0'.repeat(63) + '1', transactionHash: tx }];
   timestamp = new Date(Date.now()).toISOString();
   await object.alarm();
   const risk = await (await poll()).json();
@@ -4815,6 +4825,7 @@ test('listing protection alarms report broken and recovered checks, listing age,
   assert.equal(risk.current.bazaar.estimated_drop_at, new Date(Date.parse(calledAt) + 30 * dayMs).toISOString());
   assert.equal(risk.current.wallet.status, 'activity_seen');
   assert.equal(risk.current.wallet.latest_transfer.tx_hash, tx);
+  assert.equal(ranges.length, 2);
   assert.match(risk.alerts.at(-1).message, /heads-up from the family/);
   assert.deepEqual(risk.alerts.at(-1).changes.map(({ status }) => status), ['not_402', 'at_risk', 'activity_seen']);
 
