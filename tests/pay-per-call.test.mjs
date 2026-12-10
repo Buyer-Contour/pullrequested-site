@@ -4781,6 +4781,7 @@ test('listing protection alarms report broken and recovered checks, listing age,
       return indexAvailable ? Response.json({ resources: [{ resource: url, lastUpdated: timestamp, quality: { lastCalledAt: calledAt } }] })
         : new Response(null, { status: 503 });
     }
+    if (target === 'https://portal.sqd.dev/datasets/base-mainnet/finalized-head') return new Response(null, { status: 503 });
     assert.equal(target, 'https://base-rpc.publicnode.com');
     const { id, method, params } = JSON.parse(init.body);
     if (method === 'eth_getLogs') {
@@ -4886,6 +4887,65 @@ test('listing protection alarms report broken and recovered checks, listing age,
   assert.equal(store.values.size, 0);
 });
 
+test('listing protection checks indexed finalized Base transfers before falling back to RPC', async (t) => {
+  const now = Date.parse('2026-12-08T12:00:00Z');
+  const { url, wallet } = protectionDiscovery.queryParams;
+  const source = 'https://portal.sqd.dev/datasets/base-mainnet';
+  const oldest = 0x20000 - 43_199;
+  const timestamp = now / 1000 - 120;
+  const tx2 = '0x' + '2'.repeat(64);
+  const recipient = '0x' + wallet.slice(2).padStart(64, '0');
+  const usdc = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+  const transfer = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+  const log = { address: usdc, topics: [transfer, '0x' + 'a'.repeat(64), recipient],
+    data: '0x' + '0'.repeat(63) + '1', transactionHash: tx, logIndex: 2 };
+  const requests = [];
+  const warn = t.mock.method(console, 'warn', () => {});
+  let format = 'activity';
+  const fetcher = async (target, init) => {
+    if (target === url) return new Response(null, { status: 503 });
+    requests.push(target);
+    assert.equal(init.redirect, 'manual');
+    if (target === source + '/finalized-head') return Response.json({ number: 0x20000, hash: tx });
+    if (target === source + '/finalized-stream') {
+      const query = JSON.parse(init.body);
+      assert.equal(init.method, 'POST');
+      assert.equal(query.fromBlock, oldest);
+      assert.equal(query.toBlock, 0x20000);
+      assert.deepEqual(query.logs, [{ address: [usdc], topic0: [transfer], topic2: [recipient] }]);
+      const rows = [{ header: { number: 0x20000 - 1, timestamp: timestamp - 1 }, logs: [
+        { ...log, logIndex: 4, transactionHash: tx2 }, log,
+        { ...log, logIndex: 6, topics: [transfer, recipient, recipient] },
+        { ...log, logIndex: 7, data: '0x' + '0'.repeat(64) },
+      ] }];
+      if (format === 'quiet') rows.length = 0;
+      if (format !== 'truncated') rows.push({ header: { number: 0x20000, timestamp } });
+      return new Response(rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+    }
+    assert.equal(target, 'https://base-rpc.publicnode.com');
+    const { id, method } = JSON.parse(init.body);
+    return Response.json({ id, result: method === 'eth_getLogs' ? [] : {
+      number: '0x20000', timestamp: numberToHex(timestamp),
+    } });
+  };
+  const inspect = () => inspectProtection({ url, wallet, rail: 'mpp' }, { now, fetcher });
+  const bounds = { from_block: oldest, to_block: 0x20000, through: new Date(timestamp * 1000).toISOString() };
+  assert.deepEqual((await inspect()).wallet, {
+    status: 'activity_seen', latest_transfer: { at: new Date((timestamp - 1) * 1000).toISOString(), tx_hash: tx2 }, ...bounds,
+  });
+  assert.deepEqual(requests, [source + '/finalized-head', source + '/finalized-stream']);
+  requests.length = 0;
+  format = 'quiet';
+  const quiet = { status: 'no_recent_activity', latest_transfer: null, ...bounds };
+  assert.deepEqual((await inspect()).wallet, quiet);
+  assert.deepEqual(requests, [source + '/finalized-head', source + '/finalized-stream']);
+  requests.length = 0;
+  format = 'truncated';
+  assert.deepEqual((await inspect()).wallet, quiet);
+  assert.deepEqual(requests.slice(0, 3), [source + '/finalized-head', source + '/finalized-stream', 'https://base-rpc.publicnode.com']);
+  assert.ok(warn.mock.calls.some(({ arguments: [event] }) => event === 'protection_wallet_index_failure'));
+});
+
 test('listing protection fails over from a throttled Base RPC within its log request budget', async (t) => {
   const now = Date.parse('2026-12-08T12:00:00Z');
   const { url, wallet } = protectionDiscovery.queryParams;
@@ -4898,6 +4958,7 @@ test('listing protection fails over from a throttled Base RPC within its log req
   const fetcher = async (target, init) => {
     if (target === url) return new Response(null, { status: 503 });
     assert.equal(init.redirect, 'manual');
+    if (target === 'https://portal.sqd.dev/datasets/base-mainnet/finalized-head') return new Response(null, { status: 429 });
     const { id, method, params } = JSON.parse(init.body);
     if (method === 'eth_getBlockByNumber') {
       assert.equal(target, params[0] === 'finalized' ? primary : backup);
