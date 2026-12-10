@@ -110,6 +110,7 @@ export const nextRouteMap = {
   'listing-check': (result) => [checkDomain(webHost(result.url)), buyerMap(webHost(result.url))],
   'web-read': (result) => [checkDomain(webHost(result.final_url ?? result.url)), buyerMap(webHost(result.final_url ?? result.url))],
   'listing-order': () => [],
+  'listing-protection': () => [],
   'capybara-body': () => [],
   'capybara-exit': () => [],
   'capybara-tip': () => [],

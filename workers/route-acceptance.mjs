@@ -1,5 +1,6 @@
 import offer from '../public/offer.json' with { type: 'json' };
 import { fxLatestDiscovery } from './fx-rate.mjs';
+import { protectionPrice } from './listing-protection.mjs';
 import { classifyPayer, payerConfidences } from './payer-classifications.mjs';
 import { latestFxExample, paidExamples, retrievedAt } from './route-acceptance-examples.mjs';
 import { routeRequestLink } from './route-requests.mjs';
@@ -122,6 +123,9 @@ const paid = {
   'capybara-tip': () => answer({ rental_id: text, trip_id: text, tipped: literal(true), amount_usd: positiveDecimal }),
   'listing-check': () => answer({ url: text, fix_offer_url: text,
     checks: list(object({ id: text, detail: text }), { contains: object({ id: literal('bare_path_402'), pass: literal(true) }) }) }),
+  'listing-protection': (query) => answer({ url: literal(query.get('url')), wallet: literal(query.get('wallet')),
+    rail: literal(query.get('rail') ?? 'x402'), watch_id: text, watch_token: text, poll_url: text,
+    amount_usd: literal(protectionPrice), check_interval_seconds: literal(21600), expires_at: date, retain_until: date }),
 };
 
 export function exampleAcceptance({ id, example_url }, url = example_url) {
@@ -146,10 +150,10 @@ function challenge(request, rule, options) {
     headers: mppHeaders, response_schema: schema(rule), ...options };
 }
 
-function payPerCallChallenge(request, amount, { discoveryOnly = false, ...options } = {}) {
+function payPerCallChallenge(request, amount, { discoveryOnly = false, allowPrepaid = true, ...options } = {}) {
   return challenge(request, object({
     ...paymentProblem, amount_usd: amount ? literal(amount) : positiveDecimal, docs_url: text,
-    payment_options: object({ prepaid: record, mpp: record }),
+    payment_options: object({ prepaid: allowPrepaid ? record : literal(null), mpp: record }),
     request_a_route: object({ url: literal(routeRequestLink.url), method: literal(routeRequestLink.method), free: literal(true) }),
     ...(discoveryOnly && { discovery_only: literal(true), input_schema: record, example_input: record }),
   }), { ...options, optional_headers: { 'Payment-Required': { contentEncoding: 'base64' } } });
@@ -187,7 +191,8 @@ function publicAcceptance(route) {
     request,
     challenge: requirement
       ? payPerCallChallenge(bareRequest, route.payment.amount, { discoveryOnly: true })
-      : payPerCallChallenge(request, route.payment.amount, freeConditions[route.id] ? { condition: freeConditions[route.id] } : {}),
+      : payPerCallChallenge(request, route.payment.amount, { allowPrepaid: !!route.prepaid,
+        ...(freeConditions[route.id] && { condition: freeConditions[route.id] }) }),
     paid: delivery(paid, paidExample(route)),
     ...(route.change_check && {
       change_check: {

@@ -156,7 +156,8 @@ async function paymentError(response, sourceAt, advertise = false, x402, source,
   let data = {};
   try { data = await response.json(); } catch {}
   if (x402) headers.set('Payment-Required', x402.header);
-  return new Response(JSON.stringify({ ...(response.status === 402 && { prepaid: metadata?.payment_options?.prepaid ?? prepaidSteps }),
+  return new Response(JSON.stringify({ ...(response.status === 402 && metadata?.payment_options?.prepaid !== null &&
+      { prepaid: metadata?.payment_options?.prepaid ?? prepaidSteps }),
     ...data, ...x402?.legacy, ...metadata, ...(response.status === 402 && { request_a_route: routeRequestLink }),
     data_source: source, source_retrieved_at: sourceAt }), {
     status: response.status, headers,
@@ -264,6 +265,7 @@ async function charge(request, env, {
   sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
   oncePerOrder = false, perPayment = false,
   recoverX402 = false, replaySnapshot, perBlock = false, challengeMetadata,
+  allowPrepaid = true,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -289,6 +291,7 @@ async function charge(request, env, {
     }
     const terms = { amount, scope, description, oncePerOrder, perPayment, perBlock };
     const bearer = /^Bearer(?:\s|$)/i.test(authorization ?? '');
+    if (bearer && !allowPrepaid) return fail('unsupported_payment_rail', 400);
     const keyHash = bearer ? await prepaidKeyHash(authorization) : null;
     if (bearer && !keyHash) return fail('invalid_prepaid_key', 401);
     if (sample && !keyHash) return fail('sample_requires_prepaid_key', 401);
@@ -457,6 +460,7 @@ async function charge(request, env, {
     const response = await paymentError(challenge.challenge, sourceAt, true, x402,
       source, {
         hint: discoveryOnly ? (discoveryOnly.hint ?? 'Discovery only. Supply a company domain without credentials to get a payable challenge.')
+          : !allowPrepaid ? 'Retry the same URL with one Base x402 or Tempo MPP credential.'
           : prepaidError ? paymentRecovery[prepaidError] : request.method === 'POST'
             ? 'Use a refundable prepaid top-up, or pay per call. Retry the same JSON request with only one credential.'
             : 'Use a refundable prepaid top-up, or pay per call. Retry the same URL with only one credential.',
@@ -464,7 +468,7 @@ async function charge(request, env, {
         ...((discoveryOnly || exposeInputSchema) && { input_schema: discovery.querySchema, example_input: discovery.queryParams }),
         ...(prepaidError && { error: prepaidError, next_step: paymentRecovery[prepaidError] }),
         docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: {
-          prepaid, ...(x402Enabled && { x402: { ...x402Steps, amount } }), mpp,
+          prepaid: allowPrepaid ? prepaid : null, ...(x402Enabled && { x402: { ...x402Steps, amount } }), mpp,
         },
         filter: result.filter, snapshot_date: result.snapshot_date, sources: result.sources, ...challengeMetadata,
       });
