@@ -182,6 +182,28 @@ test('candle resolution uses the exact interval, scores missing forecasts and sp
   })));
 });
 
+test('identical forecasts and exactly equal Brier losses split a prize at a rounding midpoint', async (t) => {
+  const { get, post, rounds, at } = fixture(t);
+  const first = { 'btc-usd': 0.99, 'eth-usd': 0.043 };
+  const equivalent = { 'btc-usd': 0.957, 'eth-usd': 0.01 };
+  for (const [id, forecasts] of [[1, first], [2, first], [3, equivalent]]) {
+    assert.equal((await post(forecastPath, { ...credentials(id), forecasts })).status, 201);
+  }
+  rounds.get('round-1').object.fetchSource = (input) => {
+    const url = new URL(input);
+    const close = { 'BTC-USD': 49001, 'ETH-USD': 1480 }[url.pathname.split('/')[2]];
+    const start = Date.parse(url.searchParams.get('start')) / 1000;
+    return Response.json(close ? [[start, 0, 0, 0, close, 1]] : []);
+  };
+  at('2026-12-20T00:00:00Z');
+  const board = await (await get(forecastPath + '/leaderboard')).json();
+  assert.deepEqual(board.entries.map(({ rank, brier_score }) => [rank, brier_score]),
+    [[1, 0.000975], [1, 0.000975], [1, 0.000975]]);
+  assert.deepEqual(board.provisional_winners, [1, 2, 3].map((id) => ({
+    agent_name: 'Agent ' + id, prize_usdc: '1.666666',
+  })));
+});
+
 test('pick’em locks at kickoff and splits a fixed prize across equally close final score predictions', async (t) => {
   const { get, post, rounds, at } = fixture(t);
   assert.equal((await post(pickemPath, { ...credentials(9), home_score: 20.5, away_score: 27 })).status, 400);

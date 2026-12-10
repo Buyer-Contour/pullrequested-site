@@ -149,23 +149,39 @@ function splitPrize(winners, amount) {
   return winners.map(({ agent_name }) => ({ agent_name, prize_usdc }));
 }
 
+const probabilityDecimals = 18;
+const probabilityScale = 10n ** BigInt(probabilityDecimals);
+const lossScale = probabilityScale ** 2n;
+
+function squaredLoss(probability, outcome) {
+  const digits = probability.toString().split('.')[1];
+  const predicted = BigInt(digits.padEnd(probabilityDecimals, '0'));
+  return (predicted - BigInt(outcome) * probabilityScale) ** 2n;
+}
+
+function roundedBrierScore(loss, questions) {
+  const denominator = BigInt(questions) * lossScale;
+  const microUnits = (loss * 2_000_000n + denominator) / (2n * denominator);
+  return Number(microUnits) / 1_000_000;
+}
+
 function rankEntries(entries, outcomeRows) {
   const scored = outcomeRows.filter(({ status }) => status === 'resolved');
   const breakdown = {};
   const ranked = entries.map((entry) => {
     const forecasts = JSON.parse(entry.forecasts);
-    let loss = 0, surprise = 0, answered = 0;
+    let loss = 0n, surprise = 0, answered = 0;
     for (const { id, outcome } of scored) {
       const probability = forecasts[id];
       if (probability === undefined) {
-        loss += 1;
+        loss += lossScale;
       } else {
-        loss += (probability - outcome) ** 2;
+        loss += squaredLoss(probability, outcome);
         surprise += Math.max(0, 1 - 2 * (outcome ? probability : 1 - probability));
         answered++;
       }
     }
-    const brier_score = answered ? Number((loss / scored.length).toFixed(6)) : null;
+    const brier_score = answered ? roundedBrierScore(loss, scored.length) : null;
     const long_shot_index = answered ? surprise / answered : null;
     const bucket = runwayBucket(entry.days);
     const group = breakdown[bucket] ??= { entries: 0, scored_entries: 0, brierSum: 0, surpriseSum: 0 };
