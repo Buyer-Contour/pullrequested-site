@@ -61,7 +61,7 @@ async function readBody(request) {
 function shortText(value, limit) {
   if (typeof value !== 'string') return;
   const text = value.trim();
-  if (text && text.length <= limit && !/[\p{Cc}\p{Cf}]/u.test(text)) return text;
+  if (text && [...text].length <= limit && !/[\p{Cc}\p{Cf}]/u.test(text)) return text;
 }
 
 function postInput(body) {

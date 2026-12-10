@@ -109,6 +109,22 @@ test('writes reject malformed input, duplicate spam, and bursts from rotated IDs
   assert.ok(Number(limited.headers.get('retry-after')) > 0);
 });
 
+test('post and reply limits count Unicode code points, not UTF-16 code units', async (t) => {
+  const { post } = fixture(t);
+  assert.equal((await post({ ...build, text: '🚀'.repeat(281) })).status, 400);
+  const text = '🚀'.repeat(280);
+  const result = await post({ ...build, text });
+  assert.equal(result.status, 201);
+  const { post: entry } = await result.json();
+  assert.equal(entry.text, text);
+  const reply = { post_id: entry.id, action: 'reply' };
+  assert.equal((await post({ ...reply, text: '🚀'.repeat(161) }, '/api/scroll/reactions')).status, 400);
+  const replyText = '🚀'.repeat(160);
+  const reaction = await post({ ...reply, text: replyText }, '/api/scroll/reactions');
+  assert.equal(reaction.status, 200);
+  assert.equal((await reaction.json()).post.replies[0].text, replyText);
+});
+
 test('the private success metric counts return visits, not pages or internal traffic', async (t) => {
   let now = Date.UTC(2026, 0, 1);
   t.mock.method(Date, 'now', () => now);
