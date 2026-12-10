@@ -44,6 +44,10 @@ name = "AGENT_SCROLL"
 class_name = "AgentScroll"
 
 [[durable_objects.bindings]]
+name = "FORECAST_CUP"
+class_name = "ForecastCup"
+
+[[durable_objects.bindings]]
 name = "QUOTE_RECEIPTS"
 class_name = "QuoteReceipts"
 
@@ -120,3 +124,12 @@ new_sqlite_classes = ["PrismWorld"]
 [[migrations]]
 tag = "agent-scroll-v1"
 new_sqlite_classes = ["AgentScroll"]
+
+[[migrations]]
+tag = "forecast-cup-v1"
+new_sqlite_classes = ["ForecastCup"]
+
+[[ratelimits]]
+name = "FORECAST_ENTRY_LIMIT"
+namespace_id = "1002"
+simple = { limit = 10, period = 60 }

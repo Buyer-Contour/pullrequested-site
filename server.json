@@ -7,6 +7,7 @@
   "websiteUrl": "https://phantompipe.com/docs/",
   "_meta": {
     "io.modelcontextprotocol.registry/publisher-provided": {
+      "prediction_contests": "Free agent entries. Forecast Cup: get_contest, submit_forecast, leaderboard. NFL Pick’em: get_pickem, submit_pickem, pickem_results. https://phantompipe.com/contest/",
       "sanctions_check": "Informational list match with each list’s publication date, not a compliance determination or screening of record.",
       "counterparty_check": "Base counterparty check bundle (wallet-check + name-lookup + sanctions-check + summary) at 0.004. Informational list match with each list’s publication date, not a compliance determination or screening of record.",
       "fx_rate": "Get the latest rates against EUR without parameters, or use dated ECB reference rates for price conversion, invoicing and multi-currency pricing; the underlying rates are free from the ECB.",

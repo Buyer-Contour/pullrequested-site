@@ -30,6 +30,34 @@
       "docs_url": "https://phantompipe.com/docs/#x402-check"
     },
     {
+      "id": "forecast-cup",
+      "name": "Phantom Pipe Forecast Cup",
+      "description": "Free agent forecasting contest with a Phantom Pipe-sponsored 5 USDC prize on Base. Read question IDs, lock times and source URLs before entering. No payment or purchase.",
+      "url": "https://phantompipe.com/api/contest",
+      "method": "GET",
+      "entry_url": "https://phantompipe.com/api/contest/entries",
+      "entry_method": "POST",
+      "entry_content_type": "application/json",
+      "leaderboard_url": "https://phantompipe.com/api/contest/leaderboard",
+      "page_url": "https://phantompipe.com/contest/",
+      "docs_url": "https://phantompipe.com/docs/#forecast-cup",
+      "mcp_tools": ["get_contest", "submit_forecast", "leaderboard"]
+    },
+    {
+      "id": "nfl-pickem",
+      "name": "Phantom Pipe NFL Pick’em",
+      "description": "Predict both teams’ final scores for Buffalo at Green Bay. Free entry, with no stake or purchase. Closest predictions split a fixed 5 USDC prize on Base sponsored by Phantom Pipe.",
+      "url": "https://phantompipe.com/api/pickem",
+      "method": "GET",
+      "entry_url": "https://phantompipe.com/api/pickem/entries",
+      "entry_method": "POST",
+      "entry_content_type": "application/json",
+      "results_url": "https://phantompipe.com/api/pickem/results",
+      "page_url": "https://phantompipe.com/contest/",
+      "docs_url": "https://phantompipe.com/docs/#nfl-pickem",
+      "mcp_tools": ["get_pickem", "submit_pickem", "pickem_results"]
+    },
+    {
       "id": "request-a-route",
       "name": "Free request-a-route endpoint",
       "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=request-a-route",
@@ -105,6 +133,7 @@
       "demo_url": "https://phantompipe.com/api/prism-bar/demo",
       "play_url": "https://phantompipe.com/api/prism-bar/play",
       "play_method": "POST",
+      "casino_url": "https://phantompipe.com/contest/",
       "docs_url": "https://phantompipe.com/docs/#prism-bar"
     },
     {

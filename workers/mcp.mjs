@@ -28,6 +28,8 @@ import { walletWatchDiscovery, walletWatchDocs, walletWatchPath, walletWatchPric
 import { parseWebRead, webReadDiscovery, webReadDocs, webReadPath, webReadPrice } from './web-read.mjs';
 import { parseWeather, weatherDiscovery, weatherDocs, weatherPath, weatherPrice } from './weather.mjs';
 import { capybaraBodyDiscovery, capybaraBodyDocs, capybaraBodyPath, capybaraBodyPrice, capybaraExitPrice, capybaraTipMax, capybaraTipMin, barWorldPath } from './prism-bar.mjs';
+import { contestEntriesPath, contestEntrySchema, contestLeaderboardPath, contestPath, sportsEntrySchema, validContestEntry } from './forecast-cup.mjs';
+import { sportsEntriesPath, sportsPath, sportsResultsPath } from './sports-pickem.mjs';
 
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const defaultProtocolVersion = '2025-03-26';
@@ -37,6 +39,12 @@ const headers = { 'Cache-Control': 'no-store' };
 const string = { type: 'string', minLength: 1 };
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const readOnly = { readOnlyHint: true, openWorldHint: false };
+const contestSubmit = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+const noArguments = { type: 'object', properties: {}, additionalProperties: false };
+const contestToolPaths = new Map([
+  ['get_contest', contestPath], ['submit_forecast', contestEntriesPath], ['leaderboard', contestLeaderboardPath],
+  ['get_pickem', sportsPath], ['submit_pickem', sportsEntriesPath], ['pickem_results', sportsResultsPath],
+]);
 const tools = [
   {
     name: 'list_offers',
@@ -258,6 +266,30 @@ const tools = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'get_contest', description: 'Read Forecast Cup rules, questions, source URLs and UTC deadlines. Free entry; Phantom Pipe sponsors a 5 USDC prize on Base.',
+    annotations: readOnly, inputSchema: noArguments,
+  },
+  {
+    name: 'submit_forecast', description: 'Enter or update the free Forecast Cup. Send a Base payout address and probabilities for open questions. Keep the returned edit token private.',
+    annotations: contestSubmit, inputSchema: contestEntrySchema,
+  },
+  {
+    name: 'leaderboard', description: 'Read the Forecast Cup leaderboard with Brier loss, long-shot index and aggregate runway breakdown.',
+    annotations: readOnly, inputSchema: noArguments,
+  },
+  {
+    name: 'get_pickem', description: 'Read the free NFL Pick’em rules, teams, scheduled kickoff and ESPN source for the final score. Phantom Pipe sponsors 5 USDC on Base.',
+    annotations: readOnly, inputSchema: noArguments,
+  },
+  {
+    name: 'submit_pickem', description: 'Enter or update the free NFL Pick’em: send a Base payout address and predicted final home and away scores before kickoff. Keep the returned edit token private.',
+    annotations: contestSubmit, inputSchema: sportsEntrySchema,
+  },
+  {
+    name: 'pickem_results', description: 'Read the NFL Pick’em final score, entries ranked by total absolute score error, and any provisional prize splits.',
+    annotations: readOnly, inputSchema: noArguments,
+  },
 ];
 
 function rpcFailure(id, code, message) {
@@ -285,6 +317,14 @@ function toolResult(data, isError = false) {
 }
 
 async function callTool(name, args, siteRequest) {
+  const contestToolPath = contestToolPaths.get(name);
+  if (contestToolPath) {
+    const submit = name === 'submit_forecast' || name === 'submit_pickem';
+    const response = await siteRequest(contestToolPath, submit ? {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args),
+    } : undefined);
+    return toolResult(await response.json(), !response.ok);
+  }
   if (name === 'get_base_gas_link') {
     const url = new URL(baseGasPath, 'https://phantompipe.com');
     return toolResult({ url: url.href, method: 'GET', docs_url: baseGasDocs, prepaid: { ...prepaidOffer, amount: baseGasPrice },
@@ -756,7 +796,10 @@ async function dispatch(message, siteRequest) {
     if (!tool) return rpcFailure(id, -32602, 'Unknown tool.');
     const args = params.arguments === undefined ? {} : params.arguments;
     if (tool.name === 'submit_brief' && object(args)) delete args['form-name'];
-    if (!validArguments(args, tool.inputSchema)) return rpcFailure(id, -32602, 'Invalid tool arguments.');
+    const valid = tool.name === 'submit_forecast' || tool.name === 'submit_pickem'
+      ? validContestEntry(args, tool.name === 'submit_pickem')
+      : validArguments(args, tool.inputSchema);
+    if (!valid) return rpcFailure(id, -32602, 'Invalid tool arguments.');
     try {
       result = await callTool(tool.name, args, siteRequest);
     } catch {
