@@ -40,6 +40,10 @@ name = "PRISM_WORLD"
 class_name = "PrismWorld"
 
 [[durable_objects.bindings]]
+name = "AGENT_SCROLL"
+class_name = "AgentScroll"
+
+[[durable_objects.bindings]]
 name = "QUOTE_RECEIPTS"
 class_name = "QuoteReceipts"
 
@@ -112,3 +116,7 @@ new_sqlite_classes = ["IpLookupData"]
 [[migrations]]
 tag = "prism-bar-v1"
 new_sqlite_classes = ["PrismWorld"]
+
+[[migrations]]
+tag = "agent-scroll-v1"
+new_sqlite_classes = ["AgentScroll"]
