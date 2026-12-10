@@ -4,8 +4,11 @@ import { baseNetwork, baseUsdc } from './pay-per-call-x402.mjs';
 export const dayMs = 24 * 60 * 60 * 1000;
 const rpcUrl = 'https://base-rpc.publicnode.com';
 const fallbackRpcUrl = 'https://base.gateway.tenderly.co';
+const indexedBaseUrl = 'https://portal.sqd.dev/datasets/base-mainnet';
 const transferTopic = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const hexQuantity = /^0x[0-9a-f]{1,16}$/i;
+const word = /^0x[0-9a-f]{64}$/i;
+const walletWindow = 43_200;
 const logWindow = 2000n;
 const logConcurrency = 4;
 const logRequestBudget = 42;
@@ -13,7 +16,97 @@ const scanBudgetExceeded = Symbol('Base log request budget reached');
 const rpcThrottled = Symbol('Base RPC rate limited');
 const asDate = (time) => new Date(time).toISOString();
 
-async function baseActivity(wallet, now, fetcher) {
+async function* indexedBlocks(body) {
+  if (!body) throw new Error('Missing Base index stream');
+  const reader = body.pipeThrough(new TextDecoderStream('utf-8', { fatal: true })).getReader();
+  const maxLineLength = 2 * 1024 * 1024;
+  let line = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      let start = 0;
+      for (let end; (end = value.indexOf('\n', start)) !== -1; start = end + 1) {
+        if (line.length + end - start > maxLineLength) throw new Error('Indexed Base block too large');
+        yield JSON.parse(line + value.slice(start, end));
+        line = '';
+      }
+      if (line.length + value.length - start > maxLineLength) throw new Error('Indexed Base block too large');
+      line += value.slice(start);
+    }
+    if (line) yield JSON.parse(line);
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
+async function indexedBaseActivity(wallet, now, fetcher) {
+  const signal = AbortSignal.timeout(5000);
+  let phase = 'head';
+  let httpStatus;
+  async function read(path, init) {
+    httpStatus = undefined;
+    const response = await fetcher(indexedBaseUrl + path, { ...init, redirect: 'manual', signal });
+    httpStatus = response.status;
+    if (response.status !== 200) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error('Base index unavailable');
+    }
+    return response.body;
+  }
+  try {
+    const head = await readBoundedJson(await read('/finalized-head'), 4096);
+    const toBlock = head?.number;
+    if (!Number.isSafeInteger(toBlock) || toBlock < 0 || !word.test(head?.hash)) throw new Error('Invalid Base index head');
+    const fromBlock = Math.max(0, toBlock - walletWindow + 1);
+    const recipient = '0x' + wallet.slice(2).padStart(64, '0');
+    const token = baseUsdc.toLowerCase();
+    phase = 'transfers';
+    const stream = await read('/finalized-stream', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'evm', fromBlock, toBlock,
+        fields: { block: { number: true, timestamp: true },
+          log: { address: true, data: true, topics: true, transactionHash: true, logIndex: true } },
+        logs: [{ address: [token], topic0: [transferTopic], topic2: [recipient] }],
+      }),
+    });
+    let lastBlock = fromBlock - 1;
+    let through;
+    let latest;
+    for await (const { header, logs = [] } of indexedBlocks(stream)) {
+      const { number, timestamp } = header ?? {};
+      if (!Number.isSafeInteger(number) || number < lastBlock || number < fromBlock || number > toBlock ||
+          !Number.isSafeInteger(timestamp) || timestamp <= 0 || !Array.isArray(logs)) throw new Error('Invalid indexed Base block');
+      lastBlock = number;
+      if (number === toBlock) through = timestamp * 1000;
+      for (const log of logs) {
+        if (log?.address?.toLowerCase() !== token || log?.topics?.[0]?.toLowerCase() !== transferTopic ||
+            log?.topics?.[2]?.toLowerCase() !== recipient || !word.test(log?.topics?.[1]) || !word.test(log?.data) ||
+            !word.test(log?.transactionHash) || !Number.isSafeInteger(log?.logIndex) || log.logIndex < 0) {
+          throw new Error('Invalid indexed Base transfer');
+        }
+        if (BigInt(log.data) === 0n || log.topics[1].toLowerCase() === recipient) continue;
+        if (!latest || number > latest.number || (number === latest.number && log.logIndex > latest.index)) {
+          latest = { number, index: log.logIndex, at: timestamp * 1000, tx: log.transactionHash };
+        }
+      }
+    }
+    if (through === undefined || through > now + 60_000 || through < now - dayMs / 12) {
+      throw new Error('Incomplete or stale Base index');
+    }
+    return {
+      status: latest ? 'activity_seen' : 'no_recent_activity',
+      latest_transfer: latest ? { at: asDate(latest.at), tx_hash: latest.tx } : null,
+      from_block: fromBlock, to_block: toBlock, through: asDate(through),
+    };
+  } catch (error) {
+    console.warn('protection_wallet_index_failure', { phase, httpStatus, deadlineExceeded: signal.aborted });
+    throw error;
+  }
+}
+
+async function rpcBaseActivity(wallet, now, fetcher) {
   const signal = AbortSignal.timeout(8000);
   let provider = rpcUrl;
   let logRequests = 0;
@@ -72,7 +165,7 @@ async function baseActivity(wallet, now, fetcher) {
   });
   const through = Number(BigInt(head.timestamp)) * 1000;
   const lastBlock = BigInt(head.number);
-  const firstBlock = lastBlock >= 43199n ? lastBlock - 43199n : 0n;
+  const firstBlock = lastBlock >= BigInt(walletWindow - 1) ? lastBlock - BigInt(walletWindow - 1) : 0n;
   async function latestInRange(endpoint, start, end) {
     const logs = await rpc(endpoint, 'eth_getLogs', [{
       fromBlock: '0x' + start.toString(16), toBlock: '0x' + end.toString(16), address: baseUsdc,
@@ -170,7 +263,9 @@ export async function inspectProtection(watch, { now = Date.now(), fetcher = fet
   const [route, listing, wallet] = await Promise.all([
     routeHealth(watch, now, fetcher).catch(() => ({ route: 'unreachable', http_status: null })),
     bazaar(watch, now, fetcher).catch(() => ({ status: 'source_unavailable' })),
-    baseActivity(watch.wallet, now, fetcher).catch(() => ({ status: 'source_unavailable' })),
+    indexedBaseActivity(watch.wallet, now, fetcher)
+      .catch(() => rpcBaseActivity(watch.wallet, now, fetcher))
+      .catch(() => ({ status: 'source_unavailable' })),
   ]);
   return {
     checked_at: asDate(now), route, bazaar: listing, wallet,
