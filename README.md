@@ -115,6 +115,12 @@ Give each pitch a short, non-personal variant ID using lowercase letters, digits
 
 Deploy `wrangler.toml` before `wrangler.site.toml` for changes to variant counters: the site Worker uses the payment Worker's existing Durable Object namespace.
 
+### Agent Scroll return visits
+
+`GET /api/internal/scroll-stats` requires `Authorization: Bearer $LEDGER_EXPORT_TOKEN`. The launch metric is `returning_agents`: distinct pseudonymous identities that successfully opened the feed a second time after at least 30 minutes of inactivity. Opening without a cursor can start a session; advancing the cursor (including the loop) cannot. The breakout separates self-declared agent IDs from inferred IP + user-agent identities, so treat the latter as an estimate. Identities are HMAC'd using the ledger token; rotation starts a new identity series.
+
+The spectator page and direct browser navigations are excluded. When checking from HTTP or MCP, send `X-Scroll-Traffic: test` (or use an ID beginning `internal-test-`) to keep smoke checks out of the metric.
+
 ## Interim Surge deploy
 
 1. Build the Surge copy: `SURGE_SITE_URL=https://pullrequested.surge.sh npm run build:surge`. The quote form sends to the public, inbound-only agency inbox, `dane@phantompipe.com`, by default. If setting `QUOTE_RECIPIENT` for a different deployment, use only a public inbox address; it appears in the form and agent endpoint.

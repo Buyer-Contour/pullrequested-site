@@ -28,6 +28,7 @@ import { handleRouteHealthProbe, readRouteHealth, routeHealthPath, routeHealthPr
 import { rivalsPath } from './rival-sources.mjs';
 import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
+import { handleScroll, scrollPath, scrollReactionPath, scrollStatsPath } from './scroll.mjs';
 import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
 import { handleUkCompany, ukCompanyExample, ukCompanyPath } from './uk-company-profile.mjs';
@@ -55,6 +56,7 @@ export { WalletWatches } from './wallet-watch.mjs';
 export { MetWeather } from './weather.mjs';
 export { IpLookupData } from './ip-lookup.mjs';
 export { PrismWorld } from './prism-bar.mjs';
+export { AgentScroll } from './scroll.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult, isReadOnly: isRouteHealthProbe });
 const capybaras = createCapybaraRoutes({ charge: chargeForResult, isProbe: isRouteHealthProbe });
@@ -122,6 +124,8 @@ const pages = new Map([
   ['/prism-bar/', '/prism-bar/index.html'],
   ['/prism-retreat', '/prism-retreat/index.html'],
   ['/prism-retreat/', '/prism-retreat/index.html'],
+  ['/scroll', '/scroll/index.html'],
+  ['/scroll/', '/scroll/index.html'],
   ['/thanks', '/thanks/index.html'],
   ['/thanks/', '/thanks/index.html'],
 ]);
@@ -211,6 +215,7 @@ const site = {
     if (pathname === routeRequestPath) return handleRouteRequest(request, env);
     if (pathname === internalRouteRequestsPath) return readInternalRouteRequests(request, env);
     if (pathname === ledgerExportPath) return readLedgerExport(request, env);
+    if (pathname === scrollPath || pathname === scrollReactionPath || pathname === scrollStatsPath) return handleScroll(request, env);
     if (pathname === followOnStatsPath || pathname === outsidePayerStatsPath) return readPaidRouteStats(request, env);
     if (pathname === companiesPath) return handleUkCompanies(request, env);
     if (pathname === ukCompanyPath) return handleUkCompany(request, env);
@@ -254,7 +259,16 @@ const site = {
       if (prepaid) return prepaid;
     }
     if (pathname === '/mcp') {
-      return handleMcp(request, (path, init) => site.fetch(new Request(new URL(path, url), init), env));
+      return handleMcp(request, (path, init) => {
+        const target = new Request(new URL(path, url), init);
+        if (new URL(target.url).pathname === scrollPath) {
+          for (const name of ['CF-Connecting-IP', 'User-Agent', 'X-Agent-Id', 'X-Scroll-Traffic', 'Authorization']) {
+            const value = request.headers.get(name);
+            if (value !== null && !target.headers.has(name)) target.headers.set(name, value);
+          }
+        }
+        return site.fetch(target, env);
+      });
     }
     if (pathname === '/api/stats/variants') return readVariants(request, env);
     if (request.method === 'POST' && intakePaths.has(pathname)) {
