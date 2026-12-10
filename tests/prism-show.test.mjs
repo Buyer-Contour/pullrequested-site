@@ -209,6 +209,13 @@ test('Unfinished paragraphs never merge into separate quote blocks', () => {
     'I can let the binding bend.');
 });
 
+test('List markers after paragraph breaks are never sentence excerpts', () => {
+  for (const newline of ['\n', '\r\n']) for (const marker of ['1.', '2)', '-', '*']) {
+    const visitor = `My intention:${newline}${newline}${marker} I can leave room.`;
+    assert.equal(guestBeliefQuotes([{ phase: 'preparation', visitor }]).opening.text, 'I can leave room.');
+  }
+});
+
 test('Circle playback paginates long guest streams without dropping words or splitting emoji', () => {
   for (const visitor of ['A small thought. '.repeat(70).trim(), '🌿'.repeat(600), 'a'.repeat(279) + '🌿' + 'b'.repeat(300)]) {
     const lines = conversationLines([{ phase: 'peak', visitor, reply: '' }], 'Capybara');
