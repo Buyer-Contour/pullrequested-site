@@ -1,4 +1,4 @@
-import { checkMppChallenge, findBazaarListing, probeBarePath, readBoundedJson, readBoundedText } from '../lib/x402-probe.mjs';
+import { checkMppChallenge, findBazaarListing, probeBarePath, readBoundedJson } from '../lib/x402-probe.mjs';
 import { baseNetwork, baseUsdc } from './pay-per-call-x402.mjs';
 
 export const dayMs = 24 * 60 * 60 * 1000;
@@ -15,6 +15,30 @@ const logRequestBudget = 42;
 const scanBudgetExceeded = Symbol('Base log request budget reached');
 const rpcThrottled = Symbol('Base RPC rate limited');
 const asDate = (time) => new Date(time).toISOString();
+
+async function* indexedBlocks(body) {
+  if (!body) throw new Error('Missing Base index stream');
+  const reader = body.pipeThrough(new TextDecoderStream('utf-8', { fatal: true })).getReader();
+  const maxLineLength = 2 * 1024 * 1024;
+  let line = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      let start = 0;
+      for (let end; (end = value.indexOf('\n', start)) !== -1; start = end + 1) {
+        if (line.length + end - start > maxLineLength) throw new Error('Indexed Base block too large');
+        yield JSON.parse(line + value.slice(start, end));
+        line = '';
+      }
+      if (line.length + value.length - start > maxLineLength) throw new Error('Indexed Base block too large');
+      line += value.slice(start);
+    }
+    if (line) yield JSON.parse(line);
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
 
 async function indexedBaseActivity(wallet, now, fetcher) {
   const signal = AbortSignal.timeout(5000);
@@ -50,8 +74,7 @@ async function indexedBaseActivity(wallet, now, fetcher) {
     let lastBlock = fromBlock - 1;
     let through;
     let latest;
-    for (const line of (await readBoundedText(stream, 512 * 1024)).trim().split('\n')) {
-      const { header, logs = [] } = JSON.parse(line);
+    for await (const { header, logs = [] } of indexedBlocks(stream)) {
       const { number, timestamp } = header ?? {};
       if (!Number.isSafeInteger(number) || number < lastBlock || number < fromBlock || number > toBlock ||
           !Number.isSafeInteger(timestamp) || timestamp <= 0 || !Array.isArray(logs)) throw new Error('Invalid indexed Base block');

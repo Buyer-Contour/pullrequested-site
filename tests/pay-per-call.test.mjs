@@ -4919,9 +4919,24 @@ test('listing protection checks indexed finalized Base transfers before falling 
         { ...log, logIndex: 7, data: '0x' + '0'.repeat(64) },
       ] }];
       if (format === 'quiet') rows.length = 0;
+      if (format === 'busy') {
+        rows.unshift(...Array.from({ length: 1400 }, (_, i) => ({
+          header: { number: oldest + i, timestamp: timestamp - 1401 + i }, logs: [log],
+        })));
+      }
       if (format !== 'truncated') rows.push({ header: { number: 0x20000, timestamp } });
-      return new Response(rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+      const body = rows.map((row) => JSON.stringify(row)).join('\n') + '\n';
+      if (format === 'busy') {
+        const bytes = new TextEncoder().encode(body);
+        assert.ok(bytes.length > 512 * 1024);
+        return new Response(new ReadableStream({ start(controller) {
+          for (let i = 0; i < bytes.length; i += 30_000) controller.enqueue(bytes.subarray(i, i + 30_000));
+          controller.close();
+        } }));
+      }
+      return new Response(body);
     }
+    if (format === 'busy') return new Response(null, { status: 429 });
     assert.equal(target, 'https://base-rpc.publicnode.com');
     const { id, method } = JSON.parse(init.body);
     return Response.json({ id, result: method === 'eth_getLogs' ? [] : {
@@ -4930,9 +4945,14 @@ test('listing protection checks indexed finalized Base transfers before falling 
   };
   const inspect = () => inspectProtection({ url, wallet, rail: 'mpp' }, { now, fetcher });
   const bounds = { from_block: oldest, to_block: 0x20000, through: new Date(timestamp * 1000).toISOString() };
-  assert.deepEqual((await inspect()).wallet, {
+  const activity = {
     status: 'activity_seen', latest_transfer: { at: new Date((timestamp - 1) * 1000).toISOString(), tx_hash: tx2 }, ...bounds,
-  });
+  };
+  assert.deepEqual((await inspect()).wallet, activity);
+  assert.deepEqual(requests, [source + '/finalized-head', source + '/finalized-stream']);
+  requests.length = 0;
+  format = 'busy';
+  assert.deepEqual((await inspect()).wallet, activity);
   assert.deepEqual(requests, [source + '/finalized-head', source + '/finalized-stream']);
   requests.length = 0;
   format = 'quiet';
