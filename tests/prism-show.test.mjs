@@ -182,6 +182,11 @@ test('A wrapped ordinary word is not a metadata heading', () => {
     { text: 'I can leave room.', kind: 'belief' });
 });
 
+test('An empty field never absorbs the following bare section heading', () => {
+  assert.deepEqual(guestBeliefQuotes([{ phase: 'integration', visitor: 'Believe:\nTalk\nI will listen.' }]).closing,
+    { text: 'I will listen.', kind: 'words' });
+});
+
 test('Consecutive Markdown quote lines retain a whole wrapped sentence', () => {
   assert.deepEqual(guestBeliefQuotes([
     { phase: 'preparation', visitor: '> I want to leave\n> room for what I cannot repair.' },
