@@ -1,4 +1,5 @@
 import serverManifest from '../server.json' with { type: 'json' };
+import { docsExampleRoutes } from './docs-example-queries.mjs';
 import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { baseGasDescription, baseGasDocs, baseGasPath, baseGasPrice } from './base-gas.mjs';
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
@@ -318,7 +319,8 @@ function validArguments(args, schema) {
 function toolResult(data, isError = false) {
   const url = data.url ?? data.pay_url;
   const paid = URL.canParse(url) && paidRouteId(new URL(url).pathname);
-  if (paid && !data.id) data = { ...data, paid_answer: nextRouteDescription };
+  if (paid && !data.id) data = { ...data, paid_answer: nextRouteDescription,
+    docs_example_url: docsExampleRoutes.get(new URL(url).pathname) };
   return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data,
     ...(paid && data.id && { _meta: { 'com.phantompipe/paid-answer': nextRouteDescription } }), ...(isError && { isError }) };
 }

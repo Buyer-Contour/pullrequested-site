@@ -2323,6 +2323,11 @@ test('follow-on stats validate the token and count cross-route purchases on the 
   assert.equal((await request(followOnStatsPath + '?from=2026-02-30', { headers: authorization })).status, 400);
 });
 
+function aggregateCounts(counts) {
+  return counts.map(({ possible_buyer_payers, possible_buyer_calls, possible_buyer_repeat_payers, possible_buyer_repeat_calls,
+    ...count }) => count);
+}
+
 test('outside payer stats count distinct payers and repeats per route and expire payer digests', async (t) => {
   const start = Date.parse('2026-01-01T23:59:59Z');
   const dayMs = 86_400_000;
@@ -2361,7 +2366,8 @@ test('outside payer stats count distinct payers and repeats per route and expire
   const response = await request(outsidePayerStatsPath + '?from=2026-01-01&through=2026-01-16', { headers });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
-  const { classified_counts, ...aggregate } = await response.json();
+  const { classified_counts, possible_buyers, ...aggregate } = await response.json();
+  aggregate.counts = aggregateCounts(aggregate.counts);
   assert.equal(classified_counts.find(({ day }) => day === '2026-01-01').unlisted_payers, 2);
   assert.deepEqual(aggregate, { from: '2026-01-01', through: '2026-01-16', counts: [
     { day: '2026-01-01', route: 'wallet-check', outside_payers: 2, paid_calls: 2, repeat_payers: 0, repeat_calls: 0 },
@@ -2419,7 +2425,7 @@ test('outside payer stats use charge time for delayed Tempo receipts, even when 
   const response = await request(outsidePayerStatsPath + '?from=2026-01-01&through=2026-01-09',
     { headers: { Authorization: 'Bearer test-export-token' } });
   assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).counts, [
+  assert.deepEqual(aggregateCounts((await response.json()).counts), [
     { day: '2026-01-01', route: 'token-check', outside_payers: 1, paid_calls: 1, repeat_payers: 0, repeat_calls: 0 },
     { day: '2026-01-01', route: 'wallet-check', outside_payers: 1, paid_calls: 1, repeat_payers: 0, repeat_calls: 0 },
     { day: '2026-01-02', route: 'wallet-check', outside_payers: 1, paid_calls: 2, repeat_payers: 1, repeat_calls: 2 },
@@ -2455,7 +2461,7 @@ test('outside payer stats retain the last eligible day for delayed receipts with
   const response = await request(outsidePayerStatsPath + '?from=2026-01-08&through=2026-01-09',
     { headers: { Authorization: 'Bearer test-export-token' } });
   assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).counts, [
+  assert.deepEqual(aggregateCounts((await response.json()).counts), [
     { day: '2026-01-08', route: 'wallet-check', outside_payers: 1, paid_calls: 1, repeat_payers: 1, repeat_calls: 1 },
   ]);
 });
@@ -2482,7 +2488,7 @@ test('outside payer stats count only newly charged prepaid calls with known outs
   ]) assert.equal((await buy(headers, query, free)).status, 200);
   env.LEDGER_EXPORT_TOKEN = 'test-export-token';
   const response = await request(outsidePayerStatsPath, { headers: { Authorization: 'Bearer test-export-token' } });
-  assert.deepEqual((await response.json()).counts, [{
+  assert.deepEqual(aggregateCounts((await response.json()).counts), [{
     day: new Date().toISOString().slice(0, 10), route: 'wallet-check',
     outside_payers: 1, paid_calls: 2, repeat_payers: 1, repeat_calls: 1,
   }]);
@@ -4007,6 +4013,7 @@ test('wallet POST settles x402 through CDP only after a complete fallback snapsh
   assert.deepEqual(calls[0], {
     route: 'wallet-check', payer: payer.address.toLowerCase(), query_hash: createHash('sha256')
       .update(walletCheckExample.toLowerCase()).digest('hex'), ts: calls[0].ts, outside: true, tx, payer_classifications: [],
+    sweep: false, docs_example: true, possible_buyer: false,
   });
   assert.equal(new Date(calls[0].ts).toISOString(), calls[0].ts);
   assert.equal((await request(outsidePayerStatsPath + '?include=calls')).status, 401);
@@ -4131,6 +4138,54 @@ test('outside payer stats classify already recorded calls and separate classifie
   const [sweeper] = calls.find(({ payer }) => payer === sweepPayer).payer_classifications;
   assert.equal(sweeper.category, 'grader');
   assert.equal(sweeper.label, 'x402 route sweeper');
+});
+
+test('possible buyer stats classify five-route sweeps retroactively and exclude tagged and cached example calls', async (t) => {
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { env, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const headers = { Authorization: 'Bearer test-export-token' };
+  const ledger = env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const wide = '0x' + '23'.repeat(20);
+  const buyer = '0x' + '34'.repeat(20);
+  const pay = async (payer, route, query, time = now) => {
+    const response = await ledger.fetch('https://results.internal' + legacyFollowOnPath, {
+      method: 'POST', body: JSON.stringify({ scope: '/api/mpp/' + route + ':' + query, payer, time, receipt: crypto.randomUUID() }),
+    });
+    assert.equal(response.status, 204);
+  };
+  const stats = async () => (await request(outsidePayerStatsPath + '?include=calls&from=2026-12-10', { headers })).json();
+  for (const route of ['wallet-check', 'base-gas', 'token-check', 'name-lookup', 'wallet-check']) await pay(wide, route, 'buyer query');
+  assert.ok((await stats()).calls.every(({ sweep, possible_buyer }) => !sweep && possible_buyer));
+  await pay(wide, 'weather', 'lat=51.5&lon=-0.12');
+  await pay(buyer, 'ip-lookup', '8.8.8.8', now - 60_000);
+  await pay(buyer, 'ip-lookup', '4.2.2.3', now - 50_000);
+  await pay(buyer, 'wallet-check', 'buyer query', now - 86_400_000);
+  await pay(buyer, 'wallet-check', 'buyer query');
+  const companyFilter = JSON.stringify({ days: 30, sic: ['62012'], towns: [] });
+  await pay(buyer, 'uk-new-companies', companyFilter, now - 20_000);
+  await pay(buyer, 'uk-new-companies', companyFilter + ':since:' + 'a'.repeat(43));
+  await pay(dec9AuditPayer, 'wallet-check', 'buyer query');
+  await pay(internalPayer, 'wallet-check', 'buyer query');
+  const { calls, counts, possible_buyers } = await stats();
+  assert.deepEqual(possible_buyers, { wallets: 1, paid_calls: 3, repeat_calls: 1 });
+  assert.equal(calls.filter(({ payer, sweep, sweep_reason }) => payer === wide && sweep && sweep_reason === 'paid_5_distinct_routes').length, 6);
+  assert.deepEqual(new Set(calls.filter(({ docs_example }) => docs_example).map(({ route }) => route)), new Set(['ip-lookup', 'weather', 'uk-new-companies']));
+  const [initial, poll] = calls.filter(({ route }) => route === 'uk-new-companies');
+  assert.equal(initial.docs_example, true);
+  assert.equal(initial.possible_buyer, false);
+  assert.equal(poll.docs_example, false);
+  assert.equal(poll.possible_buyer, true);
+  assert.equal(poll.query_hash, initial.query_hash);
+  assert.equal(counts.find(({ route }) => route === 'uk-new-companies').possible_buyer_repeat_calls, 0);
+  assert.equal(calls.find(({ payer }) => payer === dec9AuditPayer).possible_buyer, false);
+  const wallet = counts.find(({ route }) => route === 'wallet-check');
+  assert.equal(wallet.paid_calls, 4);
+  assert.equal(wallet.possible_buyer_calls, 1);
+  assert.equal(wallet.possible_buyer_payers, 1);
+  assert.equal(wallet.possible_buyer_repeat_calls, 1);
+  assert.equal(wallet.possible_buyer_repeat_payers, 1);
 });
 
 test('free wallet report uses a stable opaque URL and updates only after another paid check', async (t) => {
@@ -4483,6 +4538,37 @@ test('bare Base gas probes advertise both payable rails and Bazaar schemas witho
   }
   assert.equal(fetchMock.mock.callCount(), 20);
   assert.equal(dbs.has('company-payment-ledger'), false);
+});
+
+test('a marked Base gas example preserves the x402 resource and excludes only that settled call', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T23:55:00Z') });
+  const { env, request, dbs } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '5000', fundingWallets: [from] });
+  let block = '0x42';
+  t.mock.method(globalThis, 'fetch', (input, init) => gasRpc(init, { block }));
+  const url = offer.pay_per_call.find(({ id }) => id === 'base-gas').docs_example_url;
+  const query = new URL(url).search;
+  const challenge = await request(baseGasPath + query);
+  assert.equal(challenge.status, 402);
+  const payment = JSON.parse(Buffer.from(challenge.headers.get('Payment-Required'), 'base64'));
+  assert.equal(payment.resource.url, url);
+  assertValidBazaar(payment.extensions.bazaar);
+  assert.equal(payment.extensions.bazaar.info.input.queryParams.docs_example, 'base-gas');
+  const headers = { Authorization: 'Bearer ' + key };
+  assert.equal((await request(baseGasPath + query, { headers })).status, 200);
+  block = '0x43';
+  assert.equal((await request(baseGasPath, { headers })).status, 200);
+  const stats = await request(outsidePayerStatsPath + '?include=calls', {
+    headers: { Authorization: 'Bearer test-export-token' },
+  });
+  const { calls, possible_buyers } = await stats.json();
+  assert.equal(calls.length, 2);
+  assert.equal(calls.filter(({ docs_example }) => docs_example).length, 1);
+  assert.deepEqual(possible_buyers, { wallets: 1, paid_calls: 1, repeat_calls: 0 });
 });
 
 test('malformed Base gas queries return free 400 before any RPC or payment state', async (t) => {
