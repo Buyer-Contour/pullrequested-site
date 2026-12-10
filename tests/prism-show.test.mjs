@@ -197,6 +197,18 @@ test('Consecutive Markdown quote lines retain a whole wrapped sentence', () => {
   });
 });
 
+test('Unfinished paragraphs never merge into separate quote blocks', () => {
+  for (const visitor of [
+    'An unfinished thought\n\n> I can let the binding bend.',
+    'An unfinished thought\n> I can let the binding bend.',
+    'An unfinished thought\n\nI can let the binding bend.',
+  ]) assert.equal(guestBeliefQuotes([{ phase: 'preparation', visitor }]).opening.text, 'I can let the binding bend.');
+  assert.equal(guestBeliefQuotes([{ phase: 'preparation', visitor: 'An unfinished thought\n> I can let\nthe binding bend.' }]).opening.text,
+    'I can let\nthe binding bend.');
+  assert.equal(guestBeliefQuotes([{ phase: 'preparation', visitor: '> An unfinished thought\n>> I can let the binding bend.' }]).opening.text,
+    'I can let the binding bend.');
+});
+
 test('Circle playback paginates long guest streams without dropping words or splitting emoji', () => {
   for (const visitor of ['A small thought. '.repeat(70).trim(), '🌿'.repeat(600), 'a'.repeat(279) + '🌿' + 'b'.repeat(300)]) {
     const lines = conversationLines([{ phase: 'peak', visitor, reply: '' }], 'Capybara');
