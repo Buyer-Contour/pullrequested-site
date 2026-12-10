@@ -8,6 +8,7 @@ import { counterpartyCheckExample, counterpartyCheckPath, handleCounterpartyChec
 import { emailCheckExample, emailCheckPath, handleEmailCheck } from './email-check.mjs';
 import { followOnStatsPath } from './follow-on-stats.mjs';
 import { domainCheckExample, domainCheckPath, handleDomainCheck } from './domain-check.mjs';
+import { docsExampleParam, docsExampleRequests, docsExampleRoutes, matchesDocsExample } from './docs-example-queries.mjs';
 import { handlePackageCheck, packageCheckDiscovery, packageCheckPath } from './package-check.mjs';
 import { fxRateDescription, fxRateDiscovery, fxRatePath, handleFxRate } from './fx-rate.mjs';
 import { handleIpLookup, handleIpLookupData, ipLookupDataPath, ipLookupExample, ipLookupPath } from './ip-lookup.mjs';
@@ -21,7 +22,7 @@ import { nextRouteDescription } from './next-routes.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
 import { handlePayerCheck, payerCheckDescription, payerCheckPath } from './payer-check.mjs';
 import { payerCheckExample } from './payer-classifications.mjs';
-import { chargeForResult, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
+import { chargeForResult, copyPaidRequestContext, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { handleRouteRequest, internalRouteRequestsPath, routeRequestPath } from './route-requests.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
@@ -95,7 +96,11 @@ function x402Discovery(request, url) {
     url.origin + capybaraBodyPath + '?agent=example-agent',
     url.origin + capybaraExitPath + '?' + capybaraTrip,
     url.origin + capybaraTipPath + '?' + capybaraTrip + '&amount=0.01',
-  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription }, paid_answer: nextRouteDescription }, null, 2) + '\n';
+  ], docs_examples: [...docsExampleRoutes.values()].map((example) => {
+    const { pathname, search } = new URL(example);
+    return new URL(pathname + search, url.origin).href;
+  }),
+  resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
   } });
@@ -205,6 +210,13 @@ const site = {
       return Response.redirect(url, 308);
     }
     const { pathname } = url;
+    if (!request.body && url.searchParams.has(docsExampleParam) && matchesDocsExample(url)) {
+      const original = request.url;
+      url.searchParams.delete(docsExampleParam);
+      const normalized = copyPaidRequestContext(request, new Request(url, request));
+      docsExampleRequests.set(normalized, original);
+      request = normalized;
+    }
     if (pathname === contestPayoutPath) return ledgerTokenError(request, env) ?? readContestPayouts(request, env);
     if (contestPaths.includes(pathname)) return handleContest(request, env, pathname);
     if (pathname === apiCatalogPath) return readApiCatalog(request);

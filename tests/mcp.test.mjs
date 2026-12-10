@@ -205,6 +205,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual((await call('get_offer', { id: 'base-gas' })).structuredContent, baseGas);
   const gasLink = (await call('get_base_gas_link', {})).structuredContent;
   assert.equal(gasLink.url, baseGas.example_url);
+  assert.equal(gasLink.docs_example_url, baseGas.docs_example_url);
   assert.deepEqual(gasLink.prepaid, baseGas.prepaid);
   assert.equal(gasLink.amount_usdc, baseGas.alternative_payment.amount);
   assert.equal(gasLink.amount_ousd, baseGas.payment.amount);

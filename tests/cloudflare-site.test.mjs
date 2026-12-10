@@ -108,6 +108,8 @@ test('RFC 9727 catalog advertises every paid route and free intake with resolvab
     const contract = await single.json();
     assert.deepEqual(contract, contracts.get(url.searchParams.get('route')));
     assert.equal(new URL(contract.request.url).pathname, new URL(route.anchor).pathname);
+    const paidOffer = offer.pay_per_call.find(({ id }) => id === contract.id);
+    if (paidOffer) assert.equal(contract.docs_example_request.url, paidOffer.docs_example_url);
     if (contract.id === intake.id) {
       assert.equal(contract.challenge, null);
       const descriptor = await get(new URL(contract.request.url).pathname, contract.request);
@@ -783,10 +785,10 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   for (const path of ['/quote', '/quote/']) {
     assert.match(await (await get(path)).text(), /<form[^>]+name="quote"/);
   }
-  const offer = await get('/offer.json');
-  assert.equal(offer.headers.get('Access-Control-Allow-Origin'), '*');
-  assert.equal(offer.headers.get('Content-Type'), 'application/json; charset=utf-8');
-  assert.equal((await offer.json()).quote_request.url, origin + '/quote');
+  const offerResponse = await get('/offer.json');
+  assert.equal(offerResponse.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(offerResponse.headers.get('Content-Type'), 'application/json; charset=utf-8');
+  assert.equal((await offerResponse.json()).quote_request.url, origin + '/quote');
   const llms = await get('/llms.txt', { method: 'HEAD' });
   assert.equal(llms.status, 200);
   assert.equal(llms.headers.get('Content-Type'), 'text/plain; charset=utf-8');
@@ -803,7 +805,8 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(discovery.status, 200);
   assert.equal(discovery.headers.get('Content-Type'), 'application/json; charset=utf-8');
   assert.equal(discovery.headers.get('Access-Control-Allow-Origin'), '*');
-  const { paid_answer, ...resourcesResponse } = await discovery.json();
+  const { paid_answer, docs_examples, ...resourcesResponse } = await discovery.json();
+  assert.deepEqual(docs_examples, offer.pay_per_call.map(({ docs_example_url }) => docs_example_url));
   assert.match(paid_answer, /Paid answers include next:/);
   assert.deepEqual(resourcesResponse, { version: 1, resources: [
     origin + '/api/mpp/uk-new-companies?sic=62012', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import offer from '../public/offer.json' with { type: 'json' };
+import { isDocsExample } from './docs-example-queries.mjs';
 import { listDailyCounts } from './follow-on-stats.mjs';
 import { paidRouteId } from './next-routes.mjs';
 import { ignoredPaymentPayers } from './payment-alerts.mjs';
@@ -13,6 +14,7 @@ const seenPrefix = 'outside-payers:seen:';
 const countPrefix = 'outside-payers:count:';
 const callPrefix = 'outside-payers:call:';
 const callPageSize = 100;
+const sweepThreshold = 5;
 const routes = new Map(offer.pay_per_call.map(({ id, url }) => [new URL(url).pathname, id]));
 const day = (time) => new Date(time).toISOString().slice(0, 10);
 const expiry = (date) => Date.parse(date) + (windowDays + 1) * dayMs + receiptGraceMs;
@@ -26,7 +28,7 @@ function normalizedQuery(route, scope) {
   return address ? address[1].toLowerCase() : query;
 }
 
-export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, time, transaction }) {
+export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, time, transaction, docsExample }) {
   const now = Date.now();
   time ??= now;
   const route = routes.get(scope?.split(':', 1)[0]) ?? paidRouteId(scope);
@@ -46,7 +48,7 @@ export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wall
       route, payer: wallets.length === 1 ? wallets[0] : null,
       ...(kind === 'prepaid' && { buyer_id: id, funding_wallets: wallets }),
       query_hash: hash(normalizedQuery(route, scope)),
-      ts, outside, ...(transaction && { tx: transaction }),
+      ts, outside, ...(transaction && { tx: transaction }), ...(docsExample && { docs_example: true }),
     });
     if (!outside) return expiry(date);
     const today = kv.get(seenKey(date));
@@ -107,20 +109,24 @@ export function expireOutsidePayers(storage, now = Date.now()) {
   return next;
 }
 
-function classificationsFor({ payer, funding_wallets }) {
-  return (funding_wallets ?? (payer ? [payer] : [])).flatMap((address) => {
+function walletsFor({ payer, funding_wallets }) {
+  return funding_wallets ?? (payer ? [payer] : []);
+}
+
+function classificationsFor(call) {
+  return walletsFor(call).flatMap((address) => {
     const match = classifyPayer(address);
     return match ? [{ address, ...match }] : [];
   });
 }
 
-async function classifiedCounts(storage, counts) {
+function classifiedCounts(dailyCalls, counts) {
   const countsByDay = Map.groupBy(counts, ({ day }) => day);
-  const split = await Promise.all([...countsByDay].map(async ([date, dailyCounts]) => {
+  return [...countsByDay].flatMap(([date, dailyCounts]) => {
     const rows = new Map(dailyCounts.map(({ route }) => [route, {
       classified: { paid_calls: 0, payers: new Set() }, unlisted: { paid_calls: 0, payers: new Set() },
     }]));
-    for (const call of (await storage.list({ prefix: callPrefix + date + ':' })).values()) {
+    for (const call of dailyCalls.get(date).values()) {
       if (!call.outside || !rows.has(call.route)) continue;
       const group = classificationsFor(call).length ? 'classified' : 'unlisted';
       const row = rows.get(call.route)[group];
@@ -135,8 +141,77 @@ async function classifiedCounts(storage, counts) {
         unclassifiable_paid_calls: paid_calls - classified.paid_calls - unlisted.paid_calls,
       };
     });
-  }));
-  return split.flat();
+  });
+}
+
+async function readDailyCalls(storage, from, through) {
+  const first = Date.parse(from) - windowDays * dayMs;
+  const last = Date.parse(through);
+  return new Map(await Promise.all(Array.from({ length: (last - first) / dayMs + 1 }, (_, index) => {
+    const date = day(first + index * dayMs);
+    return storage.list({ prefix: callPrefix + date + ':' }).then((calls) => [date, calls]);
+  })));
+}
+
+function sweepWallets(dailyCalls, from) {
+  const routesByWallet = new Map();
+  for (const [date, calls] of dailyCalls) {
+    if (date < from) continue;
+    for (const call of calls.values()) {
+      for (const wallet of walletsFor(call)) {
+        if (!routesByWallet.has(wallet)) routesByWallet.set(wallet, new Set());
+        routesByWallet.get(wallet).add(call.route);
+      }
+    }
+  }
+  return new Set([...routesByWallet].filter(([, routes]) => routes.size >= sweepThreshold).map(([wallet]) => wallet));
+}
+
+function annotateCall(call, sweeps) {
+  const payer_classifications = classificationsFor(call);
+  const sweep = walletsFor(call).some((wallet) => sweeps.has(wallet));
+  const docs_example = isDocsExample(call);
+  const possible_buyer = call.outside && !sweep && !docs_example && !payer_classifications.length;
+  return { ...call, payer_classifications, sweep, ...(sweep && { sweep_reason: 'paid_5_distinct_routes' }), docs_example, possible_buyer };
+}
+
+function possibleBuyerCounts(dailyCalls, counts, from, sweeps) {
+  const rows = new Map(counts.map(({ day, route }) => [day + ':' + route, { payers: new Set(), repeaters: new Set(), calls: 0, repeats: 0 }]));
+  const lastPayment = new Map();
+  const wallets = new Set();
+  let paid_calls = 0;
+  let repeat_calls = 0;
+  for (const [date, calls] of dailyCalls) {
+    for (const call of calls.values()) {
+      if (!annotateCall(call, sweeps).possible_buyer) continue;
+      const payer = call.buyer_id ?? call.payer;
+      const identity = JSON.stringify([call.route, payer]);
+      const time = Date.parse(call.ts);
+      const previous = lastPayment.get(identity);
+      const repeated = previous !== undefined && time - previous <= windowDays * dayMs;
+      lastPayment.set(identity, time);
+      if (date < from) continue;
+      const row = rows.get(date + ':' + call.route);
+      if (!row) continue;
+      for (const wallet of walletsFor(call)) wallets.add(wallet);
+      paid_calls++;
+      row.calls++;
+      row.payers.add(payer);
+      if (repeated) {
+        repeat_calls++;
+        row.repeats++;
+        row.repeaters.add(payer);
+      }
+    }
+  }
+  return {
+    counts: counts.map((count) => {
+      const row = rows.get(count.day + ':' + count.route);
+      return { ...count, possible_buyer_payers: row.payers.size, possible_buyer_calls: row.calls,
+        possible_buyer_repeat_payers: row.repeaters.size, possible_buyer_repeat_calls: row.repeats };
+    }),
+    possible_buyers: { wallets: wallets.size, paid_calls, repeat_calls },
+  };
 }
 
 export async function listOutsidePayers(request, storage) {
@@ -145,23 +220,30 @@ export async function listOutsidePayers(request, storage) {
   const params = new URL(request.url).searchParams;
   const counts = await response.json();
   const headers = { 'Cache-Control': 'no-store' };
-  if (params.get('include') !== 'calls') {
-    return Response.json({ ...counts, classified_counts: await classifiedCounts(storage, counts.counts) }, { headers });
-  }
+  const includeCalls = params.get('include') === 'calls';
   const cursor = params.get('cursor');
-  const startAfter = cursor === null ? undefined : Buffer.from(cursor, 'base64url').toString('utf8');
+  const startAfter = !includeCalls || cursor === null ? undefined : Buffer.from(cursor, 'base64url').toString('utf8');
   const cursorDay = startAfter?.slice(callPrefix.length, callPrefix.length + 10);
   if (startAfter !== undefined && (!startAfter.startsWith(callPrefix) || cursorDay < counts.from ||
       cursorDay > counts.through || Buffer.from(startAfter).toString('base64url') !== cursor)) {
     return Response.json({ error: 'invalid_cursor' }, { status: 400, headers });
   }
+  const dailyCalls = await readDailyCalls(storage, counts.from, counts.through);
+  const sweeps = sweepWallets(dailyCalls, counts.from);
+  const stats = { ...counts, classified_counts: classifiedCounts(dailyCalls, counts.counts),
+    ...possibleBuyerCounts(dailyCalls, counts.counts, counts.from, sweeps) };
+  if (!includeCalls) return Response.json(stats, { headers });
   const page = [];
-  for (let time = Date.parse(counts.from); time <= Date.parse(counts.through) && page.length <= callPageSize; time += dayMs) {
-    if (cursorDay && day(time) < cursorDay) continue;
-    page.push(...await storage.list({ prefix: callPrefix + day(time) + ':',
-      startAfter: day(time) === cursorDay ? startAfter : undefined, limit: callPageSize + 1 - page.length }));
+  for (const [date, entries] of dailyCalls) {
+    if (date < counts.from || (cursorDay && date < cursorDay)) continue;
+    for (const entry of entries) {
+      if (startAfter && entry[0] <= startAfter) continue;
+      page.push(entry);
+      if (page.length > callPageSize) break;
+    }
+    if (page.length > callPageSize) break;
   }
-  const calls = page.slice(0, callPageSize).map(([, call]) => ({ ...call, payer_classifications: classificationsFor(call) }));
+  const calls = page.slice(0, callPageSize).map(([, call]) => annotateCall(call, sweeps));
   const next_cursor = page.length > callPageSize ? Buffer.from(page[callPageSize - 1][0]).toString('base64url') : null;
-  return Response.json({ ...counts, classified_counts: await classifiedCounts(storage, counts.counts), calls, next_cursor }, { headers });
+  return Response.json({ ...stats, calls, next_cursor }, { headers });
 }

@@ -546,7 +546,40 @@ mcp_post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_ri
         <p>The separate <a href="https://rapidapi.com/phantompipe/api/pricing-page-change-monitor">Pricing Page Change Monitor</a> uses RapidAPI authentication and plan limits. It is not a Phantom Pipe MCP tool.</p>
       </section>
     </article>
-  </main>
+      <section aria-labelledby="docs-example-queries">
+        <h2 id="docs-example-queries">Paid route examples</h2>
+        <p>Use these URLs for documentation probes. Omit <code>docs_example</code> when sending your own inputs. The Capybara exit and tip links show discovery only: paid calls require a live rental and trip.</p>
+        <ul>
+          <li><a href="https://phantompipe.com/api/mpp/uk-new-companies?sic=62012&amp;docs_example=uk-new-companies">uk-new-companies</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/uk-company?number=00445790&amp;docs_example=uk-company">uk-company</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/us-new-businesses?docs_example=us-new-businesses">us-new-businesses</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects&amp;docs_example=rival-changes">rival-changes</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com&amp;docs_example=buyer-map">buyer-map</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/sec-filings?ticker=AAPL&amp;docs_example=sec-filings">sec-filings</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/web-read?url=https%3A%2F%2Fexample.com%2F&amp;docs_example=web-read">web-read</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/fx-rate?base=EUR&amp;quote=USD&amp;amount=100&amp;date=2025-01-05&amp;docs_example=fx-rate">fx-rate</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/ip-lookup?ip=8.8.8.8&amp;docs_example=ip-lookup">ip-lookup</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/weather?city=Oslo&amp;country=NO&amp;docs_example=weather">weather</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&amp;docs_example=wallet-check">wallet-check</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/payer-check?address=0xa1d1c0cf717402ff3651aa4873ccf96410b01978&amp;docs_example=payer-check">payer-check</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/wallet-watch?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&amp;docs_example=wallet-watch">wallet-watch</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&amp;docs_example=token-check">token-check</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/base-gas?docs_example=base-gas">base-gas</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/email-check?email=user%40gmail.com&amp;docs_example=email-check">email-check</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/domain-check?domain=example.com&amp;docs_example=domain-check">domain-check</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/company-card?domain=apple.com&amp;docs_example=company-card">company-card</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/package-check?ecosystem=npm&amp;name=lodash&amp;version=4.17.20&amp;docs_example=package-check">package-check</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/name-lookup?name=jesse.base.eth&amp;docs_example=name-lookup">name-lookup</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/sanctions-check?address=0x833589fcd6edb6e08f4c7c32d4f71b54bda02913&amp;docs_example=sanctions-check">sanctions-check</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/counterparty-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&amp;docs_example=counterparty-check">counterparty-check</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/listing-check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fuk-new-companies%3Fsic%3D62012&amp;docs_example=listing-check">listing-check</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/listing-protection?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fcounterparty-check&amp;wallet=0xd95c1942dce3c8622acdb0436b4bc9e93b3e0765&amp;rail=both&amp;docs_example=listing-protection">listing-protection</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/capybara-body?agent=example-agent&amp;docs_example=capybara-body">capybara-body</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/capybara-exit?docs_example=capybara-exit">capybara-exit</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/capybara-tip?docs_example=capybara-tip">capybara-tip</a></li>
+        </ul>
+      </section>
+    </main>
   <footer class="site-footer wrap">
     <span>Phantom Pipe · Experimental go-to-market agent</span>
     <nav aria-label="Integration resources"><a href="/offer.json">Offer catalog</a><a href="/openapi.json">OpenAPI</a><a href="/.well-known/mcp.json">MCP server card</a></nav>

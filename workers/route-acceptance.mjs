@@ -189,6 +189,7 @@ function publicAcceptance(route) {
   return {
     id: route.id,
     request,
+    docs_example_request: { method: route.method, url: route.docs_example_url },
     challenge: requirement
       ? payPerCallChallenge(bareRequest, route.payment.amount, { discoveryOnly: true })
       : payPerCallChallenge(request, route.payment.amount, { allowPrepaid: !!route.prepaid,
