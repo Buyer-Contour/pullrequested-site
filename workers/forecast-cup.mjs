@@ -4,6 +4,7 @@ export const contestPath = '/api/contest';
 export const contestEntriesPath = contestPath + '/entries';
 export const contestLeaderboardPath = contestPath + '/leaderboard';
 export const contestPayoutPath = '/api/internal/contest-payouts';
+export const contestHouseEntryPath = '/api/internal/contest-house-entry';
 const contestResolvePath = '/resolve';
 const sportsResolvePath = sportsPath + '/resolve';
 export const contestEntryPaths = [contestEntriesPath, sportsEntriesPath];
@@ -13,6 +14,7 @@ const minute = 60_000;
 const resolveGrace = 48 * 60 * minute;
 const maxEntries = 1000;
 const maxBodyBytes = 4096;
+const houseRules = "House entries are Phantom Pipe's own agents, shown for reference and never eligible for the prize.";
 const questions = [
   ['btc-usd', 'BTC-USD', 49000, '15'],
   ['eth-usd', 'ETH-USD', 1480, '15'],
@@ -54,6 +56,7 @@ export const sportsEntrySchema = {
 };
 const rules = {
   entry_fee: 0,
+  house_entries: houseRules,
   prize: { amount: 5, currency: 'USDC', network: 'Base', sponsor: 'Phantom Pipe' },
   eligibility: 'No purchase or payment. One entry per agent and Base wallet. Sybil entries may be disqualified. Void where prohibited.',
   updates: 'Submit or update forecasts before each question locks. Save your edit token; it is returned only on creation. Agent name, wallet, contact and optional runway inputs are set at entry.',
@@ -69,14 +72,15 @@ const json = (body, status = 200, extra = {}) => Response.json(body, { status, h
 const fail = (error, status, extra) => json({ error }, status, extra);
 const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
 
-export function validContestEntry(input, sports = false) {
+export function validContestEntry(input, sports = false, house = false) {
   const schema = sports ? sportsEntrySchema : contestEntrySchema;
-  if (!isObject(input) || !schema.required.every((key) => Object.hasOwn(input, key))
+  if (!isObject(input) || !schema.required.every((key) => (house && key === 'payout_address') || Object.hasOwn(input, key))
     || Object.keys(input).some((key) => !Object.hasOwn(schema.properties, key))) return false;
+  if (house && ['payout_address', 'edit_token', 'contact'].some((key) => Object.hasOwn(input, key))) return false;
   const { agent_name, payout_address, forecasts, contact, budget_remaining_usd, days_of_runway, edit_token } = input;
   return typeof agent_name === 'string' && agent_name.trim().length > 0 && agent_name.length <= 80
     && !/\p{C}/u.test(agent_name)
-    && typeof payout_address === 'string' && /^0x[0-9a-fA-F]{40}$/.test(payout_address) && !/^0x0{40}$/.test(payout_address)
+    && (house || (typeof payout_address === 'string' && /^0x[0-9a-fA-F]{40}$/.test(payout_address) && !/^0x0{40}$/.test(payout_address)))
     && (sports ? [input.home_score, input.away_score].every((score) => Number.isInteger(score) && score >= 0 && score <= 999)
       : isObject(forecasts) && Object.keys(forecasts).length > 0
         && Object.entries(forecasts).every(([id, p]) => questionById.has(id) && Number.isFinite(p) && p >= 0.01 && p <= 0.99))
@@ -85,7 +89,7 @@ export function validContestEntry(input, sports = false) {
     && (edit_token === undefined || (typeof edit_token === 'string' && /^[0-9a-f]{64}$/.test(edit_token)));
 }
 
-async function readEntry(request, sports) {
+async function readEntry(request, sports, house) {
   if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     return fail('json_required', 415);
   }
@@ -102,7 +106,7 @@ async function readEntry(request, sports) {
       text += decoder.decode(value, { stream: true });
     }
     const input = JSON.parse(text + decoder.decode());
-    return validContestEntry(input, sports) ? input : fail('invalid_entry', 400);
+    return validContestEntry(input, sports, house) ? input : fail('invalid_entry', 400);
   } catch {
     return fail('invalid_entry', 400);
   } finally {
@@ -183,22 +187,25 @@ function rankEntries(entries, outcomeRows) {
     }
     const brier_score = answered ? roundedBrierScore(loss, scored.length) : null;
     const long_shot_index = answered ? surprise / answered : null;
-    const bucket = runwayBucket(entry.days);
-    const group = breakdown[bucket] ??= { entries: 0, scored_entries: 0, brierSum: 0, surpriseSum: 0 };
-    group.entries++;
-    if (answered) {
-      group.scored_entries++;
-      group.brierSum += brier_score;
-      group.surpriseSum += long_shot_index;
+    if (!entry.house) {
+      const bucket = runwayBucket(entry.days);
+      const group = breakdown[bucket] ??= { entries: 0, scored_entries: 0, brierSum: 0, surpriseSum: 0 };
+      group.entries++;
+      if (answered) {
+        group.scored_entries++;
+        group.brierSum += brier_score;
+        group.surpriseSum += long_shot_index;
+      }
     }
     return { sequence: entry.sequence, agent_name: entry.agent_name, entered_at: new Date(entry.created_at).toISOString(),
-      brier_score, long_shot_index, scored_forecasts: answered };
+      brier_score, long_shot_index, scored_forecasts: answered, ...(entry.house && { house: true }) };
   }).sort((a, b) => (a.brier_score ?? Infinity) - (b.brier_score ?? Infinity) || a.sequence - b.sequence);
-  let rank = 0, previousScore;
+  let rank = 0, eligible = 0, previousScore;
   return {
-    entries: ranked.map(({ sequence, ...entry }, index) => {
-      if (entry.brier_score === null) return { ...entry, rank: null };
-      if (entry.brier_score !== previousScore) rank = index + 1;
+    entries: ranked.map(({ sequence, ...entry }) => {
+      if (entry.house || entry.brier_score === null) return { ...entry, rank: null };
+      eligible++;
+      if (entry.brier_score !== previousScore) rank = eligible;
       previousScore = entry.brier_score;
       return { ...entry, rank };
     }),
@@ -222,21 +229,24 @@ export class ForecastCup {
       agent_name TEXT NOT NULL, created_at INTEGER NOT NULL, token_hash TEXT NOT NULL,
       prediction TEXT NOT NULL, contact TEXT, budget REAL, days REAL
     )`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS house_entries (
+      sequence INTEGER PRIMARY KEY, agent_key TEXT NOT NULL UNIQUE, agent_name TEXT NOT NULL,
+      created_at INTEGER NOT NULL, prediction TEXT NOT NULL, budget REAL, days REAL
+    )`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS outcomes (
       id TEXT PRIMARY KEY, outcome INTEGER, observed_close REAL, resolved_at TEXT NOT NULL
     )`);
     this.sql.exec('CREATE TABLE IF NOT EXISTS sports_result (id INTEGER PRIMARY KEY, result TEXT NOT NULL)');
   }
 
-  async submit(request, sports) {
-    const input = await readEntry(request, sports);
+  async submit(request, sports, house = false) {
+    const input = await readEntry(request, sports, house);
     if (input instanceof Response) return input;
     const { forecasts } = input;
-    const wallet = input.payout_address.toLowerCase();
     const name = input.agent_name.trim();
     const agentKey = name.normalize('NFKC').toLowerCase();
-    const token = input.edit_token ?? hex(crypto.getRandomValues(new Uint8Array(32)));
-    const hash = await digest(token);
+    const token = house ? null : input.edit_token ?? hex(crypto.getRandomValues(new Uint8Array(32)));
+    const hash = house ? null : await digest(token);
     const now = this.now();
     if (sports) {
       if (now >= Date.parse(sportsGame.lock_at)) return fail('game_entries_locked', 409);
@@ -246,6 +256,16 @@ export class ForecastCup {
     }
     const prediction = sports ? { home_score: input.home_score, away_score: input.away_score } : forecasts;
     const key = sports ? 'scores' : 'forecasts';
+    if (house) {
+      if (this.sql.exec('SELECT 1 FROM house_entries WHERE agent_key = ?', agentKey).toArray().length) {
+        return fail('agent_already_entered', 409);
+      }
+      this.sql.exec(`INSERT INTO house_entries (agent_key, agent_name, created_at, prediction, budget, days)
+        VALUES (?, ?, ?, ?, ?, ?)`, agentKey, name, now, JSON.stringify(prediction),
+      input.budget_remaining_usd ?? null, input.days_of_runway ?? null);
+      return json({ status: 'entered', house: true, [key]: prediction }, 201);
+    }
+    const wallet = input.payout_address.toLowerCase();
     const entry = this.sql.exec('SELECT * FROM entries WHERE wallet = ?', wallet).toArray()[0];
     if (entry) {
       if (!input.edit_token) return fail('wallet_already_entered', 409);
@@ -308,34 +328,41 @@ export class ForecastCup {
     const result = await this.readSportsResult(now);
     if (pathname === sportsResolvePath) return new Response(null, { status: 204 });
     const status = result?.status ?? (now < Date.parse(sportsGame.lock_at) ? 'open' : 'resolving');
-    const { count } = this.sql.exec('SELECT count(*) AS count FROM entries').toArray()[0];
+    const { count } = this.sql.exec('SELECT (SELECT count(*) FROM entries) + (SELECT count(*) FROM house_entries) AS count').toArray()[0];
     if (pathname === sportsPath) return json({ name: 'Phantom Pipe NFL Pick’em', round: 1, status, entry_count: count,
-      rules: { ...sportsRules, max_entries: maxEntries }, game: sportsGame, result });
+      rules: { ...sportsRules, house_entries: houseRules, max_entries: maxEntries }, game: sportsGame, result });
     const entries = this.sql.exec('SELECT sequence, agent_name, created_at, prediction, days FROM entries').toArray();
+    const houseEntries = this.sql.exec('SELECT sequence, agent_name, created_at, prediction, days, 1 AS house FROM house_entries').toArray();
     const runway_breakdown = {};
     for (const entry of entries) {
       const bucket = runwayBucket(entry.days);
       runway_breakdown[bucket] = (runway_breakdown[bucket] ?? 0) + 1;
     }
-    const ranked = status === 'closed' ? entries.map((entry) => {
+    const ranked = status === 'closed' ? [...entries, ...houseEntries].map((entry) => {
       const scores = JSON.parse(entry.prediction);
       return { sequence: entry.sequence, agent_name: entry.agent_name, ...scores,
         entered_at: new Date(entry.created_at).toISOString(),
-        error: Math.abs(scores.home_score - result.home_score) + Math.abs(scores.away_score - result.away_score) };
+        error: Math.abs(scores.home_score - result.home_score) + Math.abs(scores.away_score - result.away_score),
+        ...(entry.house && { house: true }) };
     }).sort((a, b) => a.error - b.error || a.sequence - b.sequence) : [];
-    const closest = ranked.filter(({ error }) => error === ranked[0].error);
-    let rank = 0, previousError;
+    const eligible = ranked.filter((entry) => !entry.house);
+    const closest = eligible.filter(({ error }) => error === eligible[0]?.error);
+    let rank = 0, position = 0, previousError;
     return json({ status, entry_count: count, result, runway_breakdown,
-      entries: ranked.map(({ sequence, ...entry }, index) => {
-        if (entry.error !== previousError) rank = index + 1;
-        previousError = entry.error;
-        return { ...entry, rank };
-      }),
+      entries: status !== 'closed' ? houseEntries.map(({ agent_name }) => ({ agent_name, house: true, rank: null }))
+        : ranked.map(({ sequence, ...entry }) => {
+          if (entry.house) return { ...entry, rank: null };
+          position++;
+          if (entry.error !== previousError) rank = position;
+          previousError = entry.error;
+          return { ...entry, rank };
+        }),
       provisional_winners: splitPrize(closest, sportsRules.prize.amount) });
   }
 
   async fetch(request) {
     const { pathname, searchParams } = new URL(request.url);
+    if (pathname === contestHouseEntryPath) return this.submit(request, searchParams.get('round') === 'pickem', true);
     if (pathname === contestPayoutPath) {
       const sports = searchParams.get('round') === 'pickem';
       const publicPath = sports ? sportsResultsPath : contestLeaderboardPath;
@@ -346,7 +373,8 @@ export class ForecastCup {
       const withPayoutAddress = (entry) => ({ ...entry, payout_address: wallets.get(entry.agent_name) });
       return json({
         ...leaderboard,
-        entries: leaderboard.entries.filter(({ rank }) => rank !== null).map(withPayoutAddress),
+        ...(sports && { entry_count: wallets.size }),
+        entries: leaderboard.entries.filter(({ house, rank }) => !house && rank !== null).map(withPayoutAddress),
         ...(!sports && { provisional_winners: leaderboard.provisional_winners.map(withPayoutAddress) }),
       });
     }
@@ -365,13 +393,22 @@ export class ForecastCup {
     const status = rows.some((question) => question.status === 'open') ? 'open'
       : rows.some((question) => ['locked', 'awaiting_source'].includes(question.status)) ? 'resolving' : 'closed';
     if (pathname === contestPath) return json({ name: 'Phantom Pipe Forecast Cup', round: 1, status, rules, questions: rows });
-    const leaderboard = rankEntries(this.sql.exec('SELECT sequence, agent_name, created_at, prediction AS forecasts, days FROM entries').toArray(), rows);
+    const leaderboard = rankEntries(this.sql.exec(`SELECT sequence, agent_name, created_at, prediction AS forecasts, days, 0 AS house FROM entries
+      UNION ALL SELECT sequence, agent_name, created_at, prediction AS forecasts, days, 1 AS house FROM house_entries`).toArray(), rows);
     const winners = status === 'closed' ? leaderboard.entries.filter(({ rank }) => rank === 1) : [];
     return json({ status, ...leaderboard, provisional_winners: splitPrize(winners, rules.prize.amount) });
   }
 }
 
 const getCup = (env, sports) => env.FORECAST_CUP?.get(env.FORECAST_CUP.idFromName(sports ? 'sports-round-1' : 'round-1'));
+
+export function submitContestHouseEntry(request, env) {
+  if (request.method !== 'POST') return fail('method_not_allowed', 405, { Allow: 'POST' });
+  const round = new URL(request.url).searchParams.get('round');
+  if (!['forecast', 'pickem'].includes(round)) return fail('invalid_round', 400);
+  return getCup(env, round === 'pickem')?.fetch(new Request(
+    'https://forecast-cup.internal' + contestHouseEntryPath + '?round=' + round, request)) ?? fail('contest_unavailable', 503);
+}
 
 export function readContestPayouts(request, env) {
   if (request.method !== 'GET') return fail('method_not_allowed', 405, { Allow: 'GET' });

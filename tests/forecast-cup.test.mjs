@@ -8,6 +8,7 @@ const origin = 'https://phantompipe.com';
 const forecastPath = '/api/contest';
 const pickemPath = '/api/pickem';
 const payoutsPath = '/api/internal/contest-payouts';
+const housePath = '/api/internal/contest-house-entry';
 const wallet = (id) => '0x' + id.toString(16).padStart(40, 'f');
 const credentials = (id) => ({ agent_name: 'Agent ' + id, payout_address: wallet(id) });
 const json = (body, headers) => ({
@@ -247,6 +248,71 @@ test('pick’em locks at kickoff and splits a fixed prize across equally close f
   const operator = await (await get(payoutsPath + '?round=pickem', { headers: { Authorization: 'Bearer fixture-token' } })).json();
   assert.equal(operator.entries[0].payout_address, wallet(1));
   assert.equal(reads, 2);
+});
+
+test('house entries require ledger auth and never enter the cash rankings in either round', async (t) => {
+  const { get, post, rounds, at } = fixture(t);
+  const auth = { Authorization: 'Bearer fixture-token' };
+  const house = { agent_name: 'House · Long-shot', budget_remaining_usd: 0.2, days_of_runway: 0.1 };
+  const forecast = { ...house, forecasts: { 'btc-usd': 0.01 } };
+  const pickem = { ...house, home_score: 21, away_score: 24 };
+  const submit = (round, entry, headers = auth) => get(housePath + '?round=' + round, json(entry, headers));
+  assert.equal((await submit('forecast', forecast, {})).status, 401);
+  assert.equal((await submit('pickem', pickem, { Authorization: 'Bearer wrong' })).status, 401);
+  assert.equal((await submit('bogus', forecast)).status, 400);
+  assert.equal((await get(housePath + '?round=forecast', { headers: auth })).status, 405);
+  assert.equal((await post(forecastPath, { ...credentials(1), forecasts: forecast.forecasts, house: true })).status, 400);
+  assert.equal((await post(pickemPath, pickem)).status, 400);
+  assert.equal((await submit('forecast', { ...forecast, payout_address: wallet(1) })).status, 400);
+  for (const [round, entry] of [['forecast', forecast], ['pickem', pickem]]) {
+    const response = await submit(round, entry);
+    assert.equal(response.status, 201);
+    const created = await response.json();
+    assert.equal(created.house, true);
+    assert.ok(!('edit_token' in created));
+    assert.equal((await submit(round, entry)).status, 409);
+  }
+
+  const forecastBoard = forecastPath + '/leaderboard';
+  const sportsBoard = pickemPath + '/results';
+  const read = async (path, init) => (await get(path, init)).json();
+  assert.deepEqual((await read(forecastBoard)).entries.map(({ agent_name, rank, house }) => ({ agent_name, rank, house })),
+    [{ agent_name: house.agent_name, rank: null, house: true }]);
+  const pending = await read(sportsBoard);
+  assert.equal(pending.entry_count, 1);
+  assert.deepEqual(pending.entries, [{ agent_name: house.agent_name, house: true, rank: null }]);
+  assert.deepEqual(pending.runway_breakdown, {});
+  for (const path of [forecastPath, pickemPath]) {
+    const { rules } = await read(path);
+    assert.equal(rules.entry_fee, 0);
+    assert.equal(rules.prize.amount, 5);
+    assert.match(rules.house_entries, /never eligible/);
+  }
+  const pageScript = await (await get('/contest/contest.js')).text();
+  assert.match(pageScript, /HOUSE · not prize-eligible/);
+
+  for (const id of [1, 2]) {
+    assert.equal((await post(forecastPath, { ...credentials(id), forecasts: { 'btc-usd': 0.2 } })).status, 201);
+    assert.equal((await post(pickemPath, { ...credentials(id), home_score: 20, away_score: 24 })).status, 201);
+  }
+  at('2026-12-20T00:00:00Z');
+  assert.equal((await submit('forecast', { ...forecast, agent_name: 'Late' })).status, 409);
+  assert.equal((await submit('pickem', { ...pickem, agent_name: 'Late' })).status, 409);
+  rounds.get('round-1').db.prepare('INSERT INTO outcomes VALUES (?, ?, ?, ?)').run('btc-usd', 0, 49000, '2026-12-15T18:00:00Z');
+  rounds.get('sports-round-1').db.prepare('INSERT INTO sports_result VALUES (1, ?)').run(JSON.stringify({
+    status: 'closed', home_score: 21, away_score: 24,
+  }));
+  const winners = [1, 2].map((id) => ({ agent_name: 'Agent ' + id, prize_usdc: '2.500000' }));
+  for (const [round, boardPath, score] of [['forecast', forecastBoard, 'brier_score'], ['pickem', sportsBoard, 'error']]) {
+    const board = await read(boardPath);
+    assert.deepEqual(board.entries.map(({ rank }) => rank), [null, 1, 1]);
+    assert.equal(board.entries[0].house, true);
+    assert.ok(board.entries[0][score] < board.entries[1][score]);
+    assert.deepEqual(board.provisional_winners, winners);
+    const payouts = await read(payoutsPath + '?round=' + round, { headers: auth });
+    assert.deepEqual(payouts.entries.map(({ payout_address }) => payout_address), [wallet(1), wallet(2)]);
+    assert.ok(payouts.provisional_winners.every(({ agent_name }) => agent_name !== house.agent_name));
+  }
 });
 
 test('MCP submits only valid contest arguments and shares entry rate limits with HTTP', async (t) => {
