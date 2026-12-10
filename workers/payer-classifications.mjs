@@ -20,6 +20,10 @@ const wallets = new Map([
   ['0xaa34bd941511cc82a19878e2efbe0bd7077e1db3', paidfor('0xd63738cad3ea61df6b6fab3fab6017f479171507ba5936f7390b57005fea682f')],
   ['0x8ec901f7e2710163387d70950f680f1ea2269d15', paidfor('0x55b84952ab575c2cd7dc59215c25f8fe4ec8e6dc8919d9e7f235dd2aace98914', 'low')],
   ['0x35fe83e85f949b7235595a76782296c6c9c3c030', paidfor('0xbf7369bb4de3512386cba66df129ee50af835d6cc5b95813382f90d0a2be9a98')],
+  ['0x171d8021b98c53dcbb3c9c30cbbbeb1b01850fca', entry('grader', 'x402 route sweeper', null, 'medium', [
+    tx('0xc717cd0d3f1a4a8b40e4e9cee31c4794051b59aa74650883ce30ca5f6f5902a1'),
+    tx('0x5b17776c4e45577098066b349d9add22930dafac54a163d1d8add4f1b71c7641'),
+    tx('0xbdedb1662c114557a7c2a1ac890f24ccc28add7b72b6860185feb0d47b337289')])],
   ['0x542ff59e96891f519980dde3eac24e2e853ddeae', ama('AMA Hub cluster funder', '0xd4508e2e1e0c871f42d031c65cab0cf79cbb75fcac96af91211299bb0660295f', '@quinlee')],
   ['0x200bb36b5439d46adb0f72d9ab42f633fb23d61d', ama('AMA Hub cluster poller', '0xd4508e2e1e0c871f42d031c65cab0cf79cbb75fcac96af91211299bb0660295f')],
   ['0xf499d49eb47f99e4ef6cd0f7a071334c6f143643', ama('AMA Hub cluster funder', '0x6347ba4674976067ef605adf590e2e58567cc5ba8baf8467f46f470c4aa807b1')],

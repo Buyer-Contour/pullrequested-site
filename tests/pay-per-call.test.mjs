@@ -4013,6 +4013,7 @@ test('wallet POST settles x402 through CDP only after a complete fallback snapsh
 });
 
 const dec9AuditPayer = '0x35fe83e85f949b7235595a76782296c6c9c3c030';
+const sweepPayer = '0x171d8021b98c53dcbb3c9c30cbbbeb1b01850fca';
 
 test('payer check advertises both rails, settles on CDP once per lookup, and keeps UA hints separate', async (t) => {
   const { env, request } = fixture();
@@ -4094,13 +4095,24 @@ test('payer check advertises both rails, settles on CDP once per lookup, and kee
     'https://basescan.org/tx/0xbf7369bb4de3512386cba66df129ee50af835d6cc5b95813382f90d0a2be9a98',
     'https://github.com/sarmadahsan/x402-audit/blob/main/src/probe/identities.ts',
   ]);
+  const sweepUrl = payerCheckPath + '?address=' + sweepPayer;
+  const sweep = await buy(sweepUrl, quoteFrom(await request(sweepUrl)), 'e');
+  assert.equal(sweep.status, 200);
+  const sweepResult = await sweep.json();
+  assert.equal(sweepResult.known, true);
+  assert.equal(sweepResult.category, 'grader');
+  assert.equal(sweepResult.label, 'x402 route sweeper');
+  assert.equal(sweepResult.operator, null);
+  assert.equal(sweepResult.confidence, 'medium');
+  assert.ok(sweepResult.evidence_links.includes(
+    'https://basescan.org/tx/0xc717cd0d3f1a4a8b40e4e9cee31c4794051b59aa74650883ce30ca5f6f5902a1'));
 });
 
 test('outside payer stats classify already recorded calls and separate classified and unlisted totals', async () => {
   const { env, request } = fixture();
   env.LEDGER_EXPORT_TOKEN = 'test-export-token';
   const ledger = env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
-  for (const payer of [payerCheckExample, payerCheckExample.toUpperCase(), from, internalPayer, dec9AuditPayer]) {
+  for (const payer of [payerCheckExample, payerCheckExample.toUpperCase(), from, internalPayer, dec9AuditPayer, sweepPayer]) {
     const res = await ledger.fetch('https://results.internal' + legacyFollowOnPath, {
       method: 'POST', body: JSON.stringify({ scope: payerCheckPath + ':private input', payer, receipt: crypto.randomUUID() }),
     });
@@ -4110,12 +4122,15 @@ test('outside payer stats classify already recorded calls and separate classifie
   const { classified_counts, calls } = await stats.json();
   const [{ day, ...split }] = classified_counts;
   assert.match(day, /^\d{4}-\d{2}-\d{2}$/);
-  assert.deepEqual(split, { route: 'payer-check', classified_paid_calls: 3, unlisted_paid_calls: 1,
-    classified_payers: 2, unlisted_payers: 1, unclassifiable_paid_calls: 0 });
+  assert.deepEqual(split, { route: 'payer-check', classified_paid_calls: 4, unlisted_paid_calls: 1,
+    classified_payers: 3, unlisted_payers: 1, unclassifiable_paid_calls: 0 });
   assert.equal(calls.find(({ payer }) => payer === payerCheckExample).payer_classifications[0].category, 'canary');
   assert.deepEqual(calls.find(({ payer }) => payer === from).payer_classifications, []);
   assert.equal(calls.find(({ payer }) => payer === internalPayer).payer_classifications[0].category, 'self_traffic');
   assert.equal(calls.find(({ payer }) => payer === dec9AuditPayer).payer_classifications[0].label, 'x402-audit grader');
+  const [sweeper] = calls.find(({ payer }) => payer === sweepPayer).payer_classifications;
+  assert.equal(sweeper.category, 'grader');
+  assert.equal(sweeper.label, 'x402 route sweeper');
 });
 
 test('free wallet report uses a stable opaque URL and updates only after another paid check', async (t) => {
