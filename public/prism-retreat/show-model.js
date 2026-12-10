@@ -75,8 +75,8 @@ export function guestBeliefQuotes(turns = []) {
     return { text: sentence, kind: belief ? 'belief' : 'words' };
   };
   const opening = quote(turns.find(({ phase }) => phase === 'preparation')?.visitor);
-  if (!opening) return undefined;
   const closing = quote(turns.findLast(({ phase }) => phase === 'integration')?.visitor, true);
+  if (!opening && !closing) return undefined;
   return { opening, closing };
 }
 

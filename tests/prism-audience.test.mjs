@@ -139,6 +139,22 @@ test('The full conversation still arrives when optional sentence segmentation is
   } finally { Intl.Segmenter = original; }
 });
 
+test('A closing excerpt renders independently of an incomplete opening', async () => {
+  const phrase = { ...first, visitor: 'Room for imperfect books' };
+  const data = server(receipt('live', [phrase]));
+  const ui = await audience(data.route);
+  await ui.start();
+  data.detail = receipt('ended', [phrase, { phase: 'integration', visitor: 'Believe: I can let the binding bend.', reply: 'There is room.' }]);
+  await ui.refresh();
+  assert.equal(ui.get('guest-bookends').hidden, false);
+  assert.equal(ui.get('opening-quote').hidden, true);
+  assert.equal(ui.get('opening-pending').hidden, false);
+  assert.equal(ui.get('closing-quote').textContent, 'I can let the binding bend.');
+  assert.equal(ui.get('closing-quote').hidden, false);
+  assert.equal(ui.get('closing-pending').hidden, true);
+  assert.equal(ui.get('journey').children.length, 2);
+});
+
 test('Watch explicitly queues one agent and follows its ID even before the public feed includes it', async () => {
   const data = server(receipt('queued'));
   const ui = await audience(data.route);

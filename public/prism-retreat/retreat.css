@@ -35,7 +35,7 @@
 .guest-bookends dd { margin: 0; overflow-wrap: anywhere; font: .9rem/1.5 var(--serif); }
 .guest-bookends q { display: block; white-space: pre-wrap; }
 .guest-bookends q[hidden] { display: none; }
-#closing-pending { color: var(--soft); font-style: italic; }
+#opening-pending, #closing-pending { color: var(--soft); font-style: italic; }
 #retreat-scene { display: block; width: 100%; height: 100%; }
 .scene-vignette { pointer-events: none; position: absolute; inset: 0; background: linear-gradient(#101c192b, transparent 20%, transparent 75%, #101c19a6), linear-gradient(90deg, #101c1955, transparent 25%, transparent 75%, #101c1955); }
 .scene-seats { position: absolute; inset: 0; z-index: 3; pointer-events: none; }

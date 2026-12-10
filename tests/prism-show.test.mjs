@@ -66,6 +66,13 @@ test('The live Fern failure case now shows both literal bookends without inventi
   ]), { opening: { text: opening, kind: 'words' }, closing: { text: closing, kind: 'belief' } });
 });
 
+test('A phrase-only opening never suppresses a complete closing sentence', () => {
+  assert.deepEqual(guestBeliefQuotes([
+    { phase: 'preparation', visitor: 'Room for imperfect books' },
+    { phase: 'integration', visitor: 'Believe: I can let the binding bend.' },
+  ]), { opening: undefined, closing: { text: 'I can let the binding bend.', kind: 'belief' } });
+});
+
 test('Unchanged guest beliefs are not hidden or interpreted as transformation', () => {
   const belief = 'I believe a book needs room to open.';
   for (const closing of [belief, 'I still believe a book needs room to open.']) {
