@@ -4761,6 +4761,11 @@ test('listing protection alarms report broken and recovered checks, listing age,
   let timestamp = new Date(now).toISOString();
   let logs = [];
   const ranges = [];
+  let activeLogRequests = 0;
+  let peakLogRequests = 0;
+  let rpcDeadline;
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', (ms) => ms === 8000 && rpcDeadline ? rpcDeadline.signal : realTimeout(ms));
   let indexAvailable = true;
   const fetcher = t.mock.fn(async (target, init) => {
     assert.equal(init.redirect, 'manual');
@@ -4783,6 +4788,13 @@ test('listing protection alarms report broken and recovered checks, listing age,
       const from = Number(BigInt(params[0].fromBlock));
       const to = Number(BigInt(params[0].toBlock));
       ranges.push([from, to]);
+      peakLogRequests = Math.max(peakLogRequests, ++activeLogRequests);
+      await Promise.resolve();
+      activeLogRequests--;
+      if (rpcDeadline && to !== 0x20000) {
+        rpcDeadline.abort(new DOMException('RPC deadline', 'TimeoutError'));
+        throw rpcDeadline.signal.reason;
+      }
       return Response.json({ jsonrpc: '2.0', id, result: to - from >= 4_000 && logs.length
         ? Array(2_000).fill(logs[0])
         : logs.filter(({ blockNumber }) => Number(BigInt(blockNumber)) >= from && Number(BigInt(blockNumber)) <= to) });
@@ -4811,6 +4823,7 @@ test('listing protection alarms report broken and recovered checks, listing age,
   assert.equal(ranges[0][1], 0x20000);
   assert.equal(ranges.at(-1)[0], 0x20000 - 43199);
   assert.ok(ranges.every(([from, to], i) => to - from < 4_000 && (!i || to + 1 === ranges[i - 1][0])));
+  assert.ok(peakLogRequests > 1 && peakLogRequests <= 4);
   assert.equal(first.watch_token, undefined);
   assert.equal(store.alarmAt, now + dayMs / 4);
 
@@ -4831,7 +4844,7 @@ test('listing protection alarms report broken and recovered checks, listing age,
   assert.equal(risk.current.bazaar.estimated_drop_at, new Date(Date.parse(calledAt) + 30 * dayMs).toISOString());
   assert.equal(risk.current.wallet.status, 'activity_seen');
   assert.equal(risk.current.wallet.latest_transfer.tx_hash, tx);
-  assert.equal(ranges.length, 2);
+  assert.equal(ranges.length, 4);
   assert.match(risk.alerts.at(-1).message, /heads-up from the family/);
   assert.deepEqual(risk.alerts.at(-1).changes.map(({ status }) => status), ['not_402', 'at_risk', 'activity_seen']);
 
@@ -4847,6 +4860,15 @@ test('listing protection alarms report broken and recovered checks, listing age,
   calledAt = undefined;
   await object.alarm();
   assert.equal((await (await poll()).json()).current.bazaar.status, 'age_unknown');
+
+  logs = [];
+  timestamp = new Date(Date.now()).toISOString();
+  rpcDeadline = new AbortController();
+  const partial = await inspectProtection({ url, wallet, rail: 'both' }, { now: Date.now(), fetcher });
+  assert.deepEqual(partial.wallet, {
+    status: 'no_recent_activity', latest_transfer: null,
+    from_block: 0x20000 - 1_999, to_block: 0x20000, through: timestamp,
+  });
   const calls = fetcher.mock.callCount();
   t.mock.timers.tick(Date.parse(purchase.expires_at) - Date.now());
   await object.alarm();

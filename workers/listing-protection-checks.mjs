@@ -6,6 +6,7 @@ const rpcUrl = 'https://base-rpc.publicnode.com';
 const transferTopic = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const hexQuantity = /^0x[0-9a-f]{1,16}$/i;
 const logWindow = 2000n;
+const logConcurrency = 4;
 const asDate = (time) => new Date(time).toISOString();
 
 async function baseActivity(wallet, now, fetcher) {
@@ -30,14 +31,13 @@ async function baseActivity(wallet, now, fetcher) {
   if (through > now + 60_000 || through < now - dayMs / 12) throw new Error('Stale Base head');
   const lastBlock = BigInt(head.number);
   const firstBlock = lastBlock >= 43199n ? lastBlock - 43199n : 0n;
-  let latest = null;
-  for (let end = lastBlock; end >= firstBlock && !latest;) {
-    const start = end - firstBlock < logWindow ? firstBlock : end - logWindow + 1n;
+  async function latestInWindow(start, end) {
     const logs = await rpc('eth_getLogs', [{
       fromBlock: '0x' + start.toString(16), toBlock: '0x' + end.toString(16), address: baseUsdc,
       topics: [transferTopic, null, '0x' + wallet.slice(2).padStart(64, '0')],
     }]);
     if (!Array.isArray(logs)) throw new Error('Invalid Base logs');
+    let latest = null;
     for (const log of logs) {
       if (!hexQuantity.test(log?.blockNumber) || !hexQuantity.test(log?.logIndex) || !/^0x[0-9a-f]{64}$/i.test(log?.data) ||
           !/^0x[0-9a-f]{64}$/i.test(log?.topics?.[1]) ||
@@ -46,8 +46,34 @@ async function baseActivity(wallet, now, fetcher) {
           (!latest || BigInt(log.blockNumber) > BigInt(latest.blockNumber) ||
             (BigInt(log.blockNumber) === BigInt(latest.blockNumber) && BigInt(log.logIndex) > BigInt(latest.logIndex)))) latest = log;
     }
-    end = start - 1n;
+    return latest;
   }
+  let latest = null;
+  let coveredFrom = lastBlock + 1n;
+  scan: for (let end = lastBlock; end >= firstBlock && !signal.aborted;) {
+    const windows = [];
+    while (end >= firstBlock && windows.length < logConcurrency) {
+      const start = end - firstBlock < logWindow ? firstBlock : end - logWindow + 1n;
+      const result = latestInWindow(start, end).then((value) => ({ value }), (error) => ({ error }));
+      windows.push({ start, result });
+      end = start - 1n;
+    }
+    for (const { start, result } of windows) {
+      const outcome = await result;
+      if ('error' in outcome) {
+        const { error } = outcome;
+        if (signal.aborted && coveredFrom <= lastBlock &&
+            (error === signal.reason || error?.name === 'TimeoutError' || error?.name === 'AbortError')) break scan;
+        throw error;
+      }
+      coveredFrom = start;
+      if (outcome.value) {
+        latest = outcome.value;
+        break scan;
+      }
+    }
+  }
+  if (coveredFrom > lastBlock) throw new Error('No Base logs checked');
   let latestTransfer = null;
   if (latest) {
     const block = await rpc('eth_getBlockByNumber', [latest.blockNumber, false]);
@@ -56,7 +82,7 @@ async function baseActivity(wallet, now, fetcher) {
   }
   return {
     status: latest ? 'activity_seen' : 'no_recent_activity', latest_transfer: latestTransfer,
-    from_block: Number(firstBlock), to_block: Number(lastBlock),
+    from_block: Number(coveredFrom), to_block: Number(lastBlock),
     through: asDate(through),
   };
 }
