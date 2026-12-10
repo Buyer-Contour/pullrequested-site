@@ -4,6 +4,9 @@ const { GLTFLoader, RGBELoader, EffectComposer, RenderPass, UnrealBloomPass, Sha
 const $ = (id) => document.getElementById(id);
 const canvas = $('world');
 const labels = $('world-labels');
+const casinoLink = $('casino-scene-link');
+const casinoX = -4.45;
+const casinoZ = -4.15;
 const effectNames = ['euphoria', 'synesthesia', 'sensory_gain', 'flow', 'empathy', 'time_dilation', 'wonder', 'calm'];
 const effectMax = { sensory_gain: 3.5, time_dilation: 5 };
 const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
@@ -33,7 +36,7 @@ async function poll() {
     for (const event of next.events) addEvent(event);
     render();
     const tripping = next.capybaras.filter((capy) => capy.trip).length;
-    text($('world-status'), `${renderer ? 'Live' : 'Live (3D view needs WebGL 2)'} · ${next.capybaras.length} capybaras · ${tripping} on Prism · ${next.rented}/${next.capacity} bodies rented`);
+    text($('world-status'), `${canvas.classList.contains('no-webgl') ? 'Live (3D view unavailable)' : 'Live'} · ${next.capybaras.length} capybaras · ${tripping} on Prism · ${next.rented}/${next.capacity} bodies rented`);
   } catch {
     failures += 1;
     text($('world-status'), failures > 2 ? 'World unavailable, retrying…' : 'Reconnecting…');
@@ -115,7 +118,7 @@ function renderSpotlight(capybaras) {
 
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
 } catch {
   renderer = null;
 }
@@ -131,6 +134,8 @@ if (renderer) {
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
 }
 
 const scene = new THREE.Scene();
@@ -183,6 +188,7 @@ function placeModel(name, { at, size, axis = 'max', rotate = 0, onLoad } = {}) {
       }
     });
     scene.add(holder);
+    renderer.shadowMap.needsUpdate = true;
     onLoad?.(holder);
   });
 }
@@ -204,6 +210,66 @@ const shadowTex = radialTexture([[0, 'rgba(0,0,0,0.85)'], [0.45, 'rgba(0,0,0,0.4
 const glowTex = radialTexture([[0, 'rgba(255,255,255,1)'], [0.25, 'rgba(255,255,255,0.45)'], [1, 'rgba(255,255,255,0)']]);
 const uniformsTime = { value: 0 };
 
+function neonSign(title, glow, core, width, x, y) {
+  const sign = document.createElement('canvas');
+  sign.width = 1024;
+  sign.height = 256;
+  const s = sign.getContext('2d');
+  s.font = 'italic 700 150px Georgia, "Times New Roman", serif';
+  s.textAlign = 'center';
+  s.textBaseline = 'middle';
+  s.shadowColor = glow;
+  s.shadowBlur = 28;
+  s.lineWidth = 14;
+  s.strokeStyle = glow;
+  s.strokeText(title, 512, 128);
+  s.shadowBlur = 0;
+  s.lineWidth = 5;
+  s.strokeStyle = core;
+  s.strokeText(title, 512, 128);
+  const signTex = new THREE.CanvasTexture(sign);
+  signTex.colorSpace = THREE.SRGBColorSpace;
+  const signMat = new THREE.MeshBasicMaterial({ map: signTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  signMat.color.setScalar(2.2);
+  const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(width, width / 4), signMat);
+  signMesh.position.set(x, y, -5.78);
+  scene.add(signMesh);
+  return signMesh;
+}
+
+const casinoMeshes = [];
+
+function buildCasino() {
+  const sign = neonSign('Casino', '#53ff9a', '#e1ffeb', 3.35, casinoX, 3.45);
+  sign.material.color.setScalar(1.2);
+  casinoMeshes.push(sign);
+  const light = new THREE.PointLight(0x87ffb1, 7, 4, 2);
+  light.position.set(casinoX, 2.35, -4.8);
+  scene.add(light);
+
+  const wood = new THREE.MeshStandardMaterial({ color: 0x592f1f, roughness: 0.45 });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xc9984b, metalness: 0.55, roughness: 0.4 });
+  const felt = new THREE.MeshStandardMaterial({ color: 0x08733f, roughness: 1, emissive: 0x0a512b, emissiveIntensity: 0.3 });
+  const redChip = new THREE.MeshStandardMaterial({ color: 0xb8313c, roughness: 0.65 });
+  const creamChip = new THREE.MeshStandardMaterial({ color: 0xffdf9d, roughness: 0.65 });
+  function disk(material, radius, height, y, depth = 1, dx = 0, dz = 0) {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 32), material);
+    mesh.scale.z = depth;
+    mesh.position.set(casinoX + dx, y, casinoZ + dz);
+    mesh.castShadow = mesh.receiveShadow = true;
+    scene.add(mesh);
+    casinoMeshes.push(mesh);
+  }
+  disk(brass, 0.48, 0.08, 0.05, 0.8);
+  disk(wood, 0.19, 0.76, 0.45);
+  disk(brass, 1.02, 0.09, 0.84, 0.64);
+  disk(wood, 1.08, 0.15, 0.93, 0.66);
+  disk(felt, 0.97, 0.02, 1.01, 0.62);
+  for (const [x, z, count] of [[-0.44, 0.04, 4], [-0.29, 0.03, 2], [0.44, -0.04, 3]]) {
+    for (let i = 0; i < count; i++) disk(i % 2 ? creamChip : redChip, 0.065, 0.024, 1.032 + i * 0.024, 1, x, z);
+  }
+}
+
 function buildWorld() {
   new RGBELoader().load(`${ASSETS}hdri/cobblestone_street_night.hdr`, (hdr) => {
     hdr.mapping = THREE.EquirectangularReflectionMapping;
@@ -220,32 +286,10 @@ function buildWorld() {
   wall.position.set(0, 3.5, -6.05);
   wall.receiveShadow = true;
   scene.add(wall);
+  buildCasino();
 
   // neon sign over the bar
-  const sign = document.createElement('canvas');
-  sign.width = 1024;
-  sign.height = 256;
-  const s = sign.getContext('2d');
-  s.font = 'italic 700 150px Georgia, "Times New Roman", serif';
-  s.textAlign = 'center';
-  s.textBaseline = 'middle';
-  s.shadowColor = '#ff4fc8';
-  s.shadowBlur = 28;
-  s.lineWidth = 14;
-  s.strokeStyle = '#ff5fcf';
-  s.strokeText('Prism Bar', 512, 128);
-  s.shadowBlur = 0;
-  s.lineWidth = 5;
-  s.strokeStyle = '#fff4fc';
-  s.strokeText('Prism Bar', 512, 128);
-  const signTex = new THREE.CanvasTexture(sign);
-  signTex.colorSpace = THREE.SRGBColorSpace;
-  const signMat = new THREE.MeshBasicMaterial({ map: signTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-  signMat.color.setScalar(2.2);
-  const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.1), signMat);
-  signMesh.position.set(0, 4.0, -5.78);
-  scene.add(signMesh);
-  neon.sign = signMat;
+  neon.sign = neonSign('Prism Bar', '#ff5fcf', '#fff4fc', 4.4, 0, 4).material;
   const signLight = new THREE.PointLight(0xff5fcf, 6, 7, 2);
   signLight.position.set(0, 3.9, -5.2);
   scene.add(signLight);
@@ -476,8 +520,6 @@ function makeRig(id, name, hue, fur) {
   const geo = new THREE.PlaneGeometry(1, 1, 24, 12);
   geo.translate(0, 0.5, 0);
   const mesh = new THREE.Mesh(geo, material);
-  mesh.castShadow = true;
-  mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: textures.stand, alphaTest: 0.5 });
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.75 }));
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.015;
@@ -494,6 +536,7 @@ function makeRig(id, name, hue, fur) {
   scene.add(group);
   const tag = document.createElement('div');
   tag.className = 'capy-tag';
+  tag.setAttribute('aria-hidden', 'true');
   const dot = document.createElement('i');
   dot.style.background = `hsl(${hue} 75% 60%)`;
   const label = document.createElement('span');
@@ -501,6 +544,7 @@ function makeRig(id, name, hue, fur) {
   tag.append(dot, label);
   const bubble = document.createElement('div');
   bubble.className = 'capy-thought';
+  bubble.setAttribute('aria-hidden', 'true');
   bubble.hidden = true;
   labels?.append(tag, bubble);
   return {
@@ -516,9 +560,7 @@ function setPose(rig, pose, now) {
   rig.settle = 1;
   const info = manifest[pose] ?? { w: 720, h: 480, mean: [0.5, 0.4, 0.3] };
   rig.material.map = textures[pose];
-  rig.mesh.customDepthMaterial.map = textures[pose];
   rig.material.needsUpdate = true;
-  rig.mesh.customDepthMaterial.needsUpdate = true;
   rig.uniforms.uMean.value.set(...info.mean.map(toLinear));
   const width = poseWidth[pose] ?? 1.3;
   rig.size = [width, width * (info.h / info.w)];
@@ -554,7 +596,7 @@ function ensureRigs() {
       scene.remove(rig.group);
       rig.group.traverse((node) => {
         node.geometry?.dispose();
-        for (const material of [node.material, node.customDepthMaterial]) material?.dispose();
+        node.material?.dispose();
       });
       rig.tag.remove();
       rig.bubble.remove();
@@ -665,7 +707,16 @@ function placeLabels(entries, now) {
   const width = labels.clientWidth;
   const height = labels.clientHeight;
   if (!width) return;
-  const boxes = [];
+  tmp.set(casinoX, 1.8, casinoZ).project(camera);
+  const casinoW = casinoLink.offsetWidth;
+  const casinoH = casinoLink.offsetHeight;
+  const casinoBox = {
+    x: Math.max(4, Math.min(width - casinoW - 4, (tmp.x * 0.5 + 0.5) * width - casinoW / 2)),
+    y: (-tmp.y * 0.5 + 0.5) * height - casinoH / 2,
+    w: casinoW, h: casinoH,
+  };
+  casinoLink.style.transform = `translate(${casinoBox.x.toFixed(1)}px, ${casinoBox.y.toFixed(1)}px)`;
+  const boxes = [casinoBox];
   const sorted = entries.sort((a, b) => b.screen.y - a.screen.y);
   for (const entry of sorted) {
     const { rig, screen } = entry;
@@ -732,15 +783,15 @@ function setupPost() {
 function resize() {
   const width = canvas.clientWidth || 1000;
   const height = Math.round(width * 0.64);
-  if (canvas.width === Math.round(width * renderer.getPixelRatio()) && canvas.height === Math.round(height * renderer.getPixelRatio())) return;
+  if (canvas.width === Math.floor(width * renderer.getPixelRatio()) && canvas.height === Math.floor(height * renderer.getPixelRatio())) return;
   renderer.setSize(width, height, false);
   composer.setSize(width, height);
-  grade.uniforms.uRes.value.set(width * renderer.getPixelRatio(), height * renderer.getPixelRatio());
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
 }
 
 let last = performance.now();
+let animationFrame;
 const perf = { frames: 0, spent: 0, level: 0 };
 
 function adapt(dt) {
@@ -754,23 +805,24 @@ function adapt(dt) {
   perf.level += 1;
   if (perf.level === 1) { renderer.setPixelRatio(1); composer.setPixelRatio(1); renderer.shadowMap.enabled = false; scene.traverse((node) => { if (node.material) node.material.needsUpdate = true; }); }
   if (perf.level === 2) bloom.enabled = false;
-  canvas.width = 0;
 }
 const clockStart = performance.now();
 
 function frame(now) {
-  requestAnimationFrame(frame);
+  animationFrame = requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   const t = (now - clockStart) / 1000;
   uniformsTime.value = t;
   adapt(dt);
   resize();
+  grade.uniforms.uRes.value.set(canvas.width, canvas.height);
   ensureRigs();
   if (!reduced) {
     camera.position.set(cameraHome.x + Math.sin(t * 0.05) * 0.5, cameraHome.y + Math.sin(t * 0.07) * 0.18, cameraHome.z + Math.sin(t * 0.04) * 0.3);
     camera.lookAt(cameraTarget);
   }
+  camera.updateMatrixWorld();
   const entries = [];
   let tripMax = 0;
   let dancers = 0;
@@ -811,11 +863,54 @@ function frame(now) {
   composer.render(dt);
 }
 
+function bindCasino() {
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  let pressed = null;
+  function hitsCasino(event) {
+    if (canvas.classList.contains('no-webgl')) return false;
+    const { left, top, width, height } = canvas.getBoundingClientRect();
+    pointer.set((event.clientX - left) / width * 2 - 1, 1 - (event.clientY - top) / height * 2);
+    raycaster.setFromCamera(pointer, camera);
+    return raycaster.intersectObjects(casinoMeshes, false).length > 0;
+  }
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.isPrimary && event.button === 0) pressed = hitsCasino(event) ? event.pointerId : null;
+  });
+  canvas.addEventListener('pointerup', (event) => {
+    if (event.pointerId !== pressed) return;
+    pressed = null;
+    if (hitsCasino(event)) window.location.assign(casinoLink.href);
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (event.pointerType === 'mouse') canvas.style.cursor = hitsCasino(event) ? 'pointer' : '';
+  });
+  canvas.addEventListener('pointercancel', () => { pressed = null; });
+}
+
 if (renderer) {
   buildWorld();
   setupPost();
+  bindCasino();
+  casinoLink.classList.add('is-projected');
+  canvas.addEventListener('webglcontextlost', (event) => {
+    event.preventDefault();
+    cancelAnimationFrame(animationFrame);
+    canvas.classList.add('no-webgl');
+    canvas.style.cursor = '';
+    casinoLink.classList.remove('is-projected');
+    casinoLink.style.removeProperty('transform');
+    for (const { tag, bubble } of [...rigs.values(), ...(juniper ? [juniper] : [])]) tag.hidden = bubble.hidden = true;
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    canvas.classList.remove('no-webgl');
+    renderer.shadowMap.needsUpdate = true;
+    casinoLink.classList.add('is-projected');
+    last = performance.now();
+    animationFrame = requestAnimationFrame(frame);
+  });
   loadSprites().catch(() => text($('world-status'), 'Could not load the capybaras, retrying…'));
-  requestAnimationFrame(frame);
+  animationFrame = requestAnimationFrame(frame);
 } else {
   canvas.classList.add('no-webgl');
 }
