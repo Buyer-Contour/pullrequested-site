@@ -4774,6 +4774,8 @@ test('listing protection alarms report broken and recovered checks, listing age,
   await object.alarm();
   const first = await (await poll()).json();
   assert.deepEqual(first.current.route, { route: 'ok', http_status: 402, x402: 'ok', mpp: 'ok' });
+  assert.equal(first.status, 'active');
+  assert.match(first.status_message, /the family/i);
   assert.equal(first.current.bazaar.status, 'listed');
   assert.equal(first.alerts[0].changes[0].status, 'no_recent_activity');
   assert.equal(first.watch_token, undefined);
@@ -4789,6 +4791,7 @@ test('listing protection alarms report broken and recovered checks, listing age,
   assert.equal(risk.current.bazaar.estimated_drop_at, new Date(Date.parse(calledAt) + 30 * dayMs).toISOString());
   assert.equal(risk.current.wallet.status, 'activity_seen');
   assert.equal(risk.current.wallet.latest_transfer.tx_hash, tx);
+  assert.match(risk.alerts.at(-1).message, /heads-up from the family/);
   assert.deepEqual(risk.alerts.at(-1).changes.map(({ status }) => status), ['not_402', 'at_risk', 'activity_seen']);
 
   t.mock.timers.tick(dayMs / 4);

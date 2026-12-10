@@ -14,6 +14,11 @@ const interval = dayMs / 4;
 const period = 30 * dayMs;
 const retainFor = 7 * dayMs;
 const tokenHeader = 'Protection-Token';
+const statusMessage = {
+  pending: 'Benvenuto. The family is getting your first check ready.',
+  active: 'The family is keeping an eye on your listing.',
+  expired: 'That’s a wrap. Your watch has ended; no dues are owed.',
+};
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const walletPattern = /^0[xX][0-9a-fA-F]{40}$/;
@@ -176,8 +181,8 @@ export class ProtectionWatches {
     const now = Date.now();
     if (!watch || now >= Date.parse(watch.order.retain_until) ||
         !timingSafeEqual(digest(token), Buffer.from(watch.tokenHash, 'hex'))) return fail('watch_not_found', 404);
-    return json({ ...watch.order, current: watch.current, alerts: watch.alerts,
-      status: now >= Date.parse(watch.order.expires_at) ? 'expired' : watch.current ? 'active' : 'pending' });
+    const status = now >= Date.parse(watch.order.expires_at) ? 'expired' : watch.current ? 'active' : 'pending';
+    return json({ ...watch.order, current: watch.current, alerts: watch.alerts, status, status_message: statusMessage[status] });
   }
 
   async alarm() {

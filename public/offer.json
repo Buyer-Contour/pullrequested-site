@@ -576,7 +576,7 @@
     {
       "id": "listing-protection",
       "name": "Phantom Pipe Protection",
-      "description": "Opt in to 30 days of six-hourly monitoring for one public x402 or MPP route, its Base USDC recipient and its Coinbase Bazaar listing. Poll privately for broken challenges, listing expiry warnings and wallet activity.",
+      "description": "Nice listing you got there. Opt in and let the family watch one public x402 or MPP route, its Base USDC recipient and its Coinbase Bazaar listing every six hours for 30 days. Poll privately for alerts.",
       "method": "GET",
       "url": "https://phantompipe.com/api/mpp/listing-protection",
       "example_url": "https://phantompipe.com/api/mpp/listing-protection?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fcounterparty-check&wallet=0xd95c1942dce3c8622acdb0436b4bc9e93b3e0765&rail=both",

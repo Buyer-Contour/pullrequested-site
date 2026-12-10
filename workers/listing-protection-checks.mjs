@@ -104,5 +104,5 @@ export function protectionAlert(previous, current) {
     if (!status || status === old[check] || (!old[check] && healthy.has(status))) return [];
     return [{ check, status, previous: old[check] ?? null }];
   });
-  return changes.length ? { id: current.checked_at, changes } : null;
+  return changes.length ? { id: current.checked_at, message: 'A heads-up from the family: your watch has an update.', changes } : null;
 }

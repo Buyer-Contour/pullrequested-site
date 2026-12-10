@@ -2403,8 +2403,9 @@
           "200":{"description":"Most recent check and ordered status changes; accessible through seven days after expiry.","content":{"application/json":{"schema":{
             "type":"object","required":["status","current","alerts"],"properties":{
               "status":{"enum":["pending","active","expired"]},
+              "status_message":{"type":"string","description":"Human-readable watch status; use status for automation."},
               "current":{"type":["object","null"],"properties":{"checked_at":{"type":"string","format":"date-time"},"route":{"type":"object"},"wallet":{"type":"object"},"bazaar":{"type":"object"},"x402scan":{"type":"object"}}},
-              "alerts":{"type":"array","items":{"type":"object","required":["id","changes"],"properties":{"id":{"type":"string","format":"date-time"},"changes":{"type":"array","items":{"type":"object","required":["check","status","previous"],"properties":{"check":{"type":"string"},"status":{"type":"string"},"previous":{"type":["string","null"]}}}}}}}
+              "alerts":{"type":"array","items":{"type":"object","required":["id","changes"],"properties":{"id":{"type":"string","format":"date-time"},"message":{"type":"string","description":"Human-readable alert; use changes for automation."},"changes":{"type":"array","items":{"type":"object","required":["check","status","previous"],"properties":{"check":{"type":"string"},"status":{"type":"string"},"previous":{"type":["string","null"]}}}}}}}
             }
           }}}},
           "404":{"description":"No retained watch for that ID and token."},
