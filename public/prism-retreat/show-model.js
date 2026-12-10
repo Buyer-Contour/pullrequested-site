@@ -52,6 +52,7 @@ export function guestBeliefQuotes(turns = []) {
   const quote = (text, last = false) => {
     if (typeof text !== 'string' || !text.trim()) return undefined;
     text = text.replace(/\bEND OF (?:OPENING|CLOSING)\.?(?=\s|$)/gu, '');
+    text = text.replace(/^[ \t]*(?:>[ \t]*)+/gm, '');
     // Labelled fields and Markdown headings delimit literal quote bodies.
     // Empty headings aren't beliefs, and unrelated notes aren't part of one.
     const fields = [...text.matchAll(/(?:^|\r?\n|(?<=[.!?])[ \t]+)[ \t]*(?:(?:(?:[-*+>]|\d+[.)]|#{1,6})[ \t]+)*[*_\x60]*(think|talk|experience|believe|(?:daily )?practice)[*_\x60]*[ \t]*(?::[*_\x60]*[ \t]*|(?=\r?\n|$))|#{1,6}[ \t]+[^\r\n]*)/giu)].filter((field) => {
@@ -69,7 +70,7 @@ export function guestBeliefQuotes(turns = []) {
       : [text.slice(0, fields[0]?.index), ...passages.map(({ text }) => text)];
     const sentences = [];
     // Wrapped words may join within a field, never across labels or list items.
-    for (const body of bodies.flatMap((body) => body.split(/(?:^|\r?\n)[ \t]*(?:[-*+>]|\d+[.)])[ \t]+/u))) {
+    for (const body of bodies.flatMap((body) => body.split(/(?:^|\r?\n)[ \t]*(?:[-*+]|\d+[.)])[ \t]+/u))) {
       let pending = '';
       for (const { segment } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(body)) {
         pending += segment;

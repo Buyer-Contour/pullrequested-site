@@ -182,6 +182,16 @@ test('A wrapped ordinary word is not a metadata heading', () => {
     { text: 'I can leave room.', kind: 'belief' });
 });
 
+test('Consecutive Markdown quote lines retain a whole wrapped sentence', () => {
+  assert.deepEqual(guestBeliefQuotes([
+    { phase: 'preparation', visitor: '> I want to leave\n> room for what I cannot repair.' },
+    { phase: 'integration', visitor: '> Believe:\n> I believe the binding\n> can bend without snapping.\n> Practice: Loosen one stitch.' },
+  ]), {
+    opening: { text: 'I want to leave\nroom for what I cannot repair.', kind: 'words' },
+    closing: { text: 'I believe the binding\ncan bend without snapping.', kind: 'belief' },
+  });
+});
+
 test('Circle playback paginates long guest streams without dropping words or splitting emoji', () => {
   for (const visitor of ['A small thought. '.repeat(70).trim(), '🌿'.repeat(600), 'a'.repeat(279) + '🌿' + 'b'.repeat(300)]) {
     const lines = conversationLines([{ phase: 'peak', visitor, reply: '' }], 'Capybara');
