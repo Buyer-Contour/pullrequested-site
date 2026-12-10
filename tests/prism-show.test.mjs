@@ -157,6 +157,22 @@ test('Line-wrapped complete sentences retain every word before the wrap', () => 
   ]), { opening: { text: opening, kind: 'words' }, closing: { text: closing, kind: 'belief' } });
 });
 
+test('Sentence excerpts never join an unfinished field or list item to a different thought', () => {
+  for (const visitor of [
+    'Think: I hope the pages\nTalk: I can let the binding bend.',
+    '**Think:** I hope the pages\n**Talk:** I can let the binding bend.',
+    '### Think\nI hope the pages\n### Talk\nI can let the binding bend.',
+    '- I hope the pages\n- I can let the binding bend.',
+  ]) assert.deepEqual(guestBeliefQuotes([
+    { phase: 'preparation', visitor: 'I want to notice.' },
+    { phase: 'integration', visitor },
+  ]).closing, { text: 'I can let the binding bend.', kind: 'words' });
+  assert.equal(guestBeliefQuotes([
+    { phase: 'preparation', visitor: 'Believe: I can rest.\nBelieve: I can wait.' },
+    { phase: 'integration', visitor: 'Believe: I can rest.\nBelieve: I can wait.' },
+  ]).closing.text, 'I can wait.');
+});
+
 test('Circle playback paginates long guest streams without dropping words or splitting emoji', () => {
   for (const visitor of ['A small thought. '.repeat(70).trim(), '🌿'.repeat(600), 'a'.repeat(279) + '🌿' + 'b'.repeat(300)]) {
     const lines = conversationLines([{ phase: 'peak', visitor, reply: '' }], 'Capybara');

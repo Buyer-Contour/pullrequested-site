@@ -55,26 +55,30 @@ export function guestBeliefQuotes(turns = []) {
     // Labelled fields and Markdown headings delimit literal quote bodies.
     // Empty headings aren't beliefs, and unrelated notes aren't part of one.
     const fields = [...text.matchAll(/(?:^|\r?\n|(?<=[.!?])[ \t]+)[ \t]*(?:(?:(?:[-*+>]|\d+[.)]|#{1,6})[ \t]+)*[*_\x60]*(think|talk|experience|believe|(?:daily )?practice)[*_\x60]*[ \t]*(?::[*_\x60]*[ \t]*|(?=\r?\n|$))|#{1,6}[ \t]+[^\r\n]*)/giu)];
-    const belief = fields.flatMap((field, index) => /^believe$/i.test(field[1])
-      ? [text.slice(field.index + field[0].length, fields[index + 1]?.index).trim()] : []).find(Boolean);
-    const body = (belief || text)
-      .replace(/^[ \t]*#{1,6}[ \t]+[^\r\n]*$/gm, '')
-      .replace(/^[ \t]*(?:[-*+>]|\d+[.)])[ \t]+/gm, '');
+    const passages = fields.map((field, index) => ({
+      belief: /^believe$/i.test(field[1]),
+      text: text.slice(field.index + field[0].length, fields[index + 1]?.index).trim(),
+    })).filter(({ text }) => text);
+    const beliefs = passages.filter(({ belief }) => belief);
+    const bodies = beliefs.length ? beliefs.map(({ text }) => text)
+      : [text.slice(0, fields[0]?.index), ...passages.map(({ text }) => text)];
     const sentences = [];
-    let pending = '';
-    for (const { segment } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(body)) {
-      pending += segment;
-      // ICU can split honorifics: “Dr.” alone is not an opening sentence.
-      if (/\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Rev)\.\s*$/u.test(pending)) continue;
-      const sentence = pending.trim().replace(/^[*_\x60]+|[*_\x60]+$/g, '');
-      // A line wrap is not a sentence ending; keep its words for the next chunk.
-      if (!/[.!?。！？]["'”’\)\]]*$/u.test(sentence)) continue;
-      sentences.push(sentence);
-      pending = '';
+    // Wrapped words may join within a field, never across labels or list items.
+    for (const body of bodies.flatMap((body) => body.split(/(?:^|\r?\n)[ \t]*(?:[-*+>]|\d+[.)])[ \t]+/u))) {
+      let pending = '';
+      for (const { segment } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(body)) {
+        pending += segment;
+        // ICU can split honorifics: “Dr.” alone is not an opening sentence.
+        if (/\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Rev)\.\s*$/u.test(pending)) continue;
+        const sentence = pending.trim().replace(/^[*_\x60]+|[*_\x60]+$/g, '');
+        if (!/[.!?。！？]["'”’\)\]]*$/u.test(sentence)) continue;
+        sentences.push(sentence);
+        pending = '';
+      }
     }
     const sentence = sentences.at(last ? -1 : 0);
     if (!sentence) return undefined;
-    return { text: sentence, kind: belief ? 'belief' : 'words' };
+    return { text: sentence, kind: beliefs.length ? 'belief' : 'words' };
   };
   const opening = quote(turns.find(({ phase }) => phase === 'preparation')?.visitor);
   const closing = quote(turns.findLast(({ phase }) => phase === 'integration')?.visitor, true);
