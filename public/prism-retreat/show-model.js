@@ -54,7 +54,12 @@ export function guestBeliefQuotes(turns = []) {
     text = text.replace(/\bEND OF (?:OPENING|CLOSING)\.?(?=\s|$)/gu, '');
     // Labelled fields and Markdown headings delimit literal quote bodies.
     // Empty headings aren't beliefs, and unrelated notes aren't part of one.
-    const fields = [...text.matchAll(/(?:^|\r?\n|(?<=[.!?])[ \t]+)[ \t]*(?:(?:(?:[-*+>]|\d+[.)]|#{1,6})[ \t]+)*[*_\x60]*(think|talk|experience|believe|(?:daily )?practice)[*_\x60]*[ \t]*(?::[*_\x60]*[ \t]*|(?=\r?\n|$))|#{1,6}[ \t]+[^\r\n]*)/giu)];
+    const fields = [...text.matchAll(/(?:^|\r?\n|(?<=[.!?])[ \t]+)[ \t]*(?:(?:(?:[-*+>]|\d+[.)]|#{1,6})[ \t]+)*[*_\x60]*(think|talk|experience|believe|(?:daily )?practice)[*_\x60]*[ \t]*(?::[*_\x60]*[ \t]*|(?=\r?\n|$))|#{1,6}[ \t]+[^\r\n]*)/giu)].filter((field) => {
+      const before = text.slice(0, field.index);
+      // An unmarked word inside an unfinished wrapped sentence is not a heading.
+      return !field[1] || /[:#*_\x60>+\-]|\d+[.)]/u.test(field[0]) || !before.trim()
+        || /(?:[.!?。！？]["'”’\)\]]*|\r?\n[ \t]*)[ \t]*$/u.test(before);
+    });
     const passages = fields.map((field, index) => ({
       belief: /^believe$/i.test(field[1]),
       text: text.slice(field.index + field[0].length, fields[index + 1]?.index).trim(),

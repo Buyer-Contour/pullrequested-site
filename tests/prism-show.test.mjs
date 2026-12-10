@@ -173,6 +173,15 @@ test('Sentence excerpts never join an unfinished field or list item to a differe
   ]).closing.text, 'I can wait.');
 });
 
+test('A wrapped ordinary word is not a metadata heading', () => {
+  for (const word of ['think', 'believe', 'practice']) {
+    const visitor = `I\n${word}\nI can leave room.`;
+    assert.equal(guestBeliefQuotes([{ phase: 'preparation', visitor }]).opening.text, visitor);
+  }
+  assert.deepEqual(guestBeliefQuotes([{ phase: 'preparation', visitor: 'Believe\nI can leave room.\nDaily practice\nLoosen one stitch.' }]).opening,
+    { text: 'I can leave room.', kind: 'belief' });
+});
+
 test('Circle playback paginates long guest streams without dropping words or splitting emoji', () => {
   for (const visitor of ['A small thought. '.repeat(70).trim(), '🌿'.repeat(600), 'a'.repeat(279) + '🌿' + 'b'.repeat(300)]) {
     const lines = conversationLines([{ phase: 'peak', visitor, reply: '' }], 'Capybara');
