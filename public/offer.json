@@ -21,7 +21,7 @@
     {
       "id": "x402-check",
       "name": "Free x402 listing checker",
-      "description": "Check a public HTTPS API's bare GET for HTTP 402, validate x402 v1 and v2 offers, and check Coinbase Bazaar. No wallet or payment.",
+      "description": "Check a public HTTPS API's bare GET and x402 offers, see if Coinbase Bazaar lists it, and estimate days left before its 30-day inactivity cutoff. No wallet or payment.",
       "page_url": "https://phantompipe.com/x402-check/",
       "url": "https://phantompipe.com/tools/x402-check",
       "method": "POST",

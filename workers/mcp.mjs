@@ -55,7 +55,7 @@ const tools = [
   },
   {
     name: 'get_offer',
-    description: 'Read a specific offer by ID from list_offers, including any published payment links. Does not open a payment link or charge anything.',
+    description: 'Read a specific offer or free tool by ID from list_offers. Use x402-check for the free Bazaar days-left check. Does not open a payment link or charge anything.',
     annotations: readOnly,
     inputSchema: { type: 'object', properties: { id: string }, required: ['id'], additionalProperties: false },
   },

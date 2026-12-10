@@ -618,7 +618,7 @@
     },
     "/tools/x402-check": {
       "post": {
-        "summary": "Check an x402 offer and its Coinbase Bazaar listing",
+        "summary": "Check an x402 offer and estimate its Coinbase Bazaar days left",
         "description": "Probes the bare HTTPS URL with an unauthenticated GET, without following redirects. Does not pay or submit a listing.",
         "security": [],
         "requestBody": {
@@ -656,6 +656,7 @@
                     "bare_path",
                     "requirements",
                     "coinbase",
+                    "protection_watch_url",
                     "listing_service_url"
                   ],
                   "properties": {
@@ -719,7 +720,11 @@
                       "type": "object",
                       "required": [
                         "status",
-                        "message"
+                        "message",
+                        "listed",
+                        "last_called_at",
+                        "estimated_drop_at",
+                        "days_left"
                       ],
                       "properties": {
                         "status": {
@@ -732,8 +737,30 @@
                         },
                         "message": {
                           "type": "string"
+                        },
+                        "listed": {
+                          "type": ["boolean", "null"],
+                          "description": "Null when the lookup is unavailable or skipped."
+                        },
+                        "last_called_at": {
+                          "type": ["string", "null"],
+                          "format": "date-time"
+                        },
+                        "estimated_drop_at": {
+                          "type": ["string", "null"],
+                          "format": "date-time"
+                        },
+                        "days_left": {
+                          "type": ["integer", "null"],
+                          "minimum": 0,
+                          "description": "Days until the estimated 30-day inactivity cutoff, rounded up; zero at or after cutoff."
                         }
                       }
+                    },
+                    "protection_watch_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Paid 30-day watch purchase endpoint."
                     },
                     "listing_service_url": {
                       "type": "string",
@@ -749,6 +776,9 @@
           },
           "415": {
             "description": "Request must use application/json"
+          },
+          "429": {
+            "description": "Checker rate limit reached; retry in 60 seconds."
           }
         }
       }

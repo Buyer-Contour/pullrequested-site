@@ -188,6 +188,8 @@ test('free x402 checker page, agent catalog, and API documentation resolve toget
 });
 
 test('free x402 checker uses the site router for its own bare GET and never forwards incoming authorization', async (t) => {
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
   const target = origin + '/api/mpp/uk-new-companies';
   const paths = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -196,7 +198,7 @@ test('free x402 checker uses the site router for its own bare GET and never forw
     assert.equal(request.hostname, 'api.cdp.coinbase.com');
     assert.equal(request.searchParams.get('payTo'), basePayTo.toLowerCase());
     assert.deepEqual(init.headers, { Accept: 'application/json' });
-    return Response.json({ resources: [{ resource: target }] });
+    return Response.json({ resources: [{ resource: target, quality: { lastCalledAt: '2026-11-11T13:00:00Z' } }] });
   });
   const response = await site.fetch(new Request(origin + '/tools/x402-check', {
     method: 'POST',
@@ -216,6 +218,11 @@ test('free x402 checker uses the site router for its own bare GET and never forw
   assert.equal(result.bare_path.http_status, 402);
   assert.deepEqual(result.requirements.offers.map(({ version }) => version), [2, 1]);
   assert.equal(result.coinbase.status, 'indexed');
+  assert.equal(result.coinbase.listed, true);
+  assert.equal(result.coinbase.last_called_at, '2026-11-11T13:00:00.000Z');
+  assert.equal(result.coinbase.estimated_drop_at, '2026-12-11T13:00:00.000Z');
+  assert.equal(result.coinbase.days_left, 2);
+  assert.equal(result.protection_watch_url, origin + '/api/mpp/listing-protection');
   assert.equal(result.listing_service_url, origin + '/listing/');
   assert.deepEqual(paths, ['/platform/v2/x402/discovery/merchant']);
 });
@@ -232,12 +239,25 @@ test('free x402 checker buckets same-site US filings probes by visitor IP', asyn
       ...env,
       UK_COMPANY_LOOKUPS: { limit: ({ key }) => {
         keys.push(key);
-        return { success: false };
+        return { success: key.startsWith('x402-check:') };
       } },
     });
     assert.equal((await response.json()).bare_path.http_status, 429);
   }
-  assert.deepEqual(keys, visitorIps.map((ip) => 'us:' + ip));
+  assert.deepEqual(keys, visitorIps.flatMap((ip) => ['x402-check:' + ip, 'us:' + ip]));
+});
+
+test('free x402 checker enforces its rate limit before outbound checks', async (t) => {
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Rate-limited requests must not fetch'));
+  const response = await site.fetch(new Request(origin + '/tools/x402-check', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.1' },
+    body: JSON.stringify({ url: 'https://example.com/paid' }),
+  }), { ...env, UK_COMPANY_LOOKUPS: { limit: ({ key }) => {
+    assert.equal(key, 'x402-check:192.0.2.1');
+    return { success: false };
+  } } });
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get('Retry-After'), '60');
 });
 
 test('free x402 checker rejects untrusted request formats and unsafe URLs before fetching', async (t) => {
