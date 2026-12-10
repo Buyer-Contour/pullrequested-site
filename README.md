@@ -28,6 +28,14 @@ After seven complete UTC days on the new deployment, query `GET /api/internal/fo
 
 Add `include=calls` to include settled calls with `route`, `payer`, `query_hash`, UTC `ts`, `outside` (eligibility for the counts), and `tx` when available. A prepaid call includes its buyer ID and funding wallets rather than assuming a single payer. Pass `next_cursor` back as `cursor` with the same date range to fetch the next page. No raw queries are returned. Call details and payer digests expire one hour after their UTC day can no longer contribute to the seven-day window; aggregate rows remain.
 
+Tag each reply's links with `r` (for example, `/api/mpp/fx-rate?r=mb-69b940de`). Use one tag per URL, 1–64 letters, digits, hyphens or underscores. Keep it on the paid API request as well as the initial 402 probe; it does not change the input, price or replay identity. On the authenticated `GET /api/internal/outside-payer-stats?include=calls` export, collect `.calls[]` across all pages and count by `referral_tag`, omitting records without that field. For example, with one response per line in `calls.ndjson`:
+
+```sh
+jq -r '.calls[] | .referral_tag // empty' calls.ndjson | sort | uniq -c
+```
+
+Only newly settled pay-per-call purchases count, not replays, free results or top-ups. Tags on successful HTML GETs (such as `/prism-bar?r=mb-69b940de` or `/docs/?r=mb-69b940de`) appear in the site Worker's Workers Logs as `referral_page_view` events with `referral_tag` and `path`. Page visits do not set a cookie or automatically tag later calls to an untagged API URL.
+
 Calls include `payer_classifications` from the same wallet census as [payer-check](https://phantompipe.com/docs/#payer-check). The `classified_counts` split reports classified and unlisted outside payers and paid calls per UTC day and route. For prepaid purchases, any classified funding wallet flags the call; a buyer account can appear in both payer groups if its funding changes. Expired call records contribute only to `unclassifiable_paid_calls`. Unlisted calls are candidates for organic demand, not verified buyers.
 
 The `possible_buyer_*` fields count only retained calls that are outside, unclassified, not docs examples, and not from a likely sweep. A wallet is a likely sweep if it paid on at least five distinct routes in the requested UTC date range; all of its calls in that range carry `sweep: true`. Calls matching a known normalized example have `docs_example: true`, including some cached examples. A repeat requires an earlier eligible call on the same route within seven days, if still retained. `possible_buyers` deduplicates eligible funding/payment wallets across routes. These are signals, not confirmed customer identities.

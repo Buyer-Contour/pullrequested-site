@@ -1530,6 +1530,64 @@ function fixture(baseRail) {
   return { env, dbs, alertJobs, request: (path, init) => site.fetch(new Request(origin + path, init), env) };
 }
 
+test('tagged API calls keep their normal payment terms and attribute only new charges', async (t) => {
+  const target = 'https://seller.example.com/paid';
+  const path = '/api/mpp/listing-check?' + new URLSearchParams({ url: target });
+  const tagged = path + '&r=mb-69b940de';
+  const { env, dbs, request } = fixture({
+    authorizationUsed: async () => false,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async (_input, recover) => recover ? { status: 'paid', hash: tx } : { status: 'pending' },
+  });
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const stats = async () => (await (await request(outsidePayerStatsPath + '?include=calls', {
+    headers: { Authorization: 'Bearer test-export-token' },
+  })).json()).calls;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, target);
+    return new Response(null, { status: 200 });
+  });
+  const quote = await request(tagged);
+  assert.equal(quote.status, 402);
+  assert.equal(Challenge.fromResponse(quote).request.amount, '1500');
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  assert.equal(offer.resource.url, origin + tagged);
+  assert.equal(offer.accepts[0].amount, '1500');
+  assert.deepEqual(await stats(), []);
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const headers = await signX402V2(payer, offer, 'a', '1500');
+  assert.equal((await request(tagged, { headers })).status, 503);
+  assert.deepEqual(await stats(), []);
+  const recovered = await request(path + '&r=mb-other', { headers });
+  assert.equal(recovered.status, 200);
+  assert.equal((await request(path, { headers })).headers.get('Payment-Response'), recovered.headers.get('Payment-Response'));
+
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const ledger = dbs.get('company-payment-ledger').kv;
+  const account = 'prepaid:account:' + buyer_id;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '1500' });
+  const prepaid = await request(path + '&r=mb-prepaid', { headers: { Authorization: 'Bearer ' + key } });
+  assert.equal(prepaid.status, 200);
+  assert.ok(prepaid.headers.get('Prepaid-Receipt'));
+  assert.deepEqual((await stats()).map(({ referral_tag }) => referral_tag).sort(), ['mb-69b940de', 'mb-prepaid']);
+});
+
+test('referral tags are not treated as strict route inputs', async () => {
+  const { request } = fixture();
+  const sec = await request(secFilingsPath + '?r=mb-post', { method: 'POST', body: '{}' });
+  assert.equal(sec.status, 402);
+  assert.equal((await sec.json()).discovery_only, true);
+  const route = '/api/mpp/listing-order';
+  const start = await request(route + '?r=mb-order');
+  assert.equal(start.status, 303);
+  const location = new URL(start.headers.get('Location'));
+  assert.equal(location.searchParams.get('r'), 'mb-order');
+  const challenge = await request(location.pathname + location.search);
+  assert.equal(challenge.status, 402);
+  assert.equal(Challenge.fromResponse(challenge).request.amount, '1500000');
+});
+
 test('route health checks real challenges and prepared answers without saving a payment snapshot or activating a watch', async (t) => {
   const { env, dbs, request } = fixture();
   const fetcher = (probe) => site.fetch(probe, env);

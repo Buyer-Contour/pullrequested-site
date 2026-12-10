@@ -26,6 +26,7 @@ import { chargeForResult, copyPaidRequestContext, isRouteHealthProbe, ledgerExpo
 import { handlePrepaid } from './prepaid.mjs';
 import { handleRouteRequest, internalRouteRequestsPath, routeRequestPath } from './route-requests.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
+import { referralTag, requestReferralTags } from './referral-tags.mjs';
 import { createRivalChanges, rivalsExample } from './rival-changes.mjs';
 import { readRouteAcceptance, routeAcceptancePath } from './route-acceptance.mjs';
 import { handleRouteHealthProbe, readRouteHealth, routeHealthPath, routeHealthProbePath, routeHealthRunPath, saveRouteHealth, startRouteHealth } from './route-health.mjs';
@@ -212,11 +213,15 @@ const site = {
       return Response.redirect(url, 308);
     }
     const { pathname } = url;
-    if (!request.body && url.searchParams.has(docsExampleParam) && matchesDocsExample(url)) {
-      const original = request.url;
-      url.searchParams.delete(docsExampleParam);
+    const tag = referralTag(url);
+    const removeReferral = pathname.startsWith('/api/') && url.searchParams.has('r');
+    if (removeReferral) url.searchParams.delete('r');
+    const docsExample = !request.body && url.searchParams.has(docsExampleParam) && matchesDocsExample(url);
+    if (docsExample || removeReferral) {
+      if (docsExample) url.searchParams.delete(docsExampleParam);
       const normalized = copyPaidRequestContext(request, new Request(url, request));
-      docsExampleRequests.set(normalized, original);
+      if (docsExample) docsExampleRequests.set(normalized, request.url);
+      if (tag) requestReferralTags.set(normalized, tag);
       request = normalized;
     }
     if (pathname === contestPayoutPath) return ledgerTokenError(request, env) ?? readContestPayouts(request, env);
@@ -333,6 +338,9 @@ const site = {
     const personalized = url.searchParams.has('v') && (event || quotePaths.has(pathname));
     const response = await asset(request, env, pages.get(pathname) ?? pathname, personalized);
     if (!response.ok) return response;
+    if (tag && request.method === 'GET' && (pages.has(pathname) || response.headers.get('Content-Type')?.startsWith('text/html'))) {
+      console.log({ event: 'referral_page_view', referral_tag: tag, path: pathname });
+    }
     const headers = new Headers(response.headers);
     if (pathname === '/llms.txt' || pathname === '/.well-known/mcp-registry-auth') {
       headers.set('Content-Type', 'text/plain; charset=utf-8');

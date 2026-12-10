@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { nextLinksSchema } from './next-routes.mjs';
 import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
 import { chargeForResult, isRouteHealthProbe } from './pay-per-call.mjs';
+import { requestReferralTags } from './referral-tags.mjs';
 import {
   act, advance, createWorld, demoSeconds, drug, exitTrip, maxBodies, order, places, possess, rentalSeconds, rentedBodies, sense,
   snapshot, tip, tripSeconds, tripState,
@@ -293,8 +294,14 @@ export function createCapybaraRoutes({ charge = chargeForResult, isProbe = isRou
       : { rental_id: input.rental_id, trip_id: trip.trip_id, exited: true, ...stamp(), data_source: dataSource, amount_usd: capybaraExitPrice };
     const billed = new URL(request.url);
     billed.searchParams.delete('rental_token');
-    const payment = await charge(isProbe(request) || billed.search === new URL(request.url).search ? request : new Request(billed, request),
-      env, { ...terms, amount, scope: path + ':' + input.rental_id + ':' + trip.trip_id, result, free: false, recoverX402: true });
+    const billingRequest = isProbe(request) || billed.search === new URL(request.url).search
+      ? request : new Request(billed, request);
+    if (billingRequest !== request && requestReferralTags.has(request)) {
+      requestReferralTags.set(billingRequest, requestReferralTags.get(request));
+    }
+    const payment = await charge(billingRequest, env, {
+      ...terms, amount, scope: path + ':' + input.rental_id + ':' + trip.trip_id, result, free: false, recoverX402: true,
+    });
     if (!payment.ok) return payment;
     const { headers: paid, body } = await reply(payment);
     const { next, ...saved } = body;

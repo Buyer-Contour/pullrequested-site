@@ -45,6 +45,19 @@ function get(path, init) {
   return site.fetch(new Request(origin + path, init), env);
 }
 
+test('successful tagged page GETs log the tag and path without other query parameters', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  assert.equal((await get('/prism-bar?r=mb-69b940de&extra=ignored')).status, 200);
+  assert.equal((await get('/docs/?r=mb-docs')).status, 200);
+  await get('/docs/?r=mb-docs', { method: 'HEAD' });
+  await get('/docs/?r=mb-docs&r=ambiguous');
+  await get('/missing?r=mb-missing');
+  assert.deepEqual(log.mock.calls.map(({ arguments: args }) => args[0]), [
+    { event: 'referral_page_view', referral_tag: 'mb-69b940de', path: '/prism-bar' },
+    { event: 'referral_page_view', referral_tag: 'mb-docs', path: '/docs/' },
+  ]);
+});
+
 test('the REScheck landing page serves the offer and email intake on both URL forms', async () => {
   for (const path of ['/rescheck', '/rescheck/']) {
     const response = await get(path);

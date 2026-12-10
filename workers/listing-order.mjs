@@ -1,4 +1,5 @@
 import { chargeForResult, failure } from './pay-per-call.mjs';
+import { requestReferralTags, withReferralTag } from './referral-tags.mjs';
 import { acceptsBrowserHtml, renderCompanyPaywall, renderCompanyResults } from './uk-company-paywall.mjs';
 
 export const listingOrderPath = '/api/mpp/listing-order';
@@ -16,7 +17,9 @@ export async function handleListingOrder(request, env) {
   if (!url.searchParams.size) {
     if (['Authorization', 'Payment-Signature', 'X-Payment'].some((header) => request.headers.has(header))) return failure('order_required', 400);
     url.searchParams.set('order', crypto.randomUUID());
-    return new Response(null, { status: 303, headers: { Location: url.href, 'Cache-Control': 'no-store' } });
+    return new Response(null, { status: 303, headers: {
+      Location: withReferralTag(url.href, requestReferralTags.get(request)), 'Cache-Control': 'no-store',
+    } });
   }
   if (url.searchParams.size !== 1 || !orderPattern.test(order)) return failure('invalid_order', 400);
   const wantsHtml = acceptsBrowserHtml(request);

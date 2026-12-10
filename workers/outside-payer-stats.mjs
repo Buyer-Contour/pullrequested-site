@@ -28,7 +28,7 @@ function normalizedQuery(route, scope) {
   return address ? address[1].toLowerCase() : query;
 }
 
-export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, time, transaction, docsExample }) {
+export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, time, transaction, docsExample, referralTag }) {
   const now = Date.now();
   time ??= now;
   const route = routes.get(scope?.split(':', 1)[0]) ?? paidRouteId(scope);
@@ -50,7 +50,7 @@ export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wall
       ...(kind === 'prepaid' && { buyer_id: id, funding_wallets: wallets }),
       query_hash: hash(normalizedQuery(route, scope)),
       ts, outside, ...(transaction && { tx: transaction }), ...(docsExample && { docs_example: true }),
-      ...(changePoll && { change_poll: true }),
+      ...(changePoll && { change_poll: true }), ...(referralTag && { referral_tag: referralTag }),
     });
     if (!outside) return expiry(date);
     const today = kv.get(seenKey(date));
