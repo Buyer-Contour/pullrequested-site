@@ -4893,13 +4893,14 @@ test('listing protection fails over from a throttled Base RPC within its log req
   const backup = 'https://base.gateway.tenderly.co';
   const logRequests = [];
   let throttleBackup = false;
+  let newestTransfer = false;
   const warn = t.mock.method(console, 'warn', () => {});
   const fetcher = async (target, init) => {
     if (target === url) return new Response(null, { status: 503 });
     assert.equal(init.redirect, 'manual');
     const { id, method, params } = JSON.parse(init.body);
     if (method === 'eth_getBlockByNumber') {
-      assert.equal(target, primary);
+      assert.equal(target, params[0] === 'finalized' ? primary : backup);
       return Response.json({ id, result: { number: '0x20000', timestamp: numberToHex(now / 1000) } });
     }
     assert.equal(method, 'eth_getLogs');
@@ -4909,6 +4910,11 @@ test('listing protection fails over from a throttled Base RPC within its log req
     if (target === primary) return new Response(null, { status: 429 });
     assert.equal(target, backup);
     assert.ok(to - from < 1000);
+    if (newestTransfer && to === 0x20000) return Response.json({ id, result: [{
+      blockNumber: '0x20000', logIndex: '0x1', data: '0x' + '0'.repeat(63) + '1',
+      topics: [null, '0x' + '1'.repeat(64)], transactionHash: tx,
+    }] });
+    if (newestTransfer && to === 0x20000 - 1_000) return new Response(null, { status: 429 });
     if (throttleBackup && to <= 0x20000 - 2_000) return new Response(null, { status: 429 });
     return Response.json({ id, result: [] });
   };
@@ -4929,6 +4935,14 @@ test('listing protection fails over from a throttled Base RPC within its log req
   throttleBackup = true;
   const throttled = await inspectProtection({ url, wallet, rail: 'mpp' }, { now, fetcher });
   assert.deepEqual(throttled.wallet, { ...result.wallet, from_block: 0x20000 - 1_999 });
+  newestTransfer = true;
+  logRequests.length = 0;
+  const active = await inspectProtection({ url, wallet, rail: 'mpp' }, { now, fetcher });
+  assert.deepEqual(active.wallet, {
+    ...result.wallet, status: 'activity_seen', latest_transfer: { tx_hash: tx, at: new Date(now).toISOString() },
+    from_block: 0x20000 - 999,
+  });
+  assert.ok(!logRequests.some(({ to }) => to === 0x20000 - 1_000));
 });
 
 test('bare wallet watches pass Bazaar validation with two payment headers and never read or charge', async (t) => {

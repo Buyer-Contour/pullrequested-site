@@ -73,20 +73,12 @@ async function baseActivity(wallet, now, fetcher) {
   const through = Number(BigInt(head.timestamp)) * 1000;
   const lastBlock = BigInt(head.number);
   const firstBlock = lastBlock >= 43199n ? lastBlock - 43199n : 0n;
-  async function latestInWindow(start, end) {
-    const logs = await withFallback(async (endpoint) => {
-      async function getLogs(from, to) {
-        const result = await rpc(endpoint, 'eth_getLogs', [{
-          fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), address: baseUsdc,
-          topics: [transferTopic, null, '0x' + wallet.slice(2).padStart(64, '0')],
-        }]);
-        if (!Array.isArray(result)) throw new Error('Invalid Base logs');
-        return result;
-      }
-      if (endpoint === rpcUrl || end - start < 1000n) return getLogs(start, end);
-      const mid = end - 999n;
-      return [...await getLogs(mid, end), ...await getLogs(start, mid - 1n)];
-    });
+  async function latestInRange(endpoint, start, end) {
+    const logs = await rpc(endpoint, 'eth_getLogs', [{
+      fromBlock: '0x' + start.toString(16), toBlock: '0x' + end.toString(16), address: baseUsdc,
+      topics: [transferTopic, null, '0x' + wallet.slice(2).padStart(64, '0')],
+    }]);
+    if (!Array.isArray(logs)) throw new Error('Invalid Base logs');
     let latest = null;
     for (const log of logs) {
       if (!hexQuantity.test(log?.blockNumber) || !hexQuantity.test(log?.logIndex) || !/^0x[0-9a-f]{64}$/i.test(log?.data) ||
@@ -96,7 +88,15 @@ async function baseActivity(wallet, now, fetcher) {
           (!latest || BigInt(log.blockNumber) > BigInt(latest.blockNumber) ||
             (BigInt(log.blockNumber) === BigInt(latest.blockNumber) && BigInt(log.logIndex) > BigInt(latest.logIndex)))) latest = log;
     }
-    return latest;
+    return { latest, from: start };
+  }
+  function latestInWindow(start, end) {
+    return withFallback(async (endpoint) => {
+      if (endpoint === rpcUrl || end - start < 1000n) return latestInRange(endpoint, start, end);
+      const mid = end - 999n;
+      const newer = await latestInRange(endpoint, mid, end);
+      return newer.latest ? newer : latestInRange(endpoint, start, mid - 1n);
+    });
   }
   let latest = null;
   let coveredFrom = lastBlock + 1n;
@@ -105,10 +105,10 @@ async function baseActivity(wallet, now, fetcher) {
     while (end >= firstBlock && windows.length < logConcurrency) {
       const start = end - firstBlock < logWindow ? firstBlock : end - logWindow + 1n;
       const result = latestInWindow(start, end).then((value) => ({ value }), (error) => ({ error }));
-      windows.push({ start, result });
+      windows.push(result);
       end = start - 1n;
     }
-    for (const { start, result } of windows) {
+    for (const result of windows) {
       const outcome = await result;
       if ('error' in outcome) {
         const { error } = outcome;
@@ -117,9 +117,9 @@ async function baseActivity(wallet, now, fetcher) {
               (error === signal.reason || error?.name === 'TimeoutError' || error?.name === 'AbortError')))) break scan;
         throw error;
       }
-      coveredFrom = start;
-      if (outcome.value) {
-        latest = outcome.value;
+      coveredFrom = outcome.value.from;
+      if (outcome.value.latest) {
+        latest = outcome.value.latest;
         break scan;
       }
     }
