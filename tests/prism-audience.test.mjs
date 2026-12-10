@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { conversationLines, clearLabelRects, guestAlias, guestStanceShift, lineDuration } from '../public/prism-retreat/show-model.js';
+import { conversationLines, clearLabelRects, guestAlias, guestBeliefQuotes, lineDuration } from '../public/prism-retreat/show-model.js';
 
 // Exercise the browser controller's requests and playback state without WebGL.
 async function audience(route) {
@@ -46,7 +46,7 @@ async function audience(route) {
   const chapters = ['preparation', 'onset', 'peak', 'return', 'integration'].map((phase) => ({ ...element(), dataset: { phase } }));
   const document = { getElementById: get, createElement: element, querySelectorAll: () => chapters, hidden: false, addEventListener() {}, dispatchEvent(event) { events.push(event); } };
   const context = {
-    document, getSelection: () => selection, conversationLines, clearLabelRects, guestAlias, guestStanceShift, lineDuration,
+    document, getSelection: () => selection, conversationLines, clearLabelRects, guestAlias, guestBeliefQuotes, lineDuration,
     ResizeObserver: class { observe() {} }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } }, AbortSignal,
     Date: class extends Date { static now() { return clock; } },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; },
@@ -92,28 +92,35 @@ function server(initial) {
 const receipt = (status, turns = []) => ({ id: 'public-agent', status, guide: 'Mira', lens: 'mosslight', alias: 'Cedar Finch', turns, poll_after_ms: 2000 });
 const first = { phase: 'preparation', visitor: 'What can I notice without trying to fix it right away?', reply: 'There is room to notice without fixing.' };
 
-test('A closing stance cue appears automatically in the guest’s words and clears with guest selection', async () => {
+test('Literal bookends update automatically, preserve selected transcript nodes and clear on guest selection', async () => {
   const data = server(receipt('live', [first]));
   const ui = await audience(data.route);
   await ui.start();
-  assert.equal(ui.get('stance-shift').hidden, true);
+  assert.equal(ui.get('guest-bookends').hidden, false);
+  assert.equal(ui.get('opening-label').textContent, 'Opening words');
+  assert.equal(ui.get('opening-quote').textContent, first.visitor);
+  assert.equal(ui.get('closing-quote').hidden, true);
+  assert.equal(ui.get('closing-pending').hidden, false);
   const initialNode = ui.get('journey').firstChild;
   ui.selectText(initialNode.children[1].lastChild);
-  const before = 'I used to force the pages flat.';
-  const after = 'Now I leave room for their history.';
-  data.detail = receipt('ended', [first, { phase: 'integration', visitor: `${before} ${after}`, reply: 'You can rest here.' }]);
+  const closing = 'I still believe there is room to notice without fixing.';
+  data.detail = receipt('ended', [first, { phase: 'integration', visitor: `Think: I will slow down.\nBelieve: ${closing}`, reply: 'You can rest here.' }]);
   await ui.refresh();
-  assert.equal(ui.get('stance-shift').hidden, false);
-  assert.equal(ui.get('shift-title').textContent, 'What shifted for Cedar Finch');
-  assert.equal(ui.get('shift-before').textContent, before);
-  assert.equal(ui.get('shift-after').textContent, after);
-  assert.equal(ui.get('journey').firstChild, initialNode, 'the closing cue does not replace selected transcript nodes');
+  assert.equal(ui.get('guest-bookends').hidden, false);
+  assert.equal(ui.get('bookend-title').textContent, 'Cedar Finch · opening & closing');
+  assert.equal(ui.get('opening-quote').textContent, first.visitor);
+  assert.equal(ui.get('closing-label').textContent, 'Closing belief');
+  assert.equal(ui.get('closing-quote').textContent, closing);
+  assert.equal(ui.get('closing-quote').hidden, false);
+  assert.equal(ui.get('closing-pending').hidden, true);
+  assert.equal(ui.get('journey').firstChild, initialNode, 'closing words do not replace selected transcript nodes');
   data.sessions = [{ ...receipt('live', [first]), id: 'other-public', alias: 'Juniper' }];
   await ui.refresh();
   ui.select('other-public');
-  assert.equal(ui.get('stance-shift').hidden, true, 'another guest never inherits the previous guest’s shift');
-  assert.equal(ui.get('shift-before').textContent, '');
-  assert.equal(ui.get('shift-after').textContent, '');
+  assert.equal(ui.get('guest-bookends').hidden, false, 'another guest has their own opening');
+  assert.equal(ui.get('closing-quote').textContent, '', 'another guest never inherits the previous closing');
+  assert.equal(ui.get('closing-quote').hidden, true);
+  assert.equal(ui.get('closing-pending').hidden, false);
 });
 
 test('Watch explicitly queues one agent and follows its ID even before the public feed includes it', async () => {
