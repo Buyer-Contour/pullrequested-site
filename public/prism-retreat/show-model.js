@@ -43,33 +43,66 @@ export function lineDuration(line) {
   return Math.max(6500, Math.min(30000, words * 500 + 2500));
 }
 
-// Quote a guest's explicit retrospective contrast, never infer one from Mira's
-// reply, a phase name, or two unrelated turns. No contrast is also a valid ending.
-export function guestStanceShift(turns = []) {
-  const closing = turns.findLast(({ phase }) => phase === 'integration')?.visitor;
-  if (typeof closing !== 'string') return undefined;
-  const passages = closing.split(/(?=\b(?:Think|Talk|Experience|Believe):\s*)/i);
-  const past = /^I (?:used to|once (?:thought|believed)|was trying|kept trying)\b/i;
-  const present = /^(?:(?:But\s+)?now[,\s]+I\b|Instead[,]?\s+I\b)/i;
-  const excerpt = (text) => text.length <= 240 ? text : `${text.slice(0, text.lastIndexOf(' ', 240) > 0 ? text.lastIndexOf(' ', 240) : 240).trimEnd()}…`;
-  for (const passage of passages) {
-    // A continuing habit plus a later plan is not an expressed stance change.
-    if (/\bstill\b|\bcontinue(?:s|d)? to\b|\bunchanged\b|\bnot changed\b/i.test(passage)) continue;
-    const sentences = (passage.match(/[^.!?;]+(?:[.!?;]+["”’']*(?=\s|$)|$)/gu) ?? [])
-      .map((sentence) => sentence.trim().replace(/^(?:Think|Talk|Experience|Believe):\s*/i, ''));
-    for (const [index, sentence] of sentences.entries()) {
-      if (!past.test(sentence)) continue;
-      const pivot = sentence.search(/\b(?:but now[,\s]+I|now[,\s]+I|instead[,]?\s+I)\b/i);
-      if (pivot > 0) return {
-        before: excerpt(sentence.slice(0, pivot).trim().replace(/,$/, '')),
-        after: excerpt(sentence.slice(pivot)),
-      };
-      const later = sentences.slice(index + 1);
-      const after = later.find((line) => present.test(line));
-      if (after) return { before: excerpt(sentence), after: excerpt(after) };
+// Keep one complete guest sentence at each end, including unchanged beliefs.
+// Prefer an explicitly labelled belief; never turn Mira's words into theirs or
+// decide whether two different statements mean that a belief changed.
+export function guestBeliefQuotes(turns = []) {
+  // Excerpts are optional; older browsers must still receive the full live feed.
+  if (typeof Intl.Segmenter !== 'function') return undefined;
+  const quote = (text, last = false) => {
+    if (typeof text !== 'string' || !text.trim()) return undefined;
+    text = text.replace(/\bEND OF (?:OPENING|CLOSING)\.?(?=\s|$)/gu, '');
+    let quoteDepth = 0;
+    text = text.split(/(?<=\n)/u).map((line) => {
+      const prefix = line.match(/^[ \t]*(?:>[ \t]*)+/u)?.[0] ?? '';
+      const depth = prefix.match(/>/g)?.length ?? 0;
+      const newBlock = depth && depth !== quoteDepth;
+      const body = line.slice(prefix.length);
+      if (depth) quoteDepth = depth;
+      // Unprefixed prose may be a lazy quote continuation; blank/structural lines end it.
+      if (!body.trim() || (!depth && /^(?:#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t])/u.test(body.trim()))) quoteDepth = 0;
+      return `${newBlock ? '\n' : ''}${body}`;
+    }).join('');
+    // Labelled fields and Markdown headings delimit literal quote bodies.
+    // Empty headings aren't beliefs, and unrelated notes aren't part of one.
+    const fields = [];
+    for (const field of text.matchAll(/(?:^|\r?\n|(?<=[.!?])[ \t]+)[ \t]*(?:(?:(?:[-*+>]|\d+[.)]|#{1,6})[ \t]+)*[*_\x60]*(think|talk|experience|believe|(?:daily )?practice)[*_\x60]*[ \t]*(?::[*_\x60]*[ \t]*|(?=\r?\n|$))|#{1,6}[ \t]+[^\r\n]*)/giu)) {
+      const previous = fields.at(-1);
+      const before = text.slice(previous ? previous.index + previous[0].length : 0, field.index);
+      // An unmarked word inside an unfinished wrapped sentence is not a heading.
+      if (!field[1] || /[:#*_\x60>+\-]|\d+[.)]/u.test(field[0]) || !before.trim()
+        || /(?:[.!?。！？]["'”’\)\]]*|\r?\n[ \t]*)[ \t]*$/u.test(before)) fields.push(field);
     }
-  }
-  return undefined;
+    const passages = fields.map((field, index) => ({
+      belief: /^believe$/i.test(field[1]),
+      text: text.slice(field.index + field[0].length, fields[index + 1]?.index).trim(),
+    })).filter(({ text }) => text);
+    const beliefs = passages.filter(({ belief }) => belief);
+    const bodies = beliefs.length ? beliefs.map(({ text }) => text)
+      : [text.slice(0, fields[0]?.index), ...passages.map(({ text }) => text)];
+    const sentences = [];
+    // Wrapped words may join within a field, never across labels or list items.
+    const paragraphs = bodies.flatMap((body) => body.split(/\r?\n[ \t]*\r?\n/u));
+    for (const body of paragraphs.flatMap((body) => body.split(/(?:^|\r?\n)[ \t]*(?:[-*+]|\d+[.)])[ \t]+/u))) {
+      let pending = '';
+      for (const { segment } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(body)) {
+        pending += segment;
+        // ICU can split honorifics: “Dr.” alone is not an opening sentence.
+        if (/\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Rev)\.\s*$/u.test(pending)) continue;
+        const sentence = pending.trim().replace(/^[*_\x60]+|[*_\x60]+$/g, '');
+        if (!/[.!?。！？]["'”’\)\]]*$/u.test(sentence)) continue;
+        sentences.push(sentence);
+        pending = '';
+      }
+    }
+    const sentence = sentences.at(last ? -1 : 0);
+    if (!sentence) return undefined;
+    return { text: sentence, kind: beliefs.length ? 'belief' : 'words' };
+  };
+  const opening = quote(turns.find(({ phase }) => phase === 'preparation')?.visitor);
+  const closing = quote(turns.findLast(({ phase }) => phase === 'integration')?.visitor, true);
+  if (!opening && !closing) return undefined;
+  return { opening, closing };
 }
 
 // Short, readable beats keep long streams inside the circle, not a chat sidebar.

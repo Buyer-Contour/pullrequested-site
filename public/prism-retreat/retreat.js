@@ -1,4 +1,4 @@
-import { conversationLines, clearLabelRects, guestAlias, guestStanceShift, lineDuration } from './show-model.js';
+import { conversationLines, clearLabelRects, guestAlias, guestBeliefQuotes, lineDuration } from './show-model.js';
 
 const $ = (id) => document.getElementById(id);
 const lensNames = { mosslight: 'Mosslight', emberthread: 'Emberthread' };
@@ -176,12 +176,19 @@ function drawTurns(turns, visitorLabel, guide) {
 
 function showConversation({ reset = false } = {}) {
   const item = currentConversation();
-  const shift = guestStanceShift(item?.turns);
-  $('stance-shift').hidden = !shift;
+  const quotes = guestBeliefQuotes(item?.turns);
+  $('guest-bookends').hidden = !quotes;
+  $('opening-quote').hidden = !quotes?.opening;
+  $('opening-pending').hidden = !!quotes?.opening;
+  $('closing-quote').hidden = !quotes?.closing;
+  $('closing-pending').hidden = !!quotes?.closing;
+  $('closing-pending').textContent = item?.status === 'ended' ? 'No complete closing sentence.' : 'Still unfolding…';
   for (const [id, text] of [
-    ['shift-title', `What shifted for ${nameOf(item)}`],
-    ['shift-before', shift?.before ?? ''],
-    ['shift-after', shift?.after ?? ''],
+    ['bookend-title', `${nameOf(item)} · opening & closing`],
+    ['opening-label', `Opening ${quotes?.opening?.kind ?? 'words'}`],
+    ['closing-label', `Closing ${quotes?.closing?.kind ?? 'words'}`],
+    ['opening-quote', quotes?.opening?.text ?? ''],
+    ['closing-quote', quotes?.closing?.text ?? ''],
   ]) {
     if ($(id).textContent !== text) $(id).textContent = text;
   }
