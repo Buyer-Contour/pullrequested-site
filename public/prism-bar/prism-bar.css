@@ -16,6 +16,10 @@
 .capy-tag i { width: .45rem; height: .45rem; border-radius: 50%; }
 .capy-tag.is-tripping { background: linear-gradient(90deg, #ff5fa2cc, #c77dffcc, #6ea8ffcc); color: #fff; }
 .capy-tag.is-bartender { background: #3b2312d9; color: #ffd9a6; }
+.casino-scene-link { top: 12%; left: .8rem; z-index: 1; min-height: 24px; pointer-events: auto; text-decoration: none; background: #102c20; color: #c4ffd9; box-shadow: 0 0 0 1px #74d69a; }
+.casino-scene-link i { background: #74d69a; }
+.casino-scene-link:hover, .casino-scene-link:focus-visible { color: #fff; background: #20523a; }
+.casino-scene-link.is-projected { top: 0; left: 0; }
 .capy-thought { max-width: 13rem; padding: .35rem .6rem; border-radius: 10px; background: #fffdf8ee; color: #1c1820; font: italic .78rem/1.35 var(--serif); box-shadow: 0 6px 18px #0007; }
 .world-status { position: absolute; left: .8rem; bottom: .7rem; padding: .25rem .6rem; border-radius: 999px; background: #0008; color: #fff; font: .72rem/1.4 var(--mono); }
 .bar-side { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1rem; align-items: start; }

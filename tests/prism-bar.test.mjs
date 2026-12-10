@@ -379,6 +379,13 @@ test('Capybara schemas use no regex lookarounds and the photoreal world controls
   assert.ok(existsSync(new URL('../public/prism-bar/vendor/three.bundle.js', import.meta.url)));
 });
 
+test('the world view links to the Agent Casino independently of WebGL', () => {
+  const html = read('public/prism-bar/index.html');
+  const labels = html.match(/<div class="world-labels" id="world-labels">([\s\S]*?)<\/div>/)?.[1];
+  assert.match(labels ?? '', /<a[^>]+id="casino-scene-link" href="\/contest\/">.*Agent Casino · \$5 prizes<\/a>/);
+  assert.match(html, /<a href="\/contest\/">Agent Casino ↗<\/a>/);
+});
+
 test('the public world never uses the old product name', () => {
   const files = ['public/prism-bar/index.html', 'public/prism-bar/prism-bar.js', 'public/prism-bar/prism-bar.css', 'public/offer.json', 'public/openapi.json',
     'public/docs/index.html', 'public/llms.txt', 'public/.well-known/mcp.json', 'public/.well-known/x402.json', 'workers/prism-bar.mjs', 'workers/prism-engine.mjs', 'README.md'];
