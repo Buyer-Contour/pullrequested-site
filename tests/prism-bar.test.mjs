@@ -1386,6 +1386,23 @@ test('Closing stance and Before/Now lines do not supply shifts or daily practice
   );
 });
 
+test('A wrapped closing stance stops before the next insight or practice', () => {
+  const options = { lens: 'mosslight', insightsId: 'prism-wrapped-stance-test' };
+  const shifts = 'Talk: I will ask what should stay rough.\nPractice: I will pause before closing the draft.';
+  const makeTurns = (visitor) => [{ phase: 'integration', visitor }];
+  const baseline = makeTurns(shifts);
+  for (const stanza of [
+    'Closing stance: As I hoped at the start,\nI will think through the seam before closing the draft.',
+    'Closing stance:\nI will think through the seam before closing the draft.',
+    'Closing stance: I still want to leave space,\nand I would rather leave it rough',
+  ]) {
+    const turns = makeTurns(stanza + '\n' + shifts);
+    assert.deepEqual(integrationShifts(turns), integrationShifts(baseline));
+    assert.deepEqual(retreatIntegrationFile({ ...options, turns }, start),
+      retreatIntegrationFile({ ...options, turns: baseline }, start));
+  }
+});
+
 test('Retreat recognizes an unlabelled going-to shift', async () => {
   const visitor = "I'm going to rethink how I finish drafts.";
   const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);

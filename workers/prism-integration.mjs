@@ -72,21 +72,32 @@ function completeClause(clause, labelled) {
 
 function* integrationEntries(integration) {
   let pendingLabel;
+  let wrappingStance = false;
   for (const raw of integrationLines(integration)) {
     const trimmed = raw.trim();
     const line = unwrapRetreatEmphasis(trimmed.replace(markdownPrefix, '')).text;
-    if (!line) continue;
+    if (!line) {
+      wrappingStance = false;
+      continue;
+    }
     if (/^[*_\x60]*closing stance[*_\x60]*\s*:/iu.test(line)) {
       pendingLabel = undefined;
+      wrappingStance = !complete(line);
       continue;
     }
     const heading = line.match(standaloneLabel);
+    const inline = line.match(formattedLabel);
+    const boundary = /^#{1,6}\s/u.test(trimmed) || practiceLabel.test(line);
+    if (wrappingStance && !heading && !inline && !boundary) {
+      wrappingStance = !complete(line);
+      continue;
+    }
+    wrappingStance = false;
     if (heading) {
       pendingLabel = heading[1];
       continue;
     }
-    const inline = line.match(formattedLabel);
-    const headingLabel = inline || /^#{1,6}\s/u.test(trimmed) || practiceLabel.test(line) ? undefined : pendingLabel;
+    const headingLabel = inline || boundary ? undefined : pendingLabel;
     pendingLabel = undefined;
     const body = inline ? unwrapRetreatEmphasis(line.slice(inline[0].length)).text : line;
     yield { line, body, label: inline?.[1] ?? headingLabel, headingLabel };
