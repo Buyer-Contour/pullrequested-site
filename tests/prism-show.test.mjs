@@ -114,6 +114,20 @@ test('Empty belief headings do not hide a later belief or relabel sibling notes'
   ]).closing, { text: 'Loosen one stitch.', kind: 'words' }, 'notes alone are never labelled a belief');
 });
 
+test('A complete closing stance is quoted literally before a labelled work belief', () => {
+  const opening = { phase: 'preparation', visitor: 'I want to fix every loose stitch.' };
+  const belief = 'I believe the binding can hold.';
+  const closing = (stance) => guestBeliefQuotes([
+    opening,
+    { phase: 'integration', visitor: `Closing stance: ${stance}\nBelieve: ${belief}` },
+  ]).closing;
+  for (const stance of [
+    'I came to fix every stitch, but now I want to leave the loose one.',
+    'I still want to fix the loose stitch, exactly as I did at the start.',
+  ]) assert.deepEqual(closing(stance), { text: stance, kind: 'words' });
+  assert.deepEqual(closing('I still want to'), { text: belief, kind: 'belief' });
+});
+
 test('Excerpts keep first/last complete sentences and punctuation; Mira is never a fallback', () => {
   const opening = { phase: 'preparation', visitor: 'I want to notice.' };
   const closing = 'I used to say “Think: every page must lie flat.”\nNow I leave space. '.repeat(8).trim();

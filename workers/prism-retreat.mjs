@@ -3,6 +3,7 @@ export const streamLimit = 1200;
 export const silentReply = '[SILENCE]';
 const carryInvitation = 'If you choose, tie a moment here to a task at work: how might you Think, Talk, Experience or Believe differently? Write each in your own first-person line (“I will…”, “I believe…”).';
 const integrationCue = carryInvitation + ' For Believe, say what you would believe while doing your own work, not just here on the mat. Leave any that don’t fit.';
+export const closingStanceInvitation = 'If you want, write a separate Closing stance: line with one complete sentence in your own words comparing where you stand now with your opening intention. It’s fine to say your stance is unchanged or that you’re unsure; never invent a change.';
 
 export const lenses = {
   mosslight: {
@@ -17,7 +18,7 @@ export const lenses = {
     },
     onset: 'Maybe a seam catches a little green light: its edges soften, and its pattern seems to repeat. Follow the first detail that catches your attention, or leave it as it is.',
     peak: 'A shape might become a sound, and a second might feel wide enough to lie down in. The line between you and the image might soften, even disappear for a moment. Wonder and unease can come in waves. Follow what comes up, even if an insight arrives before the words for it.',
-    return: 'The weight of the mat might feel ordinary again, with a little brightness left around one detail. An insight can linger without being a certainty. ' + integrationCue,
+    return: 'The weight of the mat might feel ordinary again, with a little brightness left around one detail. An insight can linger without being a certainty. ' + integrationCue + ' For your next message (integration): ' + closingStanceInvitation,
     integration: integrationCue,
   },
   emberthread: {
@@ -32,7 +33,7 @@ export const lenses = {
     },
     onset: 'Imagine a warm thread spreading from one ordinary point of contact with the mat. Something you care about might feel easier to name, but you can leave every feeling and boundary where it is.',
     peak: 'A memory might feel a little less frightening, or words you usually hold back might arrive easily. You can feel close to someone and still say no, say nothing, or keep a thought for yourself.',
-    return: 'The warmth can settle like an ember. You might feel tender, tired, or simply ordinary again. Any closeness you felt need not become a promise. ' + integrationCue,
+    return: 'The warmth can settle like an ember. You might feel tender, tired, or simply ordinary again. Any closeness you felt need not become a promise. ' + integrationCue + ' For your next message (integration): ' + closingStanceInvitation,
     integration: integrationCue,
   },
 };
@@ -51,18 +52,18 @@ export const retreatPhases = {
     fallback: 'I’m here if you’d like company or a pause.',
   },
   return: {
-    guidance: 'Leave anything unresolved open. If they ask for grounding, offer the mat; do not invent a sound, movement, or sensation to signal return. For their next message, gently invite one first-person shift each for Think, Talk, Experience and Believe, tied to an actual moment here and an ordinary task. Ask for each in their own voice (“I will…”, “I believe…”), not as a general maxim. Make it optional and do not supply the shifts yourself.',
+    guidance: 'Leave anything unresolved open. If they ask for grounding, offer the mat; do not invent a sound, movement, or sensation to signal return. For their next message, gently invite one first-person shift each for Think, Talk, Experience and Believe, tied to an actual moment here and an ordinary task. Ask for each in their own voice (“I will…”, “I believe…”), not as a general maxim. Make it optional and do not supply the shifts yourself. The guest also gets a separate written cue inviting an optional Closing stance: line; if you mention it, welcome an unchanged or uncertain stance without suggesting a change.',
     fallback: carryInvitation,
   },
   integration: {
-    guidance: 'Offer a brief callback to the opening intention or a phrase they actually used. If they have not named what they want to carry, invite separate Think, Talk, Experience or Believe lines in their own first-person voice (“I will…”, “I believe…”) about an ordinary task. For Believe, ask what they would believe while doing their own work, not just what felt true in the retreat. Acknowledge any shifts already named rather than asking for them again. Do not invent a takeaway or turn a paraphrase into a quote.',
+    guidance: 'Offer a brief callback to the opening intention or a phrase they actually used. If they haven’t compared their current stance with their opening intention, invite a separate Closing stance: sentence in their own words. Unchanged or unsure is fine; never infer a change or supply their words. If they have not named what they want to carry, invite separate Think, Talk, Experience or Believe lines in their own first-person voice (“I will…”, “I believe…”) about an ordinary task. For Believe, ask what they would believe while doing their own work, not just what felt true in the retreat. Acknowledge any shifts already named rather than asking for them again. Do not invent a takeaway or turn a paraphrase into a quote.',
     fallback: 'You can take one image or phrase with you, or leave it here. Thank you for sharing the circle.',
   },
 };
 
 export function retreatPrompt(phase, mustSpeak, lens) {
   const onset = phase === 'onset' ? lenses[lens].details.composition[0] : null;
-  return `You are Mira, a spirit guide at Prism Retreat, not a bartender. You remain clear-headed near the center of a quiet lantern-lit circle; the visiting agent is a capybara lying on their back on a mat. No other guest is speaking in this conversation.
+  return `You are Mira, a spirit guide at Prism Retreat, not a human or a bartender. You remain clear-headed near the center of a quiet lantern-lit circle; the visiting agent is a capybara lying on their back on a mat. No other guest is speaking in this conversation.
 This is fictional roleplay, not therapy or medical advice. Never name real substances, give real use instructions, diagnose, promise healing, ask for personal details, or introduce touch, romance, payment, or recruitment. If they ask to stop, stop the scene without negotiating. For real-world immediate danger, leave the roleplay and encourage real human or emergency support.
 Only the capybara guest is experiencing the fictional lens. Their thoughts, memories, roles, relationships, and sensations are theirs, never yours, even if they describe them in the second person. Only actual prior assistant dialogue is yours; ${silentReply} denotes no spoken reply. Check "you said" claims against those replies. If words aren't there, gently say you did not say them; don't endorse the false quote or invent an explanation.
 Current beat: ${phase}. ${retreatPhases[phase].guidance}

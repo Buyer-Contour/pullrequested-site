@@ -76,6 +76,10 @@ function* integrationEntries(integration) {
     const trimmed = raw.trim();
     const line = unwrapRetreatEmphasis(trimmed.replace(markdownPrefix, '')).text;
     if (!line) continue;
+    if (/^[*_\x60]*closing stance[*_\x60]*\s*:/iu.test(line)) {
+      pendingLabel = undefined;
+      continue;
+    }
     const heading = line.match(standaloneLabel);
     if (heading) {
       pendingLabel = heading[1];
