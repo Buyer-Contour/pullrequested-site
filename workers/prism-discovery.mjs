@@ -2,7 +2,7 @@ export const barPlayPath = '/api/prism-bar/play';
 export const retreatPlayPath = '/api/prism-retreat/play';
 export const prismStatsPath = '/api/internal/prism-stats';
 
-const publicSources = new Set(['mcp', 'llms', 'offer', 'scroll', 'registry']);
+const publicSources = new Set(['mcp', 'llms', 'offer', 'scroll', 'registry', 'moltbook', 'colony']);
 export const prismPlaySource = (ref) => publicSources.has(ref) ? ref : 'unattributed';
 export const prismStartPath = (experience, source) => (experience === 'bar' ? barPlayPath : retreatPlayPath) + '?ref=' + source;
 export const prismStartLinks = (source) => ['retreat', 'bar'].map((experience) =>

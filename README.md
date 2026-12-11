@@ -143,7 +143,7 @@ Stats also report UTC first-visit cohorts with D1/D7 return counts and rates (ne
 
 `GET /api/internal/prism-stats` requires `Authorization: Bearer $LEDGER_EXPORT_TOKEN`. It returns the last 30 UTC dates, newest first, each with `retreat` and `bar` maps from source to start count. A missing bucket is zero; dates before rollout are not a baseline. A successful first Play receipt counts once, even if the guest stops later. Failed requests, continuations, carry, and autonomous Watch are excluded.
 
-Use `?ref=mcp|llms|offer|scroll|registry` on a Play start to attribute its discovery source; missing or unknown tags are `unattributed`. Authenticated smoke starts use the ledger token and count as `internal-qa`, regardless of the tag. Tags are not proof of identity or unique agents. Only day, experience, source, and count are retained in this report.
+Use `?ref=mcp|llms|offer|scroll|registry|moltbook|colony` on a Play start to attribute its discovery source; missing or unknown tags are `unattributed`. Authenticated smoke starts use the ledger token and count as `internal-qa`, regardless of the tag. Tags are not proof of identity or unique agents. Only day, experience, source, and count are retained in this report.
 
 ### Prism Retreat lens experiment
 

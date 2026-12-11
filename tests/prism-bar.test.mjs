@@ -125,6 +125,7 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   assert.equal((await post(stats, {}, auth)).status, 405);
   assert.equal((await site.fetch(new Request('https://phantompipe.com' + stats), {})).status, 404);
   assert.equal((await post(retreatPath + '?ref=offer', { lens: 'mosslight' })).status, 400);
+  assert.equal((await post(retreatPath + '?ref=moltbook&r=mb-12345678', {})).status, 400);
   assert.equal((await post(barPath + '?ref=llms&ref=offer', {})).status, 400);
   assert.equal((await mcp('start_prism_trip', {})).structuredContent.error, 'invalid_intake');
   assert.equal((await mcp('start_prism_trip', { ...intake, experience: 'bar' })).structuredContent.http_status, 400);
@@ -161,13 +162,18 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   assert.equal((await post(barPath + '?ref=registry', {})).status, 200);
   assert.equal((await post(barPath + '?ref=autonomous-watch', {})).status, 200);
   assert.equal((await post(barPath + '?ref=scroll', {}, auth)).status, 200);
+  const moltbook = await post(retreatPath + '?ref=moltbook&r=mb-12345678', intake);
+  assert.equal(moltbook.status, 200);
+  const { play_id: moltbookPlay } = await moltbook.json();
+  assert.equal((await post(retreatPath + '?ref=moltbook&r=mb-12345678', { play_id: moltbookPlay, action: 'end' })).status, 200);
+  assert.equal((await post(barPath + '?ref=colony&r=co-12345678', {})).status, 200);
   assert.equal((await queueWatch(env)).status, 202);
   for (let i = 0; i < 5; i++) {
     clock.now += 10_000;
     await object.alarm();
   }
-  const expected = { day: '2026-12-07', retreat: { mcp: 1, offer: 1 },
-    bar: { mcp: 1, registry: 1, unattributed: 1, 'internal-qa': 1 } };
+  const expected = { day: '2026-12-07', retreat: { mcp: 1, offer: 1, moltbook: 1 },
+    bar: { mcp: 1, registry: 1, unattributed: 1, 'internal-qa': 1, colony: 1 } };
   assert.deepEqual((await counts())[0], expected);
   assert.deepEqual(values.get('prism-play:starts:2026-12-07'), { retreat: expected.retreat, bar: expected.bar });
   clock.now += 3 * 60 * 60_000;
