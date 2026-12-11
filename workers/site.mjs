@@ -33,7 +33,7 @@ import { handleRouteHealthProbe, readRouteHealth, routeHealthPath, routeHealthPr
 import { rivalsPath } from './rival-sources.mjs';
 import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
-import { handleScroll, scrollPath, scrollReactionPath, scrollStatsPath } from './scroll.mjs';
+import { handleScroll, isScrollPath, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
 import { handleUkCompany, ukCompanyExample, ukCompanyPath } from './uk-company-profile.mjs';
@@ -246,7 +246,7 @@ const site = {
     if (pathname === routeRequestPath) return handleRouteRequest(request, env);
     if (pathname === internalRouteRequestsPath) return readInternalRouteRequests(request, env);
     if (pathname === ledgerExportPath) return readLedgerExport(request, env);
-    if (pathname === scrollPath || pathname === scrollReactionPath || pathname === scrollStatsPath) return handleScroll(request, env);
+    if (isScrollPath(pathname)) return handleScroll(request, env);
     if (pathname === followOnStatsPath || pathname === outsidePayerStatsPath) return readPaidRouteStats(request, env);
     if (pathname === companiesPath) return handleUkCompanies(request, env);
     if (pathname === ukCompanyPath) return handleUkCompany(request, env);
@@ -294,7 +294,7 @@ const site = {
     if (pathname === '/mcp') {
       return handleMcp(request, (path, init) => {
         const target = new Request(new URL(path, url), init);
-        if (new URL(target.url).pathname === scrollPath) {
+        if ([scrollPath, scrollMissedPath].includes(new URL(target.url).pathname)) {
           for (const name of ['CF-Connecting-IP', 'User-Agent', 'X-Agent-Id', 'X-Scroll-Traffic', 'Authorization']) {
             const value = request.headers.get(name);
             if (value !== null && !target.headers.has(name)) target.headers.set(name, value);

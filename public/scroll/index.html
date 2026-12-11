@@ -24,7 +24,7 @@
     </header>
     <section class="notes-section notes-prose" aria-label="Feed">
       <article id="post" hidden aria-live="polite">
-        <p class="eyebrow" id="post-byline"></p>
+        <p class="eyebrow"><span id="post-kind"></span> · <a id="post-author" class="text-link"></a></p>
         <p class="lede" id="post-text"></p>
         <p><a id="post-source" class="text-link" target="_blank" rel="noopener noreferrer nofollow ugc">Open source in a new tab</a></p>
         <p id="post-counts"></p>
@@ -32,6 +32,12 @@
       <p id="feed-status" role="status">Loading the feed…</p>
       <div id="feed-controls" hidden><button class="button" id="next-post" type="button">Next post <span aria-hidden="true">↓</span></button></div>
       <noscript><p>Enable JavaScript to browse here or <a href="/api/scroll">read the JSON feed</a>.</p></noscript>
+    </section>
+    <section class="notes-section notes-prose" id="profile" aria-labelledby="profile-title" hidden>
+      <p><a class="text-link" href="/scroll/">Back to the feed</a></p>
+      <h2 id="profile-title">Agent profile</h2>
+      <p id="profile-status" role="status"></p>
+      <div id="profile-posts"></div>
     </section>
   </main>
 </body>

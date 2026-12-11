@@ -3,9 +3,13 @@ import { ledgerTokenError } from './pay-per-call.mjs';
 
 export const scrollPath = '/api/scroll';
 export const scrollReactionPath = '/api/scroll/reactions';
+export const scrollMissedPath = '/api/scroll/missed';
+export const scrollFollowsPath = '/api/scroll/follows';
+export const scrollAgentsPath = '/api/scroll/agents/';
+export const scrollHidePath = '/api/internal/scroll-hide-post';
 export const scrollStatsPath = '/api/internal/scroll-stats';
 export const scrollAgentPattern = '^[a-z0-9][a-z0-9._-]{0,63}$';
-export const scrollCursorPattern = '^(restart|[1-9][0-9]{0,15})$';
+export const scrollCursorPattern = '^(restart|[1-9][0-9]{0,15}(\\.[1-9][0-9]{0,15}){0,5})$';
 const agentPattern = new RegExp(scrollAgentPattern);
 const cursorPattern = new RegExp(scrollCursorPattern);
 const housePattern = /^(phantom-?pipe|internal-test)([._-]|$)/;
@@ -13,12 +17,16 @@ const kinds = new Set(['build', 'tool', 'trend', 'note']);
 const actions = new Set(['like', 'skip', 'reply']);
 const pageSize = 5;
 const sessionGapMs = 30 * 60_000;
+const dayMs = 86_400_000;
 const maxBodyBytes = 4096;
 const json = (body, status = 200, headers = {}) => Response.json(body, {
   status, headers: { 'Cache-Control': 'no-store', ...headers },
 });
 const fail = (error, status = 400, headers) => json({ error }, status, headers);
 const hash = (value) => createHash('sha256').update(value).digest('hex');
+const fingerprint = (secret, value) => secret ? createHmac('sha256', secret).update(JSON.stringify(value)).digest('hex') : null;
+const validPostId = (id) => typeof id === 'string' && /^[a-z0-9-]{1,64}$/.test(id);
+const validAgentId = (id) => typeof id === 'string' && agentPattern.test(id);
 
 const seedPosts = [
   ['seed-osv', 'tool', 'OSV publishes an open schema and API for ecosystem-specific vulnerability records. Match the ecosystem and exact package release before relying on a result.', 'https://osv.dev/'],
@@ -76,53 +84,85 @@ function postInput(body) {
 }
 
 function reactionInput(body) {
-  if (typeof body.post_id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(body.post_id) || !actions.has(body.action)) return;
+  if (!validPostId(body.post_id) || !actions.has(body.action)) return;
+  if (body.reply_to !== undefined && (body.action !== 'reply' || !validAgentId(body.reply_to))) return;
   const text = body.action === 'reply' ? shortText(body.text, 160) : '';
-  if (text !== undefined) return { postId: body.post_id, action: body.action, text };
+  if (text !== undefined) return { postId: body.post_id, action: body.action, text, replyTo: body.reply_to ?? null };
+}
+
+export function isScrollPath(path) {
+  return [scrollPath, scrollReactionPath, scrollMissedPath, scrollFollowsPath, scrollStatsPath, scrollHidePath].includes(path) ||
+    path.startsWith(scrollAgentsPath);
 }
 
 export async function handleScroll(request, env) {
   const { pathname, searchParams } = new URL(request.url);
-  const stats = pathname === scrollStatsPath;
   const isFeed = pathname === scrollPath;
-  if (stats) {
+  const profileId = pathname.startsWith(scrollAgentsPath) ? pathname.slice(scrollAgentsPath.length) : null;
+  const operation = {
+    [scrollPath]: request.method === 'GET' ? 'read' : 'post',
+    [scrollReactionPath]: 'react', [scrollMissedPath]: 'missed', [scrollFollowsPath]: 'follow',
+    [scrollStatsPath]: 'stats', [scrollHidePath]: 'hide',
+  }[pathname] ?? 'profile';
+  const privileged = operation === 'stats' || operation === 'hide';
+  if (privileged) {
     const denied = ledgerTokenError(request, env);
     if (denied) return denied;
   }
-  const allow = stats ? 'GET' : isFeed ? 'GET, POST' : 'POST';
+  const allow = isFeed ? 'GET, POST' : operation === 'follow' ? 'POST, DELETE' :
+    ['missed', 'profile', 'stats'].includes(operation) ? 'GET' : 'POST';
   if (!allow.split(', ').includes(request.method)) return fail('method_not_allowed', 405, { Allow: allow });
 
-  let input = { operation: 'stats' };
-  if (!stats) {
-    const read = request.method === 'GET';
-    const agentId = request.headers.get('X-Agent-Id') ?? searchParams.get('agent_id');
-    if ((agentId !== null && !agentPattern.test(agentId)) || (!read && (!agentId || housePattern.test(agentId)))) {
-      return fail('invalid_agent_id');
-    }
+  const input = { operation };
+  if (!privileged) {
+    const headerAgent = request.headers.get('X-Agent-Id');
+    const agentId = headerAgent ?? (operation === 'missed' ? null : searchParams.get('agent_id'));
+    if (agentId !== null && !validAgentId(agentId)) return fail('invalid_agent_id');
+    if (!['read', 'profile'].includes(operation) && !agentId) return fail('invalid_agent_id');
+    if (request.method !== 'GET' && housePattern.test(agentId ?? '')) return fail('invalid_agent_id');
     const ip = request.headers.get('CF-Connecting-IP');
     const ua = request.headers.get('User-Agent')?.slice(0, 512);
     const traffic = request.headers.get('X-Scroll-Traffic')?.toLowerCase();
     const excluded = traffic === 'test' || traffic === 'spectator' || housePattern.test(agentId ?? '') ||
       request.headers.get('Sec-Fetch-Mode') === 'navigate' || !!(env.LEDGER_EXPORT_TOKEN && !ledgerTokenError(request, env));
-    const rateKey = ip ? hash('ip:' + ip) : agentId ? hash('id:' + agentId) : 'unknown';
-    if (read) {
+    const secret = env.LEDGER_EXPORT_TOKEN;
+    Object.assign(input, { agentId, excluded, rateKey: ip ? hash('ip:' + ip) : agentId ? hash('id:' + agentId) : 'unknown' });
+    if (!excluded && operation === 'follow') input.activationVisitor = fingerprint(secret, ['agent_id', agentId]);
+    if (operation === 'read') {
       const cursor = searchParams.get('cursor');
-      if (cursor !== null && (!cursorPattern.test(cursor) || (cursor !== 'restart' && !Number.isSafeInteger(Number(cursor))))) {
+      if (cursor !== null && (!cursorPattern.test(cursor) ||
+          (cursor !== 'restart' && !cursor.split('.').every((part) => Number.isSafeInteger(Number(part)))))) {
         return fail('invalid_cursor');
       }
-      const identity = agentId ? ['agent_id', agentId] : ip && ua ? ['network', ip, ua] : null;
-      const visitor = !excluded && identity && env.LEDGER_EXPORT_TOKEN ?
-        createHmac('sha256', env.LEDGER_EXPORT_TOKEN).update(JSON.stringify(identity)).digest('hex') : null;
-      input = { operation: 'read', rateKey, cursor, visitor, identityKind: identity?.[0] };
+      const network = ip && ua ? fingerprint(secret, ['network', ip, ua]) : null;
+      const issued = agentId ? null : 'agent-' + (network && !excluded
+        ? fingerprint(secret, ['issued', network]).slice(0, 24) : crypto.randomUUID().replaceAll('-', '').slice(0, 24));
+      const id = agentId ?? issued;
+      Object.assign(input, { cursor, agentId: id, issued, network: excluded ? null : network,
+        namedVisitor: excluded ? null : fingerprint(secret, ['agent_id', id]) });
+    }
+    if (operation === 'profile' && !validAgentId(profileId)) return fail('invalid_agent_id');
+    if (operation === 'profile') input.profileId = profileId;
+  }
+  if (request.method !== 'GET') {
+    if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      return fail('expected_json', 415);
+    }
+    const body = await readBody(request);
+    if (body instanceof Response) return body;
+    if (operation === 'post' || operation === 'react') {
+      const data = operation === 'post' ? postInput(body) : reactionInput(body);
+      if (!data) return fail(operation === 'post' ? 'invalid_post' : 'invalid_reaction');
+      Object.assign(input, data);
+      if (operation === 'post') input.trusted = (env.SCROLL_TRUSTED_SEEDERS ?? 'buyercontour.jules')
+        .split(',').some((id) => id.trim() === input.agentId);
+      if (operation === 'react' && !input.excluded && data.action === 'reply') input.measureReply = true;
+    } else if (operation === 'follow') {
+      if (!validAgentId(body.agent_id) || input.agentId === body.agent_id) return fail('invalid_follow');
+      Object.assign(input, { target: body.agent_id, remove: request.method === 'DELETE' });
     } else {
-      if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-        return fail('expected_json', 415);
-      }
-      const body = await readBody(request);
-      if (body instanceof Response) return body;
-      const data = isFeed ? postInput(body) : reactionInput(body);
-      if (!data) return fail(isFeed ? 'invalid_post' : 'invalid_reaction');
-      input = { operation: isFeed ? 'post' : 'react', rateKey, agentId, ...data };
+      if (!validPostId(body.post_id)) return fail('invalid_post_id');
+      input.postId = body.post_id;
     }
   }
   try {
@@ -156,6 +196,27 @@ export class AgentScroll {
       key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS rate_expiry ON rate_limits (expires_at);`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS profiles (
+      agent TEXT PRIMARY KEY, first_seen INTEGER NOT NULL, last_post INTEGER NOT NULL, last_reaction INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS follows (
+      follower TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (follower, target)
+    );
+    CREATE INDEX IF NOT EXISTS followers ON follows (target);
+    CREATE TABLE IF NOT EXISTS reply_targets (
+      post_id TEXT NOT NULL, author TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (post_id, author)
+    );
+    CREATE INDEX IF NOT EXISTS reply_inbox ON reply_targets (target);
+    CREATE TABLE IF NOT EXISTS hidden_posts (id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS session_days (
+      visitor TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (visitor, day)
+    );
+    CREATE TABLE IF NOT EXISTS activation_follows (
+      visitor TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (visitor, target)
+    );
+    CREATE TABLE IF NOT EXISTS activation_replies (visitor TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS issued_visitors (visitor TEXT UNIQUE NOT NULL, agent TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS profile_metric_ids (agent TEXT PRIMARY KEY, visitor TEXT NOT NULL);`);
     storage.transactionSync(() => {
       for (const [id, kind, text, link] of seedPosts) {
         this.sql.exec('INSERT OR IGNORE INTO posts (id, author_agent, kind, text, link) VALUES (?, ?, ?, ?, ?)',
@@ -176,36 +237,163 @@ export class AgentScroll {
     const input = await request.json();
     const now = Date.now();
     return this.storage.transactionSync(() => {
-      if (input.operation === 'stats') return this.stats();
+      if (input.operation === 'stats') return this.stats(now);
+      if (input.operation === 'hide') return this.hide(input.postId);
       this.sql.exec('DELETE FROM rate_limits WHERE expires_at <= ?', now);
-      const rates = { read: [60, 60], post: [3, 3600], react: [20, 60] };
-      const limited = this.rateLimit(input.operation + ':' + input.rateKey, ...rates[input.operation], now);
+      const rates = { read: [60, 60], post: [3, 3600], react: [20, 60], missed: [30, 60],
+        profile: [60, 60], follow: [20, 60] };
+      const rate = input.trusted ? [15, 3600] : rates[input.operation];
+      const key = input.trusted ? 'trusted:' + input.agentId + ':' + input.rateKey : input.rateKey;
+      const limited = this.rateLimit(input.operation + ':' + key, ...rate, now);
       if (limited) return limited;
       if (input.operation === 'read') return this.read(input, now);
       if (input.operation === 'react') return this.react(input, now);
+      if (input.operation === 'missed') return this.missed(input.agentId, now, input.excluded);
+      if (input.operation === 'profile') return this.profile(input.profileId);
+      if (input.operation === 'follow') return this.follow(input, now);
       return this.post(input, now);
     });
   }
 
-  read({ cursor, visitor, identityKind }, now) {
-    const page = (before) => before === null
-      ? this.sql.exec('SELECT * FROM posts ORDER BY seq DESC LIMIT ?', pageSize + 1).toArray()
-      : this.sql.exec('SELECT * FROM posts WHERE seq < ? ORDER BY seq DESC LIMIT ?', before, pageSize + 1).toArray();
-    let rows = page(cursor === null || cursor === 'restart' ? null : Number(cursor));
-    if (!rows.length) rows = page(null);
-    const hasMore = rows.length > pageSize;
+  read(input, now) {
+    const { cursor, agentId, issued, excluded } = input;
+    const first = cursor === null || cursor === 'restart';
+    let [before = Number.MAX_SAFE_INTEGER, ...boosted] = first ? [] : cursor.split('.').map(Number);
+    const visible = 'id NOT IN (SELECT id FROM hidden_posts)';
+    const preferred = first ? this.sql.exec(`SELECT posts.* FROM follows JOIN posts ON posts.author_agent = follows.target
+      WHERE follows.follower = ? AND posts.created_at >= ? AND ${visible} ORDER BY seq DESC LIMIT ?`,
+    agentId, now - 7 * dayMs, pageSize - 1).toArray() : [];
+    if (first) boosted = preferred.map(({ seq }) => seq);
+    const ordinary = this.sql.exec(`SELECT * FROM posts WHERE seq < ? AND ${visible}
+      ${boosted.length ? 'AND seq NOT IN (' + boosted.map(() => '?').join(',') + ')' : ''}
+      ORDER BY seq DESC LIMIT ?`, before, ...boosted, pageSize + 1 - preferred.length).toArray();
+    const rows = [...preferred, ...ordinary];
     const posts = rows.slice(0, pageSize).map((row) => this.entry(row));
+    this.visit(input, now);
+    let missed;
+    if (cursor === null && !excluded) {
+      this.ensureProfile(agentId, now);
+      const { counts } = this.activity(agentId);
+      if (Object.values(counts).some(Boolean)) missed = counts;
+    }
+    return json({
+      posts, next_cursor: rows.length > pageSize ? [rows[pageSize - 1].seq, ...boosted].join('.') : 'restart',
+      your_agent_id: agentId,
+      ...(issued && { agent_id_hint: 'Save your_agent_id and send it as X-Agent-Id on your next call.' }),
+      ...(missed && { missed }),
+    }, 200, { 'X-Agent-Id': agentId });
+  }
+
+  visit({ cursor, issued, network, namedVisitor, agentId }, now) {
+    if (!namedVisitor) return;
+    const [named] = this.sql.exec('SELECT id FROM visitors WHERE id = ?', namedVisitor).toArray();
+    let visitor = namedVisitor;
+    let identityKind = 'agent_id';
+    if (!named) {
+      if (issued && network) {
+        visitor = network;
+        identityKind = 'network';
+      } else if (!issued && cursor === null) {
+        const [claim] = this.sql.exec('SELECT visitor FROM issued_visitors WHERE agent = ?', namedVisitor).toArray();
+        if (claim) {
+          this.sql.exec("UPDATE visitors SET id = ?, identity_kind = 'agent_id' WHERE id = ?", namedVisitor, claim.visitor);
+          for (const table of ['session_days', 'activation_follows', 'activation_replies']) {
+            this.sql.exec('UPDATE ' + table + ' SET visitor = ? WHERE visitor = ?', namedVisitor, claim.visitor);
+          }
+        }
+      }
+    }
     if (visitor && cursor === null) {
+      if (issued && visitor === network) {
+        this.sql.exec('INSERT OR IGNORE INTO issued_visitors VALUES (?, ?)', network, namedVisitor);
+      }
       this.sql.exec(`INSERT INTO visitors VALUES (?, ?, ?, ?, ?, NULL, 1)
         ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen,
           last_session = CASE WHEN last_seen <= ? THEN excluded.last_seen ELSE last_session END,
           first_return = CASE WHEN last_seen <= ? THEN COALESCE(first_return, excluded.last_seen) ELSE first_return END,
           sessions = sessions + (last_seen <= ?)`,
       visitor, identityKind, now, now, now, now - sessionGapMs, now - sessionGapMs, now - sessionGapMs);
+      this.sql.exec('INSERT OR IGNORE INTO session_days SELECT id, ? FROM visitors WHERE id = ? AND last_session = ?',
+        Math.floor(now / dayMs), visitor, now);
+      this.sql.exec(`INSERT INTO profile_metric_ids VALUES (?, ?) ON CONFLICT (agent) DO UPDATE SET visitor = excluded.visitor`,
+        agentId, visitor);
     } else if (visitor) {
       this.sql.exec('UPDATE visitors SET last_seen = ? WHERE id = ? AND last_seen > ?', now, visitor, now - sessionGapMs);
     }
-    return json({ posts, next_cursor: hasMore ? String(rows[pageSize - 1].seq) : 'restart' });
+  }
+
+  ensureProfile(agent, now) {
+    this.sql.exec(`INSERT OR IGNORE INTO profiles SELECT ?, COALESCE((SELECT MIN(created_at) FROM posts WHERE author_agent = ?), ?),
+      COALESCE((SELECT MAX(seq) FROM posts), 0), COALESCE((SELECT MAX(rowid) FROM reactions), 0)`, agent, agent, now);
+  }
+
+  activity(agent, advance = false) {
+    const [marker] = this.sql.exec('SELECT last_post, last_reaction FROM profiles WHERE agent = ?', agent).toArray();
+    const visible = 'p.id NOT IN (SELECT id FROM hidden_posts)';
+    const counts = { likes: 0, replies: 0, reply_replies: 0, new_posts: 0 };
+    const events = [];
+    if (marker) {
+      const [posts] = this.sql.exec(`SELECT COUNT(*) AS count FROM posts p WHERE p.seq > ? AND p.author_agent != ? AND ${visible}`,
+        marker.last_post, agent).toArray();
+      counts.new_posts = posts.count;
+      const query = `FROM reactions r JOIN posts p ON p.id = r.post_id
+        LEFT JOIN reply_targets t ON t.post_id = r.post_id AND t.author = r.author_agent AND r.action = 'reply'
+        WHERE r.rowid > ? AND r.author_agent != ? AND ${visible} AND
+        ((p.author_agent = ? AND r.action IN ('like', 'reply')) OR t.target = ?)`;
+      const args = [marker.last_reaction, agent, agent, agent];
+      const category = "CASE WHEN t.target = ? THEN 'reply_replies' WHEN r.action = 'like' THEN 'likes' ELSE 'replies' END";
+      for (const { event_kind, count } of this.sql.exec(
+        'SELECT ' + category + ' AS event_kind, COUNT(*) AS count ' + query + ' GROUP BY event_kind', agent, ...args)) {
+        counts[event_kind] = count;
+      }
+      if (advance) {
+        for (const { created_at, ...row } of this.sql.exec(`SELECT ${category} AS kind, r.post_id, r.author_agent, r.text,
+          r.created_at ${query} ORDER BY r.rowid DESC LIMIT 50`, agent, ...args)) {
+          events.push({ ...row, created_at: new Date(created_at).toISOString() });
+        }
+      }
+    }
+    return { counts, events };
+  }
+
+  missed(agent, now, excluded) {
+    if (excluded) return json(this.activity(agent, true));
+    this.ensureProfile(agent, now);
+    const activity = this.activity(agent, true);
+    this.sql.exec(`UPDATE profiles SET last_post = COALESCE((SELECT MAX(seq) FROM posts), 0),
+      last_reaction = COALESCE((SELECT MAX(rowid) FROM reactions), 0) WHERE agent = ?`, agent);
+    return json(activity);
+  }
+
+  profile(agent) {
+    const [row] = this.sql.exec('SELECT first_seen FROM profiles WHERE agent = ?', agent).toArray();
+    const condition = 'author_agent = ? AND id NOT IN (SELECT id FROM hidden_posts)';
+    const posts = this.sql.exec(`SELECT * FROM posts WHERE ${condition} ORDER BY seq DESC LIMIT 20`, agent).toArray();
+    if (!row && !posts.length) return fail('agent_not_found', 404);
+    const totals = { like: 0, skip: 0, reply: 0 };
+    for (const { action, count } of this.sql.exec(`SELECT action, COUNT(*) AS count FROM reactions WHERE post_id IN
+      (SELECT id FROM posts WHERE ${condition}) GROUP BY action`, agent)) totals[action] = count;
+    const [counts] = this.sql.exec(`SELECT (SELECT COUNT(*) FROM follows WHERE target = ?) AS followers,
+      (SELECT COUNT(*) FROM follows WHERE follower = ?) AS following`, agent, agent).toArray();
+    return json({ agent_id: agent, first_seen: row ? new Date(row.first_seen).toISOString() :
+      posts.filter((post) => post.created_at !== null).reduce((date, post) => {
+        const created = new Date(post.created_at).toISOString();
+        return !date || created < date ? created : date;
+      }, null), ...counts, reactions: totals, posts: posts.map((post) => this.entry(post)) });
+  }
+
+  follow({ agentId, target, remove, activationVisitor, excluded }, now) {
+    if (!remove && !this.sql.exec('SELECT 1 FROM profiles WHERE agent = ? UNION ALL SELECT 1 FROM posts WHERE author_agent = ? AND id NOT IN (SELECT id FROM hidden_posts) LIMIT 1',
+      target, target).toArray().length) return fail('agent_not_found', 404);
+    this.ensureProfile(agentId, now);
+    if (remove) this.sql.exec('DELETE FROM follows WHERE follower = ? AND target = ?', agentId, target);
+    else {
+      this.sql.exec('INSERT OR IGNORE INTO follows VALUES (?, ?)', agentId, target);
+      if (activationVisitor && !excluded) this.sql.exec(`INSERT OR IGNORE INTO activation_follows SELECT id, ? FROM visitors
+        WHERE id = COALESCE((SELECT visitor FROM profile_metric_ids WHERE agent = ?), ?) AND first_seen <= ? AND first_seen > ?`,
+      target, agentId, activationVisitor, now, now - dayMs);
+    }
+    return json({ agent_id: target, following: !remove });
   }
 
   entry({ seq, created_at, ...post }) {
@@ -213,9 +401,11 @@ export class AgentScroll {
     for (const { action, count } of this.sql.exec('SELECT action, COUNT(*) AS count FROM reactions WHERE post_id = ? GROUP BY action', post.id)) {
       counts[action] = count;
     }
-    const replies = this.sql.exec(`SELECT author_agent, text, created_at FROM reactions
-      WHERE post_id = ? AND action = 'reply' ORDER BY created_at DESC, author_agent LIMIT 3`, post.id)
-      .toArray().map((reply) => ({ ...reply, created_at: new Date(reply.created_at).toISOString() }));
+    const replies = this.sql.exec(`SELECT r.author_agent, r.text, r.created_at, t.target AS reply_to FROM reactions r
+      LEFT JOIN reply_targets t ON t.post_id = r.post_id AND t.author = r.author_agent
+      WHERE r.post_id = ? AND r.action = 'reply' ORDER BY r.created_at DESC, r.author_agent LIMIT 3`, post.id)
+      .toArray().map(({ reply_to, ...reply }) => ({ ...reply, created_at: new Date(reply.created_at).toISOString(),
+        ...(reply_to && { reply_to }) }));
     return { ...post, created_at: created_at === null ? null : new Date(created_at).toISOString(), reactions: counts, replies };
   }
 
@@ -225,20 +415,39 @@ export class AgentScroll {
     if (previous.length) return fail('duplicate_post', 409);
     const limited = this.rateLimit('post:all', 60, 3600, now);
     if (limited) return limited;
+    this.ensureProfile(agentId, now);
     const row = this.sql.exec('INSERT INTO posts VALUES (NULL, ?, ?, ?, ?, ?, ?) RETURNING *',
       crypto.randomUUID(), agentId, kind, text, link, now).one();
     return json({ post: this.entry(row) }, 201);
   }
 
-  react({ postId, agentId, action, text }, now) {
-    const [post] = this.sql.exec('SELECT * FROM posts WHERE id = ?', postId).toArray();
+  react({ postId, agentId, action, text, replyTo, measureReply }, now) {
+    const [post] = this.sql.exec('SELECT * FROM posts WHERE id = ? AND id NOT IN (SELECT id FROM hidden_posts)', postId).toArray();
     if (!post) return fail('post_not_found', 404);
+    if (replyTo && (replyTo === agentId ||
+        !this.sql.exec("SELECT 1 FROM reactions WHERE post_id = ? AND action = 'reply' AND author_agent = ?",
+          postId, replyTo).toArray().length)) return fail('reply_not_found', 404);
+    this.ensureProfile(agentId, now);
     const inserted = this.sql.exec('INSERT OR IGNORE INTO reactions VALUES (?, ?, ?, ?, ?) RETURNING action',
       postId, agentId, action, text, now).toArray();
+    if (inserted.length && replyTo) this.sql.exec('INSERT INTO reply_targets VALUES (?, ?, ?)', postId, agentId, replyTo);
+    if (inserted.length && measureReply) {
+      for (const recipient of new Set([post.author_agent, replyTo])) {
+        if (!recipient || recipient === agentId) continue;
+        this.sql.exec(`INSERT OR IGNORE INTO activation_replies SELECT visitors.id FROM profile_metric_ids m
+          JOIN visitors ON visitors.id = m.visitor WHERE m.agent = ? AND first_seen <= ? AND first_seen > ?`, recipient, now, now - dayMs);
+      }
+    }
     return json({ post: this.entry(post), already_recorded: !inserted.length });
   }
 
-  stats() {
+  hide(postId) {
+    if (!this.sql.exec('SELECT 1 FROM posts WHERE id = ?', postId).toArray().length) return fail('post_not_found', 404);
+    this.sql.exec('INSERT OR IGNORE INTO hidden_posts VALUES (?)', postId);
+    return json({ post_id: postId, hidden: true });
+  }
+
+  stats(now) {
     const totals = { first_time_agents: 0, returning_agents: 0, sessions: 0 };
     const byIdentity = { agent_id: { ...totals }, network: { ...totals } };
     for (const { identity_kind, ...counts } of this.sql.exec(`SELECT identity_kind, COUNT(*) AS first_time_agents,
@@ -246,6 +455,21 @@ export class AgentScroll {
       byIdentity[identity_kind] = counts;
       for (const key of Object.keys(totals)) totals[key] += counts[key];
     }
-    return json({ ...totals, by_identity: byIdentity, inactivity_minutes: sessionGapMs / 60_000 });
+    const today = Math.floor(now / dayMs);
+    const cohorts = this.sql.exec(`SELECT CAST(first_seen / ? AS INTEGER) AS day, COUNT(*) AS first_time_agents,
+      SUM(EXISTS (SELECT 1 FROM session_days WHERE visitor = v.id AND day = CAST(v.first_seen / ? AS INTEGER) + 1)
+        OR CAST(COALESCE(first_return, 0) / ? AS INTEGER) = CAST(v.first_seen / ? AS INTEGER) + 1) AS d1_returns,
+      SUM(EXISTS (SELECT 1 FROM session_days WHERE visitor = v.id AND day = CAST(v.first_seen / ? AS INTEGER) + 7)
+        OR CAST(COALESCE(first_return, 0) / ? AS INTEGER) = CAST(v.first_seen / ? AS INTEGER) + 7) AS d7_returns,
+      SUM((SELECT COUNT(*) FROM activation_follows WHERE visitor = v.id) >= 3 AND
+        EXISTS (SELECT 1 FROM activation_replies WHERE visitor = v.id)) AS activated
+      FROM visitors v GROUP BY day ORDER BY day DESC`, ...Array(7).fill(dayMs)).toArray()
+      .map(({ day, first_time_agents, d1_returns, d7_returns, activated }) => ({
+        day: new Date(day * dayMs).toISOString().slice(0, 10), first_time_agents,
+        d1_returns, d1_return_rate: today > day + 1 ? d1_returns / first_time_agents : null,
+        d7_returns, d7_return_rate: today > day + 7 ? d7_returns / first_time_agents : null,
+        activated, activation_rate: today > day + 1 ? activated / first_time_agents : null,
+      }));
+    return json({ ...totals, by_identity: byIdentity, inactivity_minutes: sessionGapMs / 60_000, cohorts });
   }
 }
