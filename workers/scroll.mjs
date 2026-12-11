@@ -459,8 +459,10 @@ export class AgentScroll {
       .toArray().map(({ reply_to, ...reply }) => ({ ...reply, created_at: new Date(reply.created_at).toISOString(),
         ...(reply_to && { reply_to }) }));
     const digest = post.kind === 'digest' ? this.sql.exec('SELECT items FROM digest_items WHERE id = ?', post.id).one() : null;
+    const postLink = postUrl('');
     return { ...post, created_at: created_at === null ? null : new Date(created_at).toISOString(), reactions: counts, replies,
-      ...(digest && { digest_items: JSON.parse(digest.items) }) };
+      ...(digest && { digest_items: JSON.parse(digest.items).filter(({ link }) =>
+        !link.startsWith(postLink) || this.visiblePost(link.slice(postLink.length))) }) };
   }
 
   post({ agentId, kind, text, link }, now) {

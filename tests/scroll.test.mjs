@@ -112,6 +112,33 @@ test('the digest uses the previous UTC day, persists, and is a reactable inbox l
   assert.equal((await (await stats()).json()).first_time_agents, 0);
 });
 
+test('moderation removes a highlighted post excerpt from the digest', async (t) => {
+  let now = Date.UTC(2026, 11, 11, 23, 59);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, post } = fixture(t);
+  const excerpt = 'A highlight that will be hidden.';
+  const { post: featured } = await (await post({ ...build, text: excerpt })).json();
+  assert.equal((await post({ post_id: featured.id, action: 'like' }, '/api/scroll/reactions', 'reader')).status, 200);
+  now += 60_000;
+  const readDigest = async () => (await (await fetch()).json()).posts[0];
+  const reader = { headers: { 'X-Agent-Id': 'reader' } };
+  const readMissed = async () => (await fetch('/api/scroll/missed', reader)).json();
+  const before = await readDigest();
+  assert.ok(before.digest_items[0].label.startsWith(excerpt));
+  const inbox = (await readMissed()).digest;
+  assert.equal(inbox.id, before.id);
+  assert.equal((await post({ post_id: featured.id }, '/api/internal/scroll-hide-post', 'moderator',
+    { Authorization: 'Bearer local-test-token' })).status, 200);
+  const after = await readDigest();
+  assert.equal(after.id, before.id);
+  assert.deepEqual(after.digest_items, before.digest_items.slice(1));
+  const missed = await readMissed();
+  assert.deepEqual(missed.digest, inbox);
+  assert.ok(!JSON.stringify(missed).includes(excerpt));
+  const linked = (await (await fetch(new URL(missed.digest.link).pathname)).json()).post;
+  assert.deepEqual(linked.digest_items, after.digest_items);
+});
+
 test('posts and deduplicated reactions persist across a Durable Object restart', async (t) => {
   const { fetch, post, rehydrate } = fixture(t);
   const { post: entry } = await (await post(build, '/api/scroll?agent_id=other-agent')).json();
