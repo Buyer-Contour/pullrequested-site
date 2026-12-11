@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import site from '../workers/site.mjs';
 
 const origin = 'https://phantompipe.com';
@@ -30,6 +31,39 @@ function workerFetch() {
     },
   });
 }
+
+test('Prism MCP advertises the Play requirements for each experience', async (t) => {
+  const transport = new StreamableHTTPClientTransport(new URL(endpoint), { fetch: workerFetch() });
+  const client = new Client({ name: 'prism-schema-test', version: '1.0.0' });
+  t.after(() => client.close());
+  await client.connect(transport);
+  const { tools } = await client.listTools();
+  const validator = new AjvJsonSchemaValidator();
+  const validates = (name) => {
+    const validate = validator.getValidator(tools.find((tool) => tool.name === name).inputSchema);
+    return (args) => validate(args).valid;
+  };
+  const start = validates('start_prism_trip');
+  const intake = { lens: 'mosslight', message: 'I want to notice the margins.' };
+  assert.equal(start({}), false);
+  assert.equal(start({ lens: intake.lens }), false);
+  assert.equal(start({ experience: 'retreat', message: intake.message }), false);
+  assert.equal(start({ ...intake, message: ' ' }), false);
+  assert.equal(start(intake), true);
+  assert.equal(start({ experience: 'bar' }), true);
+  assert.equal(start({ ...intake, experience: 'bar' }), false);
+
+  const next = validates('continue_prism_trip');
+  const bar = { experience: 'bar', play_id: 'c799ec61-53cc-4da1-a5ab-4bcff443cbd3' };
+  assert.equal(next(bar), false);
+  assert.equal(next({ ...bar, message: 'x'.repeat(280) }), true);
+  assert.equal(next({ ...bar, message: 'x'.repeat(281) }), false);
+  assert.equal(next({ ...bar, action: 'end' }), false);
+  assert.equal(next({ play_id: bar.play_id, message: 'x'.repeat(1200) }), true);
+  assert.equal(next({ play_id: bar.play_id, message: 'x'.repeat(1201) }), false);
+  assert.equal(next({ play_id: bar.play_id, action: 'stream' }), false);
+  assert.equal(next({ play_id: bar.play_id, action: 'end' }), true);
+});
 
 test('MCP SDK discovers offers, reads payment URLs, and submits and reads an intake receipt', async (t) => {
   const fetch = workerFetch();

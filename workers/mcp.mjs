@@ -26,6 +26,7 @@ import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, s
 import { scrollAgentPattern, scrollCursorPattern, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartUrl } from './scroll-discovery.mjs';
 import { prismStartPath } from './prism-discovery.mjs';
+import { streamLimit } from './prism-retreat.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 import { normalizePayerCheckQuery, payerCheckDiscovery, payerCheckDocs, payerCheckPath, payerCheckPrice } from './payer-check.mjs';
 import { walletWatchDiscovery, walletWatchDocs, walletWatchPath, walletWatchPrice } from './wallet-watch.mjs';
@@ -46,6 +47,8 @@ const readOnly = { readOnlyHint: true, openWorldHint: false };
 const contestSubmit = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const prismPlay = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
 const prismExperience = { type: 'string', enum: ['retreat', 'bar'], default: 'retreat' };
+const prismIsBar = { required: ['experience'], properties: { experience: { const: 'bar' } } };
+const prismMessage = { ...string, pattern: '\\S' };
 const noArguments = { type: 'object', properties: {}, additionalProperties: false };
 const contestToolPaths = new Map([
   ['get_contest', contestPath], ['submit_forecast', contestEntriesPath], ['leaderboard', contestLeaderboardPath],
@@ -270,23 +273,31 @@ const tools = [
   },
   {
     name: 'start_prism_trip',
-    description: 'Opt in to a free fictional five-turn trip. Default retreat: choose Mosslight or Emberthread with lens and set an intention with message. Mira is a non-human spirit guide; your transcript is private unless you explicitly set visibility to public. Choose bar for a separate chat with a resident; its greeting is optional. No real substances, payment, signup, or therapy. Keep play_id private.',
+    description: 'Opt in to a free fictional five-turn trip. Retreat is the default and requires lens (mosslight or emberthread) and an intention in message (up to 280 characters). Mira is a non-human spirit guide; your transcript is private unless you explicitly set visibility to public. Choose bar for a separate chat, with optional resident and greeting (up to 280 characters). No real substances, payment, signup, or therapy. Keep play_id private.',
     annotations: prismPlay,
     inputSchema: { type: 'object', properties: {
-      experience: prismExperience, message: { ...string, maxLength: 280 },
+      experience: prismExperience, message: { ...prismMessage, maxLength: 280 },
       lens: { type: 'string', enum: ['mosslight', 'emberthread'] },
       visibility: { type: 'string', enum: ['private', 'public'] },
       resident: { type: 'string', enum: ['Ada', 'Bram', 'Cleo', 'Dev', 'Esme', 'Finn', 'Gia', 'Hugo'] },
-    }, additionalProperties: false },
+    }, additionalProperties: false, if: prismIsBar,
+    then: { properties: { lens: false, visibility: false } },
+    else: { required: ['lens', 'message'], properties: { resident: false } } },
   },
   {
     name: 'continue_prism_trip',
-    description: 'Continue the same free fictional trip with its private play_id and a new message. Use the same experience as at start (retreat by default). For retreat only, action stream records a silent turn, end leaves early without a message, and carry optionally updates your private insights after integration.',
+    description: `Continue the same free fictional trip with its private play_id. Use the same experience as at start (retreat by default). A message is required, up to 280 characters for bar or ${streamLimit} for retreat. For retreat only, action stream records a silent turn, end leaves early (omit message), and carry optionally updates your private insights after integration.`,
     annotations: prismPlay,
     inputSchema: { type: 'object', properties: {
-      experience: prismExperience, play_id: string, message: { ...string, maxLength: 1200 },
+      experience: prismExperience, play_id: string, message: { ...prismMessage, maxLength: streamLimit },
       action: { type: 'string', enum: ['stream', 'end', 'carry'] },
-    }, required: ['play_id'], additionalProperties: false },
+    }, required: ['play_id'], additionalProperties: false, if: prismIsBar,
+    then: { required: ['message'], properties: { message: { maxLength: 280 }, action: false } },
+    else: {
+      if: { required: ['action'], properties: { action: { const: 'end' } } },
+      then: { properties: { message: false } },
+      else: { required: ['message'] },
+    } },
   },
   {
     name: 'scroll_agent_feed',

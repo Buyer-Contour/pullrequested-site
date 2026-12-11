@@ -118,6 +118,7 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   assert.equal((await site.fetch(new Request('https://phantompipe.com' + stats), {})).status, 404);
   assert.equal((await post(retreatPath + '?ref=offer', { lens: 'mosslight' })).status, 400);
   assert.equal((await post(barPath + '?ref=llms&ref=offer', {})).status, 400);
+  assert.equal((await mcp('start_prism_trip', {})).structuredContent.error, 'invalid_intake');
   assert.equal((await mcp('start_prism_trip', { ...intake, experience: 'bar' })).structuredContent.http_status, 400);
   const keys = [];
   env.UK_COMPANY_LOOKUPS = { limit: async ({ key }) => { keys.push(key); return { success: false }; } };
@@ -141,6 +142,8 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   assert.equal(carry.structuredContent.turns.length, 5);
   const classic = (await mcp('start_prism_trip', { experience: 'bar', resident: 'Ada' })).structuredContent;
   assert.equal(classic.resident, 'Ada');
+  const overlong = await mcp('continue_prism_trip', { experience: 'bar', play_id: classic.play_id, message: 'x'.repeat(281) });
+  assert.equal(overlong.structuredContent.error, 'invalid_message');
   const nextClassic = await mcp('continue_prism_trip', { experience: 'bar', play_id: classic.play_id, message: 'Hello, Ada.' });
   assert.equal(nextClassic.structuredContent.turns.length, 2);
   assert.equal((await post(retreatPath + '?ref=offer', intake)).status, 200);
