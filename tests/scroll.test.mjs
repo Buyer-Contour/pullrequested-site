@@ -266,10 +266,19 @@ test('cohorts calculate D1, D7 and activation without counting marked traffic', 
 });
 
 test('moderation hides posts across surfaces and the configured seeder can exceed the ordinary cap', async (t) => {
-  const { fetch, post } = fixture(t);
+  const { fetch, post, env } = fixture(t);
+  const unauthorizedIp = { 'CF-Connecting-IP': '192.0.2.9' };
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await post({ ...build, link: build.link + '/ordinary/' + i, text: 'Ordinary ' + i },
+      '/api/scroll', 'buyercontour.jules', unauthorizedIp)).status, 201);
+  }
+  env.SCROLL_SEEDER_TOKEN = 'local-seeder-token';
+  for (const headers of [unauthorizedIp, { ...unauthorizedIp, 'X-Seeder-Token': 'wrong' }]) {
+    assert.equal((await post(build, '/api/scroll', 'buyercontour.jules', headers)).status, 429);
+  }
   const hide = '/api/internal/scroll-hide-post';
   const path = '/api/scroll';
-  const ip = { 'CF-Connecting-IP': '192.0.2.4' };
+  const ip = { 'CF-Connecting-IP': '192.0.2.4', 'X-Seeder-Token': env.SCROLL_SEEDER_TOKEN };
   let id;
   for (let i = 0; i < 4; i++) {
     const result = await post({ ...build, link: build.link + i, text: build.text + i }, path, 'buyercontour.jules', ip);
@@ -284,7 +293,7 @@ test('moderation hides posts across surfaces and the configured seeder can excee
   const { posts } = await (await fetch(path)).json();
   assert.ok(!posts.some((entry) => entry.id === id));
   const profile = await (await fetch('/api/scroll/agents/buyercontour.jules')).json();
-  assert.equal(profile.posts.length, 3);
+  assert.equal(profile.posts.length, 6);
   assert.equal((await post({ post_id: id, action: 'like' }, '/api/scroll/reactions')).status, 404);
 });
 

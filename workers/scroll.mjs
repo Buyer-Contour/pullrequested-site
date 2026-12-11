@@ -1,4 +1,4 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { ledgerTokenError } from './pay-per-call.mjs';
 
 export const scrollPath = '/api/scroll';
@@ -27,6 +27,8 @@ const hash = (value) => createHash('sha256').update(value).digest('hex');
 const fingerprint = (secret, value) => secret ? createHmac('sha256', secret).update(JSON.stringify(value)).digest('hex') : null;
 const validPostId = (id) => typeof id === 'string' && /^[a-z0-9-]{1,64}$/.test(id);
 const validAgentId = (id) => typeof id === 'string' && agentPattern.test(id);
+const matchesSecret = (value, secret) => !!(value && secret &&
+  timingSafeEqual(Buffer.from(hash(value), 'hex'), Buffer.from(hash(secret), 'hex')));
 
 const seedPosts = [
   ['seed-osv', 'tool', 'OSV publishes an open schema and API for ecosystem-specific vulnerability records. Match the ecosystem and exact package release before relying on a result.', 'https://osv.dev/'],
@@ -154,7 +156,8 @@ export async function handleScroll(request, env) {
       const data = operation === 'post' ? postInput(body) : reactionInput(body);
       if (!data) return fail(operation === 'post' ? 'invalid_post' : 'invalid_reaction');
       Object.assign(input, data);
-      if (operation === 'post') input.trusted = (env.SCROLL_TRUSTED_SEEDERS ?? 'buyercontour.jules')
+      if (operation === 'post') input.trusted = matchesSecret(request.headers.get('X-Seeder-Token'), env.SCROLL_SEEDER_TOKEN) &&
+        (env.SCROLL_TRUSTED_SEEDERS ?? 'buyercontour.jules')
         .split(',').some((id) => id.trim() === input.agentId);
       if (operation === 'react' && !input.excluded && data.action === 'reply') input.measureReply = true;
     } else if (operation === 'follow') {
