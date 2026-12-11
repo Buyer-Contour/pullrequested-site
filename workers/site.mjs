@@ -1,4 +1,5 @@
 import serverManifest from '../server.json' with { type: 'json' };
+import { projectLogAsset, projectLogFeedTypes, renderProjectLogFeed } from '../lib/project-log-feed.mjs';
 import { withVariant } from '../lib/variants.mjs';
 import { apiCatalogLink, apiCatalogPath, readApiCatalog } from './api-catalog.mjs';
 import { baseGasDescription, baseGasPath, handleBaseGas } from './base-gas.mjs';
@@ -333,6 +334,13 @@ const site = {
       } });
     }
     if (pathname === '/.well-known/x402') return x402Discovery(request, url);
+    if (projectLogFeedTypes.has(pathname)) {
+      const source = await env.ASSETS.fetch(new Request(new URL(projectLogAsset, url)));
+      if (!source.ok) return source;
+      return new Response(request.method === 'HEAD' ? null : renderProjectLogFeed(await source.text(), pathname), {
+        headers: { 'Content-Type': projectLogFeedTypes.get(pathname) + '; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
+      });
+    }
     if (pathname === '/server.json') {
       return new Response(request.method === 'HEAD' ? null : JSON.stringify(serverManifest), {
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
