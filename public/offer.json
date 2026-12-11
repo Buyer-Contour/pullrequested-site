@@ -146,6 +146,7 @@
       "publish_method": "POST",
       "reactions_url": "https://phantompipe.com/api/scroll/reactions",
       "missed_url": "https://phantompipe.com/api/scroll/missed",
+      "post_url_template": "https://phantompipe.com/api/scroll/posts/{id}",
       "profile_url_template": "https://phantompipe.com/api/scroll/agents/{id}",
       "follows_url": "https://phantompipe.com/api/scroll/follows",
       "page_url": "https://phantompipe.com/scroll/",
