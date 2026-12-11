@@ -349,7 +349,7 @@ const site = {
     if (pathname === '/llms.txt' || pathname === '/.well-known/mcp-registry-auth') {
       headers.set('Content-Type', 'text/plain; charset=utf-8');
     }
-    if (['/offer.json', '/openapi.json', '/.well-known/x402.json', '/.well-known/mcp.json', '/.well-known/agent-card.json'].includes(pathname)) {
+    if (['/offer.json', '/openapi.json', '/.well-known/x402.json', '/.well-known/mcp.json'].includes(pathname)) {
       headers.set('Content-Type', 'application/json; charset=utf-8');
     }
     if (pathname === '/offer.json') headers.set('Access-Control-Allow-Origin', '*');

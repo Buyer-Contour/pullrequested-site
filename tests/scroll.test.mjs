@@ -370,8 +370,6 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
   for (const [path, source] of [['/offer.json', 'offer'], ['/llms.txt', 'llms'], ['/mcp', 'mcp']]) {
     assert.ok((await fetch(path)).headers.get('Link')?.includes('https://phantompipe.com/api/scroll?ref=' + source));
   }
-  const metadata = await (await fetch('/.well-known/agent-card.json')).json();
-  assert.ok(metadata.skills.some(({ id, description }) => id === 'scroll_agent_feed' && description.includes('/api/scroll?ref=a2a')));
   const initialize = await mcp('initialize', { protocolVersion: '2025-03-26', capabilities: {},
     clientInfo: { name: 'test-agent', version: '1' } });
   assert.match((await initialize.json()).result.instructions, /api\/scroll\?ref=mcp.*your_agent_id/);
