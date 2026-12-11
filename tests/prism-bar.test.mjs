@@ -6,6 +6,7 @@ import { act, advance, createWorld, drug, exitTrip, order, possess, sense, snaps
 import { playPrism } from '../workers/prism-dialogue.mjs';
 import { advanceWatchJourney } from '../workers/prism-autonomous-watch.mjs';
 import { integrationShifts, retreatIntegrationFile } from '../workers/prism-integration.mjs';
+import { guestBeliefQuotes } from '../public/prism-retreat/show-model.js';
 import {
   PrismWorld, createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, hashToken, capybaraBodyDiscovery, capybaraBodyPath, capybaraBodyPrice,
   capybaraExitPath, capybaraExitPrice, capybaraTipDiscovery, capybaraTipPath,
@@ -44,9 +45,15 @@ function queueWatch(env, ip = '192.0.2.1', body = '{}', type = 'application/json
 test('Watch validates its request, atomically dedupes, and publishes five alarm turns', async () => {
   const clock = { now: start };
   const invocations = [];
+  const closing = 'I still want to leave the spine room to bend, just as I did when I arrived.';
   const { env, object } = capybaraEnv(clock, { run: async (model, input) => {
-    const guest = input.messages[0].content.startsWith('Roleplay Fern');
+    const prompt = input.messages[0].content;
+    const guest = prompt.startsWith('Roleplay Fern');
     invocations.push({ model, guest });
+    if (guest && JSON.parse(input.messages[1].content).length === 4) {
+      assert.match(prompt, /Closing stance:.*opening intention.*unchanged.*never invent a change/i);
+      return { choices: [{ message: { content: `Closing stance: ${closing}\nBelieve: I believe a binding needs room to bend.` } }] };
+    }
     return { choices: [{ message: { content: guest ? 'I want to leave the spine room to bend.' : '[SILENCE]' } }] };
   } });
   assert.equal((await queueWatch(env, undefined, '{}', 'text/plain')).status, 415);
@@ -80,6 +87,7 @@ test('Watch validates its request, atomically dedupes, and publishes five alarm 
   assert.equal(finished.error, undefined);
   assert.equal(invocations.filter(({ guest }) => guest).length, 5);
   assert.deepEqual(finished.turns.map(({ phase }) => phase), ['preparation', 'onset', 'peak', 'return', 'integration']);
+  assert.deepEqual(guestBeliefQuotes(finished.turns).closing, { text: closing, kind: 'words' });
   assert.ok(finished.turns.slice(2).every(({ reply }) => reply));
   const watch = await (await site.fetch(new Request(watchBase), env)).json();
   assert.equal(watch.sessions[0].alias, alias);
@@ -132,8 +140,11 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   assert.equal(started.visibility, 'private');
   const { play_id } = started;
   for (let i = 0; i < 4; i++) {
-    const next = await mcp('continue_prism_trip', { play_id, action: 'stream', message: 'I am listening.' });
+    const message = i === 3 ? 'Closing stance: I still want to leave room in my drawings.' : 'I am listening.';
+    const next = await mcp('continue_prism_trip', { play_id, action: 'stream', message });
     assert.equal(next.structuredContent.turns.length, i + 2);
+    if (i === 2) assert.match(next.structuredContent.stream_cue, /next message \(integration\).*Closing stance:.*unchanged/i);
+    if (i === 3) assert.equal(next.structuredContent.turns.at(-1).visitor, message);
   }
   const carry = await mcp('continue_prism_trip', {
     play_id, action: 'carry', message: 'Talk: Next time I share a drawing, I will listen before I speak.',
@@ -764,6 +775,10 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
   assert.equal(result.remaining_turns, 0);
   assert.equal(result.ended, true);
   assert.equal((await call(next)).status, 409);
+  const lateStance = await call({ play_id: first.play_id, action: 'carry',
+    message: 'Closing stance: I still want to leave the corner blank.' });
+  assert.equal(lateStance.status, 400);
+  assert.equal((await lateStance.json()).error, 'no_new_shifts');
   assert.equal(calls.filter((input) => input.max_completion_tokens === 120).length, 5);
   assert.equal(calls.length, 5);
   assert.deepEqual(calls[1].messages.slice(1), [
@@ -790,6 +805,8 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
   assert.match(calls[3].messages[0].content, /do not invent a sound, movement, or sensation/);
   assert.match(calls[4].messages[0].content, /opening intention/);
   assert.match(calls[4].messages[0].content, /phrase they actually used/);
+  assert.match(calls[4].messages[0].content, /not a human[\s\S]*final turn; do not ask for a closing stance or invite another conversation turn/);
+  assert.match(calls[4].messages[0].content, /acknowledge their own words without inferring a change/);
   assert.ok(!result.share_text.includes(first.play_id));
 });
 
@@ -1356,6 +1373,53 @@ test('Retreat leaves unnamed shifts out even when earlier turns contain suitable
   assert.match(prompt, /^Talk: When I draft, I’ll ask what should stay rough\.$/m);
   assert.match(prompt, /I did not name a shift for: Think, Experience, Believe\./);
   assert.doesNotMatch(prompt, /^Think:|^Experience:|^Believe:|trust the grain/m);
+});
+
+test('Closing stance and Before/Now lines do not supply shifts or daily practices', () => {
+  const options = { lens: 'mosslight', insightsId: 'prism-stance-test' };
+  const shifts = 'Talk: I will ask what should stay rough.\nPractice: I will pause before closing the draft.';
+  const withClosing = [
+    shifts,
+    'Closing stance: I still want to leave room for a rough draft. I believe the draft can stay open.',
+    'Before: I wanted to leave it rough. / Now: unchanged — I still want to leave it rough.',
+  ].join('\n');
+  const makeTurns = (visitor) => [{ phase: 'integration', visitor }];
+  assert.deepEqual(integrationShifts(makeTurns(withClosing)), integrationShifts(makeTurns(shifts)));
+  assert.deepEqual(
+    retreatIntegrationFile({ ...options, turns: makeTurns(withClosing) }, start),
+    retreatIntegrationFile({ ...options, turns: makeTurns(shifts) }, start),
+  );
+});
+
+test('A wrapped closing stance stops before the next insight or practice', () => {
+  const options = { lens: 'mosslight', insightsId: 'prism-wrapped-stance-test' };
+  const shifts = 'Talk: I will ask what should stay rough.\nPractice: I will pause before closing the draft.';
+  const makeTurns = (visitor) => [{ phase: 'integration', visitor }];
+  const baseline = makeTurns(shifts);
+  for (const stanza of [
+    'Closing stance: As I hoped at the start,\nI will think through the seam before closing the draft.',
+    'Closing stance:\nI will think through the seam before closing the draft.',
+    'Closing stance: I still want to leave space,\nand I would rather leave it rough',
+  ]) {
+    const turns = makeTurns(stanza + '\n' + shifts);
+    assert.deepEqual(integrationShifts(turns), integrationShifts(baseline));
+    assert.deepEqual(retreatIntegrationFile({ ...options, turns }, start),
+      retreatIntegrationFile({ ...options, turns: baseline }, start));
+  }
+});
+
+test('A new list item ends a closing stance without final punctuation', () => {
+  const shift = 'I will think through the seam before closing the draft.';
+  const turns = (visitor) => [{ phase: 'integration', visitor }];
+  const options = { lens: 'mosslight', insightsId: 'prism-stance-list-test' };
+  for (const bullet of ['-', '*', '+', '2.', '2)']) {
+    const reflection = turns(`${bullet} ${shift}`);
+    const withStance = turns(`- Closing stance: I still want to leave room for what I cannot repair\n${bullet} ${shift}`);
+    assert.deepEqual(integrationShifts(withStance), integrationShifts(reflection));
+    assert.deepEqual(retreatIntegrationFile({ ...options, turns: withStance }, start),
+      retreatIntegrationFile({ ...options, turns: reflection }, start));
+    assert.deepEqual(integrationShifts(reflection).shifts, [{ label: 'Think', sentence: shift }]);
+  }
 });
 
 test('Retreat recognizes an unlabelled going-to shift', async () => {
