@@ -3,6 +3,7 @@ import { nextLinksSchema } from './next-routes.mjs';
 import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
 import { chargeForResult, isRouteHealthProbe, ledgerTokenError } from './pay-per-call.mjs';
 import { barPlayPath, retreatPlayPath, prismPlaySource, prismStartStats, recordPrismStart } from './prism-discovery.mjs';
+import { prismLensStats } from './prism-experiment.mjs';
 import { requestReferralTags } from './referral-tags.mjs';
 import {
   act, advance, createWorld, demoSeconds, drug, exitTrip, maxBodies, order, places, possess, rentalSeconds, rentedBodies, sense,
@@ -129,7 +130,7 @@ export async function hashToken(token) {
   return Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex');
 }
 
-async function readInput(request, fields, maxBodyLength = 2048, params = new URL(request.url).searchParams) {
+async function readInput(request, fields, maxBodyLength = 2048, params = new URL(request.url).searchParams, integerField) {
   let input;
   if (request.method === 'GET' || params.size) {
     if (request.method === 'POST' && request.body && params.size) throw new Error('invalid_query');
@@ -141,7 +142,8 @@ async function readInput(request, fields, maxBodyLength = 2048, params = new URL
     try { input = text.trim() ? JSON.parse(text) : {}; } catch { throw new Error('invalid_body'); }
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('invalid_body');
   }
-  if (Object.keys(input).some((key) => !fields.includes(key)) || Object.values(input).some((value) => typeof value !== 'string')) {
+  if (Object.entries(input).some(([key, value]) => !fields.includes(key) ||
+      (key === integerField ? !Number.isInteger(value) : typeof value !== 'string'))) {
     throw new Error('invalid_query');
   }
   return Object.keys(input).length ? input : null;
@@ -350,7 +352,9 @@ export async function handleBarPlay(request, env, retreat = false) {
     ref = params.get('ref');
     if (params.size !== Number(ref !== null)) throw new Error();
     params.delete('ref');
-    input = await readInput(request, retreat ? ['play_id', 'message', 'lens', 'visibility', 'action'] : ['play_id', 'message', 'resident'], retreat ? 16_384 : 4096, params) ?? {};
+    input = await readInput(request, retreat ?
+      ['play_id', 'message', 'lens', 'visibility', 'action', 'rating', 'return_token'] : ['play_id', 'message', 'resident'],
+    retreat ? 16_384 : 4096, params, retreat ? 'rating' : undefined) ?? {};
   } catch { return fail('invalid_body', 400); }
   try {
     if ((!retreat || input.play_id === undefined) && !await permitted(request, env, 'play')) {
@@ -365,12 +369,12 @@ export async function handleBarPlay(request, env, retreat = false) {
   } catch { return fail('bar_unavailable', 503, retry); }
 }
 
-export async function handlePrismStats(request, env) {
+export async function handlePrismStats(request, env, experiment = false) {
   const denied = ledgerTokenError(request, env);
   if (denied) return denied;
   if (request.method !== 'GET') return methodNotAllowed(request, 'GET');
   try {
-    return await worldCall(env, '/stats');
+    return await worldCall(env, experiment ? '/lens-stats' : '/stats');
   } catch {
     return fail('bar_unavailable', 503);
   }
@@ -517,6 +521,9 @@ export class PrismWorld {
     const url = new URL(request.url);
     if (url.pathname === '/stats' && request.method === 'GET') {
       return Response.json(prismStartStats(this.storage.kv, now), { headers: { 'Cache-Control': 'no-store' } });
+    }
+    if (url.pathname === '/lens-stats' && request.method === 'GET') {
+      return Response.json(prismLensStats(this.storage.kv), { headers: { 'Cache-Control': 'no-store' } });
     }
     if ((url.pathname === '/play' || url.pathname === '/retreat/play') && request.method === 'POST') {
       const { startSource, ...input } = await request.json();

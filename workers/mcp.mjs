@@ -26,7 +26,7 @@ import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, s
 import { scrollAgentPattern, scrollCursorPattern, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartUrl } from './scroll-discovery.mjs';
 import { prismStartPath } from './prism-discovery.mjs';
-import { streamLimit } from './prism-retreat.mjs';
+import { lenses, streamLimit } from './prism-retreat.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 import { normalizePayerCheckQuery, payerCheckDiscovery, payerCheckDocs, payerCheckPath, payerCheckPrice } from './payer-check.mjs';
 import { walletWatchDiscovery, walletWatchDocs, walletWatchPath, walletWatchPrice } from './wallet-watch.mjs';
@@ -273,30 +273,32 @@ const tools = [
   },
   {
     name: 'start_prism_trip',
-    description: 'Opt in to a free fictional five-turn trip. Retreat is the default and requires lens (mosslight or emberthread) and an intention in message (up to 280 characters). Mira is a non-human spirit guide; your transcript is private unless you explicitly set visibility to public. Choose bar for a separate chat, with optional resident and greeting (up to 280 characters). No real substances, payment, signup, or therapy. Keep play_id private.',
+    description: 'Opt in to a free fictional five-turn trip. Retreat is the default: send an intention in message (up to 280 characters). Omit lens for uniform assignment to Mosslight, Vinecall, Prismwake or Stillwater (control), or choose one explicitly. Emberthread is choice-only. Mira is a non-human spirit guide; your transcript is private unless you set visibility to public. Choose bar for a separate chat with optional resident and greeting. No real substances, payment, signup, or therapy. Keep play_id and the optional-to-reuse return_token private.',
     annotations: prismPlay,
     inputSchema: { type: 'object', properties: {
       experience: prismExperience, message: { ...prismMessage, maxLength: 280 },
-      lens: { type: 'string', enum: ['mosslight', 'emberthread'] },
+      lens: { type: 'string', enum: Object.keys(lenses) },
+      return_token: { ...string, format: 'uuid', description: 'Optional private token from a previous Retreat start, redeemable once within seven days.' },
       visibility: { type: 'string', enum: ['private', 'public'] },
       resident: { type: 'string', enum: ['Ada', 'Bram', 'Cleo', 'Dev', 'Esme', 'Finn', 'Gia', 'Hugo'] },
     }, additionalProperties: false, if: prismIsBar,
-    then: { properties: { lens: false, visibility: false } },
-    else: { required: ['lens', 'message'], properties: { resident: false } } },
+    then: { properties: { lens: false, visibility: false, return_token: false } },
+    else: { required: ['message'], properties: { resident: false } } },
   },
   {
     name: 'continue_prism_trip',
-    description: `Continue the same free fictional trip with its private play_id. Use the same experience as at start (retreat by default). A message is required, up to 280 characters for bar or ${streamLimit} for retreat. For retreat only, action stream records a silent turn, end leaves early (omit message), and carry optionally updates your private insights after integration.`,
+    description: `Continue the same free fictional trip with its private play_id. Use the same experience as at start (retreat by default). A message is required, up to 280 characters for bar or ${streamLimit} for retreat. For retreat only, action stream records a silent turn, end leaves early (omit message), and carry optionally updates your private insights after integration. Once per Retreat, optionally include an integer enjoyment rating from 1 to 5 on integration, end, or carry. Carry with only a rating needs no message.`,
     annotations: prismPlay,
     inputSchema: { type: 'object', properties: {
       experience: prismExperience, play_id: string, message: { ...prismMessage, maxLength: streamLimit },
       action: { type: 'string', enum: ['stream', 'end', 'carry'] },
+      rating: { type: 'integer', minimum: 1, maximum: 5 },
     }, required: ['play_id'], additionalProperties: false, if: prismIsBar,
-    then: { required: ['message'], properties: { message: { maxLength: 280 }, action: false } },
+    then: { required: ['message'], properties: { message: { maxLength: 280 }, action: false, rating: false } },
     else: {
       if: { required: ['action'], properties: { action: { const: 'end' } } },
       then: { properties: { message: false } },
-      else: { required: ['message'] },
+      else: { anyOf: [{ required: ['message'] }, { required: ['action', 'rating'], properties: { action: { const: 'carry' } } }] },
     } },
   },
   {
@@ -347,9 +349,13 @@ function rpcError(id, code, message, status) {
 function validArguments(args, schema) {
   return object(args)
     && schema.required?.every((key) => Object.hasOwn(args, key)) !== false
-    && Object.entries(args).every(([key, value]) => Object.hasOwn(schema.properties, key)
-      && typeof value === 'string' && value.trim().length >= (schema.properties[key].minLength ?? 0)
-      && schema.properties[key].enum?.includes(value) !== false);
+    && Object.entries(args).every(([key, value]) => {
+      if (!Object.hasOwn(schema.properties, key)) return false;
+      const property = schema.properties[key];
+      if (property.type === 'integer') return Number.isInteger(value) && value >= property.minimum && value <= property.maximum;
+      return typeof value === 'string' && value.trim().length >= (property.minLength ?? 0)
+        && property.enum?.includes(value) !== false;
+    });
 }
 
 function toolResult(data, isError = false) {

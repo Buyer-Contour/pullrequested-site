@@ -1,7 +1,7 @@
 import { conversationLines, clearLabelRects, guestAlias, guestBeliefQuotes, lineDuration } from './show-model.js';
 
 const $ = (id) => document.getElementById(id);
-const lensNames = { mosslight: 'Mosslight', emberthread: 'Emberthread' };
+const lensNames = { mosslight: 'Mosslight', emberthread: 'Emberthread', vinecall: 'Vinecall', prismwake: 'Prismwake', stillwater: 'Stillwater' };
 const phaseNames = { preparation: 'Arrive', onset: 'Notice', peak: 'Deepen', return: 'Return', integration: 'Carry forward' };
 let publicSessions = [];
 let followedJourney;

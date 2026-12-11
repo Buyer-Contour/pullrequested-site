@@ -37,6 +37,7 @@ import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sancti
 import { handleScroll, isScrollPath, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartLink } from './scroll-discovery.mjs';
 import { prismStartLinks, prismStatsPath } from './prism-discovery.mjs';
+import { prismExperimentPath } from './prism-experiment.mjs';
 import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
 import { handleUkCompany, ukCompanyExample, ukCompanyPath } from './uk-company-profile.mjs';
@@ -288,6 +289,7 @@ const site = {
     if (pathname === barPlayPath) return handleBarPlay(request, env);
     if (pathname === retreatPlayPath) return handleBarPlay(request, env, true);
     if (pathname === prismStatsPath) return handlePrismStats(request, env);
+    if (pathname === prismExperimentPath) return handlePrismStats(request, env, true);
     if (pathname === retreatWatchPath || pathname.startsWith(retreatWatchPath + '/')) return handleRetreatWatch(request, env);
     if (pathname === retreatReportsPath || pathname.startsWith(retreatReportsPath + '/')) return handleRetreatReports(request, env);
     if (pathname.startsWith(barBodiesPath + '/')) return handleBarBody(request, env, pathname.slice(barBodiesPath.length + 1));

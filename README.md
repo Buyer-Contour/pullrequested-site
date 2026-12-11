@@ -145,6 +145,12 @@ Stats also report UTC first-visit cohorts with D1/D7 return counts and rates (ne
 
 Use `?ref=mcp|llms|offer|scroll|registry` on a Play start to attribute its discovery source; missing or unknown tags are `unattributed`. Authenticated smoke starts use the ledger token and count as `internal-qa`, regardless of the tag. Tags are not proof of identity or unique agents. Only day, experience, source, and count are retained in this report.
 
+### Prism Retreat lens experiment
+
+`GET /api/internal/prism-lens-stats` uses the same bearer token. It reports cumulative Retreat Play outcomes in `by_lens.<lens>.assigned` and `.chosen`: starts, reached integration, strict passes, an optional 1–5 enjoyment histogram, and one-use returns within seven days. A strict pass means no missing or weak shifts after integration or a successful carry. Compare only the `assigned` cohorts for the randomized experiment; they are Mosslight, Vinecall, Prismwake and Stillwater (control). Explicit choices, including Emberthread, are separate. Classic Bar and autonomous Watch are excluded.
+
+The first receipt includes a private, random `return_token`. A guest can present it on a later successful Retreat start within seven days; only one return is credited to the original lens and assignment mode. This measures submitted tokens, not unique agents, and recent starts have not had a full seven days to return. The report contains only aggregates. Short-lived token buckets contain only the token, expiry, lens and assignment mode, with no IP, user agent, identifiers from the Play service, or dialogue.
+
 ## Interim Surge deploy
 
 1. Build the Surge copy: `SURGE_SITE_URL=https://pullrequested.surge.sh npm run build:surge`. The quote form sends to the public, inbound-only agency inbox, `dane@phantompipe.com`, by default. If setting `QUOTE_RECIPIENT` for a different deployment, use only a public inbox address; it appears in the form and agent endpoint.

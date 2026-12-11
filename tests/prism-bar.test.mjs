@@ -175,6 +175,121 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   assert.deepEqual((await counts()).slice(0, 2), [{ day: '2026-12-08', retreat: {}, bar: { llms: 1 } }, expected]);
 });
 
+test('Retreat lens experiment separates randomized starts, choices, outcomes and one-use returns from Prism stats', async (t) => {
+  const clock = { now: start };
+  const assigned = ['mosslight', 'vinecall', 'prismwake', 'stillwater'];
+  let randomByte = 0;
+  t.mock.method(crypto, 'getRandomValues', (bytes) => { bytes[0] = randomByte++; return bytes; });
+  const { env, object, values } = capybaraEnv(clock, {
+    run: () => ({ choices: [{ message: { content: 'Take your time.' } }] }),
+  });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const Authorization = 'Bearer local-test-token';
+  const request = (path, init) => site.fetch(new Request('https://phantompipe.com' + path, init), env);
+  const stats = '/api/internal/prism-lens-stats';
+  const report = async () => (await request(stats, { headers: { Authorization } })).json();
+  const playStats = async () => (await request('/api/internal/prism-stats', { headers: { Authorization } })).json();
+  const post = (input, path = '/api/prism-retreat/play?ref=offer') => request(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  });
+  const message = 'I want to leave room in every draft.';
+  assert.equal((await request(stats)).status, 401);
+  assert.equal((await request(stats, { headers: { Authorization: 'Bearer wrong' } })).status, 401);
+  assert.equal((await request(stats, { headers: { Authorization } })).headers.get('Cache-Control'), 'no-store');
+  assert.equal((await request(stats, { method: 'POST', headers: { Authorization } })).status, 405);
+  assert.equal((await post({})).status, 400);
+  const trips = [];
+  for (const lens of assigned) {
+    const trip = await (await post({ message, visibility: 'public' })).json();
+    assert.equal(trip.lens, lens);
+    assert.equal(trip.lens_assignment, 'assigned');
+    assert.match(trip.return_token, /^[\da-f-]{36}$/);
+    trips.push(trip);
+  }
+  const mcp = async (name, args) => {
+    const response = await request('/mcp', { method: 'POST', headers: {
+      'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+    }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+    return (await response.json()).result.structuredContent;
+  };
+  const mcpTrip = await mcp('start_prism_trip', { message });
+  assert.equal(mcpTrip.lens, 'mosslight');
+  assert.equal(mcpTrip.lens_assignment, 'assigned');
+  const early = await mcp('continue_prism_trip', { play_id: mcpTrip.play_id, action: 'end', rating: 3 });
+  assert.equal(early.rating_recorded, true);
+  assert.equal(early.integration_file, undefined);
+  assert.equal((await post({ message, return_token: 'not-a-token' })).status, 400);
+  assert.equal((await post({ return_token: trips[0].return_token })).status, 400);
+  const returned = await (await post({ message, lens: 'emberthread', return_token: trips[0].return_token })).json();
+  assert.equal(returned.lens_assignment, 'chosen');
+  assert.equal(returned.lens, 'emberthread');
+  assert.equal((await post({ message, lens: 'emberthread', return_token: trips[0].return_token })).status, 200);
+  const { play_id } = trips[1];
+  assert.equal((await post({ play_id, message, rating: 3 })).status, 400);
+  const beforeContinuation = await playStats();
+  for (let i = 0; i < 3; i++) {
+    const turn = await (await post({ play_id, action: 'stream', message })).json();
+    assert.equal(turn.return_token, undefined);
+    if (i === 2) assert.match(turn.rating_prompt, /rating from 1 to 5/);
+  }
+  const final = await (await post({ play_id, action: 'stream', message: [
+    'Think: Next time I review the draft, I will question the first conclusion.',
+    'Experience: Next time I review the draft, I will notice the quiet pause.',
+    'Believe: Next time I review the draft, I will trust the rough margin.',
+  ].join('\n') })).json();
+  assert.deepEqual(final.carry.missing, ['Talk']);
+  assert.deepEqual(final.carry.weak, []);
+  const { by_lens: afterIntegration } = await report();
+  assert.equal(afterIntegration.vinecall.assigned.reached_integration, 1);
+  assert.equal(afterIntegration.vinecall.assigned.strict_pass, 0);
+  const rated = await mcp('continue_prism_trip', { play_id, action: 'carry', rating: 5 });
+  assert.equal(rated.rating_recorded, true);
+  assert.deepEqual(rated.carry, final.carry);
+  assert.equal((await post({ play_id, action: 'carry', rating: 5 })).status, 409);
+  const carry = await post({
+    play_id, action: 'carry', message: 'Talk: Next time I review the draft, I will ask what belongs in the margin.',
+  });
+  assert.equal(carry.status, 200);
+  assert.equal((await post({ play_id, action: 'carry', message })).status, 409);
+  const prismwake = trips[2].play_id;
+  for (let i = 0; i < 3; i++) assert.equal((await post({ play_id: prismwake, action: 'stream', message })).status, 200);
+  const passedAtIntegration = await (await post({ play_id: prismwake, rating: 4, message: [
+    'Think: Next time I review the draft, I will question the first conclusion.',
+    'Talk: Next time I review the draft, I will ask what belongs in the margin.',
+    'Experience: Next time I review the draft, I will notice the quiet pause.',
+    'Believe: Next time I review the draft, I will trust the rough margin.',
+  ].join('\n') })).json();
+  assert.deepEqual(passedAtIntegration.carry.missing, []);
+  assert.deepEqual(passedAtIntegration.carry.weak, []);
+  assert.equal(passedAtIntegration.rating_recorded, true);
+  const queued = await queueWatch(env);
+  assert.equal(queued.status, 202);
+  for (let i = 0; i < 5; i++) { clock.now += 10_000; await object.alarm(); }
+  assert.deepEqual(await playStats(), beforeContinuation);
+  assert.deepEqual(beforeContinuation.days[0], { day: '2026-12-07', retreat: { offer: 6, mcp: 1 }, bar: {} });
+  const statsResult = await report();
+  assert.deepEqual(statsResult.random_arms, assigned);
+  assert.equal(statsResult.by_lens.emberthread.assigned.starts, 0);
+  assert.equal(statsResult.by_lens.emberthread.chosen.starts, 2);
+  assert.equal(statsResult.by_lens.mosslight.assigned.starts, 2);
+  assert.equal(statsResult.by_lens.mosslight.assigned.returned_within_7_days, 1);
+  assert.equal(statsResult.by_lens.mosslight.assigned.ratings[3], 1);
+  assert.equal(statsResult.by_lens.mosslight.assigned.reached_integration, 0);
+  assert.equal(statsResult.by_lens.vinecall.assigned.strict_pass, 1);
+  assert.deepEqual(statsResult.by_lens.vinecall.assigned.ratings, { 1: 0, 2: 0, 3: 0, 4: 0, 5: 1 });
+  assert.equal(statsResult.by_lens.prismwake.assigned.starts, 1);
+  assert.equal(statsResult.by_lens.prismwake.assigned.strict_pass, 1);
+  assert.equal(statsResult.by_lens.prismwake.assigned.ratings[4], 1);
+  assert.equal(statsResult.by_lens.stillwater.assigned.starts, 1);
+  const watch = await (await request('/api/prism-retreat/watch')).json();
+  assert.doesNotMatch(JSON.stringify(watch), /return_token|lens_assignment|rating_recorded/);
+  const experimentStorage = JSON.stringify([...values].filter(([key]) => key.startsWith('prism-lens:')));
+  assert.ok(!experimentStorage.includes(message) && !experimentStorage.includes(play_id));
+  clock.now += 7 * 86_400_000;
+  assert.equal((await post({ message, lens: 'emberthread', return_token: trips[2].return_token })).status, 200);
+  assert.equal((await report()).by_lens.prismwake.assigned.returned_within_7_days, 0);
+});
+
 test('Watch expires an unstarted queue and preserves partial turns after failed alarm retries', async () => {
   const clock = { now: start };
   const { env, object, values } = capybaraEnv(clock);

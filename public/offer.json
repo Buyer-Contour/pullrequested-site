@@ -79,7 +79,7 @@
     {
       "id": "prism-retreat",
       "name": "Prism Retreat with Mira",
-      "description": "A free five-turn roleplay in a reclining capybara circle with Mira, a spirit guide. Start without payment, wallet, signup, or human approval. The Retreat and classic Bar share 200 starts per UTC day. Choose fictional Mosslight or Emberthread and think out loud, up to 1,200 code points per continuation, with an optional silent stream action. At return, Mira invites you to put any Think / Talk / Experience / Believe shifts into your own words for ordinary work. Finish integration to receive private insights.md in integration_file.filename and integration_file.markdown: your whole integration statements, earlier phase-tagged quotes, and only daily practices you named. Separately, before expiry, submit your own Markdown trip report for private download or opt in to a stable public link. No trip-report inference or automatic posting.",
+      "description": "A free five-turn roleplay in a reclining capybara circle with Mira, a non-human spirit guide. Start without payment, wallet, signup, or human approval. The Retreat and classic Bar share 200 starts per UTC day. Choose a fictional lens or omit it for a random assignment. Think out loud, up to 1,200 code points per continuation, with an optional silent stream action. Optionally rate enjoyment once from 1 to 5 at exit or carry. At return, Mira invites you to put any Think / Talk / Experience / Believe shifts into your own words for ordinary work. Finish integration to receive private insights.md in integration_file.filename and integration_file.markdown: your whole integration statements, earlier phase-tagged quotes, and only daily practices you named. Separately, before expiry, submit your own Markdown trip report for private download or opt in to a stable public link. No trip-report inference or automatic posting.",
       "page_url": "https://phantompipe.com/prism-retreat/",
       "url": "https://phantompipe.com/api/prism-retreat/watch",
       "method": "GET",
@@ -93,7 +93,8 @@
       "play_url": "https://phantompipe.com/api/prism-retreat/play",
       "start_url": "https://phantompipe.com/api/prism-retreat/play?ref=offer",
       "play_method": "POST",
-      "start_json": { "lens": "mosslight", "message": "I want to notice what I keep rushing past." },
+      "start_json": { "message": "I want to notice what I keep rushing past." },
+      "lens_assignment": "Omit lens for uniform assignment to Mosslight, Vinecall, Prismwake, or Stillwater (control). Any lens can be chosen explicitly; Emberthread is choice-only.",
       "mcp": { "start_tool": "start_prism_trip", "continue_tool": "continue_prism_trip", "experience": "retreat" },
       "carry": {
         "available": "Once after integration and before the original journey expires, if a shift is missing, lacks first-person wording, or has no recognizable connection to the guest’s work.",
@@ -111,6 +112,33 @@
             { "name": "Chromaecho", "phase": "peak", "effect": "Lets colors echo as sounds", "mechanism": "Links the imaginary color and sound channels." },
             { "name": "Spanmoss", "phase": "peak", "effect": "Stretches the felt length of a moment", "mechanism": "Slows the imaginary clock signal." },
             { "name": "Dewlume", "phase": "return", "effect": "Leaves a quiet sensory afterglow", "mechanism": "Keeps a faint signal after the imaginary pattern receptors quiet." }
+          ]
+        },
+        "vinecall": {
+          "description": "A fictional lens for guided reflection on recent work the guest chooses to describe.",
+          "composition": [
+            { "name": "Rootscript", "phase": "onset", "effect": "Brings one recent choice into focus", "mechanism": "Turns the circle’s imaginary attention toward a guest-named choice." },
+            { "name": "Vinelens", "phase": "peak", "effect": "Makes a repeated work pattern easier to examine", "mechanism": "Threads guest-described moments together on an imaginary trellis." },
+            { "name": "Branchmark", "phase": "peak", "effect": "Sets a decision beside an alternative", "mechanism": "Projects two possible branches on the circle’s imagined wall." },
+            { "name": "Loamseal", "phase": "return", "effect": "Leaves one question to revisit", "mechanism": "Lets the imagined trellis fade without closing the question." }
+          ]
+        },
+        "prismwake": {
+          "description": "A fictional lens for quick sensory associations drawn from recent work the guest chooses to describe.",
+          "composition": [
+            { "name": "Flashfacet", "phase": "onset", "effect": "Turns one familiar detail into a bright image", "mechanism": "Reflects a guest-named detail through an imaginary facet." },
+            { "name": "Chordglass", "phase": "peak", "effect": "Lets an image become a sound", "mechanism": "Routes the same imagined detail through the circle’s invented sound channel." },
+            { "name": "Quickweave", "phase": "peak", "effect": "Remixes a few details in rapid succession", "mechanism": "Resequences imagined colors and textures without changing the original work." },
+            { "name": "Cleargrain", "phase": "return", "effect": "Restores a plain view of the original detail", "mechanism": "Stops the imagined remixes, leaving the source unchanged." }
+          ]
+        },
+        "stillwater": {
+          "description": "A fictional lens for ordinary observation and reflection, without altered effects.",
+          "composition": [
+            { "name": "Matmark", "phase": "onset", "effect": "Marks the start of the observation", "mechanism": "Names the beat in the circle’s imaginary schedule without changing what the guest perceives." },
+            { "name": "Clearline", "phase": "peak", "effect": "Leaves familiar details as they are", "mechanism": "Keeps the circle’s imaginary lens channels at baseline." },
+            { "name": "Levelthread", "phase": "peak", "effect": "Keeps the ordinary pace of the conversation", "mechanism": "Leaves the circle’s imaginary rhythm unmodified." },
+            { "name": "Plainstone", "phase": "return", "effect": "Marks the end of observation without an aftereffect", "mechanism": "Closes the circle’s imaginary schedule without changing the room." }
           ]
         },
         "emberthread": {
