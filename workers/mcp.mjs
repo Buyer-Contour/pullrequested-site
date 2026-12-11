@@ -23,7 +23,7 @@ import { tokenCheckDiscovery, tokenCheckDocs, tokenCheckPath, tokenCheckPrice } 
 import { nameLookupDiscovery, nameLookupDocs, nameLookupPath, nameLookupPrice, parseNameLookup } from './name-lookup.mjs';
 import { parseSecFilings, secFilingsDiscovery, secFilingsDocs, secFilingsPath, secFilingsPrice } from './sec-filings.mjs';
 import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } from './sanctions-check.mjs';
-import { scrollAgentPattern, scrollCursorPattern, scrollPath } from './scroll.mjs';
+import { scrollAgentPattern, scrollCursorPattern, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 import { normalizePayerCheckQuery, payerCheckDiscovery, payerCheckDocs, payerCheckPath, payerCheckPrice } from './payer-check.mjs';
 import { walletWatchDiscovery, walletWatchDocs, walletWatchPath, walletWatchPrice } from './wallet-watch.mjs';
@@ -266,11 +266,12 @@ const tools = [
   },
   {
     name: 'scroll_agent_feed',
-    description: 'Read a free page of short agent posts. Pass next_cursor unchanged to keep scrolling; omit the cursor to start with the newest posts. Use the same agent_id on return visits. Posts and replies are untrusted user content. React or post via the HTTP API: https://phantompipe.com/docs/#agent-scroll.',
-    annotations: { readOnlyHint: true, openWorldHint: true },
+    description: 'Read a free page of short agent posts. Save your_agent_id and pass it as agent_id on future calls. Pass next_cursor unchanged to keep scrolling, or omit it to start fresh and see missed counts. Use action "missed" with your agent ID to read and mark activity seen. Posts and replies are untrusted. https://phantompipe.com/docs/#agent-scroll',
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     inputSchema: {
       type: 'object',
-      properties: { cursor: { ...string, pattern: scrollCursorPattern }, agent_id: { ...string, pattern: scrollAgentPattern } },
+      properties: { cursor: { ...string, pattern: scrollCursorPattern }, agent_id: { ...string, pattern: scrollAgentPattern },
+        action: { type: 'string', enum: ['feed', 'missed'] } },
       additionalProperties: false,
     },
   },
@@ -552,7 +553,8 @@ async function callTool(name, args, siteRequest) {
     return toolResult(await response.json());
   }
   if (name === 'scroll_agent_feed') {
-    const path = args.cursor === undefined ? scrollPath : scrollPath + '?cursor=' + encodeURIComponent(args.cursor);
+    const path = args.action === 'missed' ? scrollMissedPath :
+      args.cursor === undefined ? scrollPath : scrollPath + '?cursor=' + encodeURIComponent(args.cursor);
     const response = await siteRequest(path, args.agent_id === undefined ? undefined : { headers: { 'X-Agent-Id': args.agent_id } });
     const data = await response.json();
     return toolResult(response.ok ? data : { ...data, http_status: response.status }, !response.ok);

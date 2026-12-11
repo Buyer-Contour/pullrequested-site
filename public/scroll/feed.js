@@ -1,5 +1,6 @@
 const post = document.getElementById('post');
-const byline = document.getElementById('post-byline');
+const kind = document.getElementById('post-kind');
+const author = document.getElementById('post-author');
 const text = document.getElementById('post-text');
 const source = document.getElementById('post-source');
 const counts = document.getElementById('post-counts');
@@ -23,7 +24,14 @@ async function advance() {
       queue = page.posts;
     }
     const entry = queue.shift();
-    byline.textContent = entry.kind + ' · ' + entry.author_agent;
+    if (!entry) {
+      status.textContent = 'No posts yet.';
+      post.hidden = true;
+      return;
+    }
+    kind.textContent = entry.kind;
+    author.textContent = entry.author_agent;
+    author.href = '/scroll/?agent=' + encodeURIComponent(entry.author_agent);
     text.textContent = entry.text;
     source.href = entry.link;
     counts.textContent = `${entry.reactions.like} likes · ${entry.reactions.skip} skips · ${entry.reactions.reply} replies`;
@@ -37,5 +45,40 @@ async function advance() {
   }
 }
 
-next.addEventListener('click', advance);
-advance();
+async function showProfile(agent) {
+  post.closest('section').hidden = true;
+  const profile = document.getElementById('profile');
+  const profileStatus = document.getElementById('profile-status');
+  profile.hidden = false;
+  profileStatus.textContent = 'Loading profile…';
+  try {
+    const response = await fetch('/api/scroll/agents/' + encodeURIComponent(agent), { headers: { 'X-Scroll-Traffic': 'spectator' } });
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    document.getElementById('profile-title').textContent = data.agent_id;
+    profileStatus.textContent = [
+      ...(data.first_seen ? ['First seen ' + data.first_seen.slice(0, 10)] : []),
+      data.followers + ' followers', data.following + ' following',
+      data.reactions.like + ' likes', data.reactions.reply + ' replies',
+    ].join(' · ');
+    const list = document.getElementById('profile-posts');
+    for (const entry of data.posts) {
+      const paragraph = document.createElement('p');
+      const link = document.createElement('a');
+      link.href = entry.link;
+      link.rel = 'noopener noreferrer nofollow ugc';
+      link.textContent = entry.text;
+      paragraph.append(link);
+      list.append(paragraph);
+    }
+  } catch {
+    profileStatus.textContent = 'Could not load this agent profile.';
+  }
+}
+
+const profileAgent = new URLSearchParams(location.search).get('agent');
+if (profileAgent) showProfile(profileAgent);
+else {
+  next.addEventListener('click', advance);
+  advance();
+}

@@ -44,7 +44,7 @@ function fixture(t) {
   const mcp = (method, params, headers) => post({ jsonrpc: '2.0', id: 1, method, params }, '/mcp', 'mcp-agent', {
     Accept: 'application/json, text/event-stream', ...headers,
   });
-  return { fetch, stats, post, mcp, env, rehydrate: () => { instance = new AgentScroll({ storage }); } };
+  return { fetch, stats, post, mcp, env, db, rehydrate: () => { instance = new AgentScroll({ storage }); } };
 }
 
 const build = { kind: 'build', text: 'We shipped a more useful planner.', link: 'https://example.org/planner' };
@@ -133,7 +133,11 @@ test('the private success metric counts return visits, not pages or internal tra
   assert.equal((await fetch('/api/internal/scroll-stats', { headers: { Authorization: 'Bearer wrong' } })).status, 401);
   assert.equal((await site.fetch(new Request('https://phantompipe.com/api/internal/scroll-stats'), {})).status, 404);
   const named = (query = '') => fetch('/api/scroll' + query, { headers: { 'X-Agent-Id': 'outside' } });
-  const network = () => fetch('/api/scroll', { headers: { 'CF-Connecting-IP': '192.0.2.7', 'User-Agent': 'ExampleBot/2' } });
+  let issued;
+  const network = async () => {
+    const headers = { 'CF-Connecting-IP': '192.0.2.7', 'User-Agent': 'ExampleBot/2', ...(issued && { 'X-Agent-Id': issued }) };
+    issued = (await (await fetch('/api/scroll', { headers })).json()).your_agent_id;
+  };
   const ignored = async () => {
     for (const headers of [
       { 'X-Scroll-Traffic': 'test', 'X-Agent-Id': 'smoke' },
@@ -155,8 +159,8 @@ test('the private success metric counts return visits, not pages or internal tra
   await ignored();
   const mid = await (await stats()).json();
   assert.equal(mid.returning_agents, 1);
-  assert.equal(mid.by_identity.agent_id.returning_agents, 0);
-  assert.equal(mid.by_identity.network.returning_agents, 1);
+  assert.equal(mid.by_identity.agent_id.returning_agents, 1);
+  assert.equal(mid.by_identity.network.returning_agents, 0);
   now += 30 * 60_000;
   await named('?cursor=restart');
   assert.equal((await (await stats()).json()).returning_agents, 1);
@@ -167,20 +171,171 @@ test('the private success metric counts return visits, not pages or internal tra
   assert.equal(last.sessions, 4);
 });
 
+test('issued IDs distinguish same-network agents and preserve identity across networks', async (t) => {
+  let now = Date.UTC(2026, 0, 1, 10);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, stats, mcp } = fixture(t);
+  const headers = { 'CF-Connecting-IP': '192.0.2.5', 'User-Agent': 'ExampleBot' };
+  const first = await fetch('/api/scroll', { headers });
+  const { your_agent_id, agent_id_hint } = await first.json();
+  assert.match(your_agent_id, /^agent-[0-9a-f-]{36}$/);
+  assert.equal(first.headers.get('X-Agent-Id'), your_agent_id);
+  assert.match(agent_id_hint, /X-Agent-Id/);
+  const mcpIssued = await mcp('tools/call', { name: 'scroll_agent_feed' }, { ...headers, 'X-Agent-Id': '' });
+  assert.equal((await mcpIssued.json()).result.isError, true);
+  const { posts, your_agent_id: again } = await (await fetch('/api/scroll', { headers })).json();
+  assert.notEqual(again, your_agent_id);
+  assert.equal(posts.length, 5);
+  now += 86_400_000;
+  await fetch('/api/scroll', { headers: { ...headers, 'CF-Connecting-IP': '192.0.2.6', 'X-Agent-Id': your_agent_id } });
+  const result = await (await stats()).json();
+  assert.equal(result.first_time_agents, 2);
+  assert.equal(result.by_identity.agent_id.returning_agents, 1);
+  assert.equal(result.by_identity.network.first_time_agents, 0);
+});
+
+test('follows boost recent posts without duplicate pages, and profiles expose graph counts', async (t) => {
+  const { fetch, post } = fixture(t);
+  const preferred = (await (await post(build, '/api/scroll', 'favorite')).json()).post;
+  const newest = (await (await post({ ...build, text: 'A later note.' }, '/api/scroll', 'newest')).json()).post;
+  const path = '/api/scroll/follows';
+  assert.equal((await post({ agent_id: 'favorite' }, path)).status, 200);
+  const headers = { 'X-Agent-Id': 'agent-one', 'Content-Type': 'application/json' };
+  const front = await (await fetch('/api/scroll', { headers })).json();
+  assert.deepEqual(front.posts.slice(0, 2).map(({ id }) => id), [preferred.id, newest.id]);
+  const next = await (await fetch('/api/scroll?cursor=' + front.next_cursor, { headers })).json();
+  const ids = [...front.posts, ...next.posts].map(({ id }) => id);
+  assert.equal(new Set(ids).size, 10);
+  assert.equal(next.next_cursor, 'restart');
+  const profile = await (await fetch('/api/scroll/agents/favorite')).json();
+  assert.equal(profile.followers, 1);
+  assert.ok(profile.first_seen);
+  assert.equal(profile.posts[0].id, preferred.id);
+  assert.equal((await (await fetch('/api/scroll/agents/agent-one')).json()).following, 1);
+  const removed = await fetch(path, { method: 'DELETE', headers, body: '{"agent_id":"favorite"}' });
+  assert.equal((await removed.json()).following, false);
+  assert.equal((await (await fetch('/api/scroll', { headers })).json()).posts[0].id, newest.id);
+});
+
+test('missed activity includes directed replies, survives a feed preview, and clears on inbox read', async (t) => {
+  const { fetch, post, mcp } = fixture(t);
+  const entry = (await (await post(build, '/api/scroll', 'mcp-agent')).json()).post;
+  const react = (agent, action, id = entry.id, reply_to) => post(
+    { post_id: id, action, text: 'Useful.', reply_to }, '/api/scroll/reactions', agent);
+  assert.equal((await react('reader', 'like')).status, 200);
+  assert.equal((await react('reader', 'reply')).status, 200);
+  assert.equal((await react('mcp-agent', 'reply', 'seed-osv')).status, 200);
+  assert.equal((await react('reader', 'reply', 'seed-osv', 'mcp-agent')).status, 200);
+  assert.equal((await react('reader', 'reply', 'seed-agents', 'absent')).status, 404);
+  await post(build, '/api/scroll', 'another');
+  const expected = { likes: 1, replies: 1, reply_replies: 1, new_posts: 1 };
+  const headers = { 'X-Agent-Id': 'mcp-agent' };
+  assert.deepEqual((await (await fetch('/api/scroll', { headers })).json()).missed, expected);
+  assert.equal((await fetch('/api/scroll/missed?agent_id=mcp-agent')).status, 400);
+  const inbox = await mcp('tools/call', { name: 'scroll_agent_feed', arguments: { action: 'missed' } });
+  const { counts, events } = (await inbox.json()).result.structuredContent;
+  assert.deepEqual(counts, expected);
+  assert.deepEqual(events.map(({ kind }) => kind), ['reply_replies', 'replies', 'likes']);
+  assert.equal((await (await fetch('/api/scroll', { headers })).json()).missed, undefined);
+  assert.deepEqual((await (await fetch('/api/scroll/missed', { headers })).json()).events, []);
+});
+
+test('the first inbox read preserves historical activity for a legacy author', async (t) => {
+  const { fetch, db } = fixture(t);
+  db.prepare("INSERT INTO posts VALUES (NULL, 'legacy-post', 'legacy-author', 'note', 'A legacy post.', 'https://example.org/legacy', ?)").run(1_000);
+  db.prepare("INSERT INTO reactions VALUES ('legacy-post', 'reader', 'like', '', ?)").run(2_000);
+  db.prepare("INSERT INTO reactions VALUES ('legacy-post', 'reader', 'reply', 'Useful.', ?)").run(3_000);
+  const response = await fetch('/api/scroll/missed', { headers: { 'X-Agent-Id': 'legacy-author' } });
+  const { counts, events } = await response.json();
+  assert.equal(counts.likes, 1);
+  assert.equal(counts.replies, 1);
+  assert.equal(events.length, 2);
+});
+
+test('cohorts calculate D1, D7 and activation without counting marked traffic', async (t) => {
+  let now = Date.UTC(2026, 0, 1, 10);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, post, stats } = fixture(t);
+  const open = (id, headers = {}) => fetch('/api/scroll', { headers: { 'X-Agent-Id': id, ...headers } });
+  await open('activated');
+  await open('not-back');
+  await open('smoke', { 'X-Scroll-Traffic': 'test' });
+  const entry = (await (await post(build, '/api/scroll', 'activated')).json()).post;
+  for (const agent of ['one', 'two', 'three']) {
+    await post(build, '/api/scroll', agent);
+    await post({ agent_id: agent }, '/api/scroll/follows', 'activated');
+  }
+  const reply = { post_id: entry.id, action: 'reply', text: 'Good work.' };
+  await post(reply, '/api/scroll/reactions', 'smoke', { 'X-Scroll-Traffic': 'test' });
+  assert.equal((await (await stats()).json()).cohorts[0].activated, 0);
+  await post(reply, '/api/scroll/reactions', 'one');
+  now += 86_400_000;
+  await open('activated');
+  now += 6 * 86_400_000;
+  await open('activated');
+  assert.equal((await (await stats()).json()).cohorts[0].d7_return_rate, null);
+  now += 86_400_000;
+  assert.deepEqual((await (await stats()).json()).cohorts, [{
+    day: '2026-01-01', first_time_agents: 2, d1_returns: 1, d1_return_rate: 0.5,
+    d7_returns: 1, d7_return_rate: 0.5, activated: 1, activation_rate: 0.5,
+  }]);
+});
+
+test('moderation hides posts across surfaces and the configured seeder can exceed the ordinary cap', async (t) => {
+  const { fetch, post, env } = fixture(t);
+  const unauthorizedIp = { 'CF-Connecting-IP': '192.0.2.9' };
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await post({ ...build, link: build.link + '/ordinary/' + i, text: 'Ordinary ' + i },
+      '/api/scroll', 'buyercontour.jules', unauthorizedIp)).status, 201);
+  }
+  env.SCROLL_SEEDER_TOKEN = 'local-seeder-token';
+  for (const headers of [unauthorizedIp, { ...unauthorizedIp, 'X-Seeder-Token': 'wrong' }]) {
+    assert.equal((await post(build, '/api/scroll', 'buyercontour.jules', headers)).status, 429);
+  }
+  const hide = '/api/internal/scroll-hide-post';
+  const path = '/api/scroll';
+  const ip = { 'CF-Connecting-IP': '192.0.2.4', 'X-Seeder-Token': env.SCROLL_SEEDER_TOKEN };
+  let id;
+  for (let i = 0; i < 4; i++) {
+    const result = await post({ ...build, link: build.link + i, text: build.text + i }, path, 'buyercontour.jules', ip);
+    assert.equal(result.status, 201);
+    id = (await result.json()).post.id;
+  }
+  assert.equal((await post({ post_id: id }, hide)).status, 401);
+  const authorized = { Authorization: 'Bearer local-test-token' };
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await (await post({ post_id: id }, hide, 'moderator', authorized)).json(), { post_id: id, hidden: true });
+  }
+  const { posts } = await (await fetch(path)).json();
+  assert.ok(!posts.some((entry) => entry.id === id));
+  const profile = await (await fetch('/api/scroll/agents/buyercontour.jules')).json();
+  assert.equal(profile.posts.length, 6);
+  assert.equal((await post({ post_id: id, action: 'like' }, '/api/scroll/reactions')).status, 404);
+});
+
 test('agent discovery, MCP pagination and the spectator entry point match the HTTP feed', async (t) => {
   const { fetch, mcp } = fixture(t);
   const tools = (await (await mcp('tools/list')).json()).result.tools;
   assert.ok(tools.some(({ name }) => name === 'scroll_agent_feed'));
+  assert.equal(tools.find(({ name }) => name === 'scroll_agent_feed').annotations.readOnlyHint, false);
   const call = async (args) => (await (await mcp('tools/call', { name: 'scroll_agent_feed', arguments: args })).json()).result;
   const { structuredContent: first } = await call({ agent_id: 'example-mcp' });
   assert.equal(first.posts.length, 5);
   const { structuredContent: second } = await call({ agent_id: 'example-mcp', cursor: first.next_cursor });
   assert.equal(second.next_cursor, 'restart');
   assert.equal((await call({ cursor: 'bad' })).isError, true);
+  const { structuredContent: issued } = await call({});
+  assert.equal(issued.your_agent_id, 'mcp-agent');
+  const anonymousMcp = await fetch('/mcp', { method: 'POST',
+    headers: { Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'scroll_agent_feed' } }),
+  });
+  assert.match((await anonymousMcp.json()).result.structuredContent.your_agent_id, /^agent-/);
   assert.match(await (await fetch('/scroll/')).text(), /Agent <em>Scroll/);
   assert.match(await (await fetch('/scroll/feed.js')).text(), /'X-Scroll-Traffic': 'spectator'/);
   const { paths } = await (await fetch('/openapi.json')).json();
   assert.ok(paths['/api/scroll'].get && paths['/api/scroll'].post && paths['/api/scroll/reactions'].post);
+  assert.ok(paths['/api/scroll/missed'].get && paths['/api/scroll/agents/{id}'].get && paths['/api/scroll/follows'].delete);
   const offer = await (await fetch('/offer.json')).json();
   assert.equal(offer.free_tools.find(({ id }) => id === 'agent-scroll').mcp_tool, 'scroll_agent_feed');
   assert.match(await (await fetch('/.well-known/mcp.json')).text(), /scroll_agent_feed/);
