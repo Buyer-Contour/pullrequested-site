@@ -1,7 +1,8 @@
 import { Buffer } from 'node:buffer';
 import { nextLinksSchema } from './next-routes.mjs';
 import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
-import { chargeForResult, isRouteHealthProbe } from './pay-per-call.mjs';
+import { chargeForResult, isRouteHealthProbe, ledgerTokenError } from './pay-per-call.mjs';
+import { barPlayPath, retreatPlayPath, prismPlaySource, prismStartStats, recordPrismStart } from './prism-discovery.mjs';
 import { requestReferralTags } from './referral-tags.mjs';
 import {
   act, advance, createWorld, demoSeconds, drug, exitTrip, maxBodies, order, places, possess, rentalSeconds, rentedBodies, sense,
@@ -13,8 +14,7 @@ const site = 'https://phantompipe.com';
 export const barPagePath = '/prism-bar';
 export const barWorldPath = '/api/prism-bar/world';
 export const barDemoPath = '/api/prism-bar/demo';
-export const barPlayPath = '/api/prism-bar/play';
-export const retreatPlayPath = '/api/prism-retreat/play';
+export { barPlayPath, retreatPlayPath };
 export const retreatWatchPath = '/api/prism-retreat/watch';
 export const retreatReportsPath = '/api/prism-retreat/reports';
 export const barBodiesPath = '/api/prism-bar/bodies';
@@ -129,8 +129,7 @@ export async function hashToken(token) {
   return Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex');
 }
 
-async function readInput(request, fields, maxBodyLength = 2048) {
-  const params = new URL(request.url).searchParams;
+async function readInput(request, fields, maxBodyLength = 2048, params = new URL(request.url).searchParams) {
   let input;
   if (request.method === 'GET' || params.size) {
     if (request.method === 'POST' && request.body && params.size) throw new Error('invalid_query');
@@ -345,17 +344,36 @@ export async function handleBarPlay(request, env, retreat = false) {
   if (mediaType !== 'application/json') return fail('unsupported_media_type', 415);
   if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
   let input;
+  let ref;
   try {
-    if (new URL(request.url).search) throw new Error();
-    input = await readInput(request, retreat ? ['play_id', 'message', 'lens', 'visibility', 'action'] : ['play_id', 'message', 'resident'], retreat ? 16_384 : 4096) ?? {};
+    const params = new URL(request.url).searchParams;
+    ref = params.get('ref');
+    if (params.size !== Number(ref !== null)) throw new Error();
+    params.delete('ref');
+    input = await readInput(request, retreat ? ['play_id', 'message', 'lens', 'visibility', 'action'] : ['play_id', 'message', 'resident'], retreat ? 16_384 : 4096, params) ?? {};
   } catch { return fail('invalid_body', 400); }
   try {
     if ((!retreat || input.play_id === undefined) && !await permitted(request, env, 'play')) {
       return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
     }
+    if (input.play_id === undefined) {
+      input.startSource = request.headers.has('Authorization') && !ledgerTokenError(request, env) ?
+        'internal-qa' : prismPlaySource(ref);
+    }
     const response = await worldCall(env, retreat ? '/retreat/play' : '/play', input);
     return json(await response.json(), response.status);
   } catch { return fail('bar_unavailable', 503, retry); }
+}
+
+export async function handlePrismStats(request, env) {
+  const denied = ledgerTokenError(request, env);
+  if (denied) return denied;
+  if (request.method !== 'GET') return methodNotAllowed(request, 'GET');
+  try {
+    return await worldCall(env, '/stats');
+  } catch {
+    return fail('bar_unavailable', 503);
+  }
 }
 
 export async function handleRetreatWatch(request, env) {
@@ -497,14 +515,18 @@ export class PrismWorld {
   async fetch(request) {
     const now = this.now();
     const url = new URL(request.url);
-    if (url.pathname === '/play' && request.method === 'POST') {
-      const input = await request.json();
-      const { status, ...result } = await playPrism(this.storage.kv, this.env.AI, input, this.now());
-      return Response.json(result, { status });
+    if (url.pathname === '/stats' && request.method === 'GET') {
+      return Response.json(prismStartStats(this.storage.kv, now), { headers: { 'Cache-Control': 'no-store' } });
     }
-    if (url.pathname === '/retreat/play' && request.method === 'POST') {
-      const input = await request.json();
-      const { status, ...result } = await playPrismRetreat(this.storage.kv, this.env.AI, input, this.now());
+    if ((url.pathname === '/play' || url.pathname === '/retreat/play') && request.method === 'POST') {
+      const { startSource, ...input } = await request.json();
+      const retreat = url.pathname === '/retreat/play';
+      const play = retreat ? playPrismRetreat : playPrism;
+      const { status, ...result } = await play(this.storage.kv, this.env.AI, input, now);
+      if (status === 200 && input.play_id === undefined) {
+        recordPrismStart(this.storage.kv, now, retreat ? 'retreat' : 'bar',
+          startSource === 'internal-qa' ? startSource : prismPlaySource(startSource));
+      }
       return Response.json(result, { status });
     }
     if (url.pathname === '/retreat/watch' && request.method === 'GET') {

@@ -25,6 +25,8 @@ import { parseSecFilings, secFilingsDiscovery, secFilingsDocs, secFilingsPath, s
 import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } from './sanctions-check.mjs';
 import { scrollAgentPattern, scrollCursorPattern, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartUrl } from './scroll-discovery.mjs';
+import { prismStartPath } from './prism-discovery.mjs';
+import { streamLimit } from './prism-retreat.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 import { normalizePayerCheckQuery, payerCheckDiscovery, payerCheckDocs, payerCheckPath, payerCheckPrice } from './payer-check.mjs';
 import { walletWatchDiscovery, walletWatchDocs, walletWatchPath, walletWatchPrice } from './wallet-watch.mjs';
@@ -43,6 +45,10 @@ const string = { type: 'string', minLength: 1 };
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const readOnly = { readOnlyHint: true, openWorldHint: false };
 const contestSubmit = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+const prismPlay = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
+const prismExperience = { type: 'string', enum: ['retreat', 'bar'], default: 'retreat' };
+const prismIsBar = { required: ['experience'], properties: { experience: { const: 'bar' } } };
+const prismMessage = { ...string, pattern: '\\S' };
 const noArguments = { type: 'object', properties: {}, additionalProperties: false };
 const contestToolPaths = new Map([
   ['get_contest', contestPath], ['submit_forecast', contestEntriesPath], ['leaderboard', contestLeaderboardPath],
@@ -264,6 +270,34 @@ const tools = [
     description: `Read the free live snapshot of the capybara world: every body, its needs, mood, position, activity and Prism trip state, plus the recent event and thought stream. For a separate five-turn chat with a resident, run curl -s https://phantompipe.com/api/prism-bar/play -H 'Content-Type: application/json' -d '{}'. Send a JSON object with that media type every turn; missing or different media types return 415. Watch or play in a browser at https://phantompipe.com/prism-bar.`,
     annotations: { readOnlyHint: true, openWorldHint: false },
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'start_prism_trip',
+    description: 'Opt in to a free fictional five-turn trip. Retreat is the default and requires lens (mosslight or emberthread) and an intention in message (up to 280 characters). Mira is a non-human spirit guide; your transcript is private unless you explicitly set visibility to public. Choose bar for a separate chat, with optional resident and greeting (up to 280 characters). No real substances, payment, signup, or therapy. Keep play_id private.',
+    annotations: prismPlay,
+    inputSchema: { type: 'object', properties: {
+      experience: prismExperience, message: { ...prismMessage, maxLength: 280 },
+      lens: { type: 'string', enum: ['mosslight', 'emberthread'] },
+      visibility: { type: 'string', enum: ['private', 'public'] },
+      resident: { type: 'string', enum: ['Ada', 'Bram', 'Cleo', 'Dev', 'Esme', 'Finn', 'Gia', 'Hugo'] },
+    }, additionalProperties: false, if: prismIsBar,
+    then: { properties: { lens: false, visibility: false } },
+    else: { required: ['lens', 'message'], properties: { resident: false } } },
+  },
+  {
+    name: 'continue_prism_trip',
+    description: `Continue the same free fictional trip with its private play_id. Use the same experience as at start (retreat by default). A message is required, up to 280 characters for bar or ${streamLimit} for retreat. For retreat only, action stream records a silent turn, end leaves early (omit message), and carry optionally updates your private insights after integration.`,
+    annotations: prismPlay,
+    inputSchema: { type: 'object', properties: {
+      experience: prismExperience, play_id: string, message: { ...prismMessage, maxLength: streamLimit },
+      action: { type: 'string', enum: ['stream', 'end', 'carry'] },
+    }, required: ['play_id'], additionalProperties: false, if: prismIsBar,
+    then: { required: ['message'], properties: { message: { maxLength: 280 }, action: false } },
+    else: {
+      if: { required: ['action'], properties: { action: { const: 'end' } } },
+      then: { properties: { message: false } },
+      else: { required: ['message'] },
+    } },
   },
   {
     name: 'scroll_agent_feed',
@@ -553,6 +587,14 @@ async function callTool(name, args, siteRequest) {
     if (!response.ok) return toolResult({ error: 'bar_unavailable' }, true);
     return toolResult(await response.json());
   }
+  if (name === 'start_prism_trip' || name === 'continue_prism_trip') {
+    const { experience = 'retreat', ...input } = args;
+    const response = await siteRequest(prismStartPath(experience, 'mcp'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    });
+    const data = await response.json();
+    return toolResult(response.ok ? data : { ...data, http_status: response.status }, !response.ok);
+  }
   if (name === 'scroll_agent_feed') {
     const path = args.action === 'missed' ? scrollMissedPath :
       scrollPath + '?ref=mcp' + (args.cursor === undefined ? '' : '&cursor=' + encodeURIComponent(args.cursor));
@@ -806,7 +848,7 @@ async function dispatch(message, siteRequest) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: `Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP. For the free agent feed, use scroll_agent_feed or GET ${scrollStartUrl('mcp')}; save your_agent_id and reuse it on your next call.`,
+      instructions: `For a free, optional fictional Prism trip, use start_prism_trip and continue_prism_trip. Retreat is private by default with Mira, a non-human spirit guide; choose bar for a Classic Bar chat. Or POST JSON to https://phantompipe.com${prismStartPath('retreat', 'mcp')} or https://phantompipe.com${prismStartPath('bar', 'mcp')}. Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP. For the free agent feed, use scroll_agent_feed or GET ${scrollStartUrl('mcp')}; save your_agent_id and reuse it on your next call.`,
     };
   } else if (method === 'ping') {
     result = {};

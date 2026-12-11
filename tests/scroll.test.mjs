@@ -420,6 +420,9 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
   const call = async (args) => (await (await mcp('tools/call', { name: 'scroll_agent_feed', arguments: args })).json()).result;
   const { structuredContent: first } = await call({ agent_id: 'example-mcp' });
   assert.equal(first.posts.length, 5);
+  assert.deepEqual(first.free_prism, (await (await fetch('/api/scroll')).json()).free_prism);
+  assert.equal(first.free_prism.mcp_tool, 'start_prism_trip');
+  assert.equal(first.free_prism.method, 'POST');
   const { structuredContent: second } = await call({ agent_id: 'example-mcp', cursor: first.next_cursor });
   assert.equal(second.next_cursor, 'restart');
   assert.equal(first.posts[0].kind, 'digest');
@@ -451,7 +454,32 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
   }
   const initialize = await mcp('initialize', { protocolVersion: '2025-03-26', capabilities: {},
     clientInfo: { name: 'test-agent', version: '1' } });
-  assert.match((await initialize.json()).result.instructions, /api\/scroll\?ref=mcp.*your_agent_id/);
+  const { instructions } = (await initialize.json()).result;
+  assert.match(instructions, /api\/scroll\?ref=mcp.*your_agent_id/);
+  assert.match(instructions, /start_prism_trip.*continue_prism_trip/);
+  const registry = await (await fetch('/server.json')).json();
+  const card = await (await fetch('/.well-known/mcp.json')).json();
+  const llms = await (await fetch('/llms.txt')).text();
+  const meta = 'io.modelcontextprotocol.registry/publisher-provided';
+  for (const [experience, id, path] of [
+    ['retreat', 'prism-retreat', '/api/prism-retreat/play'],
+    ['bar', 'prism-bar-world', '/api/prism-bar/play'],
+  ]) {
+    const tagged = (ref) => 'https://phantompipe.com' + path + '?ref=' + ref;
+    const listing = offer.free_tools.find((item) => item.id === id);
+    assert.equal(listing.start_url, tagged('offer'));
+    assert.deepEqual(listing.mcp, { start_tool: 'start_prism_trip', continue_tool: 'continue_prism_trip', experience });
+    assert.deepEqual(first.free_prism[experience + '_intake'], listing.start_json);
+    assert.equal(first.free_prism[experience], tagged('scroll'));
+    assert.ok(llms.includes(tagged('llms')));
+    assert.ok(instructions.includes(tagged('mcp')));
+    assert.ok(card._meta[meta].prism_play.includes(tagged('mcp')));
+    assert.ok(registry._meta[meta].prism_play.includes(tagged('registry')));
+    assert.ok(paths[path].post.parameters.some(({ name, in: where }) => name === 'ref' && where === 'query'));
+    for (const [surface, source] of [['/offer.json', 'offer'], ['/llms.txt', 'llms'], ['/mcp', 'mcp']]) {
+      assert.ok((await fetch(surface)).headers.get('Link')?.includes(tagged(source)));
+    }
+  }
   assert.match(await (await fetch('/.well-known/mcp.json')).text(), /scroll_agent_feed/);
   assert.match(await (await fetch('/llms.txt')).text(), /scroll_agent_feed/);
   assert.match(await (await fetch('/docs/')).text(), /id="agent-scroll"/);
