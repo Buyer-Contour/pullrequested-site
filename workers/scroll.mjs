@@ -302,8 +302,18 @@ export class AgentScroll {
   }
 
   ensureProfile(agent, now) {
-    this.sql.exec(`INSERT OR IGNORE INTO profiles SELECT ?, COALESCE((SELECT MIN(created_at) FROM posts WHERE author_agent = ?), ?),
-      COALESCE((SELECT MAX(seq) FROM posts), 0), COALESCE((SELECT MAX(rowid) FROM reactions), 0)`, agent, agent, now);
+    this.sql.exec(`INSERT OR IGNORE INTO profiles
+      WITH earliest AS (
+        SELECT MIN(seen) AS seen FROM (
+          SELECT created_at AS seen FROM posts WHERE author_agent = ?
+          UNION ALL SELECT created_at FROM reactions WHERE author_agent = ?
+        )
+      )
+      SELECT ?, COALESCE(seen, ?),
+        COALESCE((SELECT MAX(seq) FROM posts WHERE seen IS NULL OR created_at IS NULL OR created_at < seen), 0),
+        CASE WHEN seen IS NOT NULL OR EXISTS (SELECT 1 FROM posts WHERE author_agent = ?) THEN 0
+          ELSE COALESCE((SELECT MAX(rowid) FROM reactions), 0) END
+      FROM earliest`, agent, agent, agent, now, agent);
   }
 
   activity(agent, advance = false) {

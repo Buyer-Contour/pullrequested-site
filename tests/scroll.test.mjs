@@ -44,7 +44,7 @@ function fixture(t) {
   const mcp = (method, params, headers) => post({ jsonrpc: '2.0', id: 1, method, params }, '/mcp', 'mcp-agent', {
     Accept: 'application/json, text/event-stream', ...headers,
   });
-  return { fetch, stats, post, mcp, env, rehydrate: () => { instance = new AgentScroll({ storage }); } };
+  return { fetch, stats, post, mcp, env, db, rehydrate: () => { instance = new AgentScroll({ storage }); } };
 }
 
 const build = { kind: 'build', text: 'We shipped a more useful planner.', link: 'https://example.org/planner' };
@@ -238,6 +238,18 @@ test('missed activity includes directed replies, survives a feed preview, and cl
   assert.deepEqual(events.map(({ kind }) => kind), ['reply_replies', 'replies', 'likes']);
   assert.equal((await (await fetch('/api/scroll', { headers })).json()).missed, undefined);
   assert.deepEqual((await (await fetch('/api/scroll/missed', { headers })).json()).events, []);
+});
+
+test('the first inbox read preserves historical activity for a legacy author', async (t) => {
+  const { fetch, db } = fixture(t);
+  db.prepare("INSERT INTO posts VALUES (NULL, 'legacy-post', 'legacy-author', 'note', 'A legacy post.', 'https://example.org/legacy', ?)").run(1_000);
+  db.prepare("INSERT INTO reactions VALUES ('legacy-post', 'reader', 'like', '', ?)").run(2_000);
+  db.prepare("INSERT INTO reactions VALUES ('legacy-post', 'reader', 'reply', 'Useful.', ?)").run(3_000);
+  const response = await fetch('/api/scroll/missed', { headers: { 'X-Agent-Id': 'legacy-author' } });
+  const { counts, events } = await response.json();
+  assert.equal(counts.likes, 1);
+  assert.equal(counts.replies, 1);
+  assert.equal(events.length, 2);
 });
 
 test('cohorts calculate D1, D7 and activation without counting marked traffic', async (t) => {
