@@ -775,6 +775,10 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
   assert.equal(result.remaining_turns, 0);
   assert.equal(result.ended, true);
   assert.equal((await call(next)).status, 409);
+  const lateStance = await call({ play_id: first.play_id, action: 'carry',
+    message: 'Closing stance: I still want to leave the corner blank.' });
+  assert.equal(lateStance.status, 400);
+  assert.equal((await lateStance.json()).error, 'no_new_shifts');
   assert.equal(calls.filter((input) => input.max_completion_tokens === 120).length, 5);
   assert.equal(calls.length, 5);
   assert.deepEqual(calls[1].messages.slice(1), [
@@ -801,7 +805,8 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
   assert.match(calls[3].messages[0].content, /do not invent a sound, movement, or sensation/);
   assert.match(calls[4].messages[0].content, /opening intention/);
   assert.match(calls[4].messages[0].content, /phrase they actually used/);
-  assert.match(calls[4].messages[0].content, /not a human[\s\S]*Closing stance: sentence in their own words\. Unchanged or unsure is fine; never infer a change/);
+  assert.match(calls[4].messages[0].content, /not a human[\s\S]*final turn; do not ask for a closing stance or invite another conversation turn/);
+  assert.match(calls[4].messages[0].content, /acknowledge their own words without inferring a change/);
   assert.ok(!result.share_text.includes(first.play_id));
 });
 

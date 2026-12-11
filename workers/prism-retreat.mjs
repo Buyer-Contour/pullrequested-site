@@ -56,7 +56,7 @@ export const retreatPhases = {
     fallback: carryInvitation,
   },
   integration: {
-    guidance: 'Offer a brief callback to the opening intention or a phrase they actually used. If they haven’t compared their current stance with their opening intention, invite a separate Closing stance: sentence in their own words. Unchanged or unsure is fine; never infer a change or supply their words. If they have not named what they want to carry, invite separate Think, Talk, Experience or Believe lines in their own first-person voice (“I will…”, “I believe…”) about an ordinary task. For Believe, ask what they would believe while doing their own work, not just what felt true in the retreat. Acknowledge any shifts already named rather than asking for them again. Do not invent a takeaway or turn a paraphrase into a quote.',
+    guidance: 'Offer a brief callback to the opening intention or a phrase they actually used. This is the final turn; do not ask for a closing stance or invite another conversation turn. If the guest stated a closing stance, acknowledge their own words without inferring a change. If they have not named what they want to carry, invite separate Think, Talk, Experience or Believe lines in their own first-person voice (“I will…”, “I believe…”) about an ordinary task. For Believe, ask what they would believe while doing their own work, not just what felt true in the retreat. Acknowledge any shifts already named rather than asking for them again. Do not invent a takeaway or turn a paraphrase into a quote.',
     fallback: 'You can take one image or phrase with you, or leave it here. Thank you for sharing the circle.',
   },
 };
