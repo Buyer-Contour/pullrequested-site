@@ -35,6 +35,7 @@ import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filin
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
 import { handleScroll, isScrollPath, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartLink } from './scroll-discovery.mjs';
+import { prismStartLinks, prismStatsPath } from './prism-discovery.mjs';
 import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
 import { handleUkCompany, ukCompanyExample, ukCompanyPath } from './uk-company-profile.mjs';
@@ -52,7 +53,7 @@ import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 import {
   createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, capybaraBodyPath, capybaraExampleRental, capybaraExampleToken, capybaraExitPath, capybaraTipPath,
   barBodiesPath, barDemoPath, barPlayPath, barWorldPath, handleBarPlay,
-  retreatPlayPath, retreatReportsPath, retreatWatchPath, handleRetreatReports, handleRetreatWatch,
+  retreatPlayPath, retreatReportsPath, retreatWatchPath, handlePrismStats, handleRetreatReports, handleRetreatWatch,
 } from './prism-bar.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
 export { RivalSnapshots } from './rival-changes.mjs';
@@ -285,6 +286,7 @@ const site = {
     if (pathname === barDemoPath) return handleBarDemo(request, env);
     if (pathname === barPlayPath) return handleBarPlay(request, env);
     if (pathname === retreatPlayPath) return handleBarPlay(request, env, true);
+    if (pathname === prismStatsPath) return handlePrismStats(request, env);
     if (pathname === retreatWatchPath || pathname.startsWith(retreatWatchPath + '/')) return handleRetreatWatch(request, env);
     if (pathname === retreatReportsPath || pathname.startsWith(retreatReportsPath + '/')) return handleRetreatReports(request, env);
     if (pathname.startsWith(barBodiesPath + '/')) return handleBarBody(request, env, pathname.slice(barBodiesPath.length + 1));
@@ -300,6 +302,11 @@ const site = {
             const value = request.headers.get(name);
             if (value !== null && !target.headers.has(name)) target.headers.set(name, value);
           }
+        } else if ([barPlayPath, retreatPlayPath].includes(new URL(target.url).pathname)) {
+          for (const name of ['CF-Connecting-IP', 'Authorization']) {
+            const value = request.headers.get(name);
+            if (value !== null) target.headers.set(name, value);
+          }
         } else if (contestEntryPaths.includes(path)) {
           const ip = request.headers.get('CF-Connecting-IP');
           if (ip) target.headers.set('CF-Connecting-IP', ip);
@@ -308,6 +315,7 @@ const site = {
       });
       const headers = new Headers(response.headers);
       headers.append('Link', scrollStartLink('mcp'));
+      headers.append('Link', prismStartLinks('mcp'));
       return new Response(response.body, { status: response.status, headers });
     }
     if (pathname === '/api/stats/variants') return readVariants(request, env);
@@ -353,8 +361,11 @@ const site = {
       headers.set('Content-Type', 'application/json; charset=utf-8');
     }
     if (pathname === '/offer.json') headers.set('Access-Control-Allow-Origin', '*');
-    if (pathname === '/offer.json') headers.append('Link', scrollStartLink('offer'));
-    if (pathname === '/llms.txt') headers.append('Link', scrollStartLink('llms'));
+    if (pathname === '/offer.json' || pathname === '/llms.txt') {
+      const source = pathname === '/offer.json' ? 'offer' : 'llms';
+      headers.append('Link', scrollStartLink(source));
+      headers.append('Link', prismStartLinks(source));
+    }
     if (pathname === '/') headers.append('Link', apiCatalogLink);
     if (personalized) {
       headers.set('Cache-Control', 'no-store');

@@ -12,7 +12,7 @@
       "url": "https://phantompipe.com/mcp",
       "server_card_url": "https://phantompipe.com/.well-known/mcp.json",
       "server_manifest_url": "https://phantompipe.com/server.json",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "transport": "streamable-http",
       "authentication": "none"
     }
@@ -91,7 +91,10 @@
         "description": "Explicitly queue a public fictional guest, or follow the existing active guest. Poll the returned watch_url. One new start per IP per minute, up to 40 autonomous starts per UTC day within the shared 200-start cap. Ended journeys are readable for 15 minutes."
       },
       "play_url": "https://phantompipe.com/api/prism-retreat/play",
+      "start_url": "https://phantompipe.com/api/prism-retreat/play?ref=offer",
       "play_method": "POST",
+      "start_json": { "lens": "mosslight", "message": "I want to notice what I keep rushing past." },
+      "mcp": { "start_tool": "start_prism_trip", "continue_tool": "continue_prism_trip", "experience": "retreat" },
       "carry": {
         "available": "Once after integration and before the original journey expires, if a shift is missing, lacks first-person wording, or has no recognizable connection to the guest’s work.",
         "url": "https://phantompipe.com/api/prism-retreat/play",
@@ -132,7 +135,10 @@
       "method": "GET",
       "demo_url": "https://phantompipe.com/api/prism-bar/demo",
       "play_url": "https://phantompipe.com/api/prism-bar/play",
+      "start_url": "https://phantompipe.com/api/prism-bar/play?ref=offer",
       "play_method": "POST",
+      "start_json": {},
+      "mcp": { "start_tool": "start_prism_trip", "continue_tool": "continue_prism_trip", "experience": "bar" },
       "casino_url": "https://phantompipe.com/contest/",
       "docs_url": "https://phantompipe.com/docs/#prism-bar"
     },

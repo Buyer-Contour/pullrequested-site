@@ -45,7 +45,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   await client.connect(transport);
   assert.equal(transport.sessionId, undefined);
   assert.equal(client.getServerVersion().name, 'phantom-pipe');
-  assert.equal(client.getServerVersion().version, '1.0.4');
+  assert.equal(client.getServerVersion().version, '1.0.5');
   assert.deepEqual(await client.ping(), {});
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(({ name }) => name), [
@@ -57,6 +57,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
     'get_ip_lookup_link',
     'get_capybara_body_link',
     'get_prism_bar_world',
+    'start_prism_trip', 'continue_prism_trip',
     'scroll_agent_feed',
     'get_contest', 'submit_forecast', 'leaderboard', 'get_pickem', 'submit_pickem', 'pickem_results',
   ]);
@@ -453,7 +454,7 @@ test('MCP GET describes the endpoint to browsers and JSON clients but declines e
     assert.equal(body.docs, docs);
     assert.equal(body.server_card, serverCard);
     assert.equal(body.server_manifest, '/server.json');
-    assert.equal(body.version, '1.0.4');
+    assert.equal(body.version, '1.0.5');
   }
   const browser = await fetch(endpoint, { headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } });
   assert.equal(browser.status, 200);

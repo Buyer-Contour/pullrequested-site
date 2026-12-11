@@ -92,6 +92,75 @@ test('Watch validates its request, atomically dedupes, and publishes five alarm 
   assert.deepEqual(await detail(), { error: 'watch_not_found' });
 });
 
+test('Prism MCP and HTTP count only successful first Play receipts in private UTC stats', async () => {
+  const clock = { now: start };
+  const { env, object, values } = capybaraEnv(clock, {
+    run: () => ({ choices: [{ message: { content: 'I am here.' } }] }),
+  });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const auth = { Authorization: 'Bearer local-test-token' };
+  const request = (path, init) => site.fetch(new Request('https://phantompipe.com' + path, init), env);
+  const post = (path, body, headers) => request(path, {
+    method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...headers },
+  });
+  const stats = '/api/internal/prism-stats';
+  const counts = async () => (await (await request(stats, { headers: auth })).json()).days;
+  const intake = { lens: 'mosslight', message: 'I want to leave room in my drawings.' };
+  const retreatPath = '/api/prism-retreat/play';
+  const barPath = '/api/prism-bar/play';
+  const mcp = async (name, args) => (await (await post('/mcp', {
+    jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
+  }, { Accept: 'application/json, text/event-stream', 'CF-Connecting-IP': '192.0.2.20' })).json()).result;
+  assert.equal((await request(stats)).status, 401);
+  assert.equal((await request(stats, { headers: { Authorization: 'Bearer wrong' } })).status, 401);
+  assert.equal((await request(stats, { headers: auth })).headers.get('Cache-Control'), 'no-store');
+  assert.equal((await post(stats, {}, auth)).status, 405);
+  assert.equal((await site.fetch(new Request('https://phantompipe.com' + stats), {})).status, 404);
+  assert.equal((await post(retreatPath + '?ref=offer', { lens: 'mosslight' })).status, 400);
+  assert.equal((await post(barPath + '?ref=llms&ref=offer', {})).status, 400);
+  assert.equal((await mcp('start_prism_trip', { ...intake, experience: 'bar' })).structuredContent.http_status, 400);
+  const keys = [];
+  env.UK_COMPANY_LOOKUPS = { limit: async ({ key }) => { keys.push(key); return { success: false }; } };
+  assert.equal((await mcp('start_prism_trip', intake)).structuredContent.http_status, 429);
+  assert.deepEqual(keys, ['capybaras:play:192.0.2.20']);
+  delete env.UK_COMPANY_LOOKUPS;
+  assert.deepEqual((await counts())[0], { day: '2026-12-07', retreat: {}, bar: {} });
+
+  const started = (await mcp('start_prism_trip', intake)).structuredContent;
+  assert.equal(started.resident, 'Mira');
+  assert.equal(started.visibility, 'private');
+  const { play_id } = started;
+  for (let i = 0; i < 4; i++) {
+    const next = await mcp('continue_prism_trip', { play_id, action: 'stream', message: 'I am listening.' });
+    assert.equal(next.structuredContent.turns.length, i + 2);
+  }
+  const carry = await mcp('continue_prism_trip', {
+    play_id, action: 'carry', message: 'Talk: Next time I share a drawing, I will listen before I speak.',
+  });
+  assert.equal(carry.structuredContent.integration_file.filename, 'insights.md');
+  assert.equal(carry.structuredContent.turns.length, 5);
+  const classic = (await mcp('start_prism_trip', { experience: 'bar', resident: 'Ada' })).structuredContent;
+  assert.equal(classic.resident, 'Ada');
+  const nextClassic = await mcp('continue_prism_trip', { experience: 'bar', play_id: classic.play_id, message: 'Hello, Ada.' });
+  assert.equal(nextClassic.structuredContent.turns.length, 2);
+  assert.equal((await post(retreatPath + '?ref=offer', intake)).status, 200);
+  assert.equal((await post(barPath + '?ref=registry', {})).status, 200);
+  assert.equal((await post(barPath + '?ref=autonomous-watch', {})).status, 200);
+  assert.equal((await post(barPath + '?ref=scroll', {}, auth)).status, 200);
+  assert.equal((await queueWatch(env)).status, 202);
+  for (let i = 0; i < 5; i++) {
+    clock.now += 10_000;
+    await object.alarm();
+  }
+  const expected = { day: '2026-12-07', retreat: { mcp: 1, offer: 1 },
+    bar: { mcp: 1, registry: 1, unattributed: 1, 'internal-qa': 1 } };
+  assert.deepEqual((await counts())[0], expected);
+  assert.deepEqual(values.get('prism-play:starts:2026-12-07'), { retreat: expected.retreat, bar: expected.bar });
+  clock.now += 3 * 60 * 60_000;
+  assert.equal((await post(barPath + '?ref=llms', {})).status, 200);
+  assert.deepEqual((await counts()).slice(0, 2), [{ day: '2026-12-08', retreat: {}, bar: { llms: 1 } }, expected]);
+});
+
 test('Watch expires an unstarted queue and preserves partial turns after failed alarm retries', async () => {
   const clock = { now: start };
   const { env, object, values } = capybaraEnv(clock);
