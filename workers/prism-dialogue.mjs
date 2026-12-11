@@ -329,9 +329,10 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
   if (rating !== undefined && (!retreat || play_id === undefined || !Number.isInteger(rating) || rating < 1 || rating > 5)) {
     return { status: 400, error: 'invalid_rating' };
   }
-  if (return_token !== undefined && (!retreat || play_id !== undefined || typeof return_token !== 'string' || !uuid.test(return_token))) {
+  if (return_token !== undefined && (!retreat || play_id !== undefined)) {
     return { status: 400, error: 'invalid_return_token' };
   }
+  const normalizedToken = typeof return_token === 'string' ? return_token.toLowerCase() : '';
   if (action !== undefined && (!retreat || play_id === undefined ||
       (action === 'end' ? message !== undefined : !['stream', 'carry'].includes(action) ||
         (!latest && !(action === 'carry' && rating !== undefined))))) {
@@ -404,5 +405,5 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
   kv.put(playKey(id), { ...play, pending: true });
   const { text, source } = await generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat);
   play.turns.push({ phase, visitor: line, reply: !text && mustSpeak ? fallbackText : text, source: !text && mustSpeak ? 'fallback' : source });
-  return saveTurn(kv, id, play, retreat, remaining, now, rating, return_token);
+  return saveTurn(kv, id, play, retreat, remaining, now, rating, uuid.test(normalizedToken) ? normalizedToken : undefined);
 }

@@ -278,7 +278,7 @@ const tools = [
     inputSchema: { type: 'object', properties: {
       experience: prismExperience, message: { ...prismMessage, maxLength: 280 },
       lens: { type: 'string', enum: Object.keys(lenses) },
-      return_token: { ...string, format: 'uuid', description: 'Optional private token from a previous Retreat start, redeemable once within seven days.' },
+      return_token: { description: 'Optional private UUID from a previous Retreat start, redeemable once within seven days. Invalid or unknown tokens are ignored.' },
       visibility: { type: 'string', enum: ['private', 'public'] },
       resident: { type: 'string', enum: ['Ada', 'Bram', 'Cleo', 'Dev', 'Esme', 'Finn', 'Gia', 'Hugo'] },
     }, additionalProperties: false, if: prismIsBar,
@@ -352,6 +352,7 @@ function validArguments(args, schema) {
     && Object.entries(args).every(([key, value]) => {
       if (!Object.hasOwn(schema.properties, key)) return false;
       const property = schema.properties[key];
+      if (property.type === undefined) return true;
       if (property.type === 'integer') return Number.isInteger(value) && value >= property.minimum && value <= property.maximum;
       return typeof value === 'string' && value.trim().length >= (property.minLength ?? 0)
         && property.enum?.includes(value) !== false;

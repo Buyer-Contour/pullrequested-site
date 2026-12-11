@@ -48,6 +48,7 @@ test('Prism MCP advertises the Play requirements for each experience', async (t)
   assert.equal(start({}), false);
   assert.equal(start({ lens: intake.lens }), false);
   assert.equal(start({ experience: 'retreat', message: intake.message }), true);
+  assert.equal(start({ message: intake.message, return_token: 'not-a-token' }), true);
   assert.equal(start({ ...intake, message: ' ' }), false);
   assert.equal(start(intake), true);
   assert.equal(start({ experience: 'bar' }), true);

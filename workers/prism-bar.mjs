@@ -143,7 +143,7 @@ async function readInput(request, fields, maxBodyLength = 2048, params = new URL
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('invalid_body');
   }
   if (Object.entries(input).some(([key, value]) => !fields.includes(key) ||
-      (key === integerField ? !Number.isInteger(value) : typeof value !== 'string'))) {
+      (key !== 'return_token' && (key === integerField ? !Number.isInteger(value) : typeof value !== 'string')))) {
     throw new Error('invalid_query');
   }
   return Object.keys(input).length ? input : null;

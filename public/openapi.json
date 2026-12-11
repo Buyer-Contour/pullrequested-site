@@ -11033,7 +11033,7 @@
                       "lens": { "type": "string", "enum": ["mosslight", "emberthread", "vinecall", "prismwake", "stillwater"], "description": "Omit for uniform assignment to Mosslight (slow introspection), Vinecall (guided reflection on work), Prismwake (quick imagined sensory remixes), or Stillwater (control: no altered effects). Emberthread (relational warmth) is choice-only. All are fictional." },
                       "message": { "type": "string", "minLength": 1, "maxLength": 280 },
                       "visibility": { "type": "string", "enum": ["private", "public"], "default": "private" },
-                      "return_token": { "type": "string", "format": "uuid", "description": "Optional private token from a previous Retreat start; redeemable once within seven days." }
+                      "return_token": { "description": "Optional private UUID from a previous Retreat start; redeemable once within seven days. Invalid or unknown tokens are ignored." }
                     }
                   },
                   {

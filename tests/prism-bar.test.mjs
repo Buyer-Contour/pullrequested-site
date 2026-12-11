@@ -212,15 +212,19 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
     }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
     return (await response.json()).result.structuredContent;
   };
-  const mcpTrip = await mcp('start_prism_trip', { message });
+  const mcpTrip = await mcp('start_prism_trip', { message, return_token: null });
   assert.equal(mcpTrip.lens, 'mosslight');
   assert.equal(mcpTrip.lens_assignment, 'assigned');
   const early = await mcp('continue_prism_trip', { play_id: mcpTrip.play_id, action: 'end', rating: 3 });
   assert.equal(early.rating_recorded, true);
   assert.equal(early.integration_file, undefined);
-  assert.equal((await post({ message, return_token: 'not-a-token' })).status, 400);
+  for (const return_token of ['not-a-token', null, '00000000-0000-4000-8000-000000000000']) {
+    const response = await post({ message, lens: 'stillwater', return_token });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).lens_assignment, 'chosen');
+  }
   assert.equal((await post({ return_token: trips[0].return_token })).status, 400);
-  const returned = await (await post({ message, lens: 'emberthread', return_token: trips[0].return_token })).json();
+  const returned = await (await post({ message, lens: 'emberthread', return_token: trips[0].return_token.toUpperCase() })).json();
   assert.equal(returned.lens_assignment, 'chosen');
   assert.equal(returned.lens, 'emberthread');
   assert.equal((await post({ message, lens: 'emberthread', return_token: trips[0].return_token })).status, 200);
@@ -266,7 +270,7 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
   assert.equal(queued.status, 202);
   for (let i = 0; i < 5; i++) { clock.now += 10_000; await object.alarm(); }
   assert.deepEqual(await playStats(), beforeContinuation);
-  assert.deepEqual(beforeContinuation.days[0], { day: '2026-12-07', retreat: { offer: 6, mcp: 1 }, bar: {} });
+  assert.deepEqual(beforeContinuation.days[0], { day: '2026-12-07', retreat: { offer: 9, mcp: 1 }, bar: {} });
   const statsResult = await report();
   assert.deepEqual(statsResult.random_arms, assigned);
   assert.equal(statsResult.by_lens.emberthread.assigned.starts, 0);
@@ -281,6 +285,10 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
   assert.equal(statsResult.by_lens.prismwake.assigned.strict_pass, 1);
   assert.equal(statsResult.by_lens.prismwake.assigned.ratings[4], 1);
   assert.equal(statsResult.by_lens.stillwater.assigned.starts, 1);
+  assert.equal(statsResult.by_lens.stillwater.chosen.starts, 3);
+  const returns = Object.values(statsResult.by_lens).flatMap(Object.values)
+    .reduce((total, counts) => total + counts.returned_within_7_days, 0);
+  assert.equal(returns, 1);
   const watch = await (await request('/api/prism-retreat/watch')).json();
   assert.doesNotMatch(JSON.stringify(watch), /return_token|lens_assignment|rating_recorded/);
   const experimentStorage = JSON.stringify([...values].filter(([key]) => key.startsWith('prism-lens:')));
