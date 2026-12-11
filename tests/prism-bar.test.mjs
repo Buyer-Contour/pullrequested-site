@@ -1408,6 +1408,20 @@ test('A wrapped closing stance stops before the next insight or practice', () =>
   }
 });
 
+test('A new list item ends a closing stance without final punctuation', () => {
+  const shift = 'I will think through the seam before closing the draft.';
+  const turns = (visitor) => [{ phase: 'integration', visitor }];
+  const options = { lens: 'mosslight', insightsId: 'prism-stance-list-test' };
+  for (const bullet of ['-', '*', '+', '2.', '2)']) {
+    const reflection = turns(`${bullet} ${shift}`);
+    const withStance = turns(`- Closing stance: I still want to leave room for what I cannot repair\n${bullet} ${shift}`);
+    assert.deepEqual(integrationShifts(withStance), integrationShifts(reflection));
+    assert.deepEqual(retreatIntegrationFile({ ...options, turns: withStance }, start),
+      retreatIntegrationFile({ ...options, turns: reflection }, start));
+    assert.deepEqual(integrationShifts(reflection).shifts, [{ label: 'Think', sentence: shift }]);
+  }
+});
+
 test('Retreat recognizes an unlabelled going-to shift', async () => {
   const visitor = "I'm going to rethink how I finish drafts.";
   const { markdown } = await retreatIntegrationFile({ lens: 'mosslight', turns: [{ phase: 'integration', visitor }] }, start);

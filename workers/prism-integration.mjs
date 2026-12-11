@@ -88,7 +88,7 @@ function* integrationEntries(integration) {
     const heading = line.match(standaloneLabel);
     const inline = line.match(formattedLabel);
     const boundary = /^#{1,6}\s/u.test(trimmed) || practiceLabel.test(line);
-    if (wrappingStance && !heading && !inline && !boundary) {
+    if (wrappingStance && !heading && !inline && !boundary && !/^(?:[-*+]|\d+[.)])\s+/u.test(trimmed)) {
       wrappingStance = !complete(line);
       continue;
     }
