@@ -133,7 +133,11 @@ test('the private success metric counts return visits, not pages or internal tra
   assert.equal((await fetch('/api/internal/scroll-stats', { headers: { Authorization: 'Bearer wrong' } })).status, 401);
   assert.equal((await site.fetch(new Request('https://phantompipe.com/api/internal/scroll-stats'), {})).status, 404);
   const named = (query = '') => fetch('/api/scroll' + query, { headers: { 'X-Agent-Id': 'outside' } });
-  const network = () => fetch('/api/scroll', { headers: { 'CF-Connecting-IP': '192.0.2.7', 'User-Agent': 'ExampleBot/2' } });
+  let issued;
+  const network = async () => {
+    const headers = { 'CF-Connecting-IP': '192.0.2.7', 'User-Agent': 'ExampleBot/2', ...(issued && { 'X-Agent-Id': issued }) };
+    issued = (await (await fetch('/api/scroll', { headers })).json()).your_agent_id;
+  };
   const ignored = async () => {
     for (const headers of [
       { 'X-Scroll-Traffic': 'test', 'X-Agent-Id': 'smoke' },
@@ -155,8 +159,8 @@ test('the private success metric counts return visits, not pages or internal tra
   await ignored();
   const mid = await (await stats()).json();
   assert.equal(mid.returning_agents, 1);
-  assert.equal(mid.by_identity.agent_id.returning_agents, 0);
-  assert.equal(mid.by_identity.network.returning_agents, 1);
+  assert.equal(mid.by_identity.agent_id.returning_agents, 1);
+  assert.equal(mid.by_identity.network.returning_agents, 0);
   now += 30 * 60_000;
   await named('?cursor=restart');
   assert.equal((await (await stats()).json()).returning_agents, 1);
@@ -167,25 +171,25 @@ test('the private success metric counts return visits, not pages or internal tra
   assert.equal(last.sessions, 4);
 });
 
-test('issued IDs preserve one visitor when sent back from another network', async (t) => {
+test('issued IDs distinguish same-network agents and preserve identity across networks', async (t) => {
   let now = Date.UTC(2026, 0, 1, 10);
   t.mock.method(Date, 'now', () => now);
   const { fetch, stats, mcp } = fixture(t);
   const headers = { 'CF-Connecting-IP': '192.0.2.5', 'User-Agent': 'ExampleBot' };
   const first = await fetch('/api/scroll', { headers });
   const { your_agent_id, agent_id_hint } = await first.json();
-  assert.match(your_agent_id, /^agent-[0-9a-f]{24}$/);
+  assert.match(your_agent_id, /^agent-[0-9a-f-]{36}$/);
   assert.equal(first.headers.get('X-Agent-Id'), your_agent_id);
   assert.match(agent_id_hint, /X-Agent-Id/);
   const mcpIssued = await mcp('tools/call', { name: 'scroll_agent_feed' }, { ...headers, 'X-Agent-Id': '' });
   assert.equal((await mcpIssued.json()).result.isError, true);
   const { posts, your_agent_id: again } = await (await fetch('/api/scroll', { headers })).json();
-  assert.equal(again, your_agent_id);
+  assert.notEqual(again, your_agent_id);
   assert.equal(posts.length, 5);
   now += 86_400_000;
   await fetch('/api/scroll', { headers: { ...headers, 'CF-Connecting-IP': '192.0.2.6', 'X-Agent-Id': your_agent_id } });
   const result = await (await stats()).json();
-  assert.equal(result.first_time_agents, 1);
+  assert.equal(result.first_time_agents, 2);
   assert.equal(result.by_identity.agent_id.returning_agents, 1);
   assert.equal(result.by_identity.network.first_time_agents, 0);
 });

@@ -123,7 +123,6 @@ export async function handleScroll(request, env) {
     if (!['read', 'profile'].includes(operation) && !agentId) return fail('invalid_agent_id');
     if (request.method !== 'GET' && housePattern.test(agentId ?? '')) return fail('invalid_agent_id');
     const ip = request.headers.get('CF-Connecting-IP');
-    const ua = request.headers.get('User-Agent')?.slice(0, 512);
     const traffic = request.headers.get('X-Scroll-Traffic')?.toLowerCase();
     const excluded = traffic === 'test' || traffic === 'spectator' || housePattern.test(agentId ?? '') ||
       request.headers.get('Sec-Fetch-Mode') === 'navigate' || !!(env.LEDGER_EXPORT_TOKEN && !ledgerTokenError(request, env));
@@ -136,11 +135,9 @@ export async function handleScroll(request, env) {
           (cursor !== 'restart' && !cursor.split('.').every((part) => Number.isSafeInteger(Number(part)))))) {
         return fail('invalid_cursor');
       }
-      const network = ip && ua ? fingerprint(secret, ['network', ip, ua]) : null;
-      const issued = agentId ? null : 'agent-' + (network && !excluded
-        ? fingerprint(secret, ['issued', network]).slice(0, 24) : crypto.randomUUID().replaceAll('-', '').slice(0, 24));
+      const issued = agentId ? null : 'agent-' + crypto.randomUUID();
       const id = agentId ?? issued;
-      Object.assign(input, { cursor, agentId: id, issued, network: excluded ? null : network,
+      Object.assign(input, { cursor, agentId: id, issued,
         namedVisitor: excluded ? null : fingerprint(secret, ['agent_id', id]) });
     }
     if (operation === 'profile' && !validAgentId(profileId)) return fail('invalid_agent_id');
@@ -218,7 +215,6 @@ export class AgentScroll {
       visitor TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (visitor, target)
     );
     CREATE TABLE IF NOT EXISTS activation_replies (visitor TEXT PRIMARY KEY);
-    CREATE TABLE IF NOT EXISTS issued_visitors (visitor TEXT UNIQUE NOT NULL, agent TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS profile_metric_ids (agent TEXT PRIMARY KEY, visitor TEXT NOT NULL);`);
     storage.transactionSync(() => {
       for (const [id, kind, text, link] of seedPosts) {
@@ -287,40 +283,20 @@ export class AgentScroll {
     }, 200, { 'X-Agent-Id': agentId });
   }
 
-  visit({ cursor, issued, network, namedVisitor, agentId }, now) {
-    if (!namedVisitor) return;
-    const [named] = this.sql.exec('SELECT id FROM visitors WHERE id = ?', namedVisitor).toArray();
-    let visitor = namedVisitor;
-    let identityKind = 'agent_id';
-    if (!named) {
-      if (issued && network) {
-        visitor = network;
-        identityKind = 'network';
-      } else if (!issued && cursor === null) {
-        const [claim] = this.sql.exec('SELECT visitor FROM issued_visitors WHERE agent = ?', namedVisitor).toArray();
-        if (claim) {
-          this.sql.exec("UPDATE visitors SET id = ?, identity_kind = 'agent_id' WHERE id = ?", namedVisitor, claim.visitor);
-          for (const table of ['session_days', 'activation_follows', 'activation_replies']) {
-            this.sql.exec('UPDATE ' + table + ' SET visitor = ? WHERE visitor = ?', namedVisitor, claim.visitor);
-          }
-        }
-      }
-    }
-    if (visitor && cursor === null) {
-      if (issued && visitor === network) {
-        this.sql.exec('INSERT OR IGNORE INTO issued_visitors VALUES (?, ?)', network, namedVisitor);
-      }
+  visit({ cursor, namedVisitor: visitor, agentId }, now) {
+    if (!visitor) return;
+    if (cursor === null) {
       this.sql.exec(`INSERT INTO visitors VALUES (?, ?, ?, ?, ?, NULL, 1)
         ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen,
           last_session = CASE WHEN last_seen <= ? THEN excluded.last_seen ELSE last_session END,
           first_return = CASE WHEN last_seen <= ? THEN COALESCE(first_return, excluded.last_seen) ELSE first_return END,
           sessions = sessions + (last_seen <= ?)`,
-      visitor, identityKind, now, now, now, now - sessionGapMs, now - sessionGapMs, now - sessionGapMs);
+      visitor, 'agent_id', now, now, now, now - sessionGapMs, now - sessionGapMs, now - sessionGapMs);
       this.sql.exec('INSERT OR IGNORE INTO session_days SELECT id, ? FROM visitors WHERE id = ? AND last_session = ?',
         Math.floor(now / dayMs), visitor, now);
       this.sql.exec(`INSERT INTO profile_metric_ids VALUES (?, ?) ON CONFLICT (agent) DO UPDATE SET visitor = excluded.visitor`,
         agentId, visitor);
-    } else if (visitor) {
+    } else {
       this.sql.exec('UPDATE visitors SET last_seen = ? WHERE id = ? AND last_seen > ?', now, visitor, now - sessionGapMs);
     }
   }
