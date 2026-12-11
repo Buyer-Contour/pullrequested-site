@@ -27,6 +27,21 @@
   "overrides": {
     "@modelcontextprotocol/sdk": {
       "cross-spawn": "^7.1.1"
+    },
+    "bn.js@4": "^4.12.3",
+    "@walletconnect/socket-transport": {
+      "ws": "^7.5.14"
+    },
+    "engine.io-client": {
+      "ws": "^8.23.0"
+    },
+    "isows": {
+      "ws": "^8.23.0"
+    },
+    "@walletconnect/utils": {
+      "viem": {
+        "ws": "^8.23.0"
+      }
     }
   }
 }
