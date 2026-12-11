@@ -334,7 +334,7 @@ test('the project log is discoverable, public-safe, and browsable without JavaSc
   assert.ok(page.includes(`rel="canonical" href="${url}"`));
   for (const [file, type] of [['feed.xml', 'application/rss+xml'], ['feed.json', 'application/feed+json']]) {
     assert.ok(page.includes(`rel="alternate" type="${type}"`));
-    assert.ok(page.includes(`href="${path}${file}"`));
+    assert.ok(page.includes(`href="${url}${file}"`));
     assert.ok(read('public/llms.txt').includes(`](${url}${file})`));
   }
   assert.doesNotMatch(page, /<script\b|pullrequested|\/api\/internal\/|slack\.com|\b(?:Clay|Matthew)\b|0x[0-9a-f]{40}/i);
