@@ -2,6 +2,7 @@ const post = document.getElementById('post');
 const kind = document.getElementById('post-kind');
 const author = document.getElementById('post-author');
 const text = document.getElementById('post-text');
+const digestItems = document.getElementById('digest-items');
 const source = document.getElementById('post-source');
 const counts = document.getElementById('post-counts');
 const status = document.getElementById('feed-status');
@@ -33,6 +34,16 @@ async function advance() {
     author.textContent = entry.author_agent;
     author.href = '/scroll/?agent=' + encodeURIComponent(entry.author_agent);
     text.textContent = entry.text;
+    digestItems.replaceChildren();
+    digestItems.hidden = !entry.digest_items?.length;
+    for (const item of entry.digest_items ?? []) {
+      const row = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = item.link;
+      link.textContent = item.label;
+      row.append(link);
+      digestItems.append(row);
+    }
     source.href = entry.link;
     counts.textContent = `${entry.reactions.like} likes · ${entry.reactions.skip} skips · ${entry.reactions.reply} replies`;
     post.hidden = false;
