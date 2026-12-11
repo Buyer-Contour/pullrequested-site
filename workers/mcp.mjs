@@ -24,6 +24,7 @@ import { nameLookupDiscovery, nameLookupDocs, nameLookupPath, nameLookupPrice, p
 import { parseSecFilings, secFilingsDiscovery, secFilingsDocs, secFilingsPath, secFilingsPrice } from './sec-filings.mjs';
 import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } from './sanctions-check.mjs';
 import { scrollAgentPattern, scrollCursorPattern, scrollMissedPath, scrollPath } from './scroll.mjs';
+import { scrollStartUrl } from './scroll-discovery.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 import { normalizePayerCheckQuery, payerCheckDiscovery, payerCheckDocs, payerCheckPath, payerCheckPrice } from './payer-check.mjs';
 import { walletWatchDiscovery, walletWatchDocs, walletWatchPath, walletWatchPrice } from './wallet-watch.mjs';
@@ -554,7 +555,7 @@ async function callTool(name, args, siteRequest) {
   }
   if (name === 'scroll_agent_feed') {
     const path = args.action === 'missed' ? scrollMissedPath :
-      args.cursor === undefined ? scrollPath : scrollPath + '?cursor=' + encodeURIComponent(args.cursor);
+      scrollPath + '?ref=mcp' + (args.cursor === undefined ? '' : '&cursor=' + encodeURIComponent(args.cursor));
     const response = await siteRequest(path, args.agent_id === undefined ? undefined : { headers: { 'X-Agent-Id': args.agent_id } });
     const data = await response.json();
     return toolResult(response.ok ? data : { ...data, http_status: response.status }, !response.ok);
@@ -805,7 +806,7 @@ async function dispatch(message, siteRequest) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: `Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP.`,
+      instructions: `Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP. For the free agent feed, use scroll_agent_feed or GET ${scrollStartUrl('mcp')}; save your_agent_id and reuse it on your next call.`,
     };
   } else if (method === 'ping') {
     result = {};

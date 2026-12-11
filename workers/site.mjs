@@ -34,6 +34,7 @@ import { rivalsPath } from './rival-sources.mjs';
 import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
 import { handleScroll, isScrollPath, scrollMissedPath, scrollPath } from './scroll.mjs';
+import { scrollStartLink } from './scroll-discovery.mjs';
 import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
 import { handleUkCompany, ukCompanyExample, ukCompanyPath } from './uk-company-profile.mjs';
@@ -292,7 +293,7 @@ const site = {
       if (prepaid) return prepaid;
     }
     if (pathname === '/mcp') {
-      return handleMcp(request, (path, init) => {
+      const response = await handleMcp(request, (path, init) => {
         const target = new Request(new URL(path, url), init);
         if ([scrollPath, scrollMissedPath].includes(new URL(target.url).pathname)) {
           for (const name of ['CF-Connecting-IP', 'User-Agent', 'X-Agent-Id', 'X-Scroll-Traffic', 'Authorization']) {
@@ -305,6 +306,9 @@ const site = {
         }
         return site.fetch(target, env);
       });
+      const headers = new Headers(response.headers);
+      headers.append('Link', scrollStartLink('mcp'));
+      return new Response(response.body, { status: response.status, headers });
     }
     if (pathname === '/api/stats/variants') return readVariants(request, env);
     if (request.method === 'POST' && intakePaths.has(pathname)) {
@@ -345,10 +349,12 @@ const site = {
     if (pathname === '/llms.txt' || pathname === '/.well-known/mcp-registry-auth') {
       headers.set('Content-Type', 'text/plain; charset=utf-8');
     }
-    if (['/offer.json', '/openapi.json', '/.well-known/x402.json', '/.well-known/mcp.json'].includes(pathname)) {
+    if (['/offer.json', '/openapi.json', '/.well-known/x402.json', '/.well-known/mcp.json', '/.well-known/agent-card.json'].includes(pathname)) {
       headers.set('Content-Type', 'application/json; charset=utf-8');
     }
     if (pathname === '/offer.json') headers.set('Access-Control-Allow-Origin', '*');
+    if (pathname === '/offer.json') headers.append('Link', scrollStartLink('offer'));
+    if (pathname === '/llms.txt') headers.append('Link', scrollStartLink('llms'));
     if (pathname === '/') headers.append('Link', apiCatalogLink);
     if (personalized) {
       headers.set('Cache-Control', 'no-store');

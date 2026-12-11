@@ -210,6 +210,7 @@ test('sanctions check uses both official feeds and charges match and no-match on
   async function buy(input, expected, method = 'GET', body) {
     const response = await request(query(input), { method, body, headers });
     assert.equal(response.status, 200, await response.clone().text());
+    assert.match(response.headers.get('Link'), /api\/scroll\?ref=paid/);
     const result = await response.json();
     assert.equal(result.notice, sanctionsNotice);
     assert.equal(result.match, expected.length > 0);
