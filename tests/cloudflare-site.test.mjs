@@ -1012,6 +1012,39 @@ test('Cloudflare serves the project log at both directory paths', async () => {
   assert.equal(await head.text(), '');
 });
 
+test('Cloudflare feeds include every dated project log entry, newest first', async () => {
+  const path = '/project-log/';
+  const html = await (await get(path)).text();
+  const expectedIds = [...html.matchAll(/<li id="([^"]+)">/g)].map(([, id]) => origin + path + '#' + id).sort();
+  const jsonResponse = await get(path + 'feed.json');
+  assert.equal(jsonResponse.status, 200);
+  assert.equal(jsonResponse.headers.get('Content-Type'), 'application/feed+json; charset=utf-8');
+  const feed = await jsonResponse.json();
+  assert.equal(feed.version, 'https://jsonfeed.org/version/1.1');
+  assert.equal(feed.feed_url, origin + path + 'feed.json');
+  assert.deepEqual(feed.items.map(({ id }) => id).sort(), expectedIds);
+  const dates = feed.items.map(({ date_published }) => date_published);
+  assert.deepEqual(dates, [...dates].sort().reverse());
+  assert.ok(feed.items.every(({ id, url, title, content_html }) => id === url && title && content_html));
+  assert.match(feed.items.find(({ id }) => id.endsWith('#agent-scroll')).content_html, /href="https:\/\/phantompipe\.com\/docs\/#agent-scroll"/);
+
+  const rssResponse = await get(path + 'feed.xml');
+  assert.equal(rssResponse.status, 200);
+  assert.equal(rssResponse.headers.get('Content-Type'), 'application/rss+xml; charset=utf-8');
+  const rss = await rssResponse.text();
+  assert.match(rss, /<rss version="2\.0"/);
+  assert.match(rss, /<atom:link rel="self" type="application\/rss\+xml" href="https:\/\/phantompipe\.com\/project-log\/feed\.xml"\/>/);
+  assert.deepEqual([...rss.matchAll(/<guid>([^<]+)<\/guid>/g)].map(([, id]) => id), feed.items.map(({ id }) => id));
+  assert.match(rss, /<description>&lt;p&gt;[^<]+&lt;\/p&gt;<\/description>/);
+  for (const [file, contentType] of [['feed.xml', 'application/rss+xml'], ['feed.json', 'application/feed+json']]) {
+    const head = await get(path + file, { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get('Content-Type'), contentType + '; charset=utf-8');
+    assert.equal(await head.text(), '');
+    assert.equal((await get(path + file, { method: 'POST' })).status, 405);
+  }
+});
+
 test('browser and agent quote submissions keep their path, query, headers, body and upstream response', async (t) => {
   const body = 'form-name=quote&bot-field=&name=Test+Requester&email=example%40example.com&company=A%2BB&service=not-sure&brief=Montr%C3%A9al';
   const headers = {

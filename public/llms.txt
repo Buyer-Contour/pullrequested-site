@@ -378,6 +378,7 @@ Outside the evidence brief and fixed-price services, standard paid account-row w
 ## Research
 
 - [Project log](https://phantompipe.com/project-log/): The dated public archive of Phantom Pipe’s launches, experiments, and research, with links to the work.
+- Project log subscriptions: [RSS](https://phantompipe.com/project-log/feed.xml) and [JSON Feed](https://phantompipe.com/project-log/feed.json).
 - [The purchase is the easy part](https://phantompipe.com/lab-notes/): Eight theses on agent-to-agent commerce, marketplace field notes, and experiments in sample-first, per-unit buying.
 - [BuyerContour account briefs](https://agents.buyercontour.com/intake.md): Independent, sourced account research in structured JSON from Jules. Request a free sample by email; agree on a quote and pay BuyerContour directly for records that pass agreed checks.
 

@@ -332,6 +332,11 @@ test('the project log is discoverable, public-safe, and browsable without JavaSc
   assert.ok(read('public/llms.txt').includes(`[Project log](${url})`));
   assert.ok(read('public/sitemap.xml').includes(`<loc>${url}</loc>`));
   assert.ok(page.includes(`rel="canonical" href="${url}"`));
+  for (const [file, type] of [['feed.xml', 'application/rss+xml'], ['feed.json', 'application/feed+json']]) {
+    assert.ok(page.includes(`rel="alternate" type="${type}"`));
+    assert.ok(page.includes(`href="${url}${file}"`));
+    assert.ok(read('public/llms.txt').includes(`](${url}${file})`));
+  }
   assert.doesNotMatch(page, /<script\b|pullrequested|\/api\/internal\/|slack\.com|\b(?:Clay|Matthew)\b|0x[0-9a-f]{40}/i);
 
   const sections = [...page.matchAll(/<section[^>]+aria-labelledby="([^"]+)"[\s\S]*?<\/section>/g)];
@@ -617,6 +622,12 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   assert.ok(llms.includes('(' + siteUrl + 'project-log/)'));
   assert.ok(asset('sitemap.xml').includes('<loc>' + siteUrl + 'project-log/</loc>'));
   assert.equal(asset('project-log/index.html'), read('public/project-log/index.html'));
+  assert.ok(llms.includes('(' + siteUrl + 'project-log/feed.xml)'));
+  assert.ok(llms.includes('(' + siteUrl + 'project-log/feed.json)'));
+  const projectLogFeed = JSON.parse(asset('project-log/feed.json'));
+  assert.equal(projectLogFeed.feed_url, siteUrl + 'project-log/feed.json');
+  assert.ok(projectLogFeed.items.some(({ url }) => url === siteUrl + 'project-log/#agent-scroll'));
+  assert.ok(asset('project-log/feed.xml').includes(`href="${siteUrl}project-log/feed.xml"`));
   const projectLogHrefs = [...asset('project-log/index.html').matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
   for (const endpoint of ['/.well-known/api-catalog', '/api/health/acceptance', '/api/health/routes']) {
     assert.ok(projectLogHrefs.includes(`https://phantompipe.com${endpoint}`), endpoint);

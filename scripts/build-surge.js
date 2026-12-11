@@ -1,5 +1,6 @@
 const { cpSync, readFileSync, writeFileSync } = require('node:fs');
 const { join, resolve } = require('node:path');
+const { projectLogAsset, projectLogFeedTypes, renderProjectLogFeed } = require('../lib/project-log-feed.mjs');
 
 function buildSurge({ siteUrl, recipient, output }) {
   const site = new URL(siteUrl);
@@ -30,6 +31,10 @@ function buildSurge({ siteUrl, recipient, output }) {
   cpSync(source, output, { recursive: true });
   const read = (path) => readFileSync(join(output, path), 'utf8');
   const write = (path, body) => writeFileSync(join(output, path), body);
+  const projectLog = read(projectLogAsset.slice(1));
+  for (const path of projectLogFeedTypes.keys()) {
+    write(path.slice(1), renderProjectLogFeed(projectLog, path, site.origin));
+  }
 
   write('.surgeignore', '!/.well-known/\n');
   write('index.html', read('index.html').replaceAll('href="/quote"', 'href="/quote/"'));
@@ -80,7 +85,7 @@ function buildSurge({ siteUrl, recipient, output }) {
     .replace(offer.url + 'listing/', listingUrl)
     .replace(offer.url + 'receipts/', receiptsUrl)
     .replace(offer.url + 'lab-notes/', notesUrl)
-    .replace(offer.url + 'project-log/', projectLogUrl)
+    .replaceAll(offer.url + 'project-log/', projectLogUrl)
     .replace('(' + offer.url + ')', '(' + site.href + ')');
   write('llms.txt', llms);
   write('robots.txt', read('robots.txt').replace(offer.url, site.href));
