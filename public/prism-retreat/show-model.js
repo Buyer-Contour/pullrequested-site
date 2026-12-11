@@ -80,7 +80,7 @@ export function guestBeliefQuotes(turns = []) {
     })).filter(({ text }) => text);
     const beliefs = passages.filter(({ belief }) => belief);
     const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
-    const excerpt = (bodies) => {
+    const excerpt = (bodies, takeLast = last) => {
       const sentences = [];
       // Wrapped words may join within a field, never across labels or list items.
       const paragraphs = bodies.flatMap((body) => body.split(/\r?\n[ \t]*\r?\n/u));
@@ -96,9 +96,9 @@ export function guestBeliefQuotes(turns = []) {
           pending = '';
         }
       }
-      return sentences.at(last ? -1 : 0);
+      return sentences.at(takeLast ? -1 : 0);
     };
-    const stance = last && excerpt(passages.filter(({ stance }) => stance).map(({ text }) => text));
+    const stance = last && excerpt(passages.filter(({ stance }) => stance).map(({ text }) => text), false);
     if (stance) return { text: stance, kind: 'words' };
     const bodies = beliefs.length ? beliefs.map(({ text }) => text)
       : [text.slice(0, fields[0]?.index), ...passages.filter(({ stance }) => !stance).map(({ text }) => text)];

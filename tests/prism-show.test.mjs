@@ -124,7 +124,10 @@ test('A complete closing stance is quoted literally before a labelled work belie
   for (const stance of [
     'I came to fix every stitch, but now I want to leave the loose one.',
     'I still want to fix the loose stitch, exactly as I did at the start.',
-  ]) assert.deepEqual(closing(stance), { text: stance, kind: 'words' });
+  ]) {
+    assert.deepEqual(closing(stance), { text: stance, kind: 'words' });
+    assert.deepEqual(closing(stance + '\nThe lamp stayed on.'), { text: stance, kind: 'words' });
+  }
   assert.deepEqual(closing('I still want to'), { text: belief, kind: 'belief' });
 });
 
