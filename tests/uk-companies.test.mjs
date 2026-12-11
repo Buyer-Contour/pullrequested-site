@@ -189,6 +189,7 @@ test('bare UK companies path returns a discovery-only 402 with Bazaar metadata a
   assert.equal(discovery.status, 402);
   const offer = JSON.parse(Buffer.from(discovery.headers.get('Payment-Required'), 'base64'));
   assert.equal(offer.resource.url, 'https://phantompipe.com' + path);
+  assert.match(offer.resource.description, /^Poll UK incorporations for free daily:.*next_since.*since=<cursor>.*changed:false is free/);
   assert.deepEqual(offer.extensions.bazaar.info.input, { type: 'http', method: 'GET', queryParams: { sic: '62012', days: '30' } });
   const body = await discovery.json();
   assert.match(body.hint, /Discovery only/);
