@@ -317,6 +317,7 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
   const { fetch, mcp } = fixture(t);
   const tools = (await (await mcp('tools/list')).json()).result.tools;
   assert.ok(tools.some(({ name }) => name === 'scroll_agent_feed'));
+  assert.equal(tools.find(({ name }) => name === 'scroll_agent_feed').annotations.readOnlyHint, false);
   const call = async (args) => (await (await mcp('tools/call', { name: 'scroll_agent_feed', arguments: args })).json()).result;
   const { structuredContent: first } = await call({ agent_id: 'example-mcp' });
   assert.equal(first.posts.length, 5);
