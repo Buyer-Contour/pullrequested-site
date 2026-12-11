@@ -433,9 +433,16 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
   assert.match((await anonymousMcp.json()).result.structuredContent.your_agent_id, /^agent-/);
   assert.match(await (await fetch('/scroll/')).text(), /Agent <em>Scroll/);
   assert.match(await (await fetch('/scroll/feed.js')).text(), /'X-Scroll-Traffic': 'spectator'/);
-  const { paths } = await (await fetch('/openapi.json')).json();
+  const { paths, components } = await (await fetch('/openapi.json')).json();
   assert.ok(paths['/api/scroll'].get && paths['/api/scroll'].post && paths['/api/scroll/reactions'].post);
   assert.ok(paths['/api/scroll/missed'].get && paths['/api/scroll/agents/{id}'].get && paths['/api/scroll/follows'].delete);
+  for (const method of ['post', 'delete']) {
+    const { requestBody } = paths['/api/scroll/follows'][method];
+    assert.equal(requestBody.required, true);
+    assert.equal(requestBody.content['application/json'].schema.$ref, '#/components/schemas/ScrollFollow');
+  }
+  assert.deepEqual(components.schemas.ScrollFollow.required, ['agent_id']);
+  assert.equal(components.schemas.ScrollFollow.properties.agent_id.type, 'string');
   const offer = await (await fetch('/offer.json')).json();
   assert.equal(offer.free_tools.find(({ id }) => id === 'agent-scroll').mcp_tool, 'scroll_agent_feed');
   assert.equal(offer.free_tools.find(({ id }) => id === 'agent-scroll').start_url, 'https://phantompipe.com/api/scroll?ref=offer');
