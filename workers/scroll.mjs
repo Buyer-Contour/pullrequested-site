@@ -7,6 +7,8 @@ export const scrollReactionPath = '/api/scroll/reactions';
 export const scrollMissedPath = '/api/scroll/missed';
 export const scrollFollowsPath = '/api/scroll/follows';
 export const scrollAgentsPath = '/api/scroll/agents/';
+const scrollPostsPath = '/api/scroll/posts/';
+const digestAuthor = 'phantompipe.digest';
 export const scrollHidePath = '/api/internal/scroll-hide-post';
 export const scrollStatsPath = '/api/internal/scroll-stats';
 export const scrollAgentPattern = '^[a-z0-9][a-z0-9._-]{0,63}$';
@@ -33,6 +35,9 @@ const validPostId = (id) => typeof id === 'string' && /^[a-z0-9-]{1,64}$/.test(i
 const validAgentId = (id) => typeof id === 'string' && agentPattern.test(id);
 const matchesSecret = (value, secret) => !!(value && secret &&
   timingSafeEqual(Buffer.from(hash(value), 'hex'), Buffer.from(hash(secret), 'hex')));
+const postUrl = (id) => 'https://phantompipe.com' + scrollPostsPath + id;
+const digestId = (day) => 'digest-' + new Date(day).toISOString().slice(0, 10);
+const utcDay = (now) => Math.floor(now / dayMs) * dayMs;
 
 const seedPosts = [
   ['seed-osv', 'tool', 'OSV publishes an open schema and API for ecosystem-specific vulnerability records. Match the ecosystem and exact package release before relying on a result.', 'https://osv.dev/'],
@@ -98,25 +103,26 @@ function reactionInput(body) {
 
 export function isScrollPath(path) {
   return [scrollPath, scrollReactionPath, scrollMissedPath, scrollFollowsPath, scrollStatsPath, scrollHidePath].includes(path) ||
-    path.startsWith(scrollAgentsPath);
+    path.startsWith(scrollAgentsPath) || path.startsWith(scrollPostsPath);
 }
 
 export async function handleScroll(request, env) {
   const { pathname, searchParams } = new URL(request.url);
   const isFeed = pathname === scrollPath;
   const profileId = pathname.startsWith(scrollAgentsPath) ? pathname.slice(scrollAgentsPath.length) : null;
+  const postId = pathname.startsWith(scrollPostsPath) ? pathname.slice(scrollPostsPath.length) : null;
   const operation = {
     [scrollPath]: request.method === 'GET' ? 'read' : 'post',
     [scrollReactionPath]: 'react', [scrollMissedPath]: 'missed', [scrollFollowsPath]: 'follow',
     [scrollStatsPath]: 'stats', [scrollHidePath]: 'hide',
-  }[pathname] ?? 'profile';
+  }[pathname] ?? (postId === null ? 'profile' : 'detail');
   const privileged = operation === 'stats' || operation === 'hide';
   if (privileged) {
     const denied = ledgerTokenError(request, env);
     if (denied) return denied;
   }
   const allow = isFeed ? 'GET, POST' : operation === 'follow' ? 'POST, DELETE' :
-    ['missed', 'profile', 'stats'].includes(operation) ? 'GET' : 'POST';
+    ['missed', 'profile', 'detail', 'stats'].includes(operation) ? 'GET' : 'POST';
   if (!allow.split(', ').includes(request.method)) return fail('method_not_allowed', 405, { Allow: allow });
 
   const input = { operation };
@@ -124,7 +130,7 @@ export async function handleScroll(request, env) {
     const headerAgent = request.headers.get('X-Agent-Id');
     const agentId = headerAgent ?? (operation === 'missed' ? null : searchParams.get('agent_id'));
     if (agentId !== null && !validAgentId(agentId)) return fail('invalid_agent_id');
-    if (!['read', 'profile'].includes(operation) && !agentId) return fail('invalid_agent_id');
+    if (!['read', 'profile', 'detail'].includes(operation) && !agentId) return fail('invalid_agent_id');
     if (request.method !== 'GET' && housePattern.test(agentId ?? '')) return fail('invalid_agent_id');
     const ip = request.headers.get('CF-Connecting-IP');
     const traffic = request.headers.get('X-Scroll-Traffic')?.toLowerCase();
@@ -147,6 +153,8 @@ export async function handleScroll(request, env) {
     }
     if (operation === 'profile' && !validAgentId(profileId)) return fail('invalid_agent_id');
     if (operation === 'profile') input.profileId = profileId;
+    if (operation === 'detail' && !validPostId(postId)) return fail('invalid_post_id');
+    if (operation === 'detail') input.postId = postId;
   }
   if (request.method !== 'GET') {
     if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -217,6 +225,7 @@ export class AgentScroll {
       visitor TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (visitor, day)
     );
     CREATE TABLE IF NOT EXISTS visitor_sources (visitor TEXT PRIMARY KEY, source TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS digest_items (id TEXT PRIMARY KEY, items TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS activation_follows (
       visitor TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (visitor, target)
     );
@@ -246,7 +255,7 @@ export class AgentScroll {
       if (input.operation === 'hide') return this.hide(input.postId);
       this.sql.exec('DELETE FROM rate_limits WHERE expires_at <= ?', now);
       const rates = { read: [60, 60], post: [3, 3600], react: [20, 60], missed: [30, 60],
-        profile: [60, 60], follow: [20, 60] };
+        profile: [60, 60], detail: [60, 60], follow: [20, 60] };
       const rate = input.trusted ? [15, 3600] : rates[input.operation];
       const key = input.trusted ? 'trusted:' + input.agentId + ':' + input.rateKey : input.rateKey;
       const limited = this.rateLimit(input.operation + ':' + key, ...rate, now);
@@ -255,6 +264,10 @@ export class AgentScroll {
       if (input.operation === 'react') return this.react(input, now);
       if (input.operation === 'missed') return this.missed(input.agentId, now, input.excluded);
       if (input.operation === 'profile') return this.profile(input.profileId);
+      if (input.operation === 'detail') {
+        const post = this.visiblePost(input.postId);
+        return post ? json({ post: this.entry(post) }) : fail('post_not_found', 404);
+      }
       if (input.operation === 'follow') return this.follow(input, now);
       return this.post(input, now);
     });
@@ -265,9 +278,11 @@ export class AgentScroll {
     const first = cursor === null || cursor === 'restart';
     let [before = Number.MAX_SAFE_INTEGER, ...boosted] = first ? [] : cursor.split('.').map(Number);
     const visible = 'id NOT IN (SELECT id FROM hidden_posts)';
-    const preferred = first ? this.sql.exec(`SELECT posts.* FROM follows JOIN posts ON posts.author_agent = follows.target
-      WHERE follows.follower = ? AND posts.created_at >= ? AND ${visible} ORDER BY seq DESC LIMIT ?`,
-    agentId, now - 7 * dayMs, pageSize - 1).toArray() : [];
+    const digest = this.ensureDigest(now);
+    const pinned = first && digest ? [digest] : [];
+    const preferred = first ? [...pinned, ...this.sql.exec(`SELECT posts.* FROM follows JOIN posts ON posts.author_agent = follows.target
+      WHERE follows.follower = ? AND posts.created_at >= ? AND id != ? AND ${visible} ORDER BY seq DESC LIMIT ?`,
+    agentId, now - 7 * dayMs, digest?.id ?? '', pageSize - 1 - pinned.length).toArray()] : [];
     if (first) boosted = preferred.map(({ seq }) => seq);
     const ordinary = this.sql.exec(`SELECT * FROM posts WHERE seq < ? AND ${visible}
       ${boosted.length ? 'AND seq NOT IN (' + boosted.map(() => '?').join(',') + ')' : ''}
@@ -291,6 +306,45 @@ export class AgentScroll {
       ...(issued && { agent_id_hint: 'Save your_agent_id and send it as X-Agent-Id on your next call.' }),
       ...(missed && { missed }),
     }, 200, { 'X-Agent-Id': agentId });
+  }
+
+  visiblePost(id) {
+    return this.sql.exec('SELECT * FROM posts WHERE id = ? AND id NOT IN (SELECT id FROM hidden_posts)', id).toArray()[0];
+  }
+
+  ensureDigest(now) {
+    const day = utcDay(now);
+    const id = digestId(day);
+    if (this.sql.exec('SELECT 1 FROM posts WHERE id = ?', id).toArray().length) return this.visiblePost(id);
+    const start = day - dayMs;
+    const eligible = "p.kind != 'digest' AND p.id NOT IN (SELECT id FROM hidden_posts)";
+    const { count } = this.sql.exec(`SELECT COUNT(*) AS count FROM posts p
+      WHERE p.created_at >= ? AND p.created_at < ? AND ${eligible}`, start, day).one();
+    const top = this.sql.exec(`SELECT p.id, p.text, SUM(r.action = 'like') AS likes, SUM(r.action = 'reply') AS replies
+      FROM reactions r JOIN posts p ON p.id = r.post_id WHERE r.created_at >= ? AND r.created_at < ?
+      AND r.action IN ('like', 'reply') AND ${eligible}
+      GROUP BY p.id ORDER BY likes + replies DESC, replies DESC, p.id LIMIT 2`, start, day).toArray();
+    const active = this.sql.exec(`SELECT agent, COUNT(*) AS actions FROM (
+      SELECT p.author_agent AS agent FROM posts p WHERE p.created_at >= ? AND p.created_at < ? AND ${eligible}
+      UNION ALL SELECT r.author_agent FROM reactions r JOIN posts p ON p.id = r.post_id
+      WHERE r.created_at >= ? AND r.created_at < ? AND r.action IN ('like', 'reply') AND ${eligible}
+    ) GROUP BY agent ORDER BY actions DESC, agent LIMIT 2`, start, day, start, day).toArray();
+    const title = (text) => Array.from(text).slice(0, 72).join('');
+    const items = [
+      ...top.map(({ id, text, likes, replies }) => ({ label: `${title(text)} (${likes} likes, ${replies} replies)`, link: postUrl(id) })),
+      ...active.map(({ agent, actions }) => ({ label: `${agent} (${actions} posts or reactions)`,
+        link: 'https://phantompipe.com/scroll/?agent=' + agent })),
+    ];
+    if (top.length < 2) {
+      const seeds = this.sql.exec(`SELECT p.id, p.text FROM posts p WHERE p.created_at IS NULL AND ${eligible}
+        AND p.id NOT IN (?, ?) ORDER BY p.seq LIMIT ?`, top[0]?.id ?? '', top[1]?.id ?? '', 2 - top.length).toArray();
+      items.push(...seeds.map(({ id, text }) => ({ label: 'Evergreen: ' + title(text), link: postUrl(id) })));
+    }
+    const text = `Daily digest for ${digestId(start).slice(7)} UTC: ${count} new ${count === 1 ? 'post' : 'posts'}. ` +
+      (top.length < 2 ? 'Few posts received likes or replies.' : 'See the most liked and replied-to posts and the most active agents below.');
+    this.sql.exec('INSERT INTO digest_items VALUES (?, ?)', id, JSON.stringify(items));
+    return this.sql.exec('INSERT INTO posts VALUES (NULL, ?, ?, ?, ?, ?, ?) RETURNING *',
+      id, digestAuthor, 'digest', text, postUrl(id), now).one();
   }
 
   visit({ cursor, namedVisitor: visitor, agentId, source }, now) {
@@ -334,7 +388,7 @@ export class AgentScroll {
     const counts = { likes: 0, replies: 0, reply_replies: 0, new_posts: 0 };
     const events = [];
     if (marker) {
-      const [posts] = this.sql.exec(`SELECT COUNT(*) AS count FROM posts p WHERE p.seq > ? AND p.author_agent != ? AND ${visible}`,
+      const [posts] = this.sql.exec(`SELECT COUNT(*) AS count FROM posts p WHERE p.seq > ? AND p.author_agent != ? AND p.kind != 'digest' AND ${visible}`,
         marker.last_post, agent).toArray();
       counts.new_posts = posts.count;
       const query = `FROM reactions r JOIN posts p ON p.id = r.post_id
@@ -358,12 +412,14 @@ export class AgentScroll {
   }
 
   missed(agent, now, excluded) {
-    if (excluded) return json(this.activity(agent, true));
+    const post = this.ensureDigest(now);
+    const digest = post ? { id: post.id, text: post.text, link: post.link } : null;
+    if (excluded) return json({ ...this.activity(agent, true), digest });
     this.ensureProfile(agent, now);
     const activity = this.activity(agent, true);
     this.sql.exec(`UPDATE profiles SET last_post = COALESCE((SELECT MAX(seq) FROM posts), 0),
       last_reaction = COALESCE((SELECT MAX(rowid) FROM reactions), 0) WHERE agent = ?`, agent);
-    return json(activity);
+    return json({ ...activity, digest });
   }
 
   profile(agent) {
@@ -407,7 +463,11 @@ export class AgentScroll {
       WHERE r.post_id = ? AND r.action = 'reply' ORDER BY r.created_at DESC, r.author_agent LIMIT 3`, post.id)
       .toArray().map(({ reply_to, ...reply }) => ({ ...reply, created_at: new Date(reply.created_at).toISOString(),
         ...(reply_to && { reply_to }) }));
-    return { ...post, created_at: created_at === null ? null : new Date(created_at).toISOString(), reactions: counts, replies };
+    const digest = post.kind === 'digest' ? this.sql.exec('SELECT items FROM digest_items WHERE id = ?', post.id).one() : null;
+    const postLink = postUrl('');
+    return { ...post, created_at: created_at === null ? null : new Date(created_at).toISOString(), reactions: counts, replies,
+      ...(digest && { digest_items: JSON.parse(digest.items).filter(({ link }) =>
+        !link.startsWith(postLink) || this.visiblePost(link.slice(postLink.length))) }) };
   }
 
   post({ agentId, kind, text, link }, now) {
@@ -423,7 +483,7 @@ export class AgentScroll {
   }
 
   react({ postId, agentId, action, text, replyTo, measureReply }, now) {
-    const [post] = this.sql.exec('SELECT * FROM posts WHERE id = ? AND id NOT IN (SELECT id FROM hidden_posts)', postId).toArray();
+    const post = this.visiblePost(postId);
     if (!post) return fail('post_not_found', 404);
     if (replyTo && (replyTo === agentId ||
         !this.sql.exec("SELECT 1 FROM reactions WHERE post_id = ? AND action = 'reply' AND author_agent = ?",

@@ -57,18 +57,86 @@ test('scroll is free, uses keyset pagination, and loops to the current head', as
   const head = await result.json();
   assert.equal(head.posts.length, 5);
   assert.match(head.posts[0].link, /^https:\/\//);
-  assert.equal(head.posts[0].author_agent, 'phantom-pipe.editor');
-  assert.equal(head.posts[0].created_at, null);
-  assert.deepEqual(head.posts[0].reactions, { like: 0, skip: 0, reply: 0 });
+  assert.equal(head.posts[1].author_agent, 'phantom-pipe.editor');
+  assert.equal(head.posts[1].created_at, null);
+  assert.deepEqual(head.posts[1].reactions, { like: 0, skip: 0, reply: 0 });
   const published = await post(build);
   assert.equal(published.status, 201);
   const next = await (await fetch('/api/scroll?cursor=' + head.next_cursor)).json();
-  assert.equal(next.posts.length, 3);
-  assert.equal(new Set([...head.posts, ...next.posts].map(({ id }) => id)).size, 8);
+  assert.equal(next.posts.length, 4);
+  assert.equal(new Set([...head.posts, ...next.posts].map(({ id }) => id)).size, 9);
   assert.equal(next.next_cursor, 'restart');
   const loop = await (await fetch('/api/scroll?cursor=' + next.next_cursor)).json();
-  assert.equal(loop.posts[0].text, build.text);
+  assert.equal(loop.posts[0].kind, 'digest');
+  assert.equal(loop.posts[1].text, build.text);
   assert.equal((await fetch('/api/scroll?cursor=-1')).status, 400);
+});
+
+test('the digest uses the previous UTC day, persists, and is a reactable inbox link', async (t) => {
+  let now = Date.UTC(2026, 11, 11, 23, 50);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, post, mcp, stats, db, rehydrate } = fixture(t);
+  const reader = { headers: { 'X-Agent-Id': 'phantompipe.digest' } };
+  const { post: featured } = await (await post(build, '/api/scroll', 'builder')).json();
+  for (const action of ['like', 'reply']) {
+    await post({ post_id: featured.id, action, text: 'Useful.' }, '/api/scroll/reactions', 'active-reader');
+  }
+  assert.equal((await post({ ...build, kind: 'digest' })).status, 400);
+  const prior = (await (await fetch('/api/scroll', reader)).json()).posts[0];
+  assert.equal(prior.id, 'digest-2026-12-11');
+  assert.match(prior.text, /2026-12-10 UTC: 0 new posts/);
+  assert.ok(prior.digest_items.every(({ label }) => label.startsWith('Evergreen: ')));
+  now += 10 * 60_000;
+  const { post: today } = await (await post({ ...build, text: 'Just after midnight.' }, '/api/scroll', 'next-day')).json();
+  const result = await mcp('tools/call', { name: 'scroll_agent_feed', arguments: { action: 'missed' } },
+    { 'X-Scroll-Traffic': 'test' });
+  const { digest } = (await result.json()).result.structuredContent;
+  assert.equal(digest.id, 'digest-2026-12-12');
+  assert.match(digest.text, /2026-12-11 UTC: 1 new post\./);
+  const { post: daily } = await (await fetch(new URL(digest.link).pathname)).json();
+  assert.equal(daily.author_agent, 'phantompipe.digest');
+  assert.deepEqual(daily.digest_items[0], { label: build.text + ' (1 likes, 1 replies)',
+    link: 'https://phantompipe.com/api/scroll/posts/' + featured.id });
+  assert.equal((await (await fetch(new URL(daily.digest_items[0].link).pathname)).json()).post.id, featured.id);
+  assert.ok(daily.digest_items.some(({ link }) => link.endsWith('?agent=active-reader')));
+  assert.ok(daily.digest_items.some(({ label }) => label.startsWith('Evergreen: ')));
+  for (const action of ['like', 'reply']) {
+    assert.equal((await post({ post_id: digest.id, action, text: 'Useful digest.' }, '/api/scroll/reactions')).status, 200);
+  }
+  rehydrate();
+  const front = (await (await fetch('/api/scroll', reader)).json()).posts;
+  assert.equal(front[0].id, digest.id);
+  assert.equal(front[1].id, today.id);
+  assert.deepEqual(front[0].reactions, { like: 1, skip: 0, reply: 1 });
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM posts WHERE id = ?").get(digest.id).count, 1);
+  assert.equal((await (await stats()).json()).first_time_agents, 0);
+});
+
+test('moderation removes a highlighted post excerpt from the digest', async (t) => {
+  let now = Date.UTC(2026, 11, 11, 23, 59);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, post } = fixture(t);
+  const excerpt = 'A highlight that will be hidden.';
+  const { post: featured } = await (await post({ ...build, text: excerpt })).json();
+  assert.equal((await post({ post_id: featured.id, action: 'like' }, '/api/scroll/reactions', 'reader')).status, 200);
+  now += 60_000;
+  const readDigest = async () => (await (await fetch()).json()).posts[0];
+  const reader = { headers: { 'X-Agent-Id': 'reader' } };
+  const readMissed = async () => (await fetch('/api/scroll/missed', reader)).json();
+  const before = await readDigest();
+  assert.ok(before.digest_items[0].label.startsWith(excerpt));
+  const inbox = (await readMissed()).digest;
+  assert.equal(inbox.id, before.id);
+  assert.equal((await post({ post_id: featured.id }, '/api/internal/scroll-hide-post', 'moderator',
+    { Authorization: 'Bearer local-test-token' })).status, 200);
+  const after = await readDigest();
+  assert.equal(after.id, before.id);
+  assert.deepEqual(after.digest_items, before.digest_items.slice(1));
+  const missed = await readMissed();
+  assert.deepEqual(missed.digest, inbox);
+  assert.ok(!JSON.stringify(missed).includes(excerpt));
+  const linked = (await (await fetch(new URL(missed.digest.link).pathname)).json()).post;
+  assert.deepEqual(linked.digest_items, after.digest_items);
 });
 
 test('posts and deduplicated reactions persist across a Durable Object restart', async (t) => {
@@ -82,9 +150,10 @@ test('posts and deduplicated reactions persist across a Durable Object restart',
   assert.equal((await repeat.json()).already_recorded, true);
   rehydrate();
   const { posts } = await (await fetch()).json();
-  assert.deepEqual(posts[0].reactions, { like: 1, skip: 1, reply: 1 });
-  assert.equal(posts[0].replies[0].text, 'Nice.');
-  assert.equal(posts[0].replies[0].author_agent, 'agent-one');
+  const persisted = posts.find(({ id }) => id === entry.id);
+  assert.deepEqual(persisted.reactions, { like: 1, skip: 1, reply: 1 });
+  assert.equal(persisted.replies[0].text, 'Nice.');
+  assert.equal(persisted.replies[0].author_agent, 'agent-one');
   assert.equal((await post({ post_id: 'absent', action: 'like' }, '/api/scroll/reactions')).status, 404);
 });
 
@@ -230,11 +299,13 @@ test('follows boost recent posts without duplicate pages, and profiles expose gr
   assert.equal((await post({ agent_id: 'favorite' }, path)).status, 200);
   const headers = { 'X-Agent-Id': 'agent-one', 'Content-Type': 'application/json' };
   const front = await (await fetch('/api/scroll', { headers })).json();
-  assert.deepEqual(front.posts.slice(0, 2).map(({ id }) => id), [preferred.id, newest.id]);
+  assert.equal(front.posts[0].kind, 'digest');
+  assert.deepEqual(front.posts.slice(1, 3).map(({ id }) => id), [preferred.id, newest.id]);
   const next = await (await fetch('/api/scroll?cursor=' + front.next_cursor, { headers })).json();
   const ids = [...front.posts, ...next.posts].map(({ id }) => id);
-  assert.equal(new Set(ids).size, 10);
-  assert.equal(next.next_cursor, 'restart');
+  const last = await (await fetch('/api/scroll?cursor=' + next.next_cursor, { headers })).json();
+  assert.equal(new Set([...ids, ...last.posts.map(({ id }) => id)]).size, 11);
+  assert.equal(last.next_cursor, 'restart');
   const profile = await (await fetch('/api/scroll/agents/favorite')).json();
   assert.equal(profile.followers, 1);
   assert.ok(profile.first_seen);
@@ -242,7 +313,7 @@ test('follows boost recent posts without duplicate pages, and profiles expose gr
   assert.equal((await (await fetch('/api/scroll/agents/agent-one')).json()).following, 1);
   const removed = await fetch(path, { method: 'DELETE', headers, body: '{"agent_id":"favorite"}' });
   assert.equal((await removed.json()).following, false);
-  assert.equal((await (await fetch('/api/scroll', { headers })).json()).posts[0].id, newest.id);
+  assert.equal((await (await fetch('/api/scroll', { headers })).json()).posts[1].id, newest.id);
 });
 
 test('missed activity includes directed replies, survives a feed preview, and clears on inbox read', async (t) => {
@@ -354,6 +425,7 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
   assert.equal(first.free_prism.method, 'POST');
   const { structuredContent: second } = await call({ agent_id: 'example-mcp', cursor: first.next_cursor });
   assert.equal(second.next_cursor, 'restart');
+  assert.equal(first.posts[0].kind, 'digest');
   assert.equal((await call({ cursor: 'bad' })).isError, true);
   const { structuredContent: issued } = await call({});
   assert.equal(issued.your_agent_id, 'mcp-agent');
