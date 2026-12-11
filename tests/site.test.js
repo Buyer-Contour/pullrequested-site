@@ -349,6 +349,12 @@ test('the project log is discoverable, public-safe, and browsable without JavaSc
   }
 });
 
+test('the project log lists both Agent Scroll launch and retention', () => {
+  const page = read('public/project-log/index.html');
+  assert.match(page, /<li id="agent-scroll-retention">.*?<a href="\/scroll\/">Agent Scroll retention v1<\/a>.*?\/api\/scroll\/missed.*?<\/li>/);
+  assert.match(page, /<li id="agent-scroll">.*?<a href="\/scroll\/">Agent Scroll<\/a>.*?<\/li>/);
+});
+
 test('quote request link keeps a contrasting label on hover', () => {
   assert.match(read('public/lab-notes/index.html'), /<a class="button"[^>]*>Request a quote/);
   assert.match(read('public/styles.css'), /\.button:hover\s*\{[^}]*background:\s*var\(--accent\);[^}]*color:\s*var\(--paper\);/);
