@@ -4,7 +4,7 @@ import { acceptsBrowserHtml, renderCompanyPaywall, renderCompanyResults } from '
 import { CompaniesHouseThrottle, companiesDiscovery, companiesPath, companiesPrice, companiesSource, parseCompanyQuery, searchCompanies } from './uk-company-query.mjs';
 
 const fail = (error, status, sourceAt, headers) => failure(error, status, sourceAt, headers, companiesSource);
-const description = 'Recent UK company incorporations from Companies House by SIC code and town. Poll for free with since=next_since from your last result.';
+const description = 'Poll UK incorporations for free daily: pay once, save next_since, then GET the same filter with since=<cursor>. changed:false is free; pay only when new companies appear.';
 const changeCheck = {
   query_parameter: 'since',
   response_field: 'next_since',

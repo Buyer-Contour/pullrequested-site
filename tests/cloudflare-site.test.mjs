@@ -579,11 +579,12 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.ok(docsHtml.includes(ukCompany.example_url));
   assert.match(docsHtml, /id="uk-company"/);
   const lookup = spec.paths[new URL(companies.url).pathname].get;
-  assert.equal(lookup.summary, 'Find recently incorporated UK companies from Companies House by SIC code and registered-office town');
+  assert.match(lookup.summary, /^Poll UK incorporations for free daily:.*next_since.*same filter.*since=<cursor>/);
+  assert.match(lookup.description, /changed:false is free; pay only when new companies appear/);
   assert.match(lookup.description, /lead lists of recent UK incorporations from Companies House.*SIC codes.*1–90 day incorporation window.*registered-office towns/);
   assert.match(lookup.description, /company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record/);
   assert.match(companies.description, /lead lists of recent UK incorporations from Companies House by SIC code.*optional registered-office town/);
-  assert.ok(docsHtml.includes(lookup.summary));
+  assert.match(docsHtml, /Check for new companies for free/);
   assert.equal(lookup['x-payment-info'].price.amount, companies.payment.amount);
   assert.deepEqual(lookup['x-payment-info'].protocols, [
     { mpp: { method: 'tempo', intent: 'charge', currency: '0x20c0000000000000000000006a37da5c996874be' } },
