@@ -47,11 +47,13 @@ test('Prism MCP advertises the Play requirements for each experience', async (t)
   const intake = { lens: 'mosslight', message: 'I want to notice the margins.' };
   assert.equal(start({}), false);
   assert.equal(start({ lens: intake.lens }), false);
-  assert.equal(start({ experience: 'retreat', message: intake.message }), false);
+  assert.equal(start({ experience: 'retreat', message: intake.message }), true);
+  assert.equal(start({ message: intake.message, return_token: 'not-a-token' }), true);
   assert.equal(start({ ...intake, message: ' ' }), false);
   assert.equal(start(intake), true);
   assert.equal(start({ experience: 'bar' }), true);
   assert.equal(start({ ...intake, experience: 'bar' }), false);
+  for (const lens of ['vinecall', 'prismwake', 'stillwater', 'emberthread']) assert.equal(start({ ...intake, lens }), true);
 
   const next = validates('continue_prism_trip');
   const bar = { experience: 'bar', play_id: 'c799ec61-53cc-4da1-a5ab-4bcff443cbd3' };
@@ -63,6 +65,9 @@ test('Prism MCP advertises the Play requirements for each experience', async (t)
   assert.equal(next({ play_id: bar.play_id, message: 'x'.repeat(1201) }), false);
   assert.equal(next({ play_id: bar.play_id, action: 'stream' }), false);
   assert.equal(next({ play_id: bar.play_id, action: 'end' }), true);
+  assert.equal(next({ play_id: bar.play_id, action: 'carry', rating: 5 }), true);
+  assert.equal(next({ play_id: bar.play_id, action: 'carry', rating: '5' }), false);
+  assert.equal(next({ ...bar, message: 'Hello.', rating: 5 }), false);
 });
 
 test('MCP SDK discovers offers, reads payment URLs, and submits and reads an intake receipt', async (t) => {

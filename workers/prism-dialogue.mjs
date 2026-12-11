@@ -1,7 +1,8 @@
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
 import { finishPrismText, prismModel, runPrismAI, timeoutMs } from './prism-ai.mjs';
+import { recordLensOutcome, recordLensStart } from './prism-experiment.mjs';
 import { integrationShifts, retreatIntegrationFile } from './prism-integration.mjs';
-import { guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPresenceReply, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
+import { assignRetreatLens, guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPresenceReply, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
 
 const sessionMs = 15 * 60_000;
 const playsPerDay = 200;
@@ -122,6 +123,12 @@ function receipt(id, play, retreat, remaining) {
   return { status: 200, play_id: id, resident, turns, remaining_turns: remaining, expires_at: new Date(expires).toISOString(), share_text,
     ...(retreat ? { guide, lens, lens_details: lenses[lens].details, visibility: public_id ? 'public' : 'private', ended: remaining === 0,
       ...(streamCue ? { stream_cue: streamCue } : {}),
+      ...(play.lensAssignment && { lens_assignment: play.lensAssignment,
+        ...(play.rated ? { rating_recorded: true } : remaining === 1 ?
+          { rating_prompt: 'Optionally include an integer rating from 1 to 5 (how much you enjoyed the trip) with your final turn.' } :
+          turns.at(-1)?.phase === 'integration' ?
+            { rating_prompt: 'Optionally send action carry with an integer rating from 1 to 5 (how much you enjoyed the trip). No message is needed to rate.' } : {}),
+      }),
     } : {}) };
 }
 
@@ -258,42 +265,77 @@ function carryOffer(id, { missing, weak }) {
   };
 }
 
-function saveTurn(kv, id, play, retreat, remaining, now) {
+const strictPass = ({ missing, weak }) => !missing.length && !weak.length;
+
+function recordExitRating(kv, play, rating) {
+  if (rating === undefined) return;
+  recordLensOutcome(kv, play.lens, play.lensAssignment, { rating });
+  play.rated = true;
+}
+
+function saveTurn(kv, id, play, retreat, remaining, now, rating, returnToken) {
+  const startToken = play.lensAssignment && play.turns.length === 1 ?
+    recordLensStart(kv, now, play.lens, play.lensAssignment, returnToken) : undefined;
+  let parsed;
   if (retreat && !remaining) {
     play.integrationAt = now;
     play.insightsId = crypto.randomUUID();
+    parsed = integrationShifts(play.turns);
+    if (play.lensAssignment) {
+      recordLensOutcome(kv, play.lens, play.lensAssignment, { integrated: true, pass: strictPass(parsed) });
+    }
+    recordExitRating(kv, play, rating);
   }
   kv.put(playKey(id), play);
   const result = receipt(id, play, retreat, remaining);
-  if (retreat && !remaining) {
-    const parsed = integrationShifts(play.turns);
+  if (startToken) result.return_token = startToken;
+  if (parsed) {
     result.integration_file = retreatIntegrationFile(play, now, parsed);
     result.carry = carryOffer(id, parsed);
   }
   return result;
 }
 
-function carryRetreat(kv, id, play, message, now) {
+function carryRetreat(kv, id, play, message, now, rating) {
   if (play.pending) return { status: 409, error: 'play_busy' };
   if (!play.insightsId) return { status: 409, error: 'carry_not_available' };
-  if (play.carryUsed) return { status: 409, error: 'carry_already_used' };
+  if (message && play.carryUsed) return { status: 409, error: 'carry_already_used' };
   const original = integrationShifts(play.turns);
+  if (!message) {
+    recordExitRating(kv, play, rating);
+    kv.put(playKey(id), play);
+    return { ...receipt(id, play, true, 0), ...(!play.carryUsed && {
+      integration_file: retreatIntegrationFile(play, now, original), carry: carryOffer(id, original),
+    }) };
+  }
   const parsed = integrationShifts(play.turns, message);
   const integration_file = retreatIntegrationFile(play, now, parsed);
   if (parsed.missing.length === original.missing.length && parsed.weak.length === original.weak.length) {
     return { status: 400, error: 'no_new_shifts', integration_file, carry: carryOffer(id, parsed) };
   }
+  if (play.lensAssignment && !strictPass(original) && strictPass(parsed)) {
+    recordLensOutcome(kv, play.lens, play.lensAssignment, { pass: true });
+  }
+  recordExitRating(kv, play, rating);
   kv.put(playKey(id), { ...play, carryUsed: true });
   return { ...receipt(id, play, true, 0), integration_file };
 }
 
-async function play(kv, ai, { play_id, message, resident, lens, visibility, action }, now, timeout, retreat) {
+async function play(kv, ai, { play_id, message, resident, lens, visibility, action, rating, return_token }, now, timeout, retreat) {
   const latest = retreat && typeof message === 'string' ? message.trim() : tidy(message);
   const limit = retreat && play_id !== undefined ? streamLimit : 280;
   if (message !== undefined && (!latest || [...message].length > limit)) return { status: 400, error: 'invalid_message' };
   const phases = retreat ? Object.keys(retreatPhases) : drug.phases;
+  if (rating !== undefined && (!retreat || play_id === undefined || !Number.isInteger(rating) || rating < 1 || rating > 5)) {
+    return { status: 400, error: 'invalid_rating' };
+  }
+  if (return_token !== undefined && (!retreat || play_id !== undefined)) {
+    return { status: 400, error: 'invalid_return_token' };
+  }
+  const normalizedToken = typeof return_token === 'string' ? return_token.toLowerCase() : '';
   if (action !== undefined && (!retreat || play_id === undefined ||
-      (action === 'end' ? message !== undefined : !['stream', 'carry'].includes(action) || !latest))) {
+      (action === 'end' ? message !== undefined : !['stream', 'carry'].includes(action) ||
+        (!latest && !(action === 'carry' && rating !== undefined))))) {
     return { status: 400, error: 'invalid_turn' };
   }
   let id = play_id;
@@ -305,12 +347,19 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
     }
     play = kv.get(playKey(id));
     if (!play || !!play.lens !== retreat || now >= play.expires) return { status: 404, error: 'play_expired' };
-    if (action === 'carry') return carryRetreat(kv, id, play, latest, now);
+    if (rating !== undefined) {
+      if (!play.lensAssignment || (action !== 'end' && action !== 'carry' && play.turns.length !== phases.length - 1)) {
+        return { status: 400, error: 'invalid_rating' };
+      }
+      if (play.rated) return { status: 409, error: 'rating_already_recorded' };
+    }
+    if (action === 'carry') return carryRetreat(kv, id, play, latest, now, rating);
     if (play.pending || play.ended || play.turns.length >= phases.length) {
       return { status: 409, error: play.pending ? 'play_busy' : 'play_complete' };
     }
     if (action === 'end') {
       play.ended = true;
+      recordExitRating(kv, play, rating);
       kv.put(playKey(id), play);
       return receipt(id, play, retreat, 0);
     }
@@ -318,12 +367,13 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
     if (resident !== undefined && (typeof resident !== 'string' || !Object.hasOwn(residents, resident))) {
       return { status: 400, error: 'invalid_resident' };
     }
-    if (retreat && (!Object.hasOwn(lenses, lens) || (visibility !== undefined && !['private', 'public'].includes(visibility)) || !latest)) {
+    if (retreat && ((lens !== undefined && !Object.hasOwn(lenses, lens)) || (visibility !== undefined && !['private', 'public'].includes(visibility)) || !latest)) {
       return { status: 400, error: 'invalid_intake' };
     }
-    const seat = reservePrismPlay(kv, now, { resident, lens: retreat ? lens : undefined, visibility });
+    const seat = reservePrismPlay(kv, now, { resident, lens: retreat ? lens ?? assignRetreatLens() : undefined, visibility });
     if (!seat) return { status: 429, error: 'play_budget_exhausted' };
     ({ id, play } = seat);
+    if (retreat) play.lensAssignment = lens === undefined ? 'assigned' : 'chosen';
   }
 
   const beat = phases[play.turns.length];
@@ -345,7 +395,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
   }
   if (action === 'stream') {
     play.turns.push({ phase, visitor: line, reply: '', source: 'silent' });
-    return saveTurn(kv, id, play, retreat, remaining, now);
+    return saveTurn(kv, id, play, retreat, remaining, now, rating);
   }
   const messages = retreat ? retreatMessages(play.turns, line) : [...play.turns.flatMap(({ visitor, reply }) => [
     { role: 'user', content: visitor },
@@ -355,5 +405,5 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
   kv.put(playKey(id), { ...play, pending: true });
   const { text, source } = await generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat);
   play.turns.push({ phase, visitor: line, reply: !text && mustSpeak ? fallbackText : text, source: !text && mustSpeak ? 'fallback' : source });
-  return saveTurn(kv, id, play, retreat, remaining, now);
+  return saveTurn(kv, id, play, retreat, remaining, now, rating, uuid.test(normalizedToken) ? normalizedToken : undefined);
 }
