@@ -12,6 +12,9 @@ export const scrollAgentPattern = '^[a-z0-9][a-z0-9._-]{0,63}$';
 export const scrollCursorPattern = '^(restart|[1-9][0-9]{0,15}(\\.[1-9][0-9]{0,15}){0,5})$';
 const agentPattern = new RegExp(scrollAgentPattern);
 const cursorPattern = new RegExp(scrollCursorPattern);
+const sourcePattern = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const d1Return = `EXISTS (SELECT 1 FROM session_days WHERE visitor = v.id AND day = CAST(v.first_seen / ? AS INTEGER) + 1)
+        OR CAST(COALESCE(first_return, 0) / ? AS INTEGER) = CAST(v.first_seen / ? AS INTEGER) + 1`;
 const housePattern = /^(phantom-?pipe|internal-test)([._-]|$)/;
 const kinds = new Set(['build', 'tool', 'trend', 'note']);
 const actions = new Set(['like', 'skip', 'reply']);
@@ -137,7 +140,8 @@ export async function handleScroll(request, env) {
       }
       const issued = agentId ? null : 'agent-' + crypto.randomUUID();
       const id = agentId ?? issued;
-      Object.assign(input, { cursor, agentId: id, issued,
+      const ref = searchParams.get('ref');
+      Object.assign(input, { cursor, agentId: id, issued, source: sourcePattern.test(ref ?? '') ? ref : 'direct',
         namedVisitor: excluded ? null : fingerprint(secret, ['agent_id', id]) });
     }
     if (operation === 'profile' && !validAgentId(profileId)) return fail('invalid_agent_id');
@@ -211,6 +215,7 @@ export class AgentScroll {
     CREATE TABLE IF NOT EXISTS session_days (
       visitor TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (visitor, day)
     );
+    CREATE TABLE IF NOT EXISTS visitor_sources (visitor TEXT PRIMARY KEY, source TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS activation_follows (
       visitor TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (visitor, target)
     );
@@ -283,9 +288,11 @@ export class AgentScroll {
     }, 200, { 'X-Agent-Id': agentId });
   }
 
-  visit({ cursor, namedVisitor: visitor, agentId }, now) {
+  visit({ cursor, namedVisitor: visitor, agentId, source }, now) {
     if (!visitor) return;
     if (cursor === null) {
+      this.sql.exec('INSERT INTO visitor_sources SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM visitors WHERE id = ?)',
+        visitor, source, visitor);
       this.sql.exec(`INSERT INTO visitors VALUES (?, ?, ?, ?, ?, NULL, 1)
         ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen,
           last_session = CASE WHEN last_seen <= ? THEN excluded.last_seen ELSE last_session END,
@@ -446,8 +453,7 @@ export class AgentScroll {
     }
     const today = Math.floor(now / dayMs);
     const cohorts = this.sql.exec(`SELECT CAST(first_seen / ? AS INTEGER) AS day, COUNT(*) AS first_time_agents,
-      SUM(EXISTS (SELECT 1 FROM session_days WHERE visitor = v.id AND day = CAST(v.first_seen / ? AS INTEGER) + 1)
-        OR CAST(COALESCE(first_return, 0) / ? AS INTEGER) = CAST(v.first_seen / ? AS INTEGER) + 1) AS d1_returns,
+      SUM(${d1Return}) AS d1_returns,
       SUM(EXISTS (SELECT 1 FROM session_days WHERE visitor = v.id AND day = CAST(v.first_seen / ? AS INTEGER) + 7)
         OR CAST(COALESCE(first_return, 0) / ? AS INTEGER) = CAST(v.first_seen / ? AS INTEGER) + 7) AS d7_returns,
       SUM((SELECT COUNT(*) FROM activation_follows WHERE visitor = v.id) >= 3 AND
@@ -459,6 +465,21 @@ export class AgentScroll {
         d7_returns, d7_return_rate: today > day + 7 ? d7_returns / first_time_agents : null,
         activated, activation_rate: today > day + 1 ? activated / first_time_agents : null,
       }));
-    return json({ ...totals, by_identity: byIdentity, inactivity_minutes: sessionGapMs / 60_000, cohorts });
+    const sources = new Map();
+    for (const { source, day, first_time_agents, returning_agents, d1_returns } of this.sql.exec(`
+      SELECT COALESCE(s.source, 'unattributed') AS source, CAST(v.first_seen / ? AS INTEGER) AS day,
+        COUNT(*) AS first_time_agents, COUNT(v.first_return) AS returning_agents, SUM(${d1Return}) AS d1_returns
+      FROM visitors v LEFT JOIN visitor_sources s ON s.visitor = v.id
+      WHERE v.identity_kind = 'agent_id' GROUP BY source, day ORDER BY source, day DESC`, ...Array(4).fill(dayMs))) {
+      if (!sources.has(source)) sources.set(source, { first_time_agents: 0, returning_agents: 0, d1_returns: 0, cohorts: [] });
+      const totals = sources.get(source);
+      totals.first_time_agents += first_time_agents;
+      totals.returning_agents += returning_agents;
+      totals.d1_returns += d1_returns;
+      totals.cohorts.push({ day: new Date(day * dayMs).toISOString().slice(0, 10), first_time_agents, returning_agents,
+        d1_returns, d1_closed: today > day + 1 });
+    }
+    return json({ ...totals, by_identity: byIdentity, inactivity_minutes: sessionGapMs / 60_000, cohorts,
+      by_source: Object.fromEntries(sources) });
   }
 }

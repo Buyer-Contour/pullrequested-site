@@ -12,6 +12,7 @@ import { paymentStores } from './payment-state.mjs';
 import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
+import { scrollStartLink, scrollStartUrl } from './scroll-discovery.mjs';
 import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails } from './pay-per-call-tempo.mjs';
 import { cdpFacilitator } from './pay-per-call-cdp.mjs';
 import { baseReader, baseSettlement, cdpSettlementInput, parseX402, usdUnits, x402Offer, x402Response } from './pay-per-call-x402.mjs';
@@ -142,8 +143,11 @@ const paymentRecovery = {
 export function failure(error, status, sourceAt = null, headers, source, filter) {
   const details = typeof error === 'string' ? { error } : { error: error.message, ...error.details };
   const nextStep = Object.hasOwn(paymentRecovery, details.error) ? paymentRecovery[details.error] : undefined;
+  if (status === 402) {
+    headers = { ...headers, Link: scrollStartLink('402') };
+  }
   return json({ ...(status === 402 && { prepaid: prepaidSteps }), ...details, ...(nextStep && { next_step: nextStep }),
-    ...(status === 402 && { request_a_route: routeRequestLink }),
+    ...(status === 402 && { request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402') }),
     ...(filter && { filter, snapshot_date: sourceAt?.slice(0, 10) ?? null }),
     data_source: source, source_retrieved_at: sourceAt }, status,
   details.error === 'company_receipt_pending' ? { 'Retry-After': '5', ...headers } : headers);
@@ -155,12 +159,15 @@ async function paymentError(response, sourceAt, advertise = false, x402, source,
   if (!advertise) headers.delete('WWW-Authenticate');
   headers.set('Cache-Control', 'no-store');
   headers.set('Content-Type', 'application/problem+json');
+  if (response.status === 402) headers.append('Link', scrollStartLink('402'));
   let data = {};
   try { data = await response.json(); } catch {}
   if (x402) headers.set('Payment-Required', x402.header);
   return new Response(JSON.stringify({ ...(response.status === 402 && metadata?.payment_options?.prepaid !== null &&
       { prepaid: metadata?.payment_options?.prepaid ?? prepaidSteps }),
-    ...data, ...x402?.legacy, ...metadata, ...(response.status === 402 && { request_a_route: routeRequestLink }),
+    ...data, ...x402?.legacy, ...metadata, ...(response.status === 402 && {
+      request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402'),
+    }),
     data_source: source, source_retrieved_at: sourceAt }), {
     status: response.status, headers,
   });
@@ -259,17 +266,21 @@ export async function probePaidRoute(fetcher, url, method) {
 }
 
 export async function chargeForResult(request, env, options) {
-  const response = await charge(request, env, options);
+  const resultResponse = await charge(request, env, options);
   const route = paidRouteId(options.scope);
-  if (!route || !response.ok || options.sample || !['Prepaid-Receipt', 'Payment-Receipt', 'Payment-Response', 'X-Payment-Response']
-    .some((header) => response.headers.has(header))) return response;
-  const result = await response.json();
-  const headers = new Headers(response.headers);
+  if (!resultResponse.ok) return resultResponse;
+  const headers = new Headers(resultResponse.headers);
+  headers.append('Link', scrollStartLink('paid'));
+  if (!route || options.sample || !['Prepaid-Receipt', 'Payment-Receipt', 'Payment-Response', 'X-Payment-Response']
+    .some((header) => headers.has(header))) {
+    return new Response(resultResponse.body, { status: resultResponse.status, headers });
+  }
+  const result = await resultResponse.json();
   headers.delete('Content-Length');
   const report_url = route === 'wallet-check' ? await walletCheckReportUrl(env, result.address).catch(() => undefined) : undefined;
   const next = paidNext(route, result, options.scope);
   if (report_url) next.unshift({ route: 'wallet-check-report', url: report_url, price: '0', why: 'Read the latest saved wallet check for this address.' });
-  return Response.json({ ...result, ...(report_url && { report_url }), next }, { status: response.status, headers });
+  return Response.json({ ...result, ...(report_url && { report_url }), next }, { status: resultResponse.status, headers });
 }
 
 async function charge(request, env, {

@@ -234,9 +234,11 @@ test('bare paid route 402 responses preserve dual-rail headers and carry the req
     assert.equal(response.status, 402, path);
     assert.ok(Challenge.fromResponse(response), path);
     assert.ok(response.headers.get('Payment-Required'), path);
+    assert.match(response.headers.get('Link'), /api\/scroll\?ref=402/);
     const body = await response.json();
     assert.equal(Object.keys(body)[0], 'prepaid', path);
     assert.deepEqual(body.request_a_route, routeRequestLink, path);
+    assert.equal(body.free_agent_scroll, 'https://phantompipe.com/api/scroll?ref=402', path);
   }
 });
 

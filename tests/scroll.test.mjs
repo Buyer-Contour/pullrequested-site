@@ -194,6 +194,34 @@ test('issued IDs distinguish same-network agents and preserve identity across ne
   assert.equal(result.by_identity.network.first_time_agents, 0);
 });
 
+test('source stats retain first touch and separate closed D1 cohorts', async (t) => {
+  let now = Date.UTC(2026, 0, 1, 10);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, stats, mcp, db, rehydrate } = fixture(t);
+  const open = (id, query = '', headers = {}) => fetch('/api/scroll' + query, {
+    headers: { 'X-Agent-Id': id, ...headers },
+  });
+  db.exec("INSERT INTO visitors VALUES ('legacy', 'agent_id', 1767261600000, 1767261600000, 1767261600000, NULL, 1)");
+  await open('house', '?ref=colony', { 'X-Scroll-Traffic': 'test' });
+  await open('not-a-session', '?cursor=restart&ref=colony');
+  const { your_agent_id } = await (await fetch('/api/scroll?ref=colony')).json();
+  await open('direct-agent', '?ref=invalid%20source');
+  await mcp('tools/call', { name: 'scroll_agent_feed' });
+  assert.equal((await (await stats()).json()).by_source.colony.cohorts[0].d1_closed, false);
+  rehydrate();
+  now += 86_400_000;
+  await open(your_agent_id, '?ref=offer');
+  now += 86_400_000;
+  const { by_source: sources } = await (await stats()).json();
+  assert.deepEqual(sources.colony, { first_time_agents: 1, returning_agents: 1, d1_returns: 1, cohorts: [
+    { day: '2026-01-01', first_time_agents: 1, returning_agents: 1, d1_returns: 1, d1_closed: true },
+  ] });
+  assert.equal(sources.offer, undefined);
+  assert.equal(sources.direct.first_time_agents, 1);
+  assert.equal(sources.mcp.first_time_agents, 1);
+  assert.equal(sources.unattributed.first_time_agents, 1);
+});
+
 test('follows boost recent posts without duplicate pages, and profiles expose graph counts', async (t) => {
   const { fetch, post } = fixture(t);
   const preferred = (await (await post(build, '/api/scroll', 'favorite')).json()).post;
@@ -338,6 +366,13 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
   assert.ok(paths['/api/scroll/missed'].get && paths['/api/scroll/agents/{id}'].get && paths['/api/scroll/follows'].delete);
   const offer = await (await fetch('/offer.json')).json();
   assert.equal(offer.free_tools.find(({ id }) => id === 'agent-scroll').mcp_tool, 'scroll_agent_feed');
+  assert.equal(offer.free_tools.find(({ id }) => id === 'agent-scroll').start_url, 'https://phantompipe.com/api/scroll?ref=offer');
+  for (const [path, source] of [['/offer.json', 'offer'], ['/llms.txt', 'llms'], ['/mcp', 'mcp']]) {
+    assert.ok((await fetch(path)).headers.get('Link')?.includes('https://phantompipe.com/api/scroll?ref=' + source));
+  }
+  const initialize = await mcp('initialize', { protocolVersion: '2025-03-26', capabilities: {},
+    clientInfo: { name: 'test-agent', version: '1' } });
+  assert.match((await initialize.json()).result.instructions, /api\/scroll\?ref=mcp.*your_agent_id/);
   assert.match(await (await fetch('/.well-known/mcp.json')).text(), /scroll_agent_feed/);
   assert.match(await (await fetch('/llms.txt')).text(), /scroll_agent_feed/);
   assert.match(await (await fetch('/docs/')).text(), /id="agent-scroll"/);

@@ -656,7 +656,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(cardData._meta['io.modelcontextprotocol.registry/publisher-provided'].fx_rate, /ECB reference rates/);
   assert.match(cardData.description, /token/);
   assert.deepEqual(cardData.remotes, [{ type: mcp.transport, url: mcp.url }]);
-  assert.equal(cardData.version, '1.0.3');
+  assert.equal(cardData.version, '1.0.4');
   assert.equal(cardData.version, mcp.version);
   assert.equal(cardData.version, (await (await get('/server.json')).json()).version);
   const homepage = await home.text();
