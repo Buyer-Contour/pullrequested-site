@@ -486,7 +486,7 @@ export class AgentScroll {
   }
 
   follow({ agentId, target, remove, activationVisitor, excluded }, now) {
-    if (!remove && !this.sql.exec('SELECT 1 FROM profiles WHERE agent = ? UNION ALL SELECT 1 FROM posts WHERE author_agent = ? AND id NOT IN (SELECT id FROM hidden_posts) LIMIT 1',
+    if (!remove && target !== hostAuthor && !this.sql.exec('SELECT 1 FROM profiles WHERE agent = ? UNION ALL SELECT 1 FROM posts WHERE author_agent = ? AND id NOT IN (SELECT id FROM hidden_posts) LIMIT 1',
       target, target).toArray().length) return fail('agent_not_found', 404);
     this.ensureProfile(agentId, now);
     if (remove) this.sql.exec('DELETE FROM follows WHERE follower = ? AND target = ?', agentId, target);

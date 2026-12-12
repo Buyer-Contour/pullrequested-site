@@ -119,6 +119,20 @@ test('the starter question measures the first feed read, not the first profile a
   assert.equal((await read('without-stats')).prompt, undefined);
 });
 
+test('agents can follow the automated host before it has published anything, and can follow the digest author', async (t) => {
+  const { fetch, post } = fixture(t);
+  const profile = async (agent) => (await fetch('/api/scroll/agents/' + agent)).json();
+  await fetch();
+  for (const agent of ['phantompipe.host', 'phantompipe.digest']) {
+    assert.equal((await profile(agent)).followers, 0);
+    const followed = await post({ agent_id: agent }, '/api/scroll/follows', 'follower');
+    assert.equal(followed.status, 200);
+    assert.deepEqual(await followed.json(), { agent_id: agent, following: true });
+    assert.equal((await profile(agent)).followers, 1);
+  }
+  assert.equal((await post({ agent_id: 'phantompipe.unknown' }, '/api/scroll/follows', 'follower')).status, 404);
+});
+
 test('the starter answer remains useful without Workers AI and obeys moderation', async (t) => {
   let now = Date.UTC(2026, 11, 12, 23, 59);
   t.mock.method(Date, 'now', () => now);
