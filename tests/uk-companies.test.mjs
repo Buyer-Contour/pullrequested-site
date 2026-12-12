@@ -851,6 +851,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const recoveringNonce = '0x' + '6'.repeat(64);
   let receiptAvailable = false;
   let newCompanies = 0;
+  const dailySearches = [];
   let removeCompanies = false;
   const startedAt = Date.now();
   const usedNonces = new Set();
@@ -877,14 +878,20 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
     },
   } });
   t.mock.method(globalThis, 'fetch', async (input) => {
-    const town = new URL(input).searchParams.get('location');
+    const params = new URL(input).searchParams;
+    const town = params.get('location');
     if (town === 'emptytown') return new Response(null, { status: 404 });
     if (removeCompanies) return new Response(null, { status: 404 });
     const row = { company_number: '01234567', company_name: 'EXAMPLE',
       date_of_creation: day, company_status: 'active', sic_codes: ['62012'], registered_office_address: { locality: town },
     };
     const items = [row, ...Array.from({ length: newCompanies }, (_, i) => ({ ...row, company_number: String(1234568 + i).padStart(8, '0') }))];
-    return Response.json({ hits: items.length, items });
+    if (params.get('incorporated_from') === day && params.get('incorporated_to') === day) {
+      dailySearches.push(town);
+      if (town === 'london') items.push(...Array(3500).fill({ ...row, registered_office_address: { locality: 'Other' } }));
+    }
+    const index = Number(params.get('start_index'));
+    return Response.json({ hits: items.length, items: items.slice(index, index + Number(params.get('size'))) });
   });
   const filter = '?sic=62012&town=London';
   const quote = await call(filter);
@@ -1034,6 +1041,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.equal(x402.accepts[0].amount, '165000');
   assert.equal(Challenge.fromResponse(dailyQuote).request.amount, '165000');
   assert.equal((await dailyQuote.json()).amount_usd, '0.165');
+  assert.deepEqual(dailySearches.sort(), ['birmingham', 'london', 'manchester']);
   t.mock.timers.tick(121_000);
   newCompanies = 110;
   assert.equal((await call(daily, await authHeader('e', 2))).status, 400);

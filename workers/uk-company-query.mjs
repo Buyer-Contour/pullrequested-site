@@ -14,6 +14,7 @@ export const companiesAttribution = 'Contains public sector information licensed
 export const companiesRegisterUrl = 'https://find-and-update.company-information.service.gov.uk/company/';
 const companiesApi = 'https://api.company-information.service.gov.uk';
 const pageSize = 500;
+const singleDayPageSize = 5000;
 const dayMs = 86_400_000;
 const limitPattern = /^(?:[1-9][0-9]?|[1-4][0-9]{2}|500)$/;
 const townPattern = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&-]{0,59}$/u;
@@ -96,7 +97,7 @@ export async function searchCompanies(query, apiKey, now, acquire) {
     const to = date(end);
     const params = new URLSearchParams({
       incorporated_from: from, incorporated_to: to, sic_codes: query.sic.join(','),
-      company_status: 'active', size: String(pageSize), start_index: String(index),
+      company_status: 'active', size: String(query.date ? singleDayPageSize : pageSize), start_index: String(index),
       ...(town && { location: town }),
     });
     let response, total, items;
