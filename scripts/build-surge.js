@@ -71,7 +71,7 @@ function buildSurge({ siteUrl, recipient, output }) {
   delete offer.quote_request.json_body;
   write('offer.json', JSON.stringify(offer, null, 2) + '\n');
 
-  const llms = read('llms.txt')
+  const llms = read('llms-full.txt')
     .replace(/^To submit a request programmatically,.*$/m, [
       'To submit a request programmatically, POST a JSON object to ' + inboxJson + ' with Content-Type: application/json and Accept: application/json.',
       'Send name, email, service, and brief. The company field is optional.',
@@ -87,7 +87,8 @@ function buildSurge({ siteUrl, recipient, output }) {
     .replace(offer.url + 'lab-notes/', notesUrl)
     .replaceAll(offer.url + 'project-log/', projectLogUrl)
     .replace('(' + offer.url + ')', '(' + site.href + ')');
-  write('llms.txt', llms);
+  write('llms-full.txt', llms);
+  write('llms.txt', read('llms.txt').replaceAll(offer.url + 'offer.json', new URL('/offer.json', site).href));
   write('robots.txt', read('robots.txt').replace(offer.url, site.href));
   write('sitemap.xml', read('sitemap.xml')
     .replace(offer.url + 'quote', quoteUrl)

@@ -1,4 +1,5 @@
 import serverManifest from '../server.json' with { type: 'json' };
+import publicLedger from '../public/ledger.json' with { type: 'json' };
 import { projectLogAsset, projectLogFeedTypes, renderProjectLogFeed } from '../lib/project-log-feed.mjs';
 import { withVariant } from '../lib/variants.mjs';
 import { apiCatalogLink, apiCatalogPath, readApiCatalog } from './api-catalog.mjs';
@@ -200,7 +201,7 @@ async function taggedDiscovery(response, headers, url) {
     return Response.json(offer, { status: response.status, headers });
   }
   const text = await response.text();
-  const links = /https:\/\/phantompipe\.com\/(?:quote\/?|offer\.json|services\/|agent-bill-audit\/|scraper-parser\/|listing\/)?(?=[\s)]|$)/g;
+  const links = /https:\/\/phantompipe\.com\/(?:quote\/?|offer\.json|services\/|agent-bill-audit\/|scraper-parser\/|listing\/)?(?=[\s)]|$)|\/llms-full\.txt(?=\))/g;
   return new Response(text.replace(links, (link) => withVariant(link, url)), { status: response.status, headers });
 }
 
@@ -345,6 +346,13 @@ const site = {
       } });
     }
     if (pathname === '/.well-known/x402') return x402Discovery(request, url);
+    if (pathname === '/ledger.json') {
+      return new Response(request.method === 'HEAD' ? null : JSON.stringify({
+        ...publicLedger, generated_at: new Date().toISOString().slice(0, 10),
+      }), {
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
     if (projectLogFeedTypes.has(pathname)) {
       const source = await env.ASSETS.fetch(new Request(new URL(projectLogAsset, url)));
       if (!source.ok) return source;
@@ -358,21 +366,21 @@ const site = {
       });
     }
     const event = discoveryPaths.get(pathname);
-    const personalized = url.searchParams.has('v') && (event || quotePaths.has(pathname));
+    const personalized = url.searchParams.has('v') && (event || pathname === '/llms-full.txt' || quotePaths.has(pathname));
     const response = await asset(request, env, pages.get(pathname) ?? pathname, personalized);
     if (!response.ok) return response;
     if (tag && request.method === 'GET' && (pages.has(pathname) || response.headers.get('Content-Type')?.startsWith('text/html'))) {
       console.log({ event: 'referral_page_view', referral_tag: tag, path: pathname });
     }
     const headers = new Headers(response.headers);
-    if (pathname === '/llms.txt' || pathname === '/.well-known/mcp-registry-auth') {
+    if (pathname === '/llms.txt' || pathname === '/llms-full.txt' || pathname === '/.well-known/mcp-registry-auth') {
       headers.set('Content-Type', 'text/plain; charset=utf-8');
     }
     if (['/offer.json', '/openapi.json', '/.well-known/x402.json', '/.well-known/mcp.json'].includes(pathname)) {
       headers.set('Content-Type', 'application/json; charset=utf-8');
     }
     if (pathname === '/offer.json') headers.set('Access-Control-Allow-Origin', '*');
-    if (pathname === '/offer.json' || pathname === '/llms.txt') {
+    if (pathname === '/offer.json' || pathname === '/llms.txt' || pathname === '/llms-full.txt') {
       const source = pathname === '/offer.json' ? 'offer' : 'llms';
       headers.append('Link', scrollStartLink(source));
       headers.append('Link', prismStartLinks(source));
@@ -390,7 +398,7 @@ const site = {
       headers.delete('Content-Length');
       if (request.method === 'HEAD') return new Response(null, { status: response.status, headers });
       if (event) await recordVariant(env, event, url);
-      if (pathname === '/offer.json' || pathname === '/llms.txt') return taggedDiscovery(response, headers, url);
+      if (pathname === '/offer.json' || pathname === '/llms.txt' || pathname === '/llms-full.txt') return taggedDiscovery(response, headers, url);
       return taggedPage(new Response(response.body, { status: response.status, headers }), url);
     }
     return new Response(response.body, { status: response.status, headers });

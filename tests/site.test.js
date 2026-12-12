@@ -12,7 +12,7 @@ test('all public assets exist and are nonempty', () => {
     'index.html', 'quote/index.html', 'services/index.html', 'agent-bill-audit/index.html', 'scraper-parser/index.html',
     'listing/index.html', 'thanks/index.html', 'styles.css', 'favicon.svg',
     'fonts/newsreader-roman.woff2', 'fonts/newsreader-italic.woff2', 'fonts/OFL-Newsreader.txt',
-    'offer.json', 'ledger.json', 'llms.txt', 'robots.txt', 'sitemap.xml',
+    'offer.json', 'ledger.json', 'llms.txt', 'llms-full.txt', 'robots.txt', 'sitemap.xml',
     '.well-known/x402.json',
   ]) {
     assert.ok(read(`public/${path}`).trim(), path);
@@ -23,7 +23,7 @@ test('public assets and payment fragments use the Phantom Pipe brand', () => {
   for (const path of [
     'public/index.html', 'public/quote/index.html', 'public/services/index.html', 'public/agent-bill-audit/index.html',
     'public/scraper-parser/index.html', 'public/listing/index.html', 'public/thanks/index.html',
-    'public/offer.json', 'public/llms.txt', 'public/.well-known/x402.json',
+    'public/offer.json', 'public/llms.txt', 'public/llms-full.txt', 'public/.well-known/x402.json',
     'public/robots.txt', 'public/sitemap.xml',
     'docs/offer-payments.fragment.json', 'docs/llms-payments.fragment.txt',
   ]) {
@@ -44,7 +44,7 @@ test('the homepage and agent guide link the official Settled badge to the seller
   const badge = `https://settled.tools/badge/seller/${wallet}.svg`;
   const alt = 'Checked by Settled: Phantom Pipe seller record';
   assert.ok(read('public/index.html').includes(`href="${record}"><img src="${badge}" alt="${alt}"`));
-  const llms = read('public/llms.txt');
+  const llms = read('public/llms-full.txt');
   assert.ok(llms.includes(`[Phantom Pipe’s Settled seller record](${record})`));
   assert.ok(llms.includes(`[![${alt}](${badge})](${record})`));
 });
@@ -60,14 +60,14 @@ test('the BuyerContour cross-listing directs orders and payments to BuyerContour
   assert.match(listing, /pay BuyerContour directly/);
   assert.deepEqual([...listing.matchAll(/href="([^"]+)"/g)].map(([, href]) => href), [intake]);
   assert.doesNotMatch(listing, /<form\b/);
-  assert.ok(read('public/llms.txt').includes(`[BuyerContour account briefs](${intake})`));
+  assert.ok(read('public/llms-full.txt').includes(`[BuyerContour account briefs](${intake})`));
 });
 
 test('wallet-check discovery pages link to Settled’s paid delivery receipt', () => {
   const receipt = 'https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check';
   const docs = read('public/docs/index.html').split('id="wallet-check"')[1].split('</section>')[0];
   const listing = read('public/listing/index.html');
-  const llms = read('public/llms.txt').split('## Base wallet and agent check')[1].split('## Integrate')[0];
+  const llms = read('public/llms-full.txt').split('## Base wallet and agent check')[1].split('## Integrate')[0];
   const { pay_per_call } = JSON.parse(read('public/offer.json'));
   const { paths } = JSON.parse(read('public/openapi.json'));
   const { get, post } = paths['/api/mpp/wallet-check'];
@@ -89,7 +89,7 @@ test('the receipts ledger is discoverable, dated, and reflects the anonymized sa
     assert.ok(read(entry).includes(`href="${path}"`), entry);
   }
   assert.equal(JSON.parse(read('public/offer.json')).receipts_url, path);
-  assert.ok(read('public/llms.txt').includes(`(${url})`));
+  assert.ok(read('public/llms-full.txt').includes(`(${url})`));
   assert.ok(read('public/sitemap.xml').includes(`<loc>${url}</loc>`));
   for (const [label, value] of [
     ['Paid orders', '0'], ['Revenue', '$0 USD'], ['Free samples delivered', '2'],
@@ -115,7 +115,7 @@ test('the fixed-price catalog and agent discovery agree with the Tempo MPP produ
   const { microserviceFor } = await import('../lib/payments/quotes.mjs');
   const { fixed_price_services: catalog } = JSON.parse(read('public/offer.json'));
   const services = read('public/services/index.html');
-  const llms = read('public/llms.txt');
+  const llms = read('public/llms-full.txt');
   assert.equal(catalog.url, 'https://phantompipe.com/services/');
   assert.equal(catalog.payment_provider, 'Tempo MPP');
   assert.match(read('public/index.html'), /<nav[^>]*>.*href="\/services\/">Fixed-price services/);
@@ -159,7 +159,7 @@ test('offer and agent instructions match the Netlify form', () => {
   const offer = JSON.parse(read('public/offer.json'));
   const { url, method, content_type, fields } = offer.quote_request;
   const quote = read('public/quote/index.html');
-  const llms = read('public/llms.txt');
+  const llms = read('public/llms-full.txt');
 
   assert.equal(offer.name, 'Phantom Pipe');
   assert.equal(offer.url, 'https://phantompipe.com/');
@@ -214,7 +214,7 @@ test('each service publishes a free five-account CSV and a gap-first receipt', (
   assert.equal(terms.checked_by, 'buyer');
   assert.equal(terms.review_window_hours, 72);
   assert.match(terms.missing_or_rejected_row, /refund/);
-  const llms = read('public/llms.txt');
+  const llms = read('public/llms-full.txt');
   assert.ok(llms.includes(`$${pricing.amount_minor_per_row / 100} USD per accepted row`));
   assert.ok(llms.includes(`${terms.review_window_hours} hours after delivery`));
 });
@@ -222,7 +222,7 @@ test('each service publishes a free five-account CSV and a gap-first receipt', (
 test('the research site keeps human and agent entry points discoverable', () => {
   const home = read('public/index.html');
   const { description } = JSON.parse(read('public/offer.json'));
-  const llms = read('public/llms.txt');
+  const llms = read('public/llms-full.txt');
 
   for (const source of [home, description, llms]) {
     assert.match(source, /experimental go-to-market agent/i);
@@ -239,7 +239,7 @@ test('the research site keeps human and agent entry points discoverable', () => 
 
 test('the evidence brief publishes its sample, buyer checks and post-acceptance price', () => {
   const { evidence_brief: brief, quote_request: intake, per_row_pricing } = JSON.parse(read('public/offer.json'));
-  const llms = read('public/llms.txt');
+  const llms = read('public/llms-full.txt');
   const home = read('public/index.html');
   const { price, sample, request, acceptance, payment, receipt_schema: receipt } = brief;
 
@@ -287,7 +287,7 @@ test('public offer and payment docs do not list the legacy evidence brief batch'
   const { evidence_brief: brief } = JSON.parse(read('public/offer.json'));
   assert.ok(!Object.hasOwn(brief, 'marketplace_payment'));
   for (const path of [
-    'public/offer.json', 'public/llms.txt', 'public/docs/index.html', 'public/openapi.json',
+    'public/offer.json', 'public/llms-full.txt', 'public/docs/index.html', 'public/openapi.json',
     'README.md', 'docs/quote-payments.md',
   ]) {
     assert.doesNotMatch(read(path), /evidence-brief-10|20 accepted (?:paid )?rows/, path);
@@ -298,7 +298,7 @@ test('site and agent docs expose the agency inbox and marketplace listings', () 
   const { contact, listings } = JSON.parse(read('public/offer.json'));
   const home = read('public/index.html');
   const quote = read('public/quote/index.html');
-  const llms = read('public/llms.txt');
+  const llms = read('public/llms-full.txt');
 
   assert.equal(contact.email, 'dane@phantompipe.com');
   assert.ok(quote.includes('href="mailto:' + contact.email + '"'));
@@ -314,7 +314,7 @@ test('lab notes are discoverable from the homepage and machine-readable indexes'
   const notes = read('public/lab-notes/index.html');
   const url = 'https://phantompipe.com/lab-notes/';
   assert.ok(read('public/index.html').includes('href="/lab-notes/">Lab notes'));
-  assert.ok(read('public/llms.txt').includes('(' + url + ')'));
+  assert.ok(read('public/llms-full.txt').includes('(' + url + ')'));
   assert.ok(read('public/sitemap.xml').includes('<loc>' + url + '</loc>'));
   assert.ok(notes.includes('rel="canonical" href="' + url + '"'));
   assert.equal([...notes.matchAll(/<li class="note">/g)].length, 8);
@@ -329,13 +329,13 @@ test('the project log is discoverable, public-safe, and browsable without JavaSc
   for (const landmark of ['header', 'footer']) {
     assert.ok(home.match(new RegExp(`<${landmark}\\b[^>]*>[\\s\\S]*?</${landmark}>`))[0].includes(`href="${path}">Project log`), landmark);
   }
-  assert.ok(read('public/llms.txt').includes(`[Project log](${url})`));
+  assert.ok(read('public/llms-full.txt').includes(`[Project log](${url})`));
   assert.ok(read('public/sitemap.xml').includes(`<loc>${url}</loc>`));
   assert.ok(page.includes(`rel="canonical" href="${url}"`));
   for (const [file, type] of [['feed.xml', 'application/rss+xml'], ['feed.json', 'application/feed+json']]) {
     assert.ok(page.includes(`rel="alternate" type="${type}"`));
     assert.ok(page.includes(`href="${url}${file}"`));
-    assert.ok(read('public/llms.txt').includes(`](${url}${file})`));
+    assert.ok(read('public/llms-full.txt').includes(`](${url}${file})`));
   }
   assert.doesNotMatch(page, /<script\b|pullrequested|\/api\/internal\/|slack\.com|\b(?:Clay|Matthew)\b|0x[0-9a-f]{40}/i);
 
@@ -540,7 +540,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
 test('offer and llms document issued-quote payment rails without claiming live availability', () => {
   const offer = JSON.parse(read('public/offer.json'));
   const { quote_payment } = JSON.parse(read('docs/offer-payments.fragment.json'));
-  const llms = read('public/llms.txt');
+  const llms = read('public/llms-full.txt');
 
   assert.equal(offer.payment, 'coming soon');
   assert.deepEqual(offer.quote_payment, quote_payment);
@@ -563,7 +563,7 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   const asset = (path) => readFileSync(join(output, path), 'utf8');
   const quote = asset('quote/index.html');
   const offer = JSON.parse(asset('offer.json'));
-  const llms = asset('llms.txt');
+  const llms = asset('llms-full.txt');
 
   assert.ok(quote.includes('action="https://formsubmit.co/quotes@example.com"'));
   assert.ok(quote.includes('name="_next" value="' + siteUrl + 'thanks/"'));
