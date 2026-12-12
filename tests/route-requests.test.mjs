@@ -20,7 +20,7 @@ const tempoRecipient = /^MPP_PAY_TO = "([^"]+)"$/m.exec(
   readFileSync(new URL('../wrangler.site.toml', import.meta.url), 'utf8'),
 )[1];
 const docsHtml = readFileSync(new URL('../public/docs/index.html', import.meta.url), 'utf8');
-const llmsTxt = readFileSync(new URL('../public/llms.txt', import.meta.url), 'utf8');
+const llmsTxt = readFileSync(new URL('../public/llms-full.txt', import.meta.url), 'utf8');
 
 function storage() {
   const values = new Map();

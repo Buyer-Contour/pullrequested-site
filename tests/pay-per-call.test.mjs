@@ -1531,6 +1531,29 @@ function fixture(baseRail) {
   return { env, dbs, alertJobs, request: (path, init) => site.fetch(new Request(origin + path, init), env) };
 }
 
+test('bare discovery GETs on paid data routes return 402 in parallel without upstream or payment storage', async (t) => {
+  const { env, request } = fixture();
+  const unexpected = t.mock.fn(() => assert.fail('discovery must not call an upstream or Durable Object'));
+  const outbound = t.mock.method(globalThis, 'fetch', unexpected);
+  env.UK_COMPANY_LOOKUPS = { limit: unexpected };
+  for (const binding of ['PAYMENTS_STATE', 'PAY_PER_CALL_STATE', 'RIVAL_SNAPSHOTS', 'SEC_EDGAR',
+    'IP_LOOKUP_DATA', 'MET_WEATHER', 'SANCTIONS_SNAPSHOTS', 'WALLET_WATCHES', 'PRISM_WORLD', 'PROTECTION_WATCHES']) {
+    env[binding] = { getByName: unexpected, get: unexpected };
+  }
+  const payableWithoutInputs = new Set([baseGasPath, fxRatePath, usBusinessesPath]);
+  const paths = offer.pay_per_call.map(({ url }) => new URL(url).pathname).filter((path) => !payableWithoutInputs.has(path));
+  const responses = await Promise.all(paths.map((path) => request(path)));
+  for (const [index, response] of responses.entries()) {
+    const path = paths[index];
+    assert.equal(response.status, 402, path);
+    assert.ok(response.headers.get('WWW-Authenticate'), path);
+    assert.ok(response.headers.get('Payment-Required'), path);
+    assert.equal((await response.json()).discovery_only, true, path);
+  }
+  assert.equal(unexpected.mock.callCount(), 0);
+  assert.equal(outbound.mock.callCount(), 0);
+});
+
 test('tagged API calls keep their normal payment terms and attribute only new charges', async (t) => {
   const target = 'https://seller.example.com/paid';
   const path = '/api/mpp/listing-check?' + new URLSearchParams({ url: target });

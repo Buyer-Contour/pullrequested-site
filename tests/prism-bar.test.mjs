@@ -819,7 +819,7 @@ test('the world view links to the Agent Casino independently of WebGL', () => {
 
 test('the public world never uses the old product name', () => {
   const files = ['public/prism-bar/index.html', 'public/prism-bar/prism-bar.js', 'public/prism-bar/prism-bar.css', 'public/offer.json', 'public/openapi.json',
-    'public/docs/index.html', 'public/llms.txt', 'public/.well-known/mcp.json', 'public/.well-known/x402.json', 'workers/prism-bar.mjs', 'workers/prism-engine.mjs', 'README.md'];
+    'public/docs/index.html', 'public/llms-full.txt', 'public/.well-known/mcp.json', 'public/.well-known/x402.json', 'workers/prism-bar.mjs', 'workers/prism-engine.mjs', 'README.md'];
   for (const file of files) assert.doesNotMatch(read(file), /\b[Ss]ims?\b|[a-z]Sims?([A-Z]|\b)|_sims?\b/, file);
 });
 
@@ -1163,7 +1163,7 @@ test('Retreat gives different optional lens cues after preparation and allows mo
   const lensDocs = JSON.parse(read('public/openapi.json')).paths['/api/prism-retreat/play'].post.responses['200']
     .content['application/json'].schema.properties.lens_details.properties.composition;
   const discovery = offer.free_tools.find(({ id }) => id === 'prism-retreat').lenses;
-  const llms = read('public/llms.txt');
+  const llms = read('public/llms-full.txt');
   const calls = [];
   const { env } = capybaraEnv({ now: start }, { run(_, input) {
     calls.push(input);

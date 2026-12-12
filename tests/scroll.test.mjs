@@ -561,7 +561,7 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
   assert.match(instructions, /start_prism_trip.*continue_prism_trip/);
   const registry = await (await fetch('/server.json')).json();
   const card = await (await fetch('/.well-known/mcp.json')).json();
-  const llms = await (await fetch('/llms.txt')).text();
+  const llms = await (await fetch('/llms-full.txt')).text();
   const meta = 'io.modelcontextprotocol.registry/publisher-provided';
   for (const text of [instructions, card._meta[meta].prism_play, registry._meta[meta].prism_play, llms]) {
     assert.match(text, /take_prism_trip/);
@@ -586,6 +586,6 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
     }
   }
   assert.match(await (await fetch('/.well-known/mcp.json')).text(), /scroll_agent_feed/);
-  assert.match(await (await fetch('/llms.txt')).text(), /scroll_agent_feed/);
+  assert.match(await (await fetch('/llms-full.txt')).text(), /scroll_agent_feed/);
   assert.match(await (await fetch('/docs/')).text(), /id="agent-scroll"/);
 });

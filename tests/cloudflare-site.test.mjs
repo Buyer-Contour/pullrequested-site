@@ -45,6 +45,31 @@ function get(path, init) {
   return site.fetch(new Request(origin + path, init), env);
 }
 
+test('the compact agent quick start puts the free contest and paid call before full discovery links', async () => {
+  const response = await get('/llms.txt');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Content-Type'), 'text/plain; charset=utf-8');
+  const guide = await response.text();
+  assert.ok(Buffer.byteLength(guide) < 6000);
+  assert.match(guide, /Free contest: 5 USDC prize[\s\S]*\/api\/contest\/entries[\s\S]*First paid API call: 0\.0015 USD[\s\S]*\/api\/mpp\/uk-new-companies\?sic=62012/);
+  assert.match(guide, /HTTP 402[\s\S]*Payment-Required[\s\S]*WWW-Authenticate[\s\S]*Retry the same method/);
+  for (const path of ['/llms-full.txt', '/openapi.json', '/docs/']) assert.ok(guide.includes(path));
+  const tagged = await (await get('/llms.txt?v=media-1')).text();
+  assert.ok(tagged.includes('(/llms-full.txt?v=media-1)'));
+});
+
+test('the public ledger includes its current UTC generation date without changing the recorded snapshot', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-12T23:59:59Z') });
+  const snapshot = JSON.parse(await readFile(new URL('../public/ledger.json', import.meta.url), 'utf8'));
+  const response = await get('/ledger.json');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await response.json(), { ...snapshot, generated_at: '2026-12-12' });
+  t.mock.timers.tick(1000);
+  assert.equal((await (await get('/ledger.json')).json()).generated_at, '2026-12-13');
+  assert.equal(await (await get('/ledger.json', { method: 'HEAD' })).text(), '');
+});
+
 test('successful tagged page GETs log the tag and path without other query parameters', async (t) => {
   const log = t.mock.method(console, 'log', () => {});
   const bar = await get('/prism-bar?r=mb-69b940de&extra=ignored');
@@ -96,7 +121,7 @@ test('RFC 9727 catalog advertises every paid route and free intake with resolvab
   const { linkset: [catalog, ...routes] } = await response.json();
   assert.equal(catalog.anchor, api_catalog_url);
   const spec = await (await get('/openapi.json')).json();
-  const llms = await (await get('/llms.txt')).text();
+  const llms = await (await get('/llms-full.txt')).text();
   const specPaidPaths = Object.entries(spec.paths).filter(([path, operations]) =>
     path.startsWith('/api/') && Object.values(operations).some((operation) => operation.responses?.['402']))
     .map(([path]) => origin + path);
@@ -170,7 +195,7 @@ test('the Capybaras spectator page, catalog and API documentation resolve togeth
   assert.equal(tools.find(({ id }) => id === 'prism-bar-world').page_url, origin + '/prism-bar');
   const spec = await (await get('/openapi.json')).json();
   const docs = await (await get('/docs/')).text();
-  const llms = await (await get('/llms.txt')).text();
+  const llms = await (await get('/llms-full.txt')).text();
   for (const id of ['capybara-body', 'capybara-exit', 'capybara-tip']) {
     const product = paid.find((entry) => entry.id === id);
     const route = new URL(product.url).pathname;
@@ -200,7 +225,7 @@ test('free x402 checker page, agent catalog, and API documentation resolve toget
   assert.equal(checker.url, origin + '/tools/x402-check');
   const spec = await (await get('/openapi.json')).json();
   assert.ok(spec.paths[new URL(checker.url).pathname].post.responses['200']);
-  assert.match(await (await get('/llms.txt')).text(), /https:\/\/phantompipe\.com\/x402-check\//);
+  assert.match(await (await get('/llms-full.txt')).text(), /https:\/\/phantompipe\.com\/x402-check\//);
   assert.match(await (await get('/sitemap.xml')).text(), /<loc>https:\/\/phantompipe\.com\/x402-check\/<\/loc>/);
 });
 
@@ -373,7 +398,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.equal(mcp.server_card_url, origin + '/.well-known/mcp.json');
   assert.equal(mcp.server_manifest_url, origin + '/server.json');
   const [docs, openapi, card, home, llms, sitemap] = await Promise.all(
-    ['/docs/', '/openapi.json', '/.well-known/mcp.json', '/', '/llms.txt', '/sitemap.xml'].map((path) => get(path)),
+    ['/docs/', '/openapi.json', '/.well-known/mcp.json', '/', '/llms-full.txt', '/sitemap.xml'].map((path) => get(path)),
   );
   for (const result of [docs, openapi, card, home, llms, sitemap]) assert.equal(result.status, 200);
   const docsHtml = await docs.text();
@@ -791,7 +816,9 @@ test('variant stats report only successful tagged discovery fetches and forwarde
   const leadListPayUrl = origin + '/api/mpp/pay?product=icp-lead-list&v=svc-icp-lead-list';
   assert.equal(offer.fixed_price_services.services[0].pay_url, leadListPayUrl);
   assert.ok(!Object.hasOwn(offer.evidence_brief, 'marketplace_payment'));
-  const llms = await (await request('/llms.txt?v=invalid%40example.com')).text();
+  const quickStart = await (await request('/llms.txt?v=invalid%40example.com')).text();
+  assert.ok(quickStart.includes('(/llms-full.txt?v=_untagged)'));
+  const llms = await (await request('/llms-full.txt?v=invalid%40example.com')).text();
   assert.ok(llms.includes(quoteUrl.href.replace('v=media-1', 'v=_untagged')));
   assert.doesNotMatch(llms, /evidence-brief-10/);
   assert.ok(llms.includes(origin + '/offer.json?v=_untagged'));
@@ -939,7 +966,7 @@ test('sanctions documentation, registry and OpenAPI publish the dated informatio
     assert.deepEqual(operation['x-payment-info'].charge_once_per, product.charge_once_per);
     assert.equal(operation['x-payment-info'].prepaid.recommended, true);
   }
-  for (const path of ['/docs/', '/llms.txt']) {
+  for (const path of ['/docs/', '/llms-full.txt']) {
     const body = await (await get(path)).text();
     assert.ok(body.includes(sanctionsNotice));
     assert.ok(body.includes(product.example_url));
@@ -975,7 +1002,7 @@ test('counterparty-check documentation, registry and OpenAPI publish the bundle 
     assert.deepEqual(operation['x-payment-info'].charge_once_per, product.charge_once_per);
     assert.equal(operation['x-payment-info'].prepaid.recommended, true);
   }
-  for (const path of ['/docs/', '/llms.txt']) {
+  for (const path of ['/docs/', '/llms-full.txt']) {
     const body = await (await get(path)).text();
     assert.ok(body.includes(sanctionsNotice));
     assert.ok(body.includes(product.example_url));

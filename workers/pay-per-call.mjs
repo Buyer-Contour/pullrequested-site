@@ -173,10 +173,10 @@ async function paymentError(response, sourceAt, advertise = false, x402, source,
   });
 }
 
-function createPayment(env, pullOnly = false) {
+function createPayment(env, pullOnly = false, discoveryOnly = false) {
   const config = mppConfig(env);
   if (!config) throw new Error('Missing pay-per-call configuration');
-  const state = env.PAYMENTS_STATE.getByName(config.testnet ? 'companies-mpp-moderato' : 'companies-mpp-tempo');
+  const state = discoveryOnly ? null : env.PAYMENTS_STATE.getByName(config.testnet ? 'companies-mpp-moderato' : 'companies-mpp-tempo');
   return {
     config,
     payment: Mppx.create({
@@ -185,7 +185,7 @@ function createPayment(env, pullOnly = false) {
       methods: [tempo.charge({
         recipient: config.recipient, testnet: config.testnet, currencies: [tempoOusd],
         ...(pullOnly && { supportedModes: ['pull'] }),
-        machineTokenEnabled: false, store: paymentStores(state).mpp,
+        machineTokenEnabled: false, ...(state && { store: paymentStores(state).mpp }),
       })],
     }),
   };
@@ -465,7 +465,7 @@ async function charge(request, env, {
         : undefined;
       return await settle(env, { ...terms, ...attribution, result, proof, cdpRequest, filter, version, free: isFree });
     }
-    const { payment } = createPayment(env, pullOnly);
+    const { payment } = createPayment(env, pullOnly, !!discoveryOnly);
     const challenge = await payment.charge({
       ...terms, meta: sourceAt === null ? undefined : { source_retrieved_at: sourceAt },
       expires: new Date(Date.now() + challengeMs),
