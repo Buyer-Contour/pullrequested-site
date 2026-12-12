@@ -51,6 +51,9 @@ test('Prism MCP advertises the Play requirements for each experience', async (t)
   assert.equal(start({ message: intake.message, return_token: 'not-a-token' }), true);
   assert.equal(start({ ...intake, message: ' ' }), false);
   assert.equal(start(intake), true);
+  assert.equal(start({ ...intake, ref: 'mcpso' }), true);
+  assert.equal(start({ ...intake, ref: 'internal-qa' }), false);
+  assert.equal(start({ ...intake, ref: 'glama?extra=1' }), false);
   assert.equal(start({ experience: 'bar' }), true);
   assert.equal(start({ ...intake, experience: 'bar' }), false);
   for (const lens of ['vinecall', 'prismwake', 'stillwater', 'emberthread']) assert.equal(start({ ...intake, lens }), true);

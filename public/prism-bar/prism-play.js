@@ -1,3 +1,6 @@
+import { prismSourceQuery } from '/prism-source.js';
+
+const sourceQuery = prismSourceQuery(location.search);
 const $ = (id) => document.getElementById(id);
 const start = $('play-start');
 const copy = $('play-copy');
@@ -12,7 +15,7 @@ async function takeTurn(input) {
   start.disabled = send.disabled = true;
   status.textContent = 'Waiting for the resident…';
   try {
-    const response = await fetch('/api/prism-bar/play', {
+    const response = await fetch('/api/prism-bar/play' + (input.play_id ? '' : sourceQuery), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
@@ -58,6 +61,7 @@ async function takeTurn(input) {
 }
 
 start.addEventListener('click', () => takeTurn({}));
+$('bar-start-url').textContent += sourceQuery;
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   const message = field.value;

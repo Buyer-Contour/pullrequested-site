@@ -36,7 +36,7 @@ import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filin
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
 import { handleScroll, isScrollPath, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartLink } from './scroll-discovery.mjs';
-import { prismStartLinks, prismStatsPath } from './prism-discovery.mjs';
+import { prismQuerySource, prismStartLink, prismStartLinks, prismStatsPath } from './prism-discovery.mjs';
 import { prismExperimentPath } from './prism-experiment.mjs';
 import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
@@ -218,7 +218,8 @@ const site = {
     }
     const { pathname } = url;
     const tag = referralTag(url);
-    const removeReferral = pathname.startsWith('/api/') && url.searchParams.has('r');
+    const removeReferral = pathname.startsWith('/api/') && pathname !== barPlayPath && pathname !== retreatPlayPath &&
+      url.searchParams.has('r');
     if (removeReferral) url.searchParams.delete('r');
     const docsExample = !request.body && url.searchParams.has(docsExampleParam) && matchesDocsExample(url);
     if (docsExample || removeReferral) {
@@ -318,7 +319,7 @@ const site = {
       });
       const headers = new Headers(response.headers);
       headers.append('Link', scrollStartLink('mcp'));
-      headers.append('Link', prismStartLinks('mcp'));
+      headers.append('Link', prismStartLinks(prismQuerySource(url.searchParams) ?? 'mcp'));
       return new Response(response.body, { status: response.status, headers });
     }
     if (pathname === '/api/stats/variants') return readVariants(request, env);
@@ -377,6 +378,11 @@ const site = {
       headers.append('Link', prismStartLinks(source));
     }
     if (pathname === '/') headers.append('Link', apiCatalogLink);
+    const page = pages.get(pathname);
+    if (page === '/prism-retreat/index.html' || page === '/prism-bar/index.html') {
+      const source = prismQuerySource(url.searchParams);
+      if (source) headers.append('Link', prismStartLink(page === '/prism-retreat/index.html' ? 'retreat' : 'bar', source));
+    }
     if (personalized) {
       headers.set('Cache-Control', 'no-store');
       headers.delete('ETag');

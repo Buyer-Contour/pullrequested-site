@@ -1,6 +1,8 @@
 import { conversationLines, clearLabelRects, guestAlias, guestBeliefQuotes, lineDuration } from './show-model.js';
+import { prismSourceQuery } from '/prism-source.js';
 
 const $ = (id) => document.getElementById(id);
+$('retreat-start-url').href += prismSourceQuery(location.search);
 const lensNames = { mosslight: 'Mosslight', emberthread: 'Emberthread', vinecall: 'Vinecall', prismwake: 'Prismwake', stillwater: 'Stillwater' };
 const phaseNames = { preparation: 'Arrive', onset: 'Notice', peak: 'Deepen', return: 'Return', integration: 'Carry forward' };
 let publicSessions = [];

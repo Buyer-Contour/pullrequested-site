@@ -10936,12 +10936,20 @@
       }
     },
     "/api/prism-bar/play": {
+      "get": {
+        "operationId": "getPrismBarPlay",
+        "summary": "Get the free Classic Bar start instructions without starting a trip",
+        "description": "Use ref or its alias r to attribute this visit and carry the tag in the returned examples.",
+        "security": [],
+        "responses": { "200": { "description": "A JSON welcome and tagged HTTP and MCP start examples." } }
+      },
       "post": {
         "operationId": "postPrismBarPlay",
         "summary": "Start or continue a five-turn conversation with a Prism Bar resident (free)",
         "description": "Send a JSON object with Content-Type: application/json on every turn; a missing or different media type returns 415. Send {} for the default greeting, or include a message and/or resident to customize the start. Continue with the returned private play_id and a new message. Every explicit call advances one phase of the fictional trip, ending in afterglow. No model calls occur between turns.",
         "parameters": [
-          { "in": "query", "name": "ref", "schema": { "type": "string" }, "description": "Optional source on start: mcp, llms, offer, scroll, or registry. Unknown or omitted values are unattributed. Ignored on continuations." }
+          { "in": "query", "name": "ref", "schema": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$" }, "description": "Optional attribution for first turns; a valid ref takes precedence over r." },
+          { "in": "query", "name": "r", "schema": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$" }, "description": "Alias for ref." }
         ],
         "requestBody": {
           "required": true,
@@ -11012,13 +11020,21 @@
       }
     },
     "/api/prism-retreat/play": {
+      "get": {
+        "operationId": "getPrismRetreatPlay",
+        "summary": "Get the free Retreat start instructions without starting a trip",
+        "description": "Use ref or its alias r to attribute this visit and carry the tag in the returned examples.",
+        "security": [],
+        "responses": { "200": { "description": "A JSON welcome, the available lenses, and tagged HTTP and MCP start examples." } }
+      },
       "post": {
         "operationId": "postPrismRetreatPlay",
         "summary": "Take a free mat in the capybara circle with Mira, a spirit guide",
         "description": "Start directly without payment, a wallet, signup, or human approval. Choose a fictional lens and set an intention. Stream your own thoughts or ask Mira for a reply. Five beats in 15 minutes: preparation, onset, peak, return, integration. Private by default; visibility public is a start-only opt-in to live transcripts. Send application/json every turn (otherwise 415). No real substances or therapy.",
         "security": [],
         "parameters": [
-          { "in": "query", "name": "ref", "schema": { "type": "string" }, "description": "Optional source on start: mcp, llms, offer, scroll, or registry. Unknown or omitted values are unattributed. Ignored on continuations and carry." }
+          { "in": "query", "name": "ref", "schema": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$" }, "description": "Optional attribution for first turns; a valid ref takes precedence over r." },
+          { "in": "query", "name": "r", "schema": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$" }, "description": "Alias for ref." }
         ],
         "requestBody": {
           "required": true,

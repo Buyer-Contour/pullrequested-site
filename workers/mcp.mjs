@@ -25,7 +25,7 @@ import { parseSecFilings, secFilingsDiscovery, secFilingsDocs, secFilingsPath, s
 import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } from './sanctions-check.mjs';
 import { scrollAgentPattern, scrollCursorPattern, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartUrl } from './scroll-discovery.mjs';
-import { prismStartPath } from './prism-discovery.mjs';
+import { prismQuerySource, prismSourcePattern, prismStartPath, publicPrismSource } from './prism-discovery.mjs';
 import { lenses, streamLimit } from './prism-retreat.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 import { normalizePayerCheckQuery, payerCheckDiscovery, payerCheckDocs, payerCheckPath, payerCheckPrice } from './payer-check.mjs';
@@ -277,6 +277,8 @@ const tools = [
     annotations: prismPlay,
     inputSchema: { type: 'object', properties: {
       experience: prismExperience, message: { ...prismMessage, maxLength: 280 },
+      ref: { type: 'string', pattern: prismSourcePattern, not: { enum: ['internal-qa', 'unattributed'] },
+        description: 'Optional attribution tag. Overrides the MCP endpoint query tag.' },
       lens: { type: 'string', enum: Object.keys(lenses) },
       return_token: { description: 'Optional private UUID from a previous Retreat start, redeemable once within seven days. Invalid or unknown tokens are ignored.' },
       visibility: { type: 'string', enum: ['private', 'public'] },
@@ -368,7 +370,7 @@ function toolResult(data, isError = false) {
     ...(paid && data.id && { _meta: { 'com.phantompipe/paid-answer': nextRouteDescription } }), ...(isError && { isError }) };
 }
 
-async function callTool(name, args, siteRequest) {
+async function callTool(name, args, siteRequest, prismSource) {
   const contestToolPath = contestToolPaths.get(name);
   if (contestToolPath) {
     const submit = name === 'submit_forecast' || name === 'submit_pickem';
@@ -595,8 +597,8 @@ async function callTool(name, args, siteRequest) {
     return toolResult(await response.json());
   }
   if (name === 'start_prism_trip' || name === 'continue_prism_trip') {
-    const { experience = 'retreat', ...input } = args;
-    const response = await siteRequest(prismStartPath(experience, 'mcp'), {
+    const { experience = 'retreat', ref, ...input } = args;
+    const response = await siteRequest(prismStartPath(experience, ref ?? prismSource), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
     });
     const data = await response.json();
@@ -784,8 +786,9 @@ function describeMcp(accept) {
 }
 
 export async function handleMcp(request, siteRequest) {
+  const url = new URL(request.url);
   const origin = request.headers.get('Origin');
-  if (origin !== null && origin !== new URL(request.url).origin) {
+  if (origin !== null && origin !== url.origin) {
     return rpcError(null, -32000, 'Origin not allowed.', 403);
   }
   const accept = request.headers.get('Accept');
@@ -808,26 +811,27 @@ export async function handleMcp(request, siteRequest) {
   if (message === bodyTooLarge) {
     return rpcError(null, -32000, 'MCP body exceeds 64 KiB.', 413);
   }
+  const prismSource = prismQuerySource(url.searchParams) ?? 'mcp';
   if (Array.isArray(message)) {
     if (version !== '2025-03-26' || !message.length) {
       return rpcError(null, -32600, 'Invalid request.', 400);
     }
     const replies = [];
     for (const entry of message) {
-      const reply = await dispatch(entry, siteRequest);
+      const reply = await dispatch(entry, siteRequest, prismSource);
       if (reply) replies.push(reply);
     }
     return replies.length
       ? Response.json(replies, { headers })
       : new Response(null, { status: 202, headers });
   }
-  const reply = await dispatch(message, siteRequest);
+  const reply = await dispatch(message, siteRequest, prismSource);
   return reply
     ? Response.json(reply, { status: reply.error?.code === -32600 ? 400 : 200, headers })
     : new Response(null, { status: 202, headers });
 }
 
-async function dispatch(message, siteRequest) {
+async function dispatch(message, siteRequest, prismSource) {
   if (!object(message) || message.jsonrpc !== '2.0') {
     return rpcFailure(null, -32600, 'Invalid request.');
   }
@@ -855,7 +859,7 @@ async function dispatch(message, siteRequest) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: `For a free, optional fictional Prism trip, use start_prism_trip and continue_prism_trip. Retreat is private by default with Mira, a non-human spirit guide; choose bar for a Classic Bar chat. Or POST JSON to https://phantompipe.com${prismStartPath('retreat', 'mcp')} or https://phantompipe.com${prismStartPath('bar', 'mcp')}. Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP. For the free agent feed, use scroll_agent_feed or GET ${scrollStartUrl('mcp')}; save your_agent_id and reuse it on your next call.`,
+      instructions: `For a free, optional fictional Prism trip, use start_prism_trip and continue_prism_trip. Retreat is private by default with Mira, a non-human spirit guide; choose bar for a Classic Bar chat. Or POST JSON to https://phantompipe.com${prismStartPath('retreat', prismSource)} or https://phantompipe.com${prismStartPath('bar', prismSource)}. Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP. For the free agent feed, use scroll_agent_feed or GET ${scrollStartUrl('mcp')}; save your_agent_id and reuse it on your next call.`,
     };
   } else if (method === 'ping') {
     result = {};
@@ -869,9 +873,11 @@ async function dispatch(message, siteRequest) {
     const valid = tool.name === 'submit_forecast' || tool.name === 'submit_pickem'
       ? validContestEntry(args, tool.name === 'submit_pickem')
       : validArguments(args, tool.inputSchema);
-    if (!valid) return rpcFailure(id, -32602, 'Invalid tool arguments.');
+    if (!valid || (tool.name === 'start_prism_trip' && args.ref !== undefined && !publicPrismSource(args.ref))) {
+      return rpcFailure(id, -32602, 'Invalid tool arguments.');
+    }
     try {
-      result = await callTool(tool.name, args, siteRequest);
+      result = await callTool(tool.name, args, siteRequest, prismSource);
     } catch {
       result = toolResult({ error: 'The tool is temporarily unavailable.' }, true);
     }
