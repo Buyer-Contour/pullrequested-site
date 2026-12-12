@@ -1,8 +1,11 @@
 import { lenses } from './prism-retreat.mjs';
+import { publicPrismSource } from '../public/prism-source.js';
 
 export const barPlayPath = '/api/prism-bar/play';
 export const retreatPlayPath = '/api/prism-retreat/play';
 export const prismStatsPath = '/api/internal/prism-stats';
+export const oneCallPrismSource = (ref) => 'oc-' + ref;
+export const isOneCallPrismSource = (source) => typeof source === 'string' && source.startsWith('oc-') && publicPrismSource(source.slice(3));
 
 export { prismQuerySource, prismSourcePattern, publicPrismSource, validPrismSource } from '../public/prism-source.js';
 export const prismStartPath = (experience, source) => (experience === 'bar' ? barPlayPath : retreatPlayPath) + '?ref=' + source;

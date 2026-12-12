@@ -44,6 +44,12 @@ test('Prism MCP advertises the Play requirements for each experience', async (t)
     return (args) => validate(args).valid;
   };
   const start = validates('start_prism_trip');
+  const take = validates('take_prism_trip');
+  assert.equal(take({}), true);
+  assert.equal(take({ experience: 'bar', intention: 'A quiet break.', ref: 'glama' }), true);
+  for (const args of [{ intention: ' ' }, { intention: 'x'.repeat(281) }, { ref: 'oc-other' }, { experience: 'watch' }, { lens: 'mosslight' }]) {
+    assert.equal(take(args), false);
+  }
   const intake = { lens: 'mosslight', message: 'I want to notice the margins.' };
   assert.equal(start({}), false);
   assert.equal(start({ lens: intake.lens }), false);
@@ -99,7 +105,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
     'get_ip_lookup_link',
     'get_capybara_body_link',
     'get_prism_bar_world',
-    'start_prism_trip', 'continue_prism_trip',
+    'take_prism_trip', 'start_prism_trip', 'continue_prism_trip',
     'scroll_agent_feed',
     'get_contest', 'submit_forecast', 'leaderboard', 'get_pickem', 'submit_pickem', 'pickem_results',
   ]);
@@ -498,6 +504,7 @@ test('MCP GET describes the endpoint to browsers and JSON clients but declines e
     assert.equal(body.server_manifest, '/server.json');
     assert.equal(body.version, '1.0.6');
     assert.match(body.description, /start_prism_trip.*free fictional Prism Retreat or Prism Bar/);
+    assert.match(body.description, /take_prism_trip.*one call/);
   }
   const browser = await fetch(endpoint, { headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } });
   assert.equal(browser.status, 200);

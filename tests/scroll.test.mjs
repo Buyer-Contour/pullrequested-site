@@ -461,6 +461,9 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
   const card = await (await fetch('/.well-known/mcp.json')).json();
   const llms = await (await fetch('/llms.txt')).text();
   const meta = 'io.modelcontextprotocol.registry/publisher-provided';
+  for (const text of [instructions, card._meta[meta].prism_play, registry._meta[meta].prism_play, llms]) {
+    assert.match(text, /take_prism_trip/);
+  }
   for (const [experience, id, path] of [
     ['retreat', 'prism-retreat', '/api/prism-retreat/play'],
     ['bar', 'prism-bar-world', '/api/prism-bar/play'],

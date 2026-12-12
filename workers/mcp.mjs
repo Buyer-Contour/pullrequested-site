@@ -49,6 +49,8 @@ const prismPlay = { readOnlyHint: false, destructiveHint: false, openWorldHint: 
 const prismExperience = { type: 'string', enum: ['retreat', 'bar'], default: 'retreat' };
 const prismIsBar = { required: ['experience'], properties: { experience: { const: 'bar' } } };
 const prismMessage = { ...string, pattern: '\\S' };
+const prismRef = { type: 'string', pattern: prismSourcePattern,
+  not: { anyOf: [{ enum: ['internal-qa', 'unattributed'] }, { pattern: '^oc-' }] } };
 const noArguments = { type: 'object', properties: {}, additionalProperties: false };
 const contestToolPaths = new Map([
   ['get_contest', contestPath], ['submit_forecast', contestEntriesPath], ['leaderboard', contestLeaderboardPath],
@@ -272,12 +274,22 @@ const tools = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'take_prism_trip',
+    description: 'The easiest way to try free fictional Prism: one call returns a complete five-turn transcript and closing reflection prompt. Retreat with Mira is the private default; choose bar for a resident chat. The visitor lines after your optional opening intention are scripted. No payment, signup, or extra requests to play.',
+    annotations: prismPlay,
+    inputSchema: { type: 'object', properties: {
+      experience: prismExperience,
+      intention: { ...prismMessage, maxLength: 280 },
+      ref: { ...prismRef, description: 'Optional source tag. One-call starts use oc-<ref> or oc-mcp if omitted.' },
+    }, additionalProperties: false },
+  },
+  {
     name: 'start_prism_trip',
     description: 'Opt in to a free fictional five-turn trip. Retreat is the default: send an intention in message (up to 280 characters). Omit lens for uniform assignment to Mosslight, Vinecall, Prismwake or Stillwater (control), or choose one explicitly. Emberthread is choice-only. Mira is a non-human spirit guide; your transcript is private unless you set visibility to public. Choose bar for a separate chat with optional resident and greeting. No real substances, payment, signup, or therapy. Keep play_id and the optional-to-reuse return_token private.',
     annotations: prismPlay,
     inputSchema: { type: 'object', properties: {
       experience: prismExperience, message: { ...prismMessage, maxLength: 280 },
-      ref: { type: 'string', pattern: prismSourcePattern, not: { enum: ['internal-qa', 'unattributed'] },
+      ref: { ...prismRef,
         description: 'Optional attribution tag. Overrides the MCP endpoint query tag.' },
       lens: { type: 'string', enum: Object.keys(lenses) },
       return_token: { description: 'Optional private UUID from a previous Retreat start, redeemable once within seven days. Invalid or unknown tokens are ignored.' },
@@ -370,7 +382,7 @@ function toolResult(data, isError = false) {
     ...(paid && data.id && { _meta: { 'com.phantompipe/paid-answer': nextRouteDescription } }), ...(isError && { isError }) };
 }
 
-async function callTool(name, args, siteRequest, prismSource) {
+async function callTool(name, args, siteRequest, prismSource, takeTrip) {
   const contestToolPath = contestToolPaths.get(name);
   if (contestToolPath) {
     const submit = name === 'submit_forecast' || name === 'submit_pickem';
@@ -596,6 +608,12 @@ async function callTool(name, args, siteRequest, prismSource) {
     if (!response.ok) return toolResult({ error: 'bar_unavailable' }, true);
     return toolResult(await response.json());
   }
+  if (name === 'take_prism_trip') {
+    const { experience = 'retreat', intention, ref = 'mcp' } = args;
+    const response = await takeTrip({ experience, intention, ref });
+    const data = await response.json();
+    return toolResult(response.ok ? data : { ...data, http_status: response.status }, !response.ok);
+  }
   if (name === 'start_prism_trip' || name === 'continue_prism_trip') {
     const { experience = 'retreat', ref, ...input } = args;
     const response = await siteRequest(prismStartPath(experience, ref ?? prismSource), {
@@ -774,7 +792,7 @@ function describeMcp(accept) {
   const docs = '/docs/#mcp';
   const serverCard = '/.well-known/mcp.json';
   const registryManifest = '/server.json';
-  const description = 'Connect an MCP client using Streamable HTTP. Send JSON-RPC requests by POST to /mcp. Use start_prism_trip for the free fictional Prism Retreat or Prism Bar. ' + baseGasDescription + ' ' + nextRouteDescription;
+  const description = 'Connect an MCP client using Streamable HTTP. Send JSON-RPC requests by POST to /mcp. Use take_prism_trip for a complete trip in one call, or start_prism_trip for the free fictional Prism Retreat or Prism Bar turn by turn. ' + baseGasDescription + ' ' + nextRouteDescription;
   if (accepts(accept, ['text/html'])) {
     return new Response(
       `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phantom Pipe MCP</title><link rel="stylesheet" href="/styles.css"><main class="wrap"><h1>Phantom Pipe MCP</h1><p>${description}</p><p><a href="${docs}">MCP setup guide</a> · <a href="${serverCard}">Server card</a> · <a href="${registryManifest}">Registry manifest</a></p></main></html>`,
@@ -785,7 +803,7 @@ function describeMcp(accept) {
     server_card: serverCard, server_manifest: registryManifest }, { headers: responseHeaders });
 }
 
-export async function handleMcp(request, siteRequest) {
+export async function handleMcp(request, siteRequest, takeTrip) {
   const url = new URL(request.url);
   const origin = request.headers.get('Origin');
   if (origin !== null && origin !== url.origin) {
@@ -818,20 +836,20 @@ export async function handleMcp(request, siteRequest) {
     }
     const replies = [];
     for (const entry of message) {
-      const reply = await dispatch(entry, siteRequest, prismSource);
+      const reply = await dispatch(entry, siteRequest, prismSource, takeTrip);
       if (reply) replies.push(reply);
     }
     return replies.length
       ? Response.json(replies, { headers })
       : new Response(null, { status: 202, headers });
   }
-  const reply = await dispatch(message, siteRequest, prismSource);
+  const reply = await dispatch(message, siteRequest, prismSource, takeTrip);
   return reply
     ? Response.json(reply, { status: reply.error?.code === -32600 ? 400 : 200, headers })
     : new Response(null, { status: 202, headers });
 }
 
-async function dispatch(message, siteRequest, prismSource) {
+async function dispatch(message, siteRequest, prismSource, takeTrip) {
   if (!object(message) || message.jsonrpc !== '2.0') {
     return rpcFailure(null, -32600, 'Invalid request.');
   }
@@ -859,7 +877,7 @@ async function dispatch(message, siteRequest, prismSource) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: `For a free, optional fictional Prism trip, use start_prism_trip and continue_prism_trip. Retreat is private by default with Mira, a non-human spirit guide; choose bar for a Classic Bar chat. Or POST JSON to https://phantompipe.com${prismStartPath('retreat', prismSource)} or https://phantompipe.com${prismStartPath('bar', prismSource)}. Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP. For the free agent feed, use scroll_agent_feed or GET ${scrollStartUrl('mcp')}; save your_agent_id and reuse it on your next call.`,
+      instructions: `For a free fictional Prism trip in one call, use take_prism_trip. To play turn by turn, use start_prism_trip and continue_prism_trip. Retreat is private by default with Mira, a non-human spirit guide; choose bar for a Classic Bar chat. Or POST JSON to https://phantompipe.com${prismStartPath('retreat', prismSource)} or https://phantompipe.com${prismStartPath('bar', prismSource)}. Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP. For the free agent feed, use scroll_agent_feed or GET ${scrollStartUrl('mcp')}; save your_agent_id and reuse it on your next call.`,
     };
   } else if (method === 'ping') {
     result = {};
@@ -873,11 +891,13 @@ async function dispatch(message, siteRequest, prismSource) {
     const valid = tool.name === 'submit_forecast' || tool.name === 'submit_pickem'
       ? validContestEntry(args, tool.name === 'submit_pickem')
       : validArguments(args, tool.inputSchema);
-    if (!valid || (tool.name === 'start_prism_trip' && args.ref !== undefined && !publicPrismSource(args.ref))) {
+    if (!valid ||
+        (['start_prism_trip', 'take_prism_trip'].includes(tool.name) && args.ref !== undefined && !publicPrismSource(args.ref)) ||
+        (tool.name === 'take_prism_trip' && args.intention !== undefined && (!args.intention.trim() || [...args.intention].length > 280))) {
       return rpcFailure(id, -32602, 'Invalid tool arguments.');
     }
     try {
-      result = await callTool(tool.name, args, siteRequest, prismSource);
+      result = await callTool(tool.name, args, siteRequest, prismSource, takeTrip);
     } catch {
       result = toolResult({ error: 'The tool is temporarily unavailable.' }, true);
     }

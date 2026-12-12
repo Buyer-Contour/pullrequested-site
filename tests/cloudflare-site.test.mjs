@@ -305,7 +305,7 @@ test('MCP Registry description fits the server schema limit', async () => {
   const manifest = JSON.parse(await readFile(new URL('../server.json', import.meta.url), 'utf8'));
   const { description } = manifest;
   assert.ok([...description].length <= 100);
-  assert.match(description, /Free Prism: start_prism_trip/);
+  assert.match(description, /Free Prism: take_prism_trip/);
   assert.deepEqual(manifest.remotes, [{ type: 'streamable-http', url: origin + '/mcp?ref=mcpreg' }]);
   const response = await get('/server.json');
   assert.equal(response.status, 200);
@@ -330,6 +330,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   for (const result of [docs, openapi, card, home, llms, sitemap]) assert.equal(result.status, 200);
   const docsHtml = await docs.text();
   assert.match(docsHtml, /API &amp; <em>MCP docs/);
+  assert.match(docsHtml, /Try a complete trip in one MCP call.*take_prism_trip/);
   for (const result of [openapi, card]) assert.match(result.headers.get('Content-Type'), /^application\/json/);
   const spec = await openapi.json();
   assert.match(spec.openapi, /^3\.1\./);
