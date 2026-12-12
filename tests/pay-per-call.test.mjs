@@ -2656,6 +2656,42 @@ test('outside payer stats attribute prepaid calls to the operators actually debi
   ]);
 });
 
+test('outside payer stats attribute legacy prepaid calls only with verified funding from one operator', async () => {
+  const { env, dbs, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const { kv } = dbs.get('company-payment-ledger');
+  const accountKey = 'prepaid:account:' + buyer_id;
+  const account = kv.get(accountKey);
+  delete account.funderBalances;
+  kv.put(accountKey, { ...account, balanceUnits: '10000', fundingWallets: [payerCheckExample] });
+  const seedTopUp = (hash) => kv.put('prepaid:top-up:' + buyer_id + ':' + hash, { log_indices: [0] });
+  const markFundersVerified = (hash) => kv.put('prepaid:top-up-funders:' + buyer_id + ':' + hash, true);
+  const headers = { Authorization: 'Bearer ' + key };
+  const buy = (query) => chargeForResult(new Request(origin + '/api/mpp/wallet-check', { headers }), env, {
+    amount: '0.0015', scope: '/api/mpp/wallet-check:' + query, description: 'Wallet check',
+    result: { snapshot_date: new Date().toISOString().slice(0, 10) },
+  });
+  seedTopUp(tx);
+  assert.equal((await buy('unverified')).status, 200);
+  markFundersVerified(tx);
+  assert.equal((await buy('verified')).status, 200);
+  const secondHash = '0x' + '2'.repeat(64);
+  seedTopUp(secondHash);
+  markFundersVerified(secondHash);
+  const current = kv.get(accountKey);
+  kv.put(accountKey, { ...current, fundingWallets: [payerCheckExample, dec9AuditPayer] });
+  assert.equal((await buy('multiple-operators')).status, 200);
+
+  const stats = await request(outsidePayerStatsPath, { headers: { Authorization: 'Bearer test-export-token' } });
+  const { operator_stats } = await stats.json();
+  assert.equal(operator_stats.outside_operators, 1);
+  assert.equal(operator_stats.paid_calls, 3);
+  assert.equal(operator_stats.unattributed_paid_calls, 2);
+  assert.equal(operator_stats.operators[0].operator_id, payerCheckExample);
+  assert.equal(operator_stats.operators[0].paid_calls, 1);
+});
+
 test('ledger export paginates only the requested purchase or top-up prefix without writes', async (t) => {
   const { env, dbs, request } = fixture();
   const route = '/api/internal/ledger-export';

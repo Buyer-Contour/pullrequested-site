@@ -268,6 +268,18 @@ function debitFunding(balances, balanceUnits, units) {
   return untrackedUnits === 0n ? wallets : [];
 }
 
+function hasVerifiedFundingHistory(kv, { id, fundingWallets }) {
+  if (!fundingWallets?.length) return false;
+  if (kv.get(fundingBackfillKey) === true) return true;
+  const prefix = topUpPrefix + id + ':';
+  let hasReceipts = false;
+  for (const [key] of kv.list({ prefix })) {
+    if (!kv.get(topUpFundersKey(id, key.slice(prefix.length)))) return false;
+    hasReceipts = true;
+  }
+  return hasReceipts;
+}
+
 async function backfillFundingWallets(storage, verifyDeposit) {
   const { kv } = storage;
   const startAfter = kv.get(fundingBackfillKey);
@@ -510,6 +522,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     let debitWallets;
     if (!sample) {
       debitWallets = account.funderBalances ? debitFunding(account.funderBalances, account.balanceUnits, units) : [];
+      if (!debitWallets.length && hasVerifiedFundingHistory(kv, account)) debitWallets = undefined;
       account.balanceUnits = String(BigInt(account.balanceUnits) - BigInt(units));
       kv.put(accountKey, account);
     }
