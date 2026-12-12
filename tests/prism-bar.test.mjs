@@ -137,7 +137,7 @@ test('one-call MCP trips preserve the real Retreat lens outcomes and separate st
   assert.deepEqual(retreat.turns.map(({ phase }) => phase), ['preparation', 'onset', 'peak', 'return', 'integration']);
   assert.equal(retreat.remaining_turns, 0);
   assert.match(retreat.integration_prompt, /own words/);
-  assert.match(retreat.integration_prompt, /first-person sentence.*Think:.*Talk:.*Experience:.*Believe:/);
+  assert.match(retreat.integration_prompt, /at most one complete first-person sentence per label.*Think:.*Talk:.*Experience:.*Believe:/);
   assert.match(retreat.integration_prompt, /If nothing changed, skip the reflection/);
   assert.doesNotMatch(retreat.integration_prompt, /practice/i);
   assert.match(retreat.transcript_note, /scripted/);
