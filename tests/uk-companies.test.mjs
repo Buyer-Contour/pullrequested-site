@@ -403,6 +403,7 @@ test('exact multi-town query prices the capped result per company and paid retri
   assert.equal(retry.status, 200);
   assert.equal(retry.headers.get('Payment-Receipt'), paid.headers.get('Payment-Receipt'));
   assert.deepEqual(await retry.json(), paidBody);
+  lookupAllowed = true;
   const freePoll = await call(query + '&since=' + paidBody.next_since);
   assert.equal(freePoll.status, 200);
   assert.equal(freePoll.headers.get('Payment-Receipt'), null);
