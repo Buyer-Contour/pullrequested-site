@@ -622,7 +622,7 @@ export class PayPerCallLedger {
       const input = await request.json();
       const purchase = (key) => handlePrepaidLedger(this.storage, path, input, (...args) => verifyBaseDeposit(this.env, ...args),
         (event) => notifyPayment(this.ctx, this.env, () => event), key,
-        (payer, funders) => this.recordPaidCall({ scope: input.scope, payer, funders, kind: 'prepaid', result: input.result,
+        (payer, funders, debitWallets) => this.recordPaidCall({ scope: input.scope, payer, funders, debitWallets, kind: 'prepaid', result: input.result,
           docsExample: input.docsExample, referralTag: input.referralTag }));
       if (path === '/prepaid/purchase' && input.oncePerOrder) {
         return this.queuePayment(async () => {

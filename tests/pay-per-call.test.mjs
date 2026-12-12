@@ -2625,6 +2625,37 @@ test('outside payer stats count only newly charged prepaid calls with known outs
   }]);
 });
 
+test('outside payer stats attribute prepaid calls to the operators actually debited', async () => {
+  const { env, dbs, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const accountKey = 'prepaid:account:' + buyer_id;
+  const { kv } = dbs.get('company-payment-ledger');
+  const fundingWallets = [dec9AuditPayer, payerCheckExample];
+  kv.put(accountKey, { ...kv.get(accountKey), balanceUnits: '7000', fundingWallets,
+    funderBalances: { [dec9AuditPayer]: '2000', [payerCheckExample]: '5000' } });
+  const headers = { Authorization: 'Bearer ' + key };
+  const buy = (query) => chargeForResult(new Request(origin + '/api/mpp/wallet-check', { headers }), env, {
+    amount: '0.0015', scope: '/api/mpp/wallet-check:' + query, description: 'Wallet check',
+    result: { snapshot_date: new Date().toISOString().slice(0, 10) },
+  });
+  for (const query of ['first-funder', 'both-funders', 'second-funder']) assert.equal((await buy(query)).status, 200);
+  const account = kv.get(accountKey);
+  assert.deepEqual(account.funderBalances, { [dec9AuditPayer]: '0', [payerCheckExample]: '2500' });
+  assert.deepEqual(account.fundingWallets, fundingWallets);
+
+  const stats = await request(outsidePayerStatsPath, { headers: { Authorization: 'Bearer test-export-token' } });
+  const { operator_stats } = await stats.json();
+  assert.equal(operator_stats.outside_operators, 2);
+  assert.equal(operator_stats.paid_calls, 3);
+  assert.equal(operator_stats.unattributed_paid_calls, 1);
+  assert.deepEqual(operator_stats.operators.map(({ operator_id, member_wallets, paid_calls }) =>
+    [operator_id, member_wallets, paid_calls]), [
+    [dec9AuditPayer, [dec9AuditPayer], 1],
+    [payerCheckExample, [payerCheckExample], 1],
+  ]);
+});
+
 test('ledger export paginates only the requested purchase or top-up prefix without writes', async (t) => {
   const { env, dbs, request } = fixture();
   const route = '/api/internal/ledger-export';

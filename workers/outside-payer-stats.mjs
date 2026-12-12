@@ -29,7 +29,7 @@ function normalizedQuery(route, scope) {
   return address ? address[1].toLowerCase() : query;
 }
 
-export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, time, transaction, docsExample, referralTag }) {
+export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, debitWallets, time, transaction, docsExample, referralTag }) {
   const now = Date.now();
   time ??= now;
   const route = routes.get(scope?.split(':', 1)[0]) ?? paidRouteId(scope);
@@ -49,6 +49,7 @@ export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wall
     kv.put(callPrefix + date + ':' + ts.slice(11) + ':' + crypto.randomUUID(), {
       route, payer: wallets.length === 1 ? wallets[0] : null,
       ...(kind === 'prepaid' && { buyer_id: id, funding_wallets: wallets }),
+      ...(debitWallets && { debit_wallets: debitWallets }),
       query_hash: hash(normalizedQuery(route, scope)),
       ts, outside, ...(transaction && { tx: transaction }), ...(docsExample && { docs_example: true }),
       ...(changePoll && { change_poll: true }), ...(referralTag && { referral_tag: referralTag }),
@@ -123,7 +124,7 @@ function operatorStats(dailyCalls, counts, from) {
     if (date < from) continue;
     for (const call of calls.values()) {
       if (!call.outside) continue;
-      const wallets = new Set(walletsFor(call).map((wallet) => wallet.toLowerCase()));
+      const wallets = new Set((call.debit_wallets ?? walletsFor(call)).map((wallet) => wallet.toLowerCase()));
       const identities = [...wallets].map(operatorForPayer);
       const keys = identities.map(({ operator_id, funding_source }) =>
         funding_source === 'exchange' ? 'exchange:' + operator_id : operator_id);
