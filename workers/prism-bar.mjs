@@ -364,9 +364,9 @@ export async function handleBarPlay(request, env, retreat = false) {
   if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
   let input;
   try {
-    if (params.size !== Number(params.has('ref')) + Number(params.has('r'))) throw new Error();
     params.delete('ref');
     params.delete('r');
+    if (params.size) throw new Error();
     input = await readInput(request, retreat ?
       ['play_id', 'message', 'lens', 'visibility', 'action', 'rating', 'return_token'] : ['play_id', 'message', 'resident'],
     retreat ? 16_384 : 4096, params, retreat ? 'rating' : undefined) ?? {};

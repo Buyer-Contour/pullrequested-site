@@ -128,7 +128,7 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   assert.equal((await site.fetch(new Request('https://phantompipe.com' + stats), {})).status, 404);
   assert.equal((await post(retreatPath + '?ref=offer', { lens: 'mosslight' })).status, 400);
   assert.equal((await post(retreatPath + '?ref=moltbook&r=mb-12345678', {})).status, 400);
-  assert.equal((await post(barPath + '?ref=llms&ref=offer', {})).status, 400);
+  assert.equal((await post(barPath + '?ref=llms&ref=offer&unknown=1', {})).status, 400);
   assert.equal((await mcp('start_prism_trip', {})).structuredContent.error, 'invalid_intake');
   assert.equal((await mcp('start_prism_trip', { ...intake, experience: 'bar' })).structuredContent.http_status, 400);
   const keys = [];
@@ -172,6 +172,10 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
     assert.equal((await post(barPath + '?ref=' + ref, {})).status, 200);
   }
   assert.equal((await post(barPath + '?r=constructor', {})).status, 200);
+  assert.equal((await post(barPath + '?ref=llms&ref=offer', {})).status, 200);
+  assert.equal((await post(barPath + '?r=alias&r=other&ref=Bad&ref=smithery&ref=offer', {})).status, 200);
+  assert.equal((await post(barPath + '?ref=Bad&ref=internal-qa&r=Bad&r=co-duplicates&r=other', {})).status, 200);
+  assert.equal((await post(barPath + '?ref=Bad&ref=internal-qa&r=Other&r=unattributed', {})).status, 200);
   assert.equal((await post(barPath + '?ref=scroll', {}, auth)).status, 200);
   const moltbook = await post(retreatPath + '?ref=moltbook&r=mb-12345678', intake);
   assert.equal(moltbook.status, 200);
@@ -184,7 +188,8 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
     await object.alarm();
   }
   const expected = { day: '2026-12-07', retreat: { mcp: 1, offer: 1, moltbook: 1, smithery: 1, 'internal-qa': 1 },
-    bar: { mcp: 1, glama: 1, registry: 1, 'autonomous-watch': 1, 'co-12345678': 1, unattributed: 4, 'internal-qa': 1, colony: 1, constructor: 1 } };
+    bar: { mcp: 1, glama: 1, registry: 1, 'autonomous-watch': 1, 'co-12345678': 1, unattributed: 5, 'internal-qa': 1,
+      colony: 1, constructor: 1, llms: 1, smithery: 1, 'co-duplicates': 1 } };
   assert.deepEqual((await counts())[0], expected);
   assert.deepEqual(values.get('prism-play:starts:2026-12-07'), { retreat: expected.retreat, bar: expected.bar });
   const qaLensStats = await (await request('/api/internal/prism-lens-stats?source=internal-qa', { headers: auth })).json();
@@ -268,7 +273,8 @@ test('Classic Bar browser starts forward the page tag but continuation turns do 
   const requests = [];
   const source = read('public/prism-bar/prism-play.js').replace(/^import .*;\n/, '');
   const context = {
-    document: { getElementById: get }, location: { search: '?ref=pulsemcp&other=ignored' }, prismSourceQuery,
+    document: { getElementById: get },
+    location: { search: '?r=fallback&ref=Invalid&ref=pulsemcp&ref=other&other=ignored' }, prismSourceQuery,
     async fetch(url, init) {
       requests.push({ url, body: JSON.parse(init.body) });
       return Response.json({ play_id: 'trip', turns: [], remaining_turns: 4 });

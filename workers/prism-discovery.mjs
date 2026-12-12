@@ -4,12 +4,7 @@ export const barPlayPath = '/api/prism-bar/play';
 export const retreatPlayPath = '/api/prism-retreat/play';
 export const prismStatsPath = '/api/internal/prism-stats';
 
-export const prismSourcePattern = '^[a-z0-9-]{1,40}$';
-const sourcePattern = new RegExp(prismSourcePattern);
-export const validPrismSource = (ref) => typeof ref === 'string' && sourcePattern.test(ref) && !/\s/.test(ref);
-export const publicPrismSource = (ref) => validPrismSource(ref) && ref !== 'internal-qa' && ref !== 'unattributed';
-export const prismQuerySource = (params) => ['ref', 'r'].map((name) => params.getAll(name))
-  .find((values) => values.length === 1 && publicPrismSource(values[0]))?.[0];
+export { prismQuerySource, prismSourcePattern, publicPrismSource, validPrismSource } from '../public/prism-source.js';
 export const prismStartPath = (experience, source) => (experience === 'bar' ? barPlayPath : retreatPlayPath) + '?ref=' + source;
 export const prismStartLink = (experience, source) =>
   '<https://phantompipe.com' + prismStartPath(experience, source) + '>; rel="related"; type="application/json"; title="Free Prism ' +

@@ -1,5 +1,18 @@
+export const prismSourcePattern = '^[a-z0-9-]{1,40}$';
+const sourcePattern = new RegExp(prismSourcePattern);
+export const validPrismSource = (ref) => typeof ref === 'string' && sourcePattern.test(ref) && !/\s/.test(ref);
+export const publicPrismSource = (ref) => validPrismSource(ref) && ref !== 'internal-qa' && ref !== 'unattributed';
+
+function sourceEntry(params) {
+  for (const key of ['ref', 'r']) {
+    const value = params.getAll(key).find(publicPrismSource);
+    if (value !== undefined) return [key, value];
+  }
+}
+
+export const prismQuerySource = (params) => sourceEntry(params)?.[1];
+
 export function prismSourceQuery(search) {
-  const params = new URLSearchParams(search);
-  const source = new URLSearchParams([...params].filter(([key]) => key === 'ref' || key === 'r'));
-  return source.size ? '?' + source : '';
+  const entry = sourceEntry(new URLSearchParams(search));
+  return entry ? '?' + new URLSearchParams([entry]) : '';
 }
