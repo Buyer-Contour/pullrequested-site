@@ -464,13 +464,15 @@ async function charge(request, env, {
     const blocked = await checkLookup?.();
     if (blocked) return blocked;
     const probe = routeHealthProbes.get(request);
+    const lookupTime = Date.now();
+    const snapshotDay = new Date(lookupTime).toISOString().slice(0, 10);
     const quote = amountForResult && !discoveryOnly && !sample && !probe
-      ? env.PAY_PER_CALL_STATE.getByName('quote:' + scope) : null;
+      ? env.PAY_PER_CALL_STATE.getByName('quote:' + snapshotDay + ':' + scope) : null;
     const savedQuote = quote ? await quote.fetch('https://results.internal/') : null;
     let quoted = savedQuote?.ok ? await savedQuote.json() : null;
     if (discoveryOnly) result = {};
     else if (quoted) result = quoted.result;
-    else if (typeof suppliedResult === 'function') result = await suppliedResult();
+    else if (typeof suppliedResult === 'function') result = await suppliedResult(lookupTime);
     if (result instanceof Response) return result;
     result = withFilter(result, filter);
     sourceAt = result.source_retrieved_at ?? null;
@@ -718,7 +720,7 @@ export class PayPerCallLedger {
         return json(saved);
       }
       if (path === '/quote-cache') {
-        const expiresAt = now + challengeMs;
+        const expiresAt = Math.min(now + challengeMs, Date.parse(snapshot.result.snapshot_date) + 86_400_000);
         await this.storage.setAlarm(expiresAt);
         return this.storage.transactionSync(() => {
           const current = this.storage.kv.get('result');

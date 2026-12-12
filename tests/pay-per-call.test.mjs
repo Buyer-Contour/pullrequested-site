@@ -3346,6 +3346,12 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
       queries++;
       const town = url.searchParams.get('location');
       if (town === 'emptytown') return new Response(null, { status: 404 });
+      if (town === 'leeds') {
+        const day = url.searchParams.get('incorporated_to');
+        return Response.json({ hits: 1, items: [{ company_number: day.replaceAll('-', ''),
+          company_name: 'EXAMPLE LTD', date_of_creation: day, company_status: 'active',
+          sic_codes: ['62012'], registered_office_address: { locality: town } }] });
+      }
       if (url.searchParams.get('incorporated_from') === snapshotDate) {
         const items = Array.from({ length: dailyRows }, (_, index) => ({
           company_number: String(index + 10_000_000), company_name: 'EXAMPLE LTD', date_of_creation: snapshotDate,
@@ -3545,6 +3551,20 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
     rail: 'prepaid_debit', payer: from, transaction: null, receipt: dailyPaid.headers.get('Prepaid-Receipt'),
     amount: '0.165', currency: 'USDC', endpoint: path, scope: path + ':' + JSON.stringify(dailyAlertFilter), query: dailyAlertFilter,
   }]);
+  const todayFilter = path + '?sic=62012&days=1&town=Leeds';
+  const midnight = Date.parse(snapshotDate) + 86_400_000;
+  t.mock.method(Date, 'now', () => midnight - 60_000);
+  const yesterdayQuote = await request(todayFilter);
+  assert.equal(yesterdayQuote.status, 402);
+  assert.equal((await yesterdayQuote.json()).quote_expires_at, new Date(midnight).toISOString());
+  t.mock.method(Date, 'now', () => midnight + 60_000);
+  const todayPaid = await request(todayFilter, { headers });
+  assert.equal(todayPaid.status, 200);
+  assert.ok(todayPaid.headers.has('Prepaid-Receipt'));
+  const todayBody = await todayPaid.json();
+  assert.equal(todayBody.snapshot_date, new Date(midnight).toISOString().slice(0, 10));
+  assert.equal(todayBody.companies[0].incorporated_on, todayBody.snapshot_date);
+  await Promise.all(alertJobs);
 });
 
 test('refund requests reserve only unused USDC, are private to the buyer, and alert the operator once', async (t) => {

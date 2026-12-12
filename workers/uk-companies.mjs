@@ -84,8 +84,8 @@ export async function handleUkCompanies(request, env) {
         return fail('company_lookup_rate_limited', 429, null, { 'Retry-After': '60' });
       }
     },
-    result: async () => {
-      const result = await lookup(env, query, scope);
+    result: async (now) => {
+      const result = await lookup(env, query, scope, now);
       return sample && limit > defaultCompanyLimit && !(result instanceof Response)
         ? { ...result, companies: result.companies.slice(0, defaultCompanyLimit) } : result;
     },
@@ -105,8 +105,7 @@ export async function handleUkCompanies(request, env) {
     ? renderCompanyResults(withCursor) : withCursor;
 }
 
-async function lookup(env, query, scope) {
-  const now = Date.now();
+async function lookup(env, query, scope, now) {
   const cache = env.PAY_PER_CALL_STATE.getByName('cache:' + new Date(now).toISOString().slice(0, 10) + ':' + scope);
   const cached = await cache.fetch('https://results.internal/');
   let result = cached.ok ? (await cached.json()).result : null;
