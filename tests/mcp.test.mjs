@@ -173,6 +173,11 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual(companyLink.prepaid.sample_once_per, ['buyer_id', 'funding_wallet']);
   const fourCodeLink = (await call('get_uk_new_companies_link', { sic: '62012,62020,63110,63120' })).structuredContent;
   assert.equal(new URL(fourCodeLink.url).searchParams.get('sic'), '62012,62020,63110,63120');
+  const daily = (await call('get_uk_new_companies_link', { sic: '62012,62020', date: '2026-12-10', limit: '500' })).structuredContent;
+  assert.equal(daily.price_unit, 'company_returned');
+  assert.equal(new URL(daily.url).searchParams.get('date'), '2026-12-10');
+  assert.equal(new URL(daily.url).searchParams.get('limit'), '500');
+  assert.equal(new URL(daily.url).searchParams.has('days'), false);
   const invalidSic = await call('get_uk_new_companies_link', { sic: '62012,63111' });
   assert.equal(invalidSic.isError, true);
   assert.equal(invalidSic.structuredContent.max_sic_codes, 10);

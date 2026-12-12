@@ -1,26 +1,28 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { formatUnits } from 'viem';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { acceptsBrowserHtml, renderCompanyPaywall, renderCompanyResults } from './uk-company-paywall.mjs';
-import { CompaniesHouseThrottle, companiesDiscovery, companiesPath, companiesPrice, companiesSource, parseCompanyQuery, searchCompanies } from './uk-company-query.mjs';
+import { CompaniesHouseThrottle, companiesDiscovery, companiesPath, companiesPrice, companiesSource, defaultCompanyLimit, largeCompanyTagLength, parseCompanyQuery, searchCompanies } from './uk-company-query.mjs';
+import { usdUnits } from './pay-per-call-x402.mjs';
 
 const fail = (error, status, sourceAt, headers) => failure(error, status, sourceAt, headers, companiesSource);
-const description = 'Poll UK incorporations for free daily: pay once, save next_since, then GET the same filter with since=<cursor>. changed:false is free; pay only when new companies appear.';
+const description = 'Poll UK incorporations for free daily: save next_since, then GET the same filter with since=<cursor>. changed:false is free; a paid result costs 0.0015 per company returned.';
 const changeCheck = {
   query_parameter: 'since',
   response_field: 'next_since',
   instructions: 'Send the last next_since as since with the same filter. HTTP 200 with changed=false means no new companies and no charge. If new companies appear, the usual payment flow applies.',
 };
 
-function companyTags(secret, scope, result) {
-  return result.companies.map(({ company_number }) => sign(secret, 'company', scope, company_number)).sort();
+function companyTags(secret, scope, result, tagLength) {
+  return result.companies.map(({ company_number }) => sign(secret, 'company', scope, company_number).slice(0, tagLength)).sort();
 }
 
 function sign(secret, purpose, scope, payload) {
   return createHmac('sha256', secret).update(JSON.stringify(['uk-companies-since-v1', purpose, scope, payload])).digest('base64url');
 }
 
-function readSince(secret, scope, since) {
-  if (!/^[\w-]{43}(?:\.[\w-]{43}){0,10}$/.test(since)) return null;
+function readSince(secret, scope, since, limit, tagLength) {
+  if (!new RegExp(`^[\\w-]{43}(?:\\.[\\w-]{${tagLength}}){0,${limit}}$`).test(since)) return null;
   const [signature, ...tags] = since.split('.');
   return timingSafeEqual(Buffer.from(signature), Buffer.from(sign(secret, 'cursor', scope, tags))) ? new Set(tags) : null;
 }
@@ -60,24 +62,33 @@ export async function handleUkCompanies(request, env) {
   }
   const scope = companiesPath + ':' + JSON.stringify(query);
   const secret = env.MPP_SECRET_KEY;
-  const previous = since === null ? null : secret && readSince(secret, scope, since);
+  const limit = query.limit ?? defaultCompanyLimit;
+  const tagLength = limit <= defaultCompanyLimit ? 43 : largeCompanyTagLength;
+  const tagsFor = (result) => companyTags(secret, scope, result, tagLength);
+  const previous = since === null ? null : secret && readSince(secret, scope, since, limit, tagLength);
   if (since !== null && !previous) return fail('invalid_since', 400);
   const paymentScope = previous ? scope + ':since:' + since.split('.', 1)[0] : scope;
   const unchanged = (tags) => previous && tags.every((tag) => previous.has(tag));
   const wantsHtml = acceptsBrowserHtml(request);
   const response = await chargeForResult(request, env, {
-    amount: companiesPrice, scope: paymentScope, description, challengeMetadata: { change_check: changeCheck },
+    amount: companiesPrice,
+    amountForResult: ({ companies }) => formatUnits(BigInt(companies.length) * BigInt(usdUnits(companiesPrice)), 6),
+    scope: paymentScope, description, challengeMetadata: { change_check: changeCheck },
     source: companiesSource, filter: query, sample, legacyTempoFallback: true, recoverX402: Boolean(previous),
-    free: (result) => result.companies.length === 0 || Boolean(previous && unchanged(companyTags(secret, scope, result))),
+    free: (result) => result.companies.length === 0 || Boolean(previous && unchanged(tagsFor(result))),
     docsUrl: 'https://phantompipe.com/docs/#uk-new-companies', supportsSample: true, discovery: companiesDiscovery,
     browserPaywall: wantsHtml ? renderCompanyPaywall : (response) => response,
-    result: () => lookup(request, env, query, scope),
+    result: async () => {
+      const result = await lookup(request, env, query, scope);
+      return sample && limit > defaultCompanyLimit && !(result instanceof Response)
+        ? { ...result, companies: result.companies.slice(0, defaultCompanyLimit) } : result;
+    },
   });
   if (!response.ok || !secret) return response;
   const result = await response.json();
   const headers = new Headers(response.headers);
   headers.delete('Content-Length');
-  const tags = companyTags(secret, scope, result);
+  const tags = tagsFor(result);
   if (unchanged(tags) && !['Prepaid-Receipt', 'Payment-Receipt', 'Payment-Response', 'X-Payment-Response']
     .some((header) => headers.has(header))) {
     const { data_source, source_retrieved_at, filter, snapshot_date } = result;

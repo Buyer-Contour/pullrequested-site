@@ -3330,6 +3330,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   const alerts = [];
   const deliver = enableAlerts(env, alerts);
   const snapshotDate = new Date().toISOString().slice(0, 10);
+  const dailyFilter = path + '?sic=62012,62020&town=London,Manchester,Birmingham&date=' + snapshotDate + '&limit=500';
   let queries = 0;
   let finalized = false;
   let amount;
@@ -3344,6 +3345,13 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
       queries++;
       const town = url.searchParams.get('location');
       if (town === 'emptytown') return new Response(null, { status: 404 });
+      if (url.searchParams.get('incorporated_from') === snapshotDate) {
+        const items = Array.from({ length: 110 }, (_, index) => ({
+          company_number: String(index + 10_000_000), company_name: 'EXAMPLE LTD', date_of_creation: snapshotDate,
+          company_status: 'active', sic_codes: ['62012'], registered_office_address: { locality: town },
+        }));
+        return Response.json({ hits: items.length, items });
+      }
       return Response.json({ hits: 1, items: [{
         company_number: '01234567', company_name: 'EXAMPLE LTD', date_of_creation: snapshotDate,
         company_status: 'active', sic_codes: ['62012'], registered_office_address: { locality: town },
@@ -3507,16 +3515,28 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal(stored.get('prepaid:sample-wallet:' + from), first.buyer_id);
   assert.equal((await request(buyerQuery + '&sample=true', { headers })).headers.get('Prepaid-Receipt'), sample.headers.get('Prepaid-Receipt'));
   assert.equal((await request('/api/prepaid/balance', { headers: { Authorization: 'Bearer pp_' + '0'.repeat(64) } })).status, 401);
+  const dailyPaid = await request(dailyFilter, { headers });
+  assert.equal(dailyPaid.status, 200);
+  assert.equal((await dailyPaid.json()).companies.length, 110);
+  const afterDaily = await balance();
+  assert.equal(BigInt(afterDaily.replace('.', '')), BigInt(after.replace('.', '')) - 165000n);
+  const dailyRetry = await request(dailyFilter, { headers });
+  assert.equal(dailyRetry.headers.get('Prepaid-Receipt'), dailyPaid.headers.get('Prepaid-Receipt'));
+  assert.equal(await balance(), afterDaily);
   t.mock.method(Date, 'now', () => Date.parse(first.deposit.claim_by) + 24 * 60 * 60 * 1000);
-  assert.equal(await balance(), after);
+  assert.equal(await balance(), afterDaily);
   await Promise.all(alertJobs);
   const alertFilter = { ...paidBody.filter, towns: ['[unmatched town]', '[unmatched town]', 'manchester'] };
+  const dailyAlertFilter = { ...alertFilter, days: 1, sic: ['62012', '62020'] };
   assert.deepEqual(alerts, [{
     rail: 'prepaid_top_up', payer: from, transaction: tx, receipt: null,
     amount: '0.3', currency: 'USDC', endpoint: '/api/prepaid/top-up', scope: '/api/prepaid/top-up', query: null,
   }, {
     rail: 'prepaid_debit', payer: from, transaction: null, receipt: paid.headers.get('Prepaid-Receipt'),
     amount: '0.0015', currency: 'USDC', endpoint: path, scope: path + ':' + JSON.stringify(alertFilter), query: alertFilter,
+  }, {
+    rail: 'prepaid_debit', payer: from, transaction: null, receipt: dailyPaid.headers.get('Prepaid-Receipt'),
+    amount: '0.165', currency: 'USDC', endpoint: path, scope: path + ':' + JSON.stringify(dailyAlertFilter), query: dailyAlertFilter,
   }]);
 });
 

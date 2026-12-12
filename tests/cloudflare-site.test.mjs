@@ -675,6 +675,9 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(companies.description, /lead lists of recent UK incorporations from Companies House by SIC code.*optional registered-office town/);
   assert.match(docsHtml, /Check for new companies for free/);
   assert.equal(lookup['x-payment-info'].price.amount, companies.payment.amount);
+  assert.equal(lookup['x-payment-info'].price.unit, companies.price_unit);
+  assert.equal(lookup['x-payment-info'].price.mode, 'dynamic');
+  assert.equal(lookup.parameters.find(({ name }) => name === 'limit').schema.maximum, 500);
   assert.deepEqual(lookup['x-payment-info'].protocols, [
     { mpp: { method: 'tempo', intent: 'charge', currency: '0x20c0000000000000000000006a37da5c996874be' } },
     { x402: {} },

@@ -4,6 +4,7 @@ import { protectionPrice } from './listing-protection.mjs';
 import { classifyPayer, payerConfidences } from './payer-classifications.mjs';
 import { latestFxExample, paidExamples, retrievedAt } from './route-acceptance-examples.mjs';
 import { routeRequestLink } from './route-requests.mjs';
+import { defaultCompanyLimit, maxCompanyLimit } from './uk-company-query.mjs';
 
 export const routeAcceptancePath = '/api/health/acceptance';
 const dialect = 'https://json-schema.org/draft/2020-12/schema';
@@ -73,7 +74,15 @@ const latestRates = answer({ base: literal('EUR'), rate_date: date, rates: objec
   fxLatestDiscovery.outputSchema.properties.rates.required.map((code) => [code, code === 'EUR' ? literal(1) : positive]),
 )) });
 const paid = {
-  'uk-new-companies': () => answer({ companies: list(object({ name: text, company_number: text })) }),
+  'uk-new-companies': (query) => {
+    const limit = query.get('sample') === 'true' ? Math.min(Number(query.get('limit') ?? defaultCompanyLimit), defaultCompanyLimit)
+      : Number(query.get('limit') ?? defaultCompanyLimit);
+    const rows = list(object({ name: text, company_number: pattern(/^[A-Z0-9]{8}$/) }));
+    return where(answer({ companies: field({ ...rows.schema, maxItems: Math.min(limit, maxCompanyLimit) },
+      (value) => rows.accepts(value) && value.length <= limit && value.length <= maxCompanyLimit) }),
+    'Company numbers are unique; use company_number as the dedupe key.',
+    (value) => new Set(value.companies.map(({ company_number }) => company_number)).size === value.companies.length);
+  },
   'uk-company': (query) => answer({ company: object({ company_number: literal(query.get('number')), name: text, register_url: text }) }),
   'us-new-businesses': () => answer({ businesses: list(object({ name: text, filing_id: text, filed_on: date })) }),
   'rival-changes': () => rivals(false),
@@ -192,7 +201,7 @@ function publicAcceptance(route) {
     docs_example_request: { method: route.method, url: route.docs_example_url },
     challenge: requirement
       ? payPerCallChallenge(bareRequest, route.payment.amount, { discoveryOnly: true })
-      : payPerCallChallenge(request, route.payment.amount, { allowPrepaid: !!route.prepaid,
+      : payPerCallChallenge(request, route.price_unit === 'company_returned' ? undefined : route.payment.amount, { allowPrepaid: !!route.prepaid,
         ...(freeConditions[route.id] && { condition: freeConditions[route.id] }) }),
     paid: delivery(paid, paidExample(route)),
     ...(route.change_check && {

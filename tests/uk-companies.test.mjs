@@ -45,7 +45,7 @@ function transferReceipt(challenge, from = payer) {
   return {
     from, to: tempoOusd, status: '0x1', transactionHash: tx, blockHash: tx, blockNumber: '0x1',
     logs: [{ address: tempoOusd, topics: encodeEventTopics({ abi: transfer, eventName: 'TransferWithMemo',
-      args: { from, to: recipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [1500n]) }],
+      args: { from, to: recipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [BigInt(challenge.request.amount)]) }],
   };
 }
 
@@ -88,7 +88,9 @@ function client({ limit = async () => ({ success: true }), failReceiptWrite = ()
 test('invalid, empty and unavailable lookups do not offer a charge and report source metadata', async (t) => {
   const call = client();
   const upstream = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
-  for (const invalid of ['?sic=6201&town=London', '?sic=62012&days=91', '?sic=62012&sic=62020', '?sic=62012&town=,London']) {
+  for (const invalid of ['?sic=6201&town=London', '?sic=62012&days=91', '?sic=62012&sic=62020', '?sic=62012&town=,London',
+    '?sic=62012&limit=0', '?sic=62012&limit=501', '?sic=62012&limit=10&limit=500', '?sic=62012&date=2026-02-30',
+    '?sic=62012&date=2026-12-10&days=1']) {
     const response = await call(invalid);
     assert.equal(response.status, 400);
     assert.equal(response.headers.get('WWW-Authenticate'), null);
@@ -307,7 +309,7 @@ test('an upstream redirect is not followed and logs only the status and error cl
   ]);
 });
 
-test('exact multi-town query issues a query-bound 0.0015 OUSD challenge and paid retries return the same sanitized snapshot', async (t) => {
+test('exact multi-town query prices the capped result per company and paid retries return the same sanitized snapshot', async (t) => {
   let receiptWrites = 0;
   const call = client({ failReceiptWrite: () => ++receiptWrites === 1 });
   const queried = [];
@@ -353,7 +355,7 @@ test('exact multi-town query issues a query-bound 0.0015 OUSD challenge and paid
   assert.equal(offered.status, 402);
   assert.deepEqual(queried.sort(), ['birmingham', 'london', 'manchester']);
   challenge = Challenge.fromResponse(offered);
-  assert.equal(challenge.request.amount, '1500');
+  assert.equal(challenge.request.amount, '15000');
   assert.equal(challenge.request.currency.toLowerCase(), tempoOusd);
   assert.equal(challenge.request.methodDetails.chainId, 4217);
   assert.equal(challenge.request.recipient, recipient);
@@ -835,7 +837,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
       message: authorization,
     });
     const terms = version === 1 ? { scheme: 'exact', network: 'base' } : {
-      accepted: { scheme: 'exact', network: baseNetwork, asset: baseUsdc, payTo: basePayTo, amount: baseAmount },
+      accepted: { scheme: 'exact', network: baseNetwork, asset: baseUsdc, payTo: basePayTo, amount: String(value) },
     };
     const encoded = Buffer.from(JSON.stringify({ x402Version: version, ...terms, payload: { signature, authorization } },
       (_key, item) => typeof item === 'bigint' ? String(item) : item)).toString('base64');
@@ -969,21 +971,21 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   t.mock.timers.enable({ apis: ['Date'], now: new Date(startedAt + 121_000) });
   newCompanies = 1;
   assert.equal((await call(since)).status, 402);
-  const incremental = await call(since, await authHeader('a', 2));
+  const incremental = await call(since, await authHeader('a', 2, 3000n));
   assert.equal(incremental.status, 200);
   assert.ok(incremental.headers.has('Payment-Response'));
   const incrementalBody = await incremental.json();
   assert.equal(incrementalBody.snapshot_date, bodies[0].snapshot_date);
   assert.deepEqual(incrementalBody.companies.map((row) => row.company_number), ['01234567', '01234568']);
   assert.notEqual(incrementalBody.next_since, bodies[0].next_since);
-  const incrementalRetry = await call(since, await authHeader('b', 2));
+  const incrementalRetry = await call(since, await authHeader('b', 2, 3000n));
   assert.deepEqual(await incrementalRetry.json(), incrementalBody);
   assert.equal(settles, 2);
   const pendingCursor = filter + '&since=' + incrementalBody.next_since;
   t.mock.timers.tick(121_000);
   newCompanies = 2;
   delayedNonce = '0x' + 'c'.repeat(64);
-  const pendingProof = await authHeader('c', 2);
+  const pendingProof = await authHeader('c', 2, 4500n);
   const pendingRefresh = await call(pendingCursor, pendingProof);
   assert.equal(pendingRefresh.status, 503);
   assert.equal((await pendingRefresh.json()).error, 'company_receipt_pending');
@@ -995,22 +997,22 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.ok(recoveredRefresh.headers.has('Payment-Response'));
   const recoveredBody = await recoveredRefresh.json();
   assert.equal(recoveredBody.companies.length, 3);
-  const alreadyPaid = await call(since, await authHeader('a', 2));
+  const alreadyPaid = await call(since, await authHeader('a', 2, 3000n));
   assert.equal(alreadyPaid.status, 200);
   assert.equal(alreadyPaid.headers.get('Payment-Response'), incremental.headers.get('Payment-Response'));
   assert.deepEqual(await alreadyPaid.json(), incrementalBody);
-  const unchangedProof = await call(filter + '&since=' + recoveredBody.next_since, await authHeader('d', 2));
+  const unchangedProof = await call(filter + '&since=' + recoveredBody.next_since, await authHeader('d', 2, 4500n));
   assert.equal(unchangedProof.status, 200);
   assert.equal(unchangedProof.headers.get('Payment-Response'), null);
   assert.equal((await unchangedProof.json()).changed, false);
   assert.ok(!preparedNonces.includes('0x' + 'd'.repeat(64)));
   removeCompanies = false;
   delayedNonce = '0x' + '4'.repeat(64);
-  const pending = await call('?sic=62012&town=Manchester', await authHeader('4', 2));
+  const pending = await call('?sic=62012&town=Manchester', await authHeader('4', 2, 4500n));
   assert.equal(pending.status, 503);
   assert.equal((await pending.json()).error, 'company_receipt_pending');
   funded = false;
-  const rejected = await call('?sic=62012&town=Birmingham', await authHeader('5', 2));
+  const rejected = await call('?sic=62012&town=Birmingham', await authHeader('5', 2, 4500n));
   assert.equal(rejected.status, 402);
   assert.equal((await rejected.json()).error, 'insufficient_base_usdc');
   assert.equal(settles, 3);
@@ -1021,6 +1023,27 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const removedBody = await removed.json();
   assert.equal(removedBody.changed, false);
   assert.equal(removedBody.next_since, bodies[0].next_since);
+
+  removeCompanies = false;
+  funded = true;
+  delayedNonce = undefined;
+  newCompanies = 109;
+  const daily = '?sic=62012,62020&town=London,Manchester,Birmingham&date=' + day + '&limit=500';
+  const dailyQuote = await call(daily);
+  const x402 = JSON.parse(Buffer.from(dailyQuote.headers.get('Payment-Required'), 'base64'));
+  assert.equal(x402.accepts[0].amount, '165000');
+  assert.equal(Challenge.fromResponse(dailyQuote).request.amount, '165000');
+  assert.equal((await dailyQuote.json()).amount_usd, '0.165');
+  assert.equal((await call(daily, await authHeader('e', 2))).status, 400);
+  const dailyPaid = await call(daily, await authHeader('f', 2, 165000n));
+  assert.equal(dailyPaid.status, 200);
+  assert.ok(dailyPaid.headers.has('Payment-Response'));
+  const dailyBody = await dailyPaid.json();
+  assert.equal(dailyBody.companies.length, 110);
+  assert.equal(new Set(dailyBody.companies.map(({ company_number }) => company_number)).size, 110);
+  const dailyPoll = await call(daily + '&since=' + dailyBody.next_since);
+  assert.equal(dailyPoll.status, 200);
+  assert.equal((await dailyPoll.json()).changed, false);
 });
 
 test('a payment for a pre-x402 Tempo challenge seeds dedupe after x402 is enabled', async (t) => {
