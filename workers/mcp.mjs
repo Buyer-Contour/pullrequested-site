@@ -14,7 +14,7 @@ import { ipLookupChargeOncePer, ipLookupDiscovery, ipLookupDocs, ipLookupPath, i
 import { parseProtection, protectionDiscovery, protectionDocs, protectionPath, protectionPrice } from './listing-protection.mjs';
 import { quoteServices } from './quote-intake.mjs';
 import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
-import { companiesPath, companiesPrice, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
+import { companiesPath, companiesPrice, defaultCompanyLimit, maxCompanyLimit, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
 import { usBusinessesDiscovery, usBusinessesDocs, usBusinessesPath, usBusinessesPrice, parseUsBusinessQuery } from './us-business-query.mjs';
 import { prepaidOffer } from './prepaid.mjs';
 import { fieldPrice, rivals, rivalsPath } from './rival-sources.mjs';
@@ -109,6 +109,8 @@ const tools = [
         sic: { ...string, description: `1 to ${maxSicCodes} comma-separated Companies House UK SIC codes, e.g. 62012,62020,63110,63120.` },
         town: { ...string, description: 'One to three comma-separated registered-office towns (optional).' },
         days: { ...string, description: 'Days to look back, as a string from 1 to 90 (default "30").' },
+        date: { ...string, description: 'One UTC incorporation date (YYYY-MM-DD), instead of days.' },
+        limit: { ...string, description: `Maximum companies to return, from 1 to ${maxCompanyLimit} (default ${defaultCompanyLimit}).` },
       },
       required: ['sic'],
       additionalProperties: false,
@@ -694,12 +696,14 @@ async function callTool(name, args, siteRequest, prismSource, takeTrip) {
     try { query = parseCompanyQuery(new URLSearchParams(args)); }
     catch (error) { return toolResult({ error: error.message, ...error.details }, true); }
     const url = new URL(companiesPath, 'https://phantompipe.com');
-    url.searchParams.set('days', query.days);
+    if (query.date) url.searchParams.set('date', query.date);
+    else url.searchParams.set('days', query.days);
     url.searchParams.set('sic', query.sic.join(','));
     if (query.towns.length) url.searchParams.set('town', query.towns.join(','));
+    if (query.limit) url.searchParams.set('limit', query.limit);
     return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', amount_ousd: companiesPrice,
       docs_url: 'https://phantompipe.com/docs/#uk-new-companies', pay_in_browser: url.href,
-      alternative_payment: 'Base USDC x402', amount_usdc: companiesPrice, empty_results_free: true,
+      alternative_payment: 'Base USDC x402', amount_usdc: companiesPrice, price_unit: 'company_returned', empty_results_free: true,
       prepaid: { ...prepaidOffer, sample_query: 'sample=true', sample_requires_top_up: true,
         sample_once_per: ['buyer_id', 'funding_wallet'] },
       charge_once_per: ['payer', 'normalized_filter', 'since_or_absent', 'utc_source_snapshot_date'] });

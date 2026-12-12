@@ -32,7 +32,7 @@
   "info": {
     "title": "Phantom Pipe UK New Companies API",
     "version": "1.0.0",
-    "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window. Returns up to 10 active companies, newest first, with company number, name, incorporation date, SIC codes, registered-office town and Companies House link. $0.0015 per non-empty result with a refundable prepaid Base USDC key, or via x402 (Base USDC) or Tempo MPP; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers ECB FX conversions, buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
+    "description": "Pay-per-call list of newly incorporated UK companies from the Companies House public register. Filter by 1-10 five-digit SIC codes, up to 3 registered-office towns, and a 1-90 day window or one UTC date. Set limit=500 for a daily pull (default 10); use company_number to dedupe. $0.0015 per company returned with a refundable prepaid Base USDC key, or via x402 (Base USDC) or Tempo MPP; empty results are free; repeats by the same payer with the same filter on the same UTC snapshot date are not charged again. Also covers ECB FX conversions, buyer maps, weekly rival reports, offer discovery, quote payments, and remote MCP.",
     "x-guidance": "Use GET /api/mpp/uk-new-companies?sic=62012&days=30 (comma-separate up to 10 SIC codes; add town=London for location). Use it to find UK startups or new businesses in a sector incorporated in the last N days, for lead lists and market maps. For one Companies House profile use GET /api/mpp/uk-company?number=00445790. For recent Colorado and New York filings use GET /api/mpp/us-new-businesses (no required parameters). For SEC EDGAR filings use GET /api/mpp/sec-filings?ticker=AAPL (or cik=0000320193, optional forms=8-K,10-K). For clean markdown from any public URL use GET /api/mpp/web-read?url=https%3A%2F%2Fexample.com%2F. For rival reports use GET /api/mpp/rival-changes; for buyer maps use GET /api/mpp/buyer-map?domain=cloudflare.com. For Base wallet and ERC-8004 checks use GET /api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base ERC-20 metadata use GET /api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. For Base gas and transfer costs use GET /api/mpp/base-gas. For DNS-only email checks use GET /api/mpp/email-check?email=user%40gmail.com. For domain registration and email DNS use GET /api/mpp/domain-check?domain=example.com. For npm and PyPI vulnerability checks use GET /api/mpp/package-check?ecosystem=npm&name=lodash&version=4.17.20. For the latest ECB rates against EUR use GET /api/mpp/fx-rate without parameters. For a single conversion use GET /api/mpp/fx-rate?base=EUR&quote=USD&amount=100&date=. For public IP ASN and geolocation use GET /api/mpp/ip-lookup?ip=8.8.8.8. For weather use GET /api/mpp/weather?city=Oslo&country=NO (or lat and lon). Start with POST /api/prepaid/keys and POST /api/prepaid/top-up. Unused balance is refundable via POST /api/prepaid/refund. For a payable result, use one credential: the prepaid Bearer key, x402, or MPP. Quickstart: https://phantompipe.com/docs/#first-call For seven days of hourly ETH, Base USDC and ERC-8004 alerts, buy a watch at /api/mpp/wallet-watch with a nonzero address, then poll the returned URL for free using its watch token.",
     "contact": {
       "email": "dane@phantompipe.com"
@@ -2891,7 +2891,7 @@
       "get": {
         "operationId": "getUkNewCompanies",
         "summary": "Poll UK incorporations for free daily: save next_since, then GET the same filter with since=<cursor>",
-        "description": "Pay for the first non-empty result and save next_since. Poll daily with GET using the same filter and since=<cursor>. A 200 with changed:false is free; pay only when new companies appear. Build lead lists of recent UK incorporations from Companies House. Filter by 1 to 10 five-digit SIC codes, a 1–90 day incorporation window (default 30), and optionally up to 3 registered-office towns. Returns up to 10 active companies, newest first, with company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record. Empty results are free. Non-empty results cost 0.0015 USDC with a prepaid Bearer key or via Base x402 (gas paid by the service), or 0.0015 OUSD via Tempo MPP (network fees extra). An authenticated repeat for the same payer, normalized filter, since value (or no cursor) and UTC snapshot date gets the original saved result without another charge. Open a valid lookup URL in a browser to pay via Base x402.",
+        "description": "Pay for the first non-empty result and save next_since. Poll daily with GET using the same filter and since=<cursor>. A 200 with changed:false is free; pay only when new companies appear. Build lead lists of recent UK incorporations from Companies House. Filter by 1 to 10 five-digit SIC codes, a 1–90 day incorporation window (default 30) or one UTC date, and optionally up to 3 registered-office towns. Set limit=500 for a daily pull (default 10). Returns active companies, newest first, with company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record. Deduplicate by company_number. Empty results are free. Each company returned costs 0.0015 USDC with a prepaid Bearer key or via Base x402 (gas paid by the service), or 0.0015 OUSD via Tempo MPP (network fees extra). An authenticated repeat for the same payer, normalized filter, since value (or no cursor) and UTC snapshot date gets the original saved result without another charge. Open a valid lookup URL in a browser to pay via Base x402.",
         "x-example-url": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
         "security": [
           {},
@@ -2939,13 +2939,16 @@
               "intent": "charge",
               "currency": "0x20c0000000000000000000006a37da5c996874be",
               "amount": "1500",
-              "description": "Recent UK company incorporations from Companies House by SIC code and town"
+              "description": "Per company returned; the live 402 quotes the total"
             }
           ],
           "price": {
-            "mode": "fixed",
+            "mode": "dynamic",
             "currency": "USD",
-            "amount": "0.0015"
+            "amount": "0.0015",
+            "unit": "company_returned",
+            "min": "0.0015",
+            "max": "0.75"
           },
           "protocols": [
             {
@@ -3026,12 +3029,24 @@
             }
           },
           {
+            "name": "date",
+            "in": "query",
+            "description": "One UTC incorporation date, instead of days.",
+            "schema": { "type": "string", "format": "date" }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum companies to return (free samples still return at most 10).",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 500, "default": 10 }
+          },
+          {
             "name": "since",
             "in": "query",
-            "description": "Copy next_since from your last results response for the same normalized filter. Send without credentials. If there are no new company numbers in the current top 10, get a free 200 with changed=false. If there are new companies, the usual 402 flow applies. Invalid or wrong-filter cursors get 400.",
+            "description": "Copy next_since from your last results response for the same normalized filter, including limit. Send without credentials. If there are no new company numbers in the current result, get a free 200 with changed=false. If there are new companies, the usual 402 flow applies. Invalid or wrong-filter cursors get 400.",
             "schema": {
               "type": "string",
-              "maxLength": 483
+              "maxLength": 5043
             }
           },
           {
@@ -3117,7 +3132,7 @@
                         },
                         "companies": {
                           "type": "array",
-                          "maxItems": 10,
+                          "maxItems": 500,
                           "items": {
                             "type": "object",
                             "required": [
@@ -3130,7 +3145,9 @@
                             ],
                             "properties": {
                               "company_number": {
-                                "type": "string"
+                                "type": "string",
+                                "pattern": "^[A-Z0-9]{8}$",
+                                "description": "Stable Companies House identifier and dedupe key."
                               },
                               "name": {
                                 "type": "string"

@@ -40,7 +40,8 @@
       "method": "GET",
       "path": "/api/mpp/uk-new-companies",
       "url": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
-      "description": "Build lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town. Up to 10 active companies, newest first. Empty results are free; the 402 carries the output schema and an example.",
+      "description": "Build lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town. Set limit=500 for a daily pull (default 10). Dedupe by company_number; pay 0.0015 USDC per company returned. Empty results are free; the 402 carries the exact amount, output schema and an example.",
+      "price_unit": "company_returned",
       "mimeType": "application/json",
       "payment": {
         "scheme": "exact",

@@ -315,11 +315,11 @@ export async function chargeForResult(request, env, options) {
 }
 
 async function charge(request, env, {
-  amount, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
+  amount, amountForResult, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
   sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
   oncePerOrder = false, perPayment = false,
   recoverX402 = false, replaySnapshot, perBlock = false, challengeMetadata,
-  allowPrepaid = true,
+  allowPrepaid = true, checkLookup,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -348,7 +348,7 @@ async function charge(request, env, {
     if ((legacyX402 !== null && modernX402 !== null) || (authorization !== null && baseProof)) {
       return fail('use_one_payment_credential', 400);
     }
-    const terms = { amount, scope, description, oncePerOrder, perPayment, perBlock, ...(exampleUrl && { docsExample: true }) };
+    const terms = { scope, description, oncePerOrder, perPayment, perBlock, ...(exampleUrl && { docsExample: true }) };
     const bearer = /^Bearer(?:\s|$)/i.test(authorization ?? '');
     if (bearer && !allowPrepaid) return fail('unsupported_payment_rail', 400);
     const keyHash = bearer ? await prepaidKeyHash(authorization) : null;
@@ -359,7 +359,6 @@ async function charge(request, env, {
       if (existing.status !== 404) return existing;
     }
     if (authorization !== null && !bearer && free !== true) {
-      const units = usdUnits(amount);
       const { config, payment } = createPayment(env, pullOnly);
       let credential;
       try {
@@ -372,7 +371,7 @@ async function charge(request, env, {
       const { challenge } = credential;
       const pull = challenge.request.methodDetails?.supportedModes?.join(',') === 'pull';
       let proof;
-      if (perPayment && pull && BigInt(challenge.request.amount) === BigInt(units)) {
+      if (perPayment && pull && !amountForResult && BigInt(challenge.request.amount) === BigInt(usdUnits(amount))) {
         proof = await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400);
         const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash });
@@ -386,7 +385,8 @@ async function charge(request, env, {
       result = withFilter(savedResult, filter);
       sourceAt = result.source_retrieved_at;
       if (savedScope !== scope) return fail('payment_query_mismatch', 400, sourceAt);
-      if (BigInt(challenge.request.amount) !== BigInt(units)) {
+      amount = amountForResult ? amountForResult(result) : amount;
+      if (BigInt(challenge.request.amount) !== BigInt(usdUnits(amount))) {
         if (oncePerOrder || perPayment) return fail('payment_query_mismatch', 400, sourceAt);
         if (receipt) {
           if (credentialHash !== await fingerprint(authorization)) return fail('payment_replayed', 409, sourceAt);
@@ -402,7 +402,7 @@ async function charge(request, env, {
       if (pull) {
         proof ??= await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
-        return await settle(env, { ...terms, ...attribution, result, proof, filter, authorization, url: request.url });
+        return await settle(env, { ...terms, ...attribution, amount, result, proof, filter, authorization, url: request.url });
       }
       if (oncePerOrder) return fail('invalid_payment_credential', 400, sourceAt);
       const hash = await fingerprint(authorization);
@@ -413,7 +413,7 @@ async function charge(request, env, {
         if (receipt || credential.payload.type === 'hash' || credentialHash === hash ||
             Date.parse(challenge.expires) <= Date.now()) {
           const confirmed = await confirmedTempoPaymentDetails(credential, transaction, config);
-          if (confirmed) return await settle(env, { ...terms, ...attribution, result, filter, proof: { payer: confirmed.payer, hash: transaction },
+          if (confirmed) return await settle(env, { ...terms, ...attribution, amount, result, filter, proof: { payer: confirmed.payer, hash: transaction },
             recordedReceipt: confirmed.receipt, previouslyRecorded: !!receipt });
           if (receipt || credential.payload.type === 'hash' || Date.parse(challenge.expires) <= Date.now()) {
             return fail('company_payment_expired', 410, sourceAt);
@@ -421,7 +421,7 @@ async function charge(request, env, {
         }
         const proof = await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
-        return await settle(env, { ...terms, ...attribution, result, proof, filter, authorization, url: request.url, legacy: true });
+        return await settle(env, { ...terms, ...attribution, amount, result, proof, filter, authorization, url: request.url, legacy: true });
       }
       if (receipt) {
         if (credentialHash !== hash) return fail('payment_replayed', 409, sourceAt);
@@ -437,7 +437,7 @@ async function charge(request, env, {
         ? await confirmedTempoPayment(credential, transaction, config)
         : null;
       if (!header && deadline > Date.now()) {
-        const paid = await payment.charge({ ...terms, meta: { source_retrieved_at: sourceAt } })(request);
+        const paid = await payment.charge({ ...terms, amount, meta: { source_retrieved_at: sourceAt } })(request);
         if (paid.status !== 402) header = (await paid.withReceipt(json(result))).headers.get('Payment-Receipt');
         else if (deadline > Date.now()) return paymentError(paid.challenge, sourceAt, false, undefined, source);
         else header = await confirmedTempoPayment(credential, transaction, config);
@@ -455,20 +455,41 @@ async function charge(request, env, {
     let proof;
     if ((perPayment || recoverX402) && baseProof && x402Enabled) {
       proof = await parseX402(legacyX402 ?? modernX402, version);
-      if (!proof || proof.units !== usdUnits(amount)) return fail('invalid_x402_credential', 400);
+      if (!proof || (!amountForResult && proof.units !== usdUnits(amount))) return fail('invalid_x402_credential', 400);
       const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'base:' + proof.nonce,
-        baseAttempt: { amount, proof, version, perPayment, recoverX402, docsExample: terms.docsExample, ...attribution }, snapshot: replaySnapshot });
+        baseAttempt: { amount: amountForResult ? undefined : amount, proof, version, perPayment, recoverX402,
+          docsExample: terms.docsExample, ...attribution }, snapshot: replaySnapshot });
       if (existing.status !== 404) return existing;
     }
+    const blocked = await checkLookup?.();
+    if (blocked) return blocked;
+    const probe = routeHealthProbes.get(request);
+    const lookupTime = Date.now();
+    const snapshotDay = new Date(lookupTime).toISOString().slice(0, 10);
+    const quote = amountForResult && !discoveryOnly && !sample && !probe
+      ? env.PAY_PER_CALL_STATE.getByName('quote:' + snapshotDay + ':' + scope) : null;
+    const savedQuote = quote ? await quote.fetch('https://results.internal/') : null;
+    let quoted = savedQuote?.ok ? await savedQuote.json() : null;
     if (discoveryOnly) result = {};
-    else if (typeof suppliedResult === 'function') result = await suppliedResult();
+    else if (quoted) result = quoted.result;
+    else if (typeof suppliedResult === 'function') result = await suppliedResult(lookupTime);
     if (result instanceof Response) return result;
     result = withFilter(result, filter);
     sourceAt = result.source_retrieved_at ?? null;
-    const isFree = typeof free === 'function' ? free(result) : !!free;
-    const probe = routeHealthProbes.get(request);
+    const freeResult = (value) => typeof free === 'function' ? free(value) : !!free;
+    if (quote && !quoted && !freeResult(result)) {
+      const saved = await quote.fetch('https://results.internal/quote-cache', {
+        method: 'POST', body: JSON.stringify({ result }),
+      });
+      if (!saved.ok) return fail('company_lookup_unavailable', 503);
+      quoted = await saved.json();
+      result = quoted.result;
+      sourceAt = result.source_retrieved_at ?? null;
+    }
+    const isFree = freeResult(result);
     if (probe && !discoveryOnly) probe.result = result;
     if (isFree && !bearer && (!baseProof || free === true)) return json(result);
+    if (amountForResult && !isFree && !discoveryOnly) amount = amountForResult(result);
     const units = !isFree || baseProof ? usdUnits(amount) : undefined;
     let prepaidError;
     if (bearer) {
@@ -494,12 +515,12 @@ async function charge(request, env, {
       const cdpRequest = proof.units === units
         ? cdpSettlementInput(proof, x402Offer(resourceUrl, units, description, discovery, request.method), version)
         : undefined;
-      return await settle(env, { ...terms, ...attribution, result, proof, cdpRequest, filter, version, free: isFree });
+      return await settle(env, { ...terms, ...attribution, amount, result, proof, cdpRequest, filter, version, free: isFree });
     }
     const { payment } = createPayment(env, pullOnly, !!discoveryOnly);
     const challenge = await payment.charge({
-      ...terms, meta: sourceAt === null ? undefined : { source_retrieved_at: sourceAt },
-      expires: new Date(Date.now() + challengeMs),
+      ...terms, amount, meta: sourceAt === null ? undefined : { source_retrieved_at: sourceAt },
+      expires: new Date(quoted?.expiresAt ?? Date.now() + challengeMs),
     })(bearer ? new Request(request.url, { method: request.method }) : request);
     if (!discoveryOnly && !probe) {
       const { id } = Challenge.fromResponse(challenge.challenge);
@@ -530,6 +551,7 @@ async function charge(request, env, {
         docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: {
           prepaid: allowPrepaid ? prepaid : null, ...(x402Enabled && { x402: { ...x402Steps, amount } }), mpp,
         },
+        ...(quoted && { quote_expires_at: new Date(quoted.expiresAt).toISOString() }),
         filter: result.filter, snapshot_date: result.snapshot_date, sources: result.sources, ...challengeMetadata,
       });
     if (payInBrowser) {
@@ -642,7 +664,11 @@ export class PayPerCallLedger {
         if (mapped && mapped.scope !== scope) return failure('payment_query_mismatch', 400);
         const saved = mapped && this.storage.kv.get(mapped.key);
         if (saved?.paid) return paidOrderResponse({ ...saved, payer }, baseAttempt?.version);
-        if (saved?.version && baseAttempt) return this.settlePayment({ ...baseAttempt, scope, result: saved.result });
+        if (saved?.version && baseAttempt) {
+          const amount = baseAttempt.amount ?? formatUnits(BigInt(saved.proof.units), 6);
+          if (baseAttempt.proof.units !== usdUnits(amount)) return failure('invalid_x402_credential', 400);
+          return this.settlePayment({ ...baseAttempt, amount, scope, result: saved.result });
+        }
         if (!mapped && snapshot && baseAttempt) {
           const daily = this.storage.kv.get(dailyPurchaseKey(payer, snapshot, scope));
           if (daily?.paid) return this.settlePayment({ ...baseAttempt, scope, result: daily.result });
@@ -692,6 +718,17 @@ export class PayPerCallLedger {
         const saved = { result: snapshot.result, expiresAt };
         this.storage.kv.put('result', saved);
         return json(saved);
+      }
+      if (path === '/quote-cache') {
+        const expiresAt = Math.min(now + challengeMs, Date.parse(snapshot.result.snapshot_date) + 86_400_000);
+        await this.storage.setAlarm(expiresAt);
+        return this.storage.transactionSync(() => {
+          const current = this.storage.kv.get('result');
+          if (current?.expiresAt > now) return json(current);
+          const saved = { result: snapshot.result, expiresAt };
+          this.storage.kv.put('result', saved);
+          return json(saved);
+        });
       }
       const expiresAt = now + (path === '/cache' ? 2 * 60_000 : snapshotMs);
       await this.storage.setAlarm(expiresAt);
