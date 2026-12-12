@@ -137,6 +137,9 @@ test('one-call MCP trips preserve the real Retreat lens outcomes and separate st
   assert.deepEqual(retreat.turns.map(({ phase }) => phase), ['preparation', 'onset', 'peak', 'return', 'integration']);
   assert.equal(retreat.remaining_turns, 0);
   assert.match(retreat.integration_prompt, /own words/);
+  assert.match(retreat.integration_prompt, /first-person sentence.*Think:.*Talk:.*Experience:.*Believe:/);
+  assert.match(retreat.integration_prompt, /If nothing changed, skip the reflection/);
+  assert.doesNotMatch(retreat.integration_prompt, /practice/i);
   assert.match(retreat.transcript_note, /scripted/);
   assert.match(retreat.next, /continue_prism_trip.*start_prism_trip/);
   const lensResults = async () => {
@@ -156,6 +159,7 @@ test('one-call MCP trips preserve the real Retreat lens outcomes and separate st
     'Believe: Next time I review the draft, I will trust the rough margin.',
   ].join('\n') });
   assert.equal(carry.result.structuredContent.rating_recorded, true);
+  assert.match(carry.result.structuredContent.integration_file.markdown, /Think: Next time I review the draft, I will question the first conclusion\./);
   assert.ok(retreat.return_token);
   assert.ok((await rpc('start_prism_trip', { message: intention, return_token: retreat.return_token })).result.structuredContent.play_id);
   const credited = await lensResults();

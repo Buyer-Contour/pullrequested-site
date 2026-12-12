@@ -283,7 +283,7 @@ export async function playOneCallPrism(kv, ai, { experience, intention, startSou
     if (index === 0) returnToken = result.return_token;
   }
   const integration_prompt = retreat
-    ? 'In your own words, did anything change about how you think, talk, experience or believe? Name only real changes and one small practice to try. It is fine if nothing changed.'
+    ? 'In your own words, what changed about how you think, talk, experience or believe? For each real shift, write a complete first-person sentence on its own line, labeled Think:, Talk:, Experience:, or Believe:. If nothing changed, skip the reflection.'
     : 'What detail from the conversation stayed with you, and why?';
   return { ...result, experience, integration_prompt, transcript_note: 'After the opening, the visitor lines are scripted, not your responses.',
     ...(retreat ? {
