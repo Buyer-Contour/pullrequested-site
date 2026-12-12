@@ -823,10 +823,10 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const account = privateKeyToAccount(`0x${'2'.repeat(64)}`);
   const blockTime = Math.floor(Date.now() / 1000);
   const day = new Date().toISOString().slice(0, 10);
-  const authHeader = async (nonce, version, value = 1500n) => {
+  const authHeader = async (nonce, version, value = 1500n, offer) => {
     const signedAt = Math.floor(Date.now() / 1000);
     const authorization = { from: account.address, to: basePayTo, value, validAfter: BigInt(signedAt - 15),
-      validBefore: BigInt(signedAt + 240), nonce: '0x' + nonce.repeat(64) };
+      validBefore: BigInt(signedAt + 240), nonce: '0x' + nonce.repeat(64 / nonce.length) };
     const signature = await account.signTypedData({
       domain: { name: 'USD Coin', version: '2', chainId: 8453, verifyingContract: baseUsdc },
       primaryType: 'TransferWithAuthorization',
@@ -839,7 +839,8 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
     const terms = version === 1 ? { scheme: 'exact', network: 'base' } : {
       accepted: { scheme: 'exact', network: baseNetwork, asset: baseUsdc, payTo: basePayTo, amount: String(value) },
     };
-    const encoded = Buffer.from(JSON.stringify({ x402Version: version, ...terms, payload: { signature, authorization } },
+    const encoded = Buffer.from(JSON.stringify({ x402Version: version, ...terms,
+      ...(offer && { resource: offer.resource, extensions: offer.extensions }), payload: { signature, authorization } },
       (_key, item) => typeof item === 'bigint' ? String(item) : item)).toString('base64');
     return { headers: { [version === 1 ? 'X-Payment' : 'Payment-Signature']: encoded } };
   };
@@ -851,6 +852,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const recoveringNonce = '0x' + '6'.repeat(64);
   let receiptAvailable = false;
   let newCompanies = 0;
+  let firstNumber = '01234567';
   const dailySearches = [];
   let removeCompanies = false;
   const startedAt = Date.now();
@@ -882,7 +884,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
     const town = params.get('location');
     if (town === 'emptytown') return new Response(null, { status: 404 });
     if (removeCompanies) return new Response(null, { status: 404 });
-    const row = { company_number: '01234567', company_name: 'EXAMPLE',
+    const row = { company_number: firstNumber, company_name: 'EXAMPLE',
       date_of_creation: day, company_status: 'active', sic_codes: ['62012'], registered_office_address: { locality: town },
     };
     const items = [row, ...Array.from({ length: newCompanies }, (_, i) => ({ ...row, company_number: String(1234568 + i).padStart(8, '0') }))];
@@ -1055,6 +1057,25 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const dailyPoll = await call(daily + '&since=' + dailyBody.next_since);
   assert.equal(dailyPoll.status, 200);
   assert.equal((await dailyPoll.json()).changed, false);
+
+  newCompanies = 499;
+  const maxDaily = daily.replace('62012,62020', '62012');
+  const full = await call(maxDaily, await authHeader('ab', 2, 750000n));
+  assert.equal(full.status, 200);
+  const fullBody = await full.json();
+  assert.equal(fullBody.companies.length, 500);
+  assert.equal(fullBody.next_since.length, 5043);
+  t.mock.timers.tick(301_000);
+  firstNumber = '01234566';
+  const maxPoll = maxDaily + '&since=' + fullBody.next_since;
+  const maxQuote = await call(maxPoll);
+  assert.equal(maxQuote.status, 402);
+  const maxOffer = JSON.parse(Buffer.from(maxQuote.headers.get('Payment-Required'), 'base64'));
+  const maxPayment = await authHeader('bc', 2, 750000n, maxOffer);
+  assert.ok(maxPayment.headers['Payment-Signature'].length < 16 * 1024);
+  const refreshed = await call(maxPoll, maxPayment);
+  assert.equal(refreshed.status, 200);
+  assert.ok(refreshed.headers.has('Payment-Response'));
 });
 
 test('a payment for a pre-x402 Tempo challenge seeds dedupe after x402 is enabled', async (t) => {

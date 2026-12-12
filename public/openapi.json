@@ -3046,7 +3046,7 @@
             "description": "Copy next_since from your last results response for the same normalized filter, including limit. Send without credentials. If there are no new company numbers in the current result, get a free 200 with changed=false. If there are new companies, the usual 402 flow applies. Invalid or wrong-filter cursors get 400.",
             "schema": {
               "type": "string",
-              "maxLength": 7543
+              "maxLength": 5043
             }
           },
           {
