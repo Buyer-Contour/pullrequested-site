@@ -5,6 +5,7 @@ import { listDailyCounts } from './follow-on-stats.mjs';
 import { paidRouteId } from './next-routes.mjs';
 import { ignoredPaymentPayers } from './payment-alerts.mjs';
 import { classifyPayer } from './payer-classifications.mjs';
+import { operatorForPayer } from './payer-funding.mjs';
 
 export const outsidePayerStatsPath = '/api/internal/outside-payer-stats';
 const dayMs = 86_400_000;
@@ -28,7 +29,7 @@ function normalizedQuery(route, scope) {
   return address ? address[1].toLowerCase() : query;
 }
 
-export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, time, transaction, docsExample, referralTag }) {
+export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, debitWallets, time, transaction, docsExample, referralTag }) {
   const now = Date.now();
   time ??= now;
   const route = routes.get(scope?.split(':', 1)[0]) ?? paidRouteId(scope);
@@ -48,6 +49,7 @@ export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wall
     kv.put(callPrefix + date + ':' + ts.slice(11) + ':' + crypto.randomUUID(), {
       route, payer: wallets.length === 1 ? wallets[0] : null,
       ...(kind === 'prepaid' && { buyer_id: id, funding_wallets: wallets }),
+      ...(debitWallets && { debit_wallets: debitWallets }),
       query_hash: hash(normalizedQuery(route, scope)),
       ts, outside, ...(transaction && { tx: transaction }), ...(docsExample && { docs_example: true }),
       ...(changePoll && { change_poll: true }), ...(referralTag && { referral_tag: referralTag }),
@@ -113,6 +115,38 @@ export function expireOutsidePayers(storage, now = Date.now()) {
 
 function walletsFor({ payer, funding_wallets }) {
   return funding_wallets ?? (payer ? [payer] : []);
+}
+
+function operatorStats(dailyCalls, counts, from) {
+  const operators = new Map();
+  let attributed = 0;
+  for (const [date, calls] of dailyCalls) {
+    if (date < from) continue;
+    for (const call of calls.values()) {
+      if (!call.outside) continue;
+      const wallets = new Set((call.debit_wallets ?? walletsFor(call)).map((wallet) => wallet.toLowerCase()));
+      const identities = [...wallets].map(operatorForPayer);
+      const keys = identities.map(({ operator_id, funding_source }) =>
+        funding_source === 'exchange' ? 'exchange:' + operator_id : operator_id);
+      if (new Set(keys).size !== 1) continue;
+      const key = keys[0];
+      if (!operators.has(key)) {
+        operators.set(key, { ...identities[0], member_wallets: new Set(), paid_calls: 0 });
+      }
+      const operator = operators.get(key);
+      for (const wallet of wallets) operator.member_wallets.add(wallet);
+      operator.paid_calls++;
+      attributed++;
+    }
+  }
+  const paid_calls = counts.reduce((total, row) => total + row.paid_calls, 0);
+  return {
+    outside_operators: operators.size,
+    paid_calls,
+    unattributed_paid_calls: paid_calls - attributed,
+    operators: [...operators.values()].sort((a, b) => a.operator_id.localeCompare(b.operator_id))
+      .map((operator) => ({ ...operator, member_wallets: [...operator.member_wallets].sort() })),
+  };
 }
 
 function classificationsFor(call) {
@@ -233,7 +267,8 @@ export async function listOutsidePayers(request, storage) {
   const dailyCalls = await readDailyCalls(storage, counts.from, counts.through);
   const sweeps = sweepWallets(dailyCalls, counts.from);
   const stats = { ...counts, classified_counts: classifiedCounts(dailyCalls, counts.counts),
-    ...possibleBuyerCounts(dailyCalls, counts.counts, counts.from, sweeps) };
+    ...possibleBuyerCounts(dailyCalls, counts.counts, counts.from, sweeps),
+    operator_stats: operatorStats(dailyCalls, counts.counts, counts.from) };
   if (!includeCalls) return Response.json(stats, { headers });
   const page = [];
   for (const [date, entries] of dailyCalls) {

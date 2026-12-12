@@ -2425,9 +2425,10 @@ test('outside payer stats count distinct payers and repeats per route and expire
   const response = await request(outsidePayerStatsPath + '?from=2026-01-01&through=2026-01-16', { headers });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
-  const { classified_counts, possible_buyers, ...aggregate } = await response.json();
+  const { classified_counts, possible_buyers, operator_stats, ...aggregate } = await response.json();
   aggregate.counts = aggregateCounts(aggregate.counts);
   assert.equal(classified_counts.find(({ day }) => day === '2026-01-01').unlisted_payers, 2);
+  assert.equal(operator_stats.unattributed_paid_calls, 0);
   assert.deepEqual(aggregate, { from: '2026-01-01', through: '2026-01-16', counts: [
     { day: '2026-01-01', route: 'wallet-check', outside_payers: 2, paid_calls: 2, repeat_payers: 0, repeat_calls: 0 },
     { day: '2026-01-08', route: 'wallet-check', outside_payers: 1, paid_calls: 2, repeat_payers: 1, repeat_calls: 2 },
@@ -2451,8 +2452,79 @@ test('outside payer stats count distinct payers and repeats per route and expire
   const expired = await (await callStats()).json();
   assert.deepEqual(expired.calls.map(({ ts }) => ts.slice(0, 10)), ['2026-01-09', '2026-01-16']);
   assert.equal(expired.classified_counts.find(({ day }) => day === '2026-01-01').unclassifiable_paid_calls, 2);
+  assert.equal(expired.operator_stats.unattributed_paid_calls, 5);
   assert.equal(await db.getAlarm(), Date.parse('2026-01-17T01:00:00Z'));
   assert.equal((await request(outsidePayerStatsPath + '?from=2026-02-30', { headers })).status, 400);
+});
+
+test('outside payer stats group by first Base USDC funder without changing wallet counts', async (t) => {
+  const now = Date.parse('2026-12-09T14:20:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { env, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const headers = { Authorization: 'Bearer test-export-token' };
+  const ledger = env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const audit1 = '0x73cc9400bd9f086d7427d3421d79195a68bb1ea4';
+  const audit2 = '0xaa34bd941511cc82a19878e2efbe0bd7077e1db3';
+  const funder = '0xbf2f1213f47e76f1c1d9b7a536f2cb8b347d59b4';
+  const buy = async (payer, route, event = {}) => {
+    const response = await ledger.fetch('https://results.internal' + legacyFollowOnPath, {
+      method: 'POST', body: JSON.stringify({
+        scope: '/api/mpp/' + route + ':example', payer, receipt: crypto.randomUUID(), ...event,
+      }),
+    });
+    assert.equal(response.status, 204);
+  };
+  await buy(payerCheckExample, 'wallet-check', { time: now - 86_400_000 });
+  await buy(audit1, 'wallet-check');
+  await buy(audit2.toUpperCase(), 'wallet-check');
+  await buy(internalPayer, 'wallet-check');
+  await buy(from, 'fx-rate');
+  await buy('prepaid-1', 'fx-rate', { kind: 'prepaid', funders: [audit1, audit2] });
+  await buy('prepaid-2', 'fx-rate', { kind: 'prepaid', funders: [audit1, from] });
+
+  const path = outsidePayerStatsPath + '?from=2026-12-09';
+  const { counts, operator_stats } = await (await request(path, { headers })).json();
+  assert.equal(counts.find(({ route }) => route === 'wallet-check').outside_payers, 2);
+  assert.deepEqual(operator_stats, { outside_operators: 2, paid_calls: 5, unattributed_paid_calls: 1, operators: [
+    { operator_id: funder, funding_wallet: funder, member_wallets: [audit1, audit2], paid_calls: 3 },
+    { operator_id: 'wallet:' + from, funding_wallet: null, member_wallets: [from], paid_calls: 1 },
+  ] });
+  const detailed = await (await request(path + '&include=calls', { headers })).json();
+  assert.deepEqual(detailed.operator_stats, operator_stats);
+  assert.equal(detailed.calls.length, 6);
+});
+
+test('outside payer stats keep exchange-funded payers separate and label the funding source', async () => {
+  const { env, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const headers = { Authorization: 'Bearer test-export-token' };
+  const ledger = env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const bybitPayer = '0xeda6e1203f26d0e68a0d57c10317ae03a093d776';
+  const buy = async (payer, event = {}) => {
+    const response = await ledger.fetch('https://results.internal' + legacyFollowOnPath, {
+      method: 'POST', body: JSON.stringify({
+        scope: '/api/mpp/wallet-check:example', payer, receipt: crypto.randomUUID(), ...event,
+      }),
+    });
+    assert.equal(response.status, 204);
+  };
+  await buy(payerCheckExample);
+  await buy(dec9AuditPayer.toUpperCase());
+  await buy(payerCheckExample);
+  await buy(bybitPayer);
+  await buy('prepaid-exchange', { kind: 'prepaid', funders: [dec9AuditPayer, payerCheckExample] });
+  const { operator_stats } = await (await request(outsidePayerStatsPath, { headers })).json();
+  const coinbase = '0x4b5c71082d027d16d2a146465d66f9eec11634f6';
+  const bybit = '0x6fa5b6d93e2539caea358518d3fe8f75418e5a1d';
+  const group = (payer, funding_wallet, exchange_label, paid_calls) => ({
+    operator_id: payer, funding_wallet, funding_source: 'exchange', exchange_label, member_wallets: [payer], paid_calls,
+  });
+  assert.deepEqual(operator_stats, { outside_operators: 3, paid_calls: 5, unattributed_paid_calls: 1, operators: [
+    group(dec9AuditPayer, coinbase, 'Coinbase Deposit', 1),
+    group(payerCheckExample, coinbase, 'Coinbase Deposit', 2),
+    group(bybitPayer, bybit, 'Bybit: Hot Wallet 14', 1),
+  ] });
 });
 
 test('outside payer stats use charge time for delayed Tempo receipts, even when they arrive out of order', async (t) => {
@@ -2551,6 +2623,73 @@ test('outside payer stats count only newly charged prepaid calls with known outs
     day: new Date().toISOString().slice(0, 10), route: 'wallet-check',
     outside_payers: 1, paid_calls: 2, repeat_payers: 1, repeat_calls: 1,
   }]);
+});
+
+test('outside payer stats attribute prepaid calls to the operators actually debited', async () => {
+  const { env, dbs, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const accountKey = 'prepaid:account:' + buyer_id;
+  const { kv } = dbs.get('company-payment-ledger');
+  const fundingWallets = [dec9AuditPayer, payerCheckExample];
+  kv.put(accountKey, { ...kv.get(accountKey), balanceUnits: '7000', fundingWallets,
+    funderBalances: { [dec9AuditPayer]: '2000', [payerCheckExample]: '5000' } });
+  const headers = { Authorization: 'Bearer ' + key };
+  const buy = (query) => chargeForResult(new Request(origin + '/api/mpp/wallet-check', { headers }), env, {
+    amount: '0.0015', scope: '/api/mpp/wallet-check:' + query, description: 'Wallet check',
+    result: { snapshot_date: new Date().toISOString().slice(0, 10) },
+  });
+  for (const query of ['first-funder', 'both-funders', 'second-funder']) assert.equal((await buy(query)).status, 200);
+  const account = kv.get(accountKey);
+  assert.deepEqual(account.funderBalances, { [dec9AuditPayer]: '0', [payerCheckExample]: '2500' });
+  assert.deepEqual(account.fundingWallets, fundingWallets);
+
+  const stats = await request(outsidePayerStatsPath, { headers: { Authorization: 'Bearer test-export-token' } });
+  const { operator_stats } = await stats.json();
+  assert.equal(operator_stats.outside_operators, 2);
+  assert.equal(operator_stats.paid_calls, 3);
+  assert.equal(operator_stats.unattributed_paid_calls, 1);
+  assert.deepEqual(operator_stats.operators.map(({ operator_id, member_wallets, paid_calls }) =>
+    [operator_id, member_wallets, paid_calls]), [
+    [dec9AuditPayer, [dec9AuditPayer], 1],
+    [payerCheckExample, [payerCheckExample], 1],
+  ]);
+});
+
+test('outside payer stats attribute legacy prepaid calls only with verified funding from one operator', async () => {
+  const { env, dbs, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const { kv } = dbs.get('company-payment-ledger');
+  const accountKey = 'prepaid:account:' + buyer_id;
+  const account = kv.get(accountKey);
+  delete account.funderBalances;
+  kv.put(accountKey, { ...account, balanceUnits: '10000', fundingWallets: [payerCheckExample] });
+  const seedTopUp = (hash) => kv.put('prepaid:top-up:' + buyer_id + ':' + hash, { log_indices: [0] });
+  const markFundersVerified = (hash) => kv.put('prepaid:top-up-funders:' + buyer_id + ':' + hash, true);
+  const headers = { Authorization: 'Bearer ' + key };
+  const buy = (query) => chargeForResult(new Request(origin + '/api/mpp/wallet-check', { headers }), env, {
+    amount: '0.0015', scope: '/api/mpp/wallet-check:' + query, description: 'Wallet check',
+    result: { snapshot_date: new Date().toISOString().slice(0, 10) },
+  });
+  seedTopUp(tx);
+  assert.equal((await buy('unverified')).status, 200);
+  markFundersVerified(tx);
+  assert.equal((await buy('verified')).status, 200);
+  const secondHash = '0x' + '2'.repeat(64);
+  seedTopUp(secondHash);
+  markFundersVerified(secondHash);
+  const current = kv.get(accountKey);
+  kv.put(accountKey, { ...current, fundingWallets: [payerCheckExample, dec9AuditPayer] });
+  assert.equal((await buy('multiple-operators')).status, 200);
+
+  const stats = await request(outsidePayerStatsPath, { headers: { Authorization: 'Bearer test-export-token' } });
+  const { operator_stats } = await stats.json();
+  assert.equal(operator_stats.outside_operators, 1);
+  assert.equal(operator_stats.paid_calls, 3);
+  assert.equal(operator_stats.unattributed_paid_calls, 2);
+  assert.equal(operator_stats.operators[0].operator_id, payerCheckExample);
+  assert.equal(operator_stats.operators[0].paid_calls, 1);
 });
 
 test('ledger export paginates only the requested purchase or top-up prefix without writes', async (t) => {

@@ -253,15 +253,31 @@ function addFunding(balances, logs) {
 
 function debitFunding(balances, balanceUnits, units) {
   const trackedUnits = Object.values(balances).reduce((sum, amount) => sum + BigInt(amount), 0n);
-  let remaining = BigInt(units) - (BigInt(balanceUnits) - trackedUnits);
-  if (remaining <= 0n) return;
+  const untrackedUnits = BigInt(balanceUnits) - trackedUnits;
+  let remaining = BigInt(units) - untrackedUnits;
+  const wallets = [];
+  if (remaining <= 0n) return wallets;
   for (const [wallet, balance] of Object.entries(balances)) {
     const amount = BigInt(balance);
     const used = amount < remaining ? amount : remaining;
     balances[wallet] = String(amount - used);
+    if (used > 0n) wallets.push(wallet);
     remaining -= used;
     if (!remaining) break;
   }
+  return untrackedUnits === 0n ? wallets : [];
+}
+
+function hasVerifiedFundingHistory(kv, { id, fundingWallets }) {
+  if (!fundingWallets?.length) return false;
+  if (kv.get(fundingBackfillKey) === true) return true;
+  const prefix = topUpPrefix + id + ':';
+  let hasReceipts = false;
+  for (const [key] of kv.list({ prefix })) {
+    if (!kv.get(topUpFundersKey(id, key.slice(prefix.length)))) return false;
+    hasReceipts = true;
+  }
+  return hasReceipts;
 }
 
 async function backfillFundingWallets(storage, verifyDeposit) {
@@ -503,8 +519,10 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     if (free) return json(result);
     if (purchased) return error('sample_already_used', 409);
     if (!sample && BigInt(account.balanceUnits) < BigInt(units)) return error('insufficient_prepaid_balance', 402);
+    let debitWallets;
     if (!sample) {
-      if (account.funderBalances) debitFunding(account.funderBalances, account.balanceUnits, units);
+      debitWallets = account.funderBalances ? debitFunding(account.funderBalances, account.balanceUnits, units) : [];
+      if (!debitWallets.length && hasVerifiedFundingHistory(kv, account)) debitWallets = undefined;
       account.balanceUnits = String(BigInt(account.balanceUnits) - BigInt(units));
       kv.put(accountKey, account);
     }
@@ -513,12 +531,12 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     kv.put(key, { scope, result, receipt });
     if (orderKey) kv.put(orderKey, { paid: true, result, prepaidReceipt: receipt });
     if (!sample) event = {
-      rail: 'prepaid_debit', scope, receipt, units, funders: account.fundingWallets, query: result.filter, companies: result.companies,
+      rail: 'prepaid_debit', scope, receipt, units, funders: account.fundingWallets, debitWallets, query: result.filter, companies: result.companies,
     };
     return json(result, 200, { 'Prepaid-Receipt': receipt });
   });
   if (event) {
-    recordPurchase?.(id, event.funders);
+    recordPurchase?.(id, event.funders, event.debitWallets);
     notify?.(event);
   }
   return response;
