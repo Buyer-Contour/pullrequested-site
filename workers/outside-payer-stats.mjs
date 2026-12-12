@@ -5,7 +5,7 @@ import { listDailyCounts } from './follow-on-stats.mjs';
 import { paidRouteId } from './next-routes.mjs';
 import { ignoredPaymentPayers } from './payment-alerts.mjs';
 import { classifyPayer } from './payer-classifications.mjs';
-import { firstFundingWallet } from './payer-funding.mjs';
+import { operatorForPayer } from './payer-funding.mjs';
 
 export const outsidePayerStatsPath = '/api/internal/outside-payer-stats';
 const dayMs = 86_400_000;
@@ -124,14 +124,15 @@ function operatorStats(dailyCalls, counts, from) {
     for (const call of calls.values()) {
       if (!call.outside) continue;
       const wallets = new Set(walletsFor(call).map((wallet) => wallet.toLowerCase()));
-      const funders = new Set([...wallets].map(firstFundingWallet));
-      const fundingWallet = funders.size === 1 ? [...funders][0] : null;
-      if (!fundingWallet && wallets.size !== 1) continue;
-      const operatorId = fundingWallet ?? 'wallet:' + [...wallets][0];
-      if (!operators.has(operatorId)) {
-        operators.set(operatorId, { operator_id: operatorId, funding_wallet: fundingWallet, member_wallets: new Set(), paid_calls: 0 });
+      const identities = [...wallets].map(operatorForPayer);
+      const keys = identities.map(({ operator_id, funding_source }) =>
+        funding_source === 'exchange' ? 'exchange:' + operator_id : operator_id);
+      if (new Set(keys).size !== 1) continue;
+      const key = keys[0];
+      if (!operators.has(key)) {
+        operators.set(key, { ...identities[0], member_wallets: new Set(), paid_calls: 0 });
       }
-      const operator = operators.get(operatorId);
+      const operator = operators.get(key);
       for (const wallet of wallets) operator.member_wallets.add(wallet);
       operator.paid_calls++;
       attributed++;
@@ -142,10 +143,8 @@ function operatorStats(dailyCalls, counts, from) {
     outside_operators: operators.size,
     paid_calls,
     unattributed_paid_calls: paid_calls - attributed,
-    operators: [...operators.keys()].sort().map((id) => {
-      const operator = operators.get(id);
-      return { ...operator, member_wallets: [...operator.member_wallets].sort() };
-    }),
+    operators: [...operators.values()].sort((a, b) => a.operator_id.localeCompare(b.operator_id))
+      .map((operator) => ({ ...operator, member_wallets: [...operator.member_wallets].sort() })),
   };
 }
 

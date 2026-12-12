@@ -2495,6 +2495,38 @@ test('outside payer stats group by first Base USDC funder without changing walle
   assert.equal(detailed.calls.length, 6);
 });
 
+test('outside payer stats keep exchange-funded payers separate and label the funding source', async () => {
+  const { env, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const headers = { Authorization: 'Bearer test-export-token' };
+  const ledger = env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const bybitPayer = '0xeda6e1203f26d0e68a0d57c10317ae03a093d776';
+  const buy = async (payer, event = {}) => {
+    const response = await ledger.fetch('https://results.internal' + legacyFollowOnPath, {
+      method: 'POST', body: JSON.stringify({
+        scope: '/api/mpp/wallet-check:example', payer, receipt: crypto.randomUUID(), ...event,
+      }),
+    });
+    assert.equal(response.status, 204);
+  };
+  await buy(payerCheckExample);
+  await buy(dec9AuditPayer.toUpperCase());
+  await buy(payerCheckExample);
+  await buy(bybitPayer);
+  await buy('prepaid-exchange', { kind: 'prepaid', funders: [dec9AuditPayer, payerCheckExample] });
+  const { operator_stats } = await (await request(outsidePayerStatsPath, { headers })).json();
+  const coinbase = '0x4b5c71082d027d16d2a146465d66f9eec11634f6';
+  const bybit = '0x6fa5b6d93e2539caea358518d3fe8f75418e5a1d';
+  const group = (payer, funding_wallet, exchange_label, paid_calls) => ({
+    operator_id: payer, funding_wallet, funding_source: 'exchange', exchange_label, member_wallets: [payer], paid_calls,
+  });
+  assert.deepEqual(operator_stats, { outside_operators: 3, paid_calls: 5, unattributed_paid_calls: 1, operators: [
+    group(dec9AuditPayer, coinbase, 'Coinbase Deposit', 1),
+    group(payerCheckExample, coinbase, 'Coinbase Deposit', 2),
+    group(bybitPayer, bybit, 'Bybit: Hot Wallet 14', 1),
+  ] });
+});
+
 test('outside payer stats use charge time for delayed Tempo receipts, even when they arrive out of order', async (t) => {
   const beforeMidnight = Date.parse('2026-01-01T23:59:59Z');
   const afterMidnight = beforeMidnight + 1000;
