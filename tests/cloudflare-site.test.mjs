@@ -58,15 +58,15 @@ test('the compact agent quick start puts the free contest and paid call before f
   assert.ok(tagged.includes('(/llms-full.txt?v=media-1)'));
 });
 
-test('the public ledger includes its current UTC generation date without changing the recorded snapshot', async (t) => {
+test('the public ledger updates as_of and generated_at together on UTC rollover without changing its figures', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-12T23:59:59Z') });
   const snapshot = JSON.parse(await readFile(new URL('../public/ledger.json', import.meta.url), 'utf8'));
   const response = await get('/ledger.json');
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
-  assert.deepEqual(await response.json(), { ...snapshot, generated_at: '2026-12-12' });
+  assert.deepEqual(await response.json(), { ...snapshot, as_of: '2026-12-12', generated_at: '2026-12-12' });
   t.mock.timers.tick(1000);
-  assert.equal((await (await get('/ledger.json')).json()).generated_at, '2026-12-13');
+  assert.deepEqual(await (await get('/ledger.json')).json(), { ...snapshot, as_of: '2026-12-13', generated_at: '2026-12-13' });
   assert.equal(await (await get('/ledger.json', { method: 'HEAD' })).text(), '');
 });
 
