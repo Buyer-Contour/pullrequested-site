@@ -427,7 +427,7 @@ curl -i 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&amp;rivals=
       <section class="notes-section notes-prose" aria-labelledby="x402-check">
         <p class="eyebrow">Free diagnostic</p>
         <h2 id="x402-check">Check an x402 listing.</h2>
-        <p>Use the <a href="/x402-check/">free listing checker</a> or send JSON containing a public HTTPS API URL. The checker strips query parameters and fragments, sends an unauthenticated GET without following redirects, validates x402 v1 and v2 offers, and matches the bare path in Coinbase Bazaar for the offer’s payment recipients.</p>
+        <p>Use the <a href="/x402-check/">free listing checker</a> or send JSON containing a public HTTPS API URL. The <code>https://</code> prefix is optional. The checker strips query parameters and fragments, sends an unauthenticated GET without following redirects, validates x402 v1 and v2 offers, and matches the bare path in Coinbase Bazaar for the offer’s payment recipients.</p>
         <pre><code>curl -sS https://phantompipe.com/tools/x402-check \
   -H 'Content-Type: application/json' \
   -d '{"url":"https://phantompipe.com/api/mpp/uk-new-companies"}'</code></pre>
