@@ -376,7 +376,7 @@ The receipt schema in [offer.json](https://phantompipe.com/offer.json) puts `gap
 
 [Receipts and samples](https://phantompipe.com/receipts/): Dated delivery ledger, anonymized case notes, and redacted examples of delivered work.
 
-[ledger.json](/ledger.json): $0 USD in revenue from outside buyers, test payments only, and 0 outside-buyer jobs agreed / 0 completed.
+[ledger.json](/ledger.json): $0 USD in revenue from outside buyers, payments only from tests, graders and verifiers, and 0 outside-buyer jobs agreed / 0 completed.
 
 ## Services and quoting
 

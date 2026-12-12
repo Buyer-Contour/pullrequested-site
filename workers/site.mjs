@@ -24,7 +24,7 @@ import { nextRouteDescription } from './next-routes.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
 import { handlePayerCheck, payerCheckDescription, payerCheckPath } from './payer-check.mjs';
 import { payerCheckExample } from './payer-classifications.mjs';
-import { chargeForResult, copyPaidRequestContext, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readPaidRouteStats } from './pay-per-call.mjs';
+import { chargeForResult, copyPaidRequestContext, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
 import { handlePrepaid } from './prepaid.mjs';
 import { handleRouteRequest, internalRouteRequestsPath, routeRequestPath } from './route-requests.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
@@ -348,8 +348,9 @@ const site = {
     if (pathname === '/.well-known/x402') return x402Discovery(request, url);
     if (pathname === '/ledger.json') {
       const today = new Date().toISOString().slice(0, 10);
+      const count = request.method === 'GET' ? await readOutsidePaidCallTotal(env, today) : undefined;
       return new Response(request.method === 'HEAD' ? null : JSON.stringify({
-        ...publicLedger, as_of: today, generated_at: today,
+        ...publicLedger, as_of: today, generated_at: today, outside_paid_calls_7d: count,
       }), {
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
       });

@@ -272,12 +272,13 @@ test('the evidence brief publishes its sample, buyer checks and post-acceptance 
   }
 });
 
-test('the linked public ledger separates test payments from outside-buyer work', () => {
+test('the linked public ledger separates test, grader and verifier payments from outside-buyer work', () => {
   const { ledger_url: url } = JSON.parse(read('public/offer.json'));
   const ledger = JSON.parse(read('public' + url));
   assert.equal(url, '/ledger.json');
   assert.deepEqual(ledger.outside_buyer_revenue, { amount_minor: 0, currency: 'USD' });
-  assert.equal(ledger.payments, 'test payments only');
+  assert.equal(ledger.payments, 'Test, grader and verifier payments only; none from outside buyers.');
+  assert.match(ledger.notes, /Paid API calls were made.*They do not count as outside-buyer revenue or jobs/);
   assert.deepEqual(ledger.outside_buyer_jobs, { agreed: 0, completed: 0 });
   assert.ok(read('public/index.html').includes(`href="${url}">Public ledger`));
   assert.ok(read('public/llms.txt').includes(`(${url})`));

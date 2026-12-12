@@ -6,7 +6,7 @@ import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
 import { followOnStatsPath, legacyFollowOnPath, listFollowOns, recordFollowOn } from './follow-on-stats.mjs';
 import { docsExampleRequests, exampleDiscovery } from './docs-example-queries.mjs';
 import { paidNext, paidRouteId } from './next-routes.mjs';
-import { expireOutsidePayers, listOutsidePayers, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
+import { expireOutsidePayers, listOutsidePayers, outsidePaidCallTotal, outsidePaidCallTotalPath, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
 import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
@@ -24,6 +24,7 @@ const upstreamRequestsPerMinute = 80;
 export const ledgerExportPath = '/api/internal/ledger-export';
 export const routeHealthStoragePath = '/route-health';
 const routeHealthProbes = new WeakMap();
+const outsidePaidCallTotals = new WeakMap();
 const ledgerExportPrefixes = new Set(['purchase:', 'prepaid:top-up:', 'prepaid:purchase:', prepaidRefundPrefix]);
 const ledgerExportPageSize = 10;
 const json = (body, status = 200, headers = {}) => Response.json(body, {
@@ -72,6 +73,34 @@ export async function readPaidRouteStats(request, env) {
     return await env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName).fetch(url.toString());
   } catch {
     return json({ error: pathname === followOnStatsPath ? 'follow_on_stats_unavailable' : 'outside_payer_stats_unavailable' }, 503);
+  }
+}
+
+export async function readOutsidePaidCallTotal(env, today) {
+  const namespace = env.PAY_PER_CALL_STATE;
+  if (!namespace) return;
+  const cached = outsidePaidCallTotals.get(namespace);
+  const now = Date.now();
+  if (cached?.day === today && cached.until > now) return cached.count;
+  const entry = { day: today, until: now + 60_000, count: undefined };
+  outsidePaidCallTotals.set(namespace, entry);
+  const read = async () => {
+    const response = await namespace.getByName(payPerCallLedgerName).fetch('https://results.internal' + outsidePaidCallTotalPath);
+    if (!response.ok) return;
+    const { through, paid_calls } = await response.json();
+    if (through === today && Number.isSafeInteger(paid_calls) && paid_calls >= 0) return paid_calls;
+  };
+  let timer;
+  try {
+    entry.count = await Promise.race([
+      read(),
+      new Promise((resolve) => { timer = setTimeout(resolve, 200); }),
+    ]);
+    return entry.count;
+  } catch {
+    return;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -593,6 +622,7 @@ export class PayPerCallLedger {
     if (path === ledgerExportPath) return exportLedgerPage(request, this.storage);
     if (path === followOnStatsPath) return listFollowOns(request, this.storage);
     if (path === outsidePayerStatsPath) return listOutsidePayers(request, this.storage);
+    if (path === outsidePaidCallTotalPath) return json(outsidePaidCallTotal(this.storage));
     if (path === internalRouteRequestsPath) return handleRouteRequestsStorage(request, this.storage);
     if (request.method === 'GET' && (path === walletCheckReportIdPath || path.startsWith(walletCheckReportPath))) {
       return walletCheckReportResponse(this.storage, url);

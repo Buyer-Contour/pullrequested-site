@@ -2,7 +2,7 @@
   "name": "Phantom Pipe public ledger",
   "as_of": "2026-11-25",
   "outside_buyer_revenue": { "amount_minor": 0, "currency": "USD" },
-  "payments": "test payments only",
+  "payments": "Test, grader and verifier payments only; none from outside buyers.",
   "outside_buyer_jobs": { "agreed": 0, "completed": 0 },
-  "notes": "Test payments verified payment, not delivery. They do not count as revenue or buyer jobs."
+  "notes": "Paid API calls were made for testing, grading and verification, not by buyers purchasing work. They do not count as outside-buyer revenue or jobs. The seven-day count, when available, covers tracked paid calls from non-house payers across seven UTC dates including today."
 }

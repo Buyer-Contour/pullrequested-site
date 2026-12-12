@@ -70,6 +70,17 @@ test('the public ledger updates as_of and generated_at together on UTC rollover 
   assert.equal(await (await get('/ledger.json', { method: 'HEAD' })).text(), '');
 });
 
+test('the public ledger still returns its figures when paid-call stats are unavailable', async () => {
+  const request = new Request(origin + '/ledger.json');
+  const response = await site.fetch(request, { ...env, PAY_PER_CALL_STATE: {
+    getByName: () => ({ fetch: async () => { throw new Error('ledger storage unavailable'); } }),
+  } });
+  assert.equal(response.status, 200);
+  const ledger = await response.json();
+  assert.equal(ledger.outside_buyer_revenue.amount_minor, 0);
+  assert.equal(Object.hasOwn(ledger, 'outside_paid_calls_7d'), false);
+});
+
 test('successful tagged page GETs log the tag and path without other query parameters', async (t) => {
   const log = t.mock.method(console, 'log', () => {});
   const bar = await get('/prism-bar?r=mb-69b940de&extra=ignored');

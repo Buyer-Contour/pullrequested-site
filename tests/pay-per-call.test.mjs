@@ -1488,9 +1488,10 @@ function storage() {
       get: (key) => structuredClone(values.get(key)),
       put: (key, value) => values.set(key, structuredClone(value)),
       delete: (key) => values.delete(key),
-      *list({ prefix, startAfter, limit }) {
+      *list({ prefix = '', start, startAfter, end, limit }) {
         const keys = [...values.keys()].sort()
-          .filter((key) => key.startsWith(prefix) && (!startAfter || key > startAfter)).slice(0, limit);
+          .filter((key) => key.startsWith(prefix) && (!start || key >= start) &&
+            (!startAfter || key > startAfter) && (!end || key < end)).slice(0, limit);
         for (const key of keys) yield [key, structuredClone(values.get(key))];
       },
     },
@@ -2410,6 +2411,27 @@ function aggregateCounts(counts) {
   return counts.map(({ possible_buyer_payers, possible_buyer_calls, possible_buyer_repeat_payers, possible_buyer_repeat_calls,
     ...count }) => count);
 }
+
+test('public ledger reports only the seven UTC days of aggregate paid calls and caches the count', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-12T12:00:00Z') });
+  const { dbs, env, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  await request(outsidePayerStatsPath, { headers: { Authorization: 'Bearer test-export-token' } });
+  const [db] = dbs.values();
+  for (const [date, paid_calls] of [['2026-12-05', 10], ['2026-12-06', 2], ['2026-12-12', 3], ['2026-12-13', 20]]) {
+    db.kv.put('outside-payers:count:' + date + ':weather', { day: date, route: 'weather', paid_calls });
+  }
+  const list = t.mock.method(db.kv, 'list');
+  assert.equal(await (await request('/ledger.json', { method: 'HEAD' })).text(), '');
+  assert.equal(list.mock.callCount(), 0);
+  const ledger = await (await request('/ledger.json')).json();
+  assert.equal(ledger.outside_paid_calls_7d, 5);
+  assert.equal((await (await request('/ledger.json')).json()).outside_paid_calls_7d, 5);
+  assert.equal(list.mock.callCount(), 1);
+  assert.deepEqual(list.mock.calls[0].arguments, [{ start: 'outside-payers:count:2026-12-06:', end: 'outside-payers:count:2026-12-13:' }]);
+  env.ASSETS = { fetch: async () => new Response(null, { status: 404 }) };
+  assert.equal((await request('/outside-paid-call-total')).status, 404);
+});
 
 test('outside payer stats count distinct payers and repeats per route and expire payer digests', async (t) => {
   const start = Date.parse('2026-01-01T23:59:59Z');
