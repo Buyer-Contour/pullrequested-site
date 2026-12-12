@@ -291,6 +291,25 @@ test('free x402 checker assumes HTTPS for hostnames with or without an exact pat
   assert.deepEqual(keys, ['x402-check:192.0.2.1', 'x402-check:192.0.2.1']);
 });
 
+test('free x402 checker normalizes scheme-free international hostnames and explicit default ports', async (t) => {
+  const targets = [];
+  t.mock.method(globalThis, 'fetch', async (target) => {
+    targets.push(target);
+    return new Response(null, { status: 404 });
+  });
+  for (const [url, expected] of [
+    ['bücher.de/api', 'https://xn--bcher-kva.de/api'],
+    ['example.com:443/api', 'https://example.com/api'],
+  ]) {
+    const response = await get('/tools/x402-check', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).url, expected);
+  }
+  assert.deepEqual(targets, ['https://xn--bcher-kva.de/api', 'https://example.com/api']);
+});
+
 test('free x402 checker enforces its rate limit before outbound checks', async (t) => {
   t.mock.method(globalThis, 'fetch', () => assert.fail('Rate-limited requests must not fetch'));
   const response = await site.fetch(new Request(origin + '/tools/x402-check', {

@@ -20,7 +20,7 @@ export async function handleX402Check(request, env, fetcher = fetch) {
     return json({ error: 'Send a JSON object with a public API URL in the url field.' }, 400);
   }
   let input = payload?.url;
-  if (typeof input === 'string' && /^[a-z0-9.-]+(?:[/?#]|$)/i.test(input.trim())) {
+  if (typeof input === 'string' && /^[^\s:/?#\\@]+(?::[0-9]+)?(?:[/?#]|$)/.test(input.trim())) {
     input = 'https://' + input.trim();
   }
   const urlInput = bareUrl(input);
