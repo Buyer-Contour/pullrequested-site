@@ -319,7 +319,7 @@ async function charge(request, env, {
   sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
   oncePerOrder = false, perPayment = false,
   recoverX402 = false, replaySnapshot, perBlock = false, challengeMetadata,
-  allowPrepaid = true,
+  allowPrepaid = true, checkLookup,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -461,6 +461,8 @@ async function charge(request, env, {
           docsExample: terms.docsExample, ...attribution }, snapshot: replaySnapshot });
       if (existing.status !== 404) return existing;
     }
+    const blocked = await checkLookup?.();
+    if (blocked) return blocked;
     const probe = routeHealthProbes.get(request);
     const quote = amountForResult && !discoveryOnly && !sample && !probe
       ? env.PAY_PER_CALL_STATE.getByName('quote:' + scope) : null;

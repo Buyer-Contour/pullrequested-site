@@ -78,8 +78,14 @@ export async function handleUkCompanies(request, env) {
     free: (result) => result.companies.length === 0 || Boolean(previous && unchanged(tagsFor(result))),
     docsUrl: 'https://phantompipe.com/docs/#uk-new-companies', supportsSample: true, discovery: companiesDiscovery,
     browserPaywall: wantsHtml ? renderCompanyPaywall : (response) => response,
+    checkLookup: async () => {
+      const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+      if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: ip })).success) {
+        return fail('company_lookup_rate_limited', 429, null, { 'Retry-After': '60' });
+      }
+    },
     result: async () => {
-      const result = await lookup(request, env, query, scope);
+      const result = await lookup(env, query, scope);
       return sample && limit > defaultCompanyLimit && !(result instanceof Response)
         ? { ...result, companies: result.companies.slice(0, defaultCompanyLimit) } : result;
     },
@@ -99,11 +105,7 @@ export async function handleUkCompanies(request, env) {
     ? renderCompanyResults(withCursor) : withCursor;
 }
 
-async function lookup(request, env, query, scope) {
-  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-  if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: ip })).success) {
-    return fail('company_lookup_rate_limited', 429, null, { 'Retry-After': '60' });
-  }
+async function lookup(env, query, scope) {
   const now = Date.now();
   const cache = env.PAY_PER_CALL_STATE.getByName('cache:' + new Date(now).toISOString().slice(0, 10) + ':' + scope);
   const cached = await cache.fetch('https://results.internal/');

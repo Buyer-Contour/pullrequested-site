@@ -311,7 +311,8 @@ test('an upstream redirect is not followed and logs only the status and error cl
 
 test('exact multi-town query prices the capped result per company and paid retries return the same sanitized snapshot', async (t) => {
   let receiptWrites = 0;
-  const call = client({ failReceiptWrite: () => ++receiptWrites === 1 });
+  let lookupAllowed = true;
+  const call = client({ failReceiptWrite: () => ++receiptWrites === 1, limit: async () => ({ success: lookupAllowed }) });
   const queried = [];
   let challenge;
   let rpcCalls = 0;
@@ -354,6 +355,12 @@ test('exact multi-town query prices the capped result per company and paid retri
   const offered = await call();
   assert.equal(offered.status, 402);
   assert.deepEqual(queried.sort(), ['birmingham', 'london', 'manchester']);
+  lookupAllowed = false;
+  const limited = await call();
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get('Retry-After'), '60');
+  assert.equal(limited.headers.get('WWW-Authenticate'), null);
+  assert.equal(queried.length, 3);
   challenge = Challenge.fromResponse(offered);
   assert.equal(challenge.request.amount, '15000');
   assert.equal(challenge.request.currency.toLowerCase(), tempoOusd);
