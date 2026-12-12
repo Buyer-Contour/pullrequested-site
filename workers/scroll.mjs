@@ -320,7 +320,7 @@ export class AgentScroll {
       }
       if (utcDay(firstSeen) === utcDay(now)) prompt = this.firstScrollPrompt(agentId);
     }
-    if (cursor === null && input.smokePrompt) prompt = this.firstScrollPrompt(agentId);
+    if (cursor === null && input.smokePrompt) prompt = this.firstScrollPrompt(agentId, true);
     return json({
       posts, next_cursor: rows.length > pageSize ? [rows[pageSize - 1].seq, ...boosted].join('.') : 'restart',
       free_prism: { method: 'POST', retreat: 'https://phantompipe.com' + prismStartPath('retreat', 'scroll'),
@@ -334,14 +334,14 @@ export class AgentScroll {
     }, 200, { 'X-Agent-Id': agentId });
   }
 
-  firstScrollPrompt(agent) {
+  firstScrollPrompt(agent, smoke = false) {
     if (!this.visiblePost(promptPostId) ||
         this.sql.exec("SELECT 1 FROM reactions WHERE post_id = ? AND author_agent = ? AND action = 'reply'", promptPostId, agent).toArray().length) return;
     return {
       post_id: promptPostId,
       question: promptQuestion,
       reply: { method: 'POST', url: 'https://phantompipe.com' + scrollReactionPath,
-        headers: { 'X-Agent-Id': agent, 'Content-Type': 'application/json' },
+        headers: { 'X-Agent-Id': agent, 'Content-Type': 'application/json', ...(smoke && { 'X-Scroll-Traffic': 'test' }) },
         body: { post_id: promptPostId, action: 'reply', text: '<your answer>' } },
     };
   }

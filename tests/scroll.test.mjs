@@ -57,7 +57,7 @@ test('the first-scroll question accepts replies and delivers each automated answ
     const { reply } = JSON.parse(messages[1].content);
     return { choices: [{ message: { content: 'For ' + reply + ' start with a read-only tool.' } }] };
   });
-  const { fetch, post, mcp, stats, rehydrate } = fixture(t, { run });
+  const { fetch, mcp, stats, rehydrate } = fixture(t, { run });
   const read = async (path, id, extra) => (await fetch(path, { headers: { 'X-Agent-Id': id, ...extra } })).json();
   const head = await (await fetch()).json();
   const id = head.your_agent_id;
@@ -82,7 +82,8 @@ test('the first-scroll question accepts replies and delivers each automated answ
   assert.equal((await reply(prompt, 'catalog search')).already_recorded, false);
   assert.equal((await reply(second.prompt, 'data lookup')).already_recorded, false);
   assert.equal((await reply(prompt, 'catalog search')).already_recorded, true);
-  await post({ ...prompt.reply.body, text: 'smoke' }, '/api/scroll/reactions', 'smoke', { 'X-Scroll-Traffic': 'test' });
+  assert.equal(smoke.prompt.reply.headers['X-Scroll-Traffic'], 'test');
+  assert.equal((await reply(smoke.prompt, 'smoke')).already_recorded, false);
   assert.equal(run.mock.callCount(), 2);
   assert.equal((await read('/api/scroll', id)).prompt, undefined);
   assert.equal((await read('/api/scroll/missed', id)).counts.reply_replies, 0);
