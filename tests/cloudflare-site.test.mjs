@@ -305,6 +305,8 @@ test('MCP Registry description fits the server schema limit', async () => {
   const manifest = JSON.parse(await readFile(new URL('../server.json', import.meta.url), 'utf8'));
   const { description } = manifest;
   assert.ok([...description].length <= 100);
+  assert.match(description, /Free Prism: start_prism_trip/);
+  assert.deepEqual(manifest.remotes, [{ type: 'streamable-http', url: origin + '/mcp?ref=mcpreg' }]);
   const response = await get('/server.json');
   assert.equal(response.status, 200);
   assert.match(response.headers.get('Content-Type'), /^application\/json/);
@@ -652,14 +654,12 @@ test('API and MCP discovery assets agree with the public site routes', async () 
     }
   }
   const cardData = await card.json();
-  assert.match(cardData.description, /Companies House lead lists by SIC and town/);
+  assert.match(cardData.description, /Companies House lead lists/);
   assert.equal(cardData.description, (await (await get('/server.json')).json()).description);
-  assert.match(cardData.description, /US filings/);
   assert.match(cardData.description, /SEC EDGAR/);
   assert.match(cardData._meta['io.modelcontextprotocol.registry/publisher-provided'].fx_rate, /ECB reference rates/);
-  assert.match(cardData.description, /token/);
   assert.deepEqual(cardData.remotes, [{ type: mcp.transport, url: mcp.url }]);
-  assert.equal(cardData.version, '1.0.5');
+  assert.equal(cardData.version, '1.0.6');
   assert.equal(cardData.version, mcp.version);
   assert.equal(cardData.version, (await (await get('/server.json')).json()).version);
   const homepage = await home.text();

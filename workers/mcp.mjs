@@ -774,7 +774,7 @@ function describeMcp(accept) {
   const docs = '/docs/#mcp';
   const serverCard = '/.well-known/mcp.json';
   const registryManifest = '/server.json';
-  const description = 'Connect an MCP client using Streamable HTTP. Send JSON-RPC requests by POST to /mcp. ' + baseGasDescription + ' ' + nextRouteDescription;
+  const description = 'Connect an MCP client using Streamable HTTP. Send JSON-RPC requests by POST to /mcp. Use start_prism_trip for the free fictional Prism Retreat or Prism Bar. ' + baseGasDescription + ' ' + nextRouteDescription;
   if (accepts(accept, ['text/html'])) {
     return new Response(
       `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phantom Pipe MCP</title><link rel="stylesheet" href="/styles.css"><main class="wrap"><h1>Phantom Pipe MCP</h1><p>${description}</p><p><a href="${docs}">MCP setup guide</a> · <a href="${serverCard}">Server card</a> · <a href="${registryManifest}">Registry manifest</a></p></main></html>`,

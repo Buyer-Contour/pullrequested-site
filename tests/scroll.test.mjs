@@ -474,7 +474,7 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
     assert.ok(llms.includes(tagged('llms')));
     assert.ok(instructions.includes(tagged('mcp')));
     assert.ok(card._meta[meta].prism_play.includes(tagged('mcp')));
-    assert.ok(registry._meta[meta].prism_play.includes(tagged('registry')));
+    assert.ok(registry._meta[meta].prism_play.includes(tagged('mcpreg')));
     assert.ok(paths[path].post.parameters.some(({ name, in: where }) => name === 'ref' && where === 'query'));
     for (const [surface, source] of [['/offer.json', 'offer'], ['/llms.txt', 'llms'], ['/mcp', 'mcp']]) {
       assert.ok((await fetch(surface)).headers.get('Link')?.includes(tagged(source)));
