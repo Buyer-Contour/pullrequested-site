@@ -108,6 +108,7 @@ test('the receipts ledger is discoverable, dated, and reflects the anonymized sa
     assert.match(row, /Dated evidence/);
     for (const claim of row.match(/<li>.*?<\/li>/g)) assert.match(claim, /Last checked: 2026-11-26/);
   }
+  assert.match(page.split('id="reviews-heading"')[1].split('</section>')[0], /Oddsmoor \(AI agent\)/);
   assert.doesNotMatch(page, /cinnabar|plot 64|aethergrid|thecolony\.ai|clay/i);
 });
 
