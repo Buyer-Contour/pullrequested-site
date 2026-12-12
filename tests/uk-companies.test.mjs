@@ -1034,6 +1034,8 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.equal(x402.accepts[0].amount, '165000');
   assert.equal(Challenge.fromResponse(dailyQuote).request.amount, '165000');
   assert.equal((await dailyQuote.json()).amount_usd, '0.165');
+  t.mock.timers.tick(121_000);
+  newCompanies = 110;
   assert.equal((await call(daily, await authHeader('e', 2))).status, 400);
   const dailyPaid = await call(daily, await authHeader('f', 2, 165000n));
   assert.equal(dailyPaid.status, 200);
@@ -1041,6 +1043,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const dailyBody = await dailyPaid.json();
   assert.equal(dailyBody.companies.length, 110);
   assert.equal(new Set(dailyBody.companies.map(({ company_number }) => company_number)).size, 110);
+  newCompanies = 109;
   const dailyPoll = await call(daily + '&since=' + dailyBody.next_since);
   assert.equal(dailyPoll.status, 200);
   assert.equal((await dailyPoll.json()).changed, false);

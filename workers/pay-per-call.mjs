@@ -461,13 +461,28 @@ async function charge(request, env, {
           docsExample: terms.docsExample, ...attribution }, snapshot: replaySnapshot });
       if (existing.status !== 404) return existing;
     }
+    const probe = routeHealthProbes.get(request);
+    const quote = amountForResult && !discoveryOnly && !sample && !probe
+      ? env.PAY_PER_CALL_STATE.getByName('quote:' + scope) : null;
+    const savedQuote = quote ? await quote.fetch('https://results.internal/') : null;
+    let quoted = savedQuote?.ok ? await savedQuote.json() : null;
     if (discoveryOnly) result = {};
+    else if (quoted) result = quoted.result;
     else if (typeof suppliedResult === 'function') result = await suppliedResult();
     if (result instanceof Response) return result;
     result = withFilter(result, filter);
     sourceAt = result.source_retrieved_at ?? null;
-    const isFree = typeof free === 'function' ? free(result) : !!free;
-    const probe = routeHealthProbes.get(request);
+    const freeResult = (value) => typeof free === 'function' ? free(value) : !!free;
+    if (quote && !quoted && !freeResult(result)) {
+      const saved = await quote.fetch('https://results.internal/quote-cache', {
+        method: 'POST', body: JSON.stringify({ result }),
+      });
+      if (!saved.ok) return fail('company_lookup_unavailable', 503);
+      quoted = await saved.json();
+      result = quoted.result;
+      sourceAt = result.source_retrieved_at ?? null;
+    }
+    const isFree = freeResult(result);
     if (probe && !discoveryOnly) probe.result = result;
     if (isFree && !bearer && (!baseProof || free === true)) return json(result);
     if (amountForResult && !isFree && !discoveryOnly) amount = amountForResult(result);
@@ -501,7 +516,7 @@ async function charge(request, env, {
     const { payment } = createPayment(env, pullOnly, !!discoveryOnly);
     const challenge = await payment.charge({
       ...terms, amount, meta: sourceAt === null ? undefined : { source_retrieved_at: sourceAt },
-      expires: new Date(Date.now() + challengeMs),
+      expires: new Date(quoted?.expiresAt ?? Date.now() + challengeMs),
     })(bearer ? new Request(request.url, { method: request.method }) : request);
     if (!discoveryOnly && !probe) {
       const { id } = Challenge.fromResponse(challenge.challenge);
@@ -532,6 +547,7 @@ async function charge(request, env, {
         docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: {
           prepaid: allowPrepaid ? prepaid : null, ...(x402Enabled && { x402: { ...x402Steps, amount } }), mpp,
         },
+        ...(quoted && { quote_expires_at: new Date(quoted.expiresAt).toISOString() }),
         filter: result.filter, snapshot_date: result.snapshot_date, sources: result.sources, ...challengeMetadata,
       });
     if (payInBrowser) {
@@ -698,6 +714,17 @@ export class PayPerCallLedger {
         const saved = { result: snapshot.result, expiresAt };
         this.storage.kv.put('result', saved);
         return json(saved);
+      }
+      if (path === '/quote-cache') {
+        const expiresAt = now + challengeMs;
+        await this.storage.setAlarm(expiresAt);
+        return this.storage.transactionSync(() => {
+          const current = this.storage.kv.get('result');
+          if (current?.expiresAt > now) return json(current);
+          const saved = { result: snapshot.result, expiresAt };
+          this.storage.kv.put('result', saved);
+          return json(saved);
+        });
       }
       const expiresAt = now + (path === '/cache' ? 2 * 60_000 : snapshotMs);
       await this.storage.setAlarm(expiresAt);
