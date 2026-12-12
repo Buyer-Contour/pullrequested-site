@@ -350,7 +350,9 @@ export async function handleBarPlay(request, env, retreat = false) {
   if (request.method === 'GET') {
     if (source && env.PRISM_WORLD) {
       try {
-        await worldCall(env, '/visit', { experience: retreat ? 'retreat' : 'bar', source: trafficSource() });
+        if (await permitted(request, env, 'play-visit')) {
+          await worldCall(env, '/visit', { experience: retreat ? 'retreat' : 'bar', source: trafficSource() });
+        }
       } catch {
         console.warn('prism_visit_unavailable');
       }

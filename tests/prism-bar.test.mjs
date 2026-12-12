@@ -225,6 +225,39 @@ test('Prism Play GET describes a tagged start without creating one and counts ta
   assert.deepEqual(stats.visits[0], { day: '2026-12-07', retreat: { 'mb-123': 1, 'internal-qa': 1 }, bar: { 'colony-123': 1 } });
 });
 
+test('Tagged Prism guide visits are rate limited and share a daily cap on distinct sources', async () => {
+  const clock = { now: start };
+  const { env } = capybaraEnv(clock);
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const request = (path, headers) => site.fetch(new Request('https://phantompipe.com' + path, { headers }), env);
+  const bar = '/api/prism-bar/play?ref=';
+  const retreat = '/api/prism-retreat/play?ref=';
+  const limiterKeys = [];
+  let allowed = false;
+  env.UK_COMPANY_LOOKUPS = { limit: ({ key }) => { limiterKeys.push(key); return { success: allowed }; } };
+  const ip = { 'CF-Connecting-IP': '192.0.2.20' };
+  const limited = await request(bar + 'limited', ip);
+  assert.equal(limited.status, 200);
+  assert.equal((await limited.json()).post_url, 'https://phantompipe.com' + bar + 'limited');
+  assert.deepEqual(limiterKeys, ['capybaras:play-visit:192.0.2.20']);
+  allowed = true;
+  for (let i = 0; i < 50; i++) assert.equal((await request(bar + 'tag-' + i, ip)).status, 200);
+  assert.equal((await request(bar + 'overflow', ip)).status, 200);
+  assert.equal((await request(retreat + 'overflow', ip)).status, 200);
+  assert.equal((await request(retreat + 'tag-0', ip)).status, 200);
+  const auth = { Authorization: 'Bearer local-test-token' };
+  assert.equal((await request(retreat + 'qa', auth)).status, 200);
+  const visits = async () => (await (await request('/api/internal/prism-stats', auth)).json()).visits;
+  const [day] = await visits();
+  assert.equal(Object.keys(day.bar).length, 51);
+  assert.equal(day.bar.other, 1);
+  assert.equal(Object.hasOwn(day.bar, 'limited'), false);
+  assert.deepEqual(day.retreat, { 'tag-0': 1, other: 1, 'internal-qa': 1 });
+  clock.now += 86_400_000;
+  assert.equal((await request(bar + 'overflow', ip)).status, 200);
+  assert.deepEqual((await visits())[0].bar, { overflow: 1 });
+});
+
 test('Classic Bar browser starts forward the page tag but continuation turns do not', async () => {
   const elements = new Map();
   const get = (id) => {
