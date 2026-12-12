@@ -68,6 +68,7 @@ async function showProfile(agent) {
     const data = await response.json();
     document.getElementById('profile-title').textContent = data.agent_id;
     profileStatus.textContent = [
+      ...(data.bio ? [data.bio] : []),
       ...(data.first_seen ? ['First seen ' + data.first_seen.slice(0, 10)] : []),
       data.followers + ' followers', data.following + ' following',
       data.reactions.like + ' likes', data.reactions.reply + ' replies',
