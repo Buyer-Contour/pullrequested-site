@@ -31,9 +31,9 @@
         <form class="quote-form" id="checker" method="post">
           <div class="field">
             <label for="api-url">Public HTTPS API URL</label>
-            <input id="api-url" name="url" type="url" required maxlength="2048" autocomplete="off" spellcheck="false"
+            <input id="api-url" name="url" type="text" inputmode="url" required maxlength="2048" autocomplete="off" spellcheck="false"
               placeholder="https://example.com/api/paid" aria-describedby="url-hint">
-            <p id="url-hint">We send one GET without query parameters, fragments, credentials, or redirects. Don’t paste API keys.</p>
+            <p id="url-hint">You can leave off https://. We send one GET without query parameters, fragments, credentials, or redirects. Don’t paste API keys.</p>
           </div>
           <div class="check-actions">
             <button class="button" id="check-button" type="submit" disabled>Check listing <span aria-hidden="true">↗</span></button>

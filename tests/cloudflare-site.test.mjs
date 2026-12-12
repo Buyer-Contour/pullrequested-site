@@ -264,6 +264,33 @@ test('free x402 checker buckets same-site US filings probes by visitor IP', asyn
   assert.deepEqual(keys, visitorIps.flatMap((ip) => ['x402-check:' + ip, 'us:' + ip]));
 });
 
+test('free x402 checker assumes HTTPS for hostnames with or without an exact path', async (t) => {
+  const targets = [];
+  t.mock.method(globalThis, 'fetch', async (target, init) => {
+    targets.push(target);
+    assert.equal(init.redirect, 'manual');
+    return new Response(null, { status: 404 });
+  });
+  const keys = [];
+  for (const [url, expected] of [
+    ['example.com', 'https://example.com/'],
+    [' example.com/api/paid/?token=strip#strip ', 'https://example.com/api/paid/'],
+  ]) {
+    const response = await site.fetch(new Request(origin + '/tools/x402-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.1' },
+      body: JSON.stringify({ url }),
+    }), { ...env, UK_COMPANY_LOOKUPS: { limit: ({ key }) => {
+      keys.push(key);
+      return { success: true };
+    } } });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).url, expected);
+  }
+  assert.deepEqual(targets, ['https://example.com/', 'https://example.com/api/paid/']);
+  assert.deepEqual(keys, ['x402-check:192.0.2.1', 'x402-check:192.0.2.1']);
+});
+
 test('free x402 checker enforces its rate limit before outbound checks', async (t) => {
   t.mock.method(globalThis, 'fetch', () => assert.fail('Rate-limited requests must not fetch'));
   const response = await site.fetch(new Request(origin + '/tools/x402-check', {
@@ -285,6 +312,8 @@ test('free x402 checker rejects untrusted request formats and unsafe URLs before
   assert.equal(getResponse.headers.get('Allow'), 'POST');
   assert.equal((await get(path, { method: 'POST', body: 'form-input' })).status, 415);
   for (const body of ['invalid JSON', JSON.stringify({ url: 'https://127.0.0.1/' }),
+    ...['127.0.0.1/', 'api.internal/paid', 'example.com:8443/paid', 'user@example.com/paid',
+      'http://example.com/paid', '//example.com/paid', '/api/paid'].map((url) => JSON.stringify({ url })),
     JSON.stringify({ url: 'https://example.com/' + 'a'.repeat(4096) })]) {
     const response = await get(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     assert.equal(response.status, 400);

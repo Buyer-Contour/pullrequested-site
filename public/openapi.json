@@ -768,7 +768,7 @@
                 "properties": {
                   "url": {
                     "type": "string",
-                    "format": "uri",
+                    "description": "Public HTTPS API URL. The https:// prefix is optional.",
                     "maxLength": 2048
                   }
                 }
