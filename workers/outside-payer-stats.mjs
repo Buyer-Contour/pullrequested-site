@@ -5,6 +5,7 @@ import { listDailyCounts } from './follow-on-stats.mjs';
 import { paidRouteId } from './next-routes.mjs';
 import { ignoredPaymentPayers } from './payment-alerts.mjs';
 import { classifyPayer } from './payer-classifications.mjs';
+import { firstFundingWallet } from './payer-funding.mjs';
 
 export const outsidePayerStatsPath = '/api/internal/outside-payer-stats';
 const dayMs = 86_400_000;
@@ -113,6 +114,39 @@ export function expireOutsidePayers(storage, now = Date.now()) {
 
 function walletsFor({ payer, funding_wallets }) {
   return funding_wallets ?? (payer ? [payer] : []);
+}
+
+function operatorStats(dailyCalls, counts, from) {
+  const operators = new Map();
+  let attributed = 0;
+  for (const [date, calls] of dailyCalls) {
+    if (date < from) continue;
+    for (const call of calls.values()) {
+      if (!call.outside) continue;
+      const wallets = new Set(walletsFor(call).map((wallet) => wallet.toLowerCase()));
+      const funders = new Set([...wallets].map(firstFundingWallet));
+      const fundingWallet = funders.size === 1 ? [...funders][0] : null;
+      if (!fundingWallet && wallets.size !== 1) continue;
+      const operatorId = fundingWallet ?? 'wallet:' + [...wallets][0];
+      if (!operators.has(operatorId)) {
+        operators.set(operatorId, { operator_id: operatorId, funding_wallet: fundingWallet, member_wallets: new Set(), paid_calls: 0 });
+      }
+      const operator = operators.get(operatorId);
+      for (const wallet of wallets) operator.member_wallets.add(wallet);
+      operator.paid_calls++;
+      attributed++;
+    }
+  }
+  const paid_calls = counts.reduce((total, row) => total + row.paid_calls, 0);
+  return {
+    outside_operators: operators.size,
+    paid_calls,
+    unattributed_paid_calls: paid_calls - attributed,
+    operators: [...operators.keys()].sort().map((id) => {
+      const operator = operators.get(id);
+      return { ...operator, member_wallets: [...operator.member_wallets].sort() };
+    }),
+  };
 }
 
 function classificationsFor(call) {
@@ -233,7 +267,8 @@ export async function listOutsidePayers(request, storage) {
   const dailyCalls = await readDailyCalls(storage, counts.from, counts.through);
   const sweeps = sweepWallets(dailyCalls, counts.from);
   const stats = { ...counts, classified_counts: classifiedCounts(dailyCalls, counts.counts),
-    ...possibleBuyerCounts(dailyCalls, counts.counts, counts.from, sweeps) };
+    ...possibleBuyerCounts(dailyCalls, counts.counts, counts.from, sweeps),
+    operator_stats: operatorStats(dailyCalls, counts.counts, counts.from) };
   if (!includeCalls) return Response.json(stats, { headers });
   const page = [];
   for (const [date, entries] of dailyCalls) {
