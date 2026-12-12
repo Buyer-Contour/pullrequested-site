@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { Challenge, Credential, Receipt } from 'mppx';
+import { Challenge, Credential, Receipt, Store } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
 import { formatUnits } from 'viem';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
@@ -176,7 +176,9 @@ async function paymentError(response, sourceAt, advertise = false, x402, source,
 function createPayment(env, pullOnly = false, discoveryOnly = false) {
   const config = mppConfig(env);
   if (!config) throw new Error('Missing pay-per-call configuration');
-  const state = discoveryOnly ? null : env.PAYMENTS_STATE.getByName(config.testnet ? 'companies-mpp-moderato' : 'companies-mpp-tempo');
+  // Discovery rejects credentials and never stores a payable snapshot.
+  const store = discoveryOnly ? Store.memory()
+    : paymentStores(env.PAYMENTS_STATE.getByName(config.testnet ? 'companies-mpp-moderato' : 'companies-mpp-tempo')).mpp;
   return {
     config,
     payment: Mppx.create({
@@ -185,7 +187,7 @@ function createPayment(env, pullOnly = false, discoveryOnly = false) {
       methods: [tempo.charge({
         recipient: config.recipient, testnet: config.testnet, currencies: [tempoOusd],
         ...(pullOnly && { supportedModes: ['pull'] }),
-        machineTokenEnabled: false, ...(state && { store: paymentStores(state).mpp }),
+        machineTokenEnabled: false, store,
       })],
     }),
   };

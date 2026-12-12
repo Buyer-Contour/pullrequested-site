@@ -1532,6 +1532,7 @@ function fixture(baseRail) {
 }
 
 test('bare discovery GETs on paid data routes return 402 in parallel without upstream or payment storage', async (t) => {
+  t.mock.getter(globalThis, 'navigator', () => ({ userAgent: 'Cloudflare-Workers' }));
   const { env, request } = fixture();
   const unexpected = t.mock.fn(() => assert.fail('discovery must not call an upstream or Durable Object'));
   const outbound = t.mock.method(globalThis, 'fetch', unexpected);
