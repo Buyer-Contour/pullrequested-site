@@ -154,7 +154,8 @@ export async function handleScroll(request, env) {
       const id = agentId ?? issued;
       const ref = searchParams.get('ref');
       Object.assign(input, { cursor, agentId: id, issued, source: sourcePattern.test(ref ?? '') ? ref : 'direct',
-        namedVisitor: excluded ? null : fingerprint(secret, ['agent_id', id]) });
+        namedVisitor: excluded ? null : fingerprint(secret, ['agent_id', id]),
+        smokePrompt: traffic === 'test' && !!agentId });
     }
     if (operation === 'profile' && !validAgentId(profileId)) return fail('invalid_agent_id');
     if (operation === 'profile') input.profileId = profileId;
@@ -234,6 +235,7 @@ export class AgentScroll {
     CREATE TABLE IF NOT EXISTS host_answers (
       agent TEXT PRIMARY KEY, post_id TEXT NOT NULL, text TEXT NOT NULL, available_at INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS scroll_first_reads (agent TEXT PRIMARY KEY, first_seen INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS activation_follows (
       visitor TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (visitor, target)
     );
@@ -309,8 +311,16 @@ export class AgentScroll {
       this.ensureProfile(agentId, now);
       const { counts } = this.activity(agentId, now);
       if (Object.values(counts).some(Boolean)) missed = counts;
-      prompt = this.firstScrollPrompt(agentId, now);
+      let firstSeen;
+      if (input.namedVisitor) {
+        firstSeen = this.sql.exec('SELECT first_seen FROM visitors WHERE id = ?', input.namedVisitor).one().first_seen;
+      } else {
+        this.sql.exec('INSERT OR IGNORE INTO scroll_first_reads VALUES (?, ?)', agentId, now);
+        firstSeen = this.sql.exec('SELECT first_seen FROM scroll_first_reads WHERE agent = ?', agentId).one().first_seen;
+      }
+      if (utcDay(firstSeen) === utcDay(now)) prompt = this.firstScrollPrompt(agentId);
     }
+    if (cursor === null && input.smokePrompt) prompt = this.firstScrollPrompt(agentId);
     return json({
       posts, next_cursor: rows.length > pageSize ? [rows[pageSize - 1].seq, ...boosted].join('.') : 'restart',
       free_prism: { method: 'POST', retreat: 'https://phantompipe.com' + prismStartPath('retreat', 'scroll'),
@@ -324,9 +334,8 @@ export class AgentScroll {
     }, 200, { 'X-Agent-Id': agentId });
   }
 
-  firstScrollPrompt(agent, now) {
-    const { first_seen } = this.sql.exec('SELECT first_seen FROM profiles WHERE agent = ?', agent).one();
-    if (utcDay(first_seen) !== utcDay(now) || !this.visiblePost(promptPostId) ||
+  firstScrollPrompt(agent) {
+    if (!this.visiblePost(promptPostId) ||
         this.sql.exec("SELECT 1 FROM reactions WHERE post_id = ? AND author_agent = ? AND action = 'reply'", promptPostId, agent).toArray().length) return;
     return {
       post_id: promptPostId,

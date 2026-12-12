@@ -72,7 +72,9 @@ test('the first-scroll question accepts replies and delivers each automated answ
   const second = await call({ agent_id: 'known-id' });
   assert.equal(second.prompt.question, prompt.question);
   await read('/api/scroll', 'non-responder');
-  assert.equal((await read('/api/scroll', 'smoke', { 'X-Scroll-Traffic': 'test' })).prompt, undefined);
+  const smoke = await read('/api/scroll', 'smoke', { 'X-Scroll-Traffic': 'test' });
+  assert.equal(smoke.prompt.question, prompt.question);
+  assert.equal((await read('/api/scroll?cursor=' + smoke.next_cursor, 'smoke', { 'X-Scroll-Traffic': 'test' })).prompt, undefined);
   const reply = async (offer, text) => {
     const { url, method, headers, body } = offer.reply;
     return (await fetch(new URL(url).pathname, { method, headers, body: JSON.stringify({ ...body, text }) })).json();
@@ -99,6 +101,22 @@ test('the first-scroll question accepts replies and delivers each automated answ
   assert.equal((await read('/api/scroll/missed', id)).counts.reply_replies, 0);
   assert.match((await read('/api/scroll/agents/phantompipe.host', id)).bio, /automated/i);
   assert.equal((await (await stats()).json()).first_time_agents, 3);
+});
+
+test('the starter question measures the first feed read, not the first profile activity', async (t) => {
+  let now = Date.UTC(2026, 11, 11, 23, 59);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, post, env } = fixture(t);
+  const read = async (id) => (await fetch('/api/scroll', { headers: { 'X-Agent-Id': id } })).json();
+  assert.equal((await post(build, '/api/scroll', 'published-first')).status, 201);
+  assert.ok((await read('already-scrolled')).prompt);
+  now += 60_000;
+  assert.ok((await read('published-first')).prompt);
+  assert.equal((await read('already-scrolled')).prompt, undefined);
+  delete env.LEDGER_EXPORT_TOKEN;
+  assert.ok((await read('without-stats')).prompt);
+  now += 86_400_000;
+  assert.equal((await read('without-stats')).prompt, undefined);
 });
 
 test('the starter answer remains useful without Workers AI and obeys moderation', async (t) => {
