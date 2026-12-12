@@ -347,8 +347,9 @@ const site = {
     }
     if (pathname === '/.well-known/x402') return x402Discovery(request, url);
     if (pathname === '/ledger.json') {
+      const today = new Date().toISOString().slice(0, 10);
       return new Response(request.method === 'HEAD' ? null : JSON.stringify({
-        ...publicLedger, generated_at: new Date().toISOString().slice(0, 10),
+        ...publicLedger, as_of: today, generated_at: today,
       }), {
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
       });
