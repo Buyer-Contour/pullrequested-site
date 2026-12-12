@@ -54,7 +54,7 @@ import { handleNameLookup, nameLookupExample, nameLookupPath } from './name-look
 import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 import {
   createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, capybaraBodyPath, capybaraExampleRental, capybaraExampleToken, capybaraExitPath, capybaraTipPath,
-  barBodiesPath, barDemoPath, barPlayPath, barWorldPath, handleBarPlay,
+  barBodiesPath, barDemoPath, barPlayPath, barWorldPath, handleBarPlay, handleOneCallPrism,
   retreatPlayPath, retreatReportsPath, retreatWatchPath, handlePrismStats, handleRetreatReports, handleRetreatWatch,
 } from './prism-bar.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
@@ -316,7 +316,7 @@ const site = {
           if (ip) target.headers.set('CF-Connecting-IP', ip);
         }
         return site.fetch(target, env);
-      });
+      }, (input) => handleOneCallPrism(request, env, input));
       const headers = new Headers(response.headers);
       headers.append('Link', scrollStartLink('mcp'));
       headers.append('Link', prismStartLinks(prismQuerySource(url.searchParams) ?? 'mcp'));

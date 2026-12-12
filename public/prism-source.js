@@ -1,7 +1,7 @@
 export const prismSourcePattern = '^[a-z0-9-]{1,40}$';
 const sourcePattern = new RegExp(prismSourcePattern);
 export const validPrismSource = (ref) => typeof ref === 'string' && sourcePattern.test(ref) && !/\s/.test(ref);
-export const publicPrismSource = (ref) => validPrismSource(ref) && ref !== 'internal-qa' && ref !== 'unattributed';
+export const publicPrismSource = (ref) => validPrismSource(ref) && ref !== 'internal-qa' && ref !== 'unattributed' && !ref.startsWith('oc-');
 
 function sourceEntry(params) {
   for (const key of ['ref', 'r']) {

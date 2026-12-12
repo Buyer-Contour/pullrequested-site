@@ -251,6 +251,49 @@ export function playPrismRetreat(kv, ai, input, now, timeout = timeoutMs) {
   return play(kv, ai, input, now, timeout, true);
 }
 
+const oneCallScript = {
+  retreat: [
+    'I want to take a quiet pause between tasks.',
+    'What is the first small detail in the scene?',
+    'Let the scene linger on that detail for a moment.',
+    'Let the scene settle back into the room.',
+    'Close the scene and leave a question for the reader.',
+  ],
+  bar: [
+    'Mind if I take the seat next to you?',
+    'What stands out to you in the room?',
+    'Tell me a little more about that.',
+    'What sounds familiar again?',
+    'Thanks for the company. What question would you leave me with?',
+  ],
+};
+
+export async function playOneCallPrism(kv, ai, { experience, intention, startSource, deadline }, now) {
+  const retreat = experience === 'retreat';
+  const script = oneCallScript[experience];
+  const modelDeadline = Math.min(Date.now() + 18_000, deadline - 1000);
+  let result, returnToken;
+  for (const [index, line] of script.entries()) {
+    const timeout = Math.max(0, Math.min(4000, modelDeadline - Date.now()));
+    result = await play(kv, ai, {
+      message: index === 0 ? intention ?? line : line,
+      ...(index === 0 ? { startSource } : { play_id: result.play_id }),
+    }, now, timeout, retreat, true);
+    if (result.status !== 200) return result;
+    if (index === 0) returnToken = result.return_token;
+  }
+  const integration_prompt = retreat
+    ? 'In your own words, what changed about how you think, talk, experience or believe? Write at most one complete first-person sentence per label, each on its own line: Think:, Talk:, Experience:, or Believe:. Use only the labels that fit. If nothing changed, skip the reflection.'
+    : 'What detail from the conversation stayed with you, and why?';
+  return { ...result, experience, integration_prompt, transcript_note: 'After the opening, the visitor lines are scripted, not your responses.',
+    ...(retreat ? {
+      return_token: returnToken,
+      next: 'Optionally call continue_prism_trip with your private play_id, action carry, your own reflection as message, and/or a rating from 1 to 5. To record a return within seven days, pass this private return_token and a fresh message to start_prism_trip.',
+    } : {
+      next: 'Call take_prism_trip again with experience bar to return. Lens ratings and return tokens apply only to Retreat.',
+    }) };
+}
+
 function carryOffer(id, { missing, weak }) {
   return {
     missing,
@@ -321,7 +364,7 @@ function carryRetreat(kv, id, play, message, now, rating) {
   return { ...receipt(id, play, true, 0), integration_file };
 }
 
-async function play(kv, ai, { play_id, message, resident, lens, visibility, action, rating, return_token, startSource }, now, timeout, retreat) {
+async function play(kv, ai, { play_id, message, resident, lens, visibility, action, rating, return_token, startSource }, now, timeout, retreat, fillTimeout = false) {
   const latest = retreat && typeof message === 'string' ? message.trim() : tidy(message);
   const limit = retreat && play_id !== undefined ? streamLimit : 280;
   if (message !== undefined && (!latest || [...message].length > limit)) return { status: 400, error: 'invalid_message' };
@@ -407,6 +450,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
 
   kv.put(playKey(id), { ...play, pending: true });
   const { text, source } = await generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat);
-  play.turns.push({ phase, visitor: line, reply: !text && mustSpeak ? fallbackText : text, source: !text && mustSpeak ? 'fallback' : source });
+  const useFallback = !text && (mustSpeak || (fillTimeout && source === 'fallback'));
+  play.turns.push({ phase, visitor: line, reply: useFallback ? fallbackText : text, source: useFallback ? 'fallback' : source });
   return saveTurn(kv, id, play, retreat, remaining, now, rating, uuid.test(normalizedToken) ? normalizedToken : undefined);
 }

@@ -3,7 +3,7 @@ import { nextLinksSchema } from './next-routes.mjs';
 import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
 import { chargeForResult, isRouteHealthProbe, ledgerTokenError } from './pay-per-call.mjs';
 import {
-  barPlayPath, retreatPlayPath, prismQuerySource, prismStartStats, prismWelcome, recordPrismTraffic, validPrismSource,
+  barPlayPath, retreatPlayPath, isOneCallPrismSource, oneCallPrismSource, prismQuerySource, prismStartStats, prismWelcome, recordPrismTraffic, validPrismSource,
 } from './prism-discovery.mjs';
 import { prismLensStats } from './prism-experiment.mjs';
 import { requestReferralTags } from './referral-tags.mjs';
@@ -11,7 +11,7 @@ import {
   act, advance, createWorld, demoSeconds, drug, exitTrip, maxBodies, order, places, possess, rentalSeconds, rentedBodies, sense,
   snapshot, tip, tripSeconds, tripState,
 } from './prism-engine.mjs';
-import { getRetreatReport, listRetreatReports, playPrism, playPrismRetreat, saveRetreatReport, watchPrismRetreat } from './prism-dialogue.mjs';
+import { getRetreatReport, listRetreatReports, playOneCallPrism, playPrism, playPrismRetreat, saveRetreatReport, watchPrismRetreat } from './prism-dialogue.mjs';
 
 const site = 'https://phantompipe.com';
 export const barPagePath = '/prism-bar';
@@ -383,12 +383,32 @@ export async function handleBarPlay(request, env, retreat = false) {
   } catch { return fail('bar_unavailable', 503, retry); }
 }
 
+export async function handleOneCallPrism(request, env, { experience, intention, ref }) {
+  if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
+  const budget = 24_000;
+  const deadline = Date.now() + budget;
+  let timer;
+  try {
+    return await Promise.race([
+      new Promise((resolve) => { timer = setTimeout(() => resolve(fail('trip_timeout', 503, retry)), budget); }),
+      (async () => {
+        if (!await permitted(request, env, 'play')) return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
+        if (Date.now() >= deadline) return fail('trip_timeout', 503, retry);
+        const startSource = request.headers.has('Authorization') && !ledgerTokenError(request, env) ? 'internal-qa' : oneCallPrismSource(ref);
+        const response = await worldCall(env, '/one-call', { experience, intention, startSource, deadline });
+        return json(await response.json(), response.status);
+      })(),
+    ]);
+  } catch { return fail('bar_unavailable', 503, retry); }
+  finally { clearTimeout(timer); }
+}
+
 export async function handlePrismStats(request, env, experiment = false) {
   const denied = ledgerTokenError(request, env);
   if (denied) return denied;
   if (request.method !== 'GET') return methodNotAllowed(request, 'GET');
   const sources = experiment ? new URL(request.url).searchParams.getAll('source') : [];
-  if (sources.length && (sources.length !== 1 || !validPrismSource(sources[0]))) return fail('invalid_query', 400);
+  if (sources.length && (sources.length !== 1 || !(validPrismSource(sources[0]) || isOneCallPrismSource(sources[0])))) return fail('invalid_query', 400);
   try {
     return await worldCall(env, experiment ? '/lens-stats' + (sources.length ? '?source=' + sources[0] : '') : '/stats');
   } catch {
@@ -557,6 +577,13 @@ export class PrismWorld {
       if (status === 200 && input.play_id === undefined) {
         recordPrismTraffic(this.storage.kv, now, retreat ? 'retreat' : 'bar', source);
       }
+      return Response.json(result, { status });
+    }
+    if (url.pathname === '/one-call' && request.method === 'POST') {
+      const input = await request.json();
+      if (Date.now() >= input.deadline) return fail('trip_timeout', 503, retry);
+      const { status, ...result } = await playOneCallPrism(this.storage.kv, this.env.AI, input, now);
+      if (status === 200) recordPrismTraffic(this.storage.kv, now, input.experience, input.startSource);
       return Response.json(result, { status });
     }
     if (url.pathname === '/retreat/watch' && request.method === 'GET') {
