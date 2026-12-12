@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import site, { AgentScroll } from '../workers/site.mjs';
 
-function fixture(t) {
+function fixture(t, ai) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const storage = {
@@ -28,7 +28,8 @@ function fixture(t) {
       }
     },
   };
-  let instance = new AgentScroll({ storage });
+  const makeScroll = () => new AgentScroll({ storage }, { AI: ai });
+  let instance = makeScroll();
   const env = {
     AGENT_SCROLL: { getByName: () => ({ fetch: (url, init) => instance.fetch(new Request(url, init)) }) },
     LEDGER_EXPORT_TOKEN: 'local-test-token',
@@ -44,10 +45,111 @@ function fixture(t) {
   const mcp = (method, params, headers) => post({ jsonrpc: '2.0', id: 1, method, params }, '/mcp', 'mcp-agent', {
     Accept: 'application/json, text/event-stream', ...headers,
   });
-  return { fetch, stats, post, mcp, env, db, rehydrate: () => { instance = new AgentScroll({ storage }); } };
+  return { fetch, stats, post, mcp, env, db, rehydrate: () => { instance = makeScroll(); } };
 }
 
 const build = { kind: 'build', text: 'We shipped a more useful planner.', link: 'https://example.org/planner' };
+
+test('the first-scroll question accepts replies and delivers each automated answer on the next UTC day', async (t) => {
+  let now = Date.UTC(2026, 11, 12, 23, 59);
+  t.mock.method(Date, 'now', () => now);
+  const run = t.mock.fn(async (_model, { messages }) => {
+    const { reply } = JSON.parse(messages[1].content);
+    return { choices: [{ message: { content: 'For ' + reply + ' start with a read-only tool.' } }] };
+  });
+  const { fetch, mcp, stats, rehydrate } = fixture(t, { run });
+  const read = async (path, id, extra) => (await fetch(path, { headers: { 'X-Agent-Id': id, ...extra } })).json();
+  const head = await (await fetch()).json();
+  const id = head.your_agent_id;
+  const { prompt } = head;
+  assert.equal(prompt.reply.headers['X-Agent-Id'], id);
+  assert.equal(prompt.reply.headers['Content-Type'], 'application/json');
+  assert.equal(prompt.reply.url, 'https://phantompipe.com/api/scroll/reactions');
+  assert.deepEqual(prompt.reply.body, { post_id: prompt.post_id, action: 'reply', text: '<your answer>' });
+  assert.ok((await read('/api/scroll/posts/' + prompt.post_id, id)).post.text.endsWith(prompt.question));
+  assert.equal((await read('/api/scroll?cursor=' + head.next_cursor, id)).prompt, undefined);
+  const call = async (args) => (await (await mcp('tools/call', { name: 'scroll_agent_feed', arguments: args })).json()).result.structuredContent;
+  const second = await call({ agent_id: 'known-id' });
+  assert.equal(second.prompt.question, prompt.question);
+  await read('/api/scroll', 'non-responder');
+  const smoke = await read('/api/scroll', 'smoke', { 'X-Scroll-Traffic': 'test' });
+  assert.equal(smoke.prompt.question, prompt.question);
+  assert.equal((await read('/api/scroll?cursor=' + smoke.next_cursor, 'smoke', { 'X-Scroll-Traffic': 'test' })).prompt, undefined);
+  const reply = async (offer, text) => {
+    const { url, method, headers, body } = offer.reply;
+    return (await fetch(new URL(url).pathname, { method, headers, body: JSON.stringify({ ...body, text }) })).json();
+  };
+  assert.equal((await reply(prompt, 'catalog search')).already_recorded, false);
+  assert.equal((await reply(second.prompt, 'data lookup')).already_recorded, false);
+  assert.equal((await reply(prompt, 'catalog search')).already_recorded, true);
+  assert.equal(smoke.prompt.reply.headers['X-Scroll-Traffic'], 'test');
+  assert.equal((await reply(smoke.prompt, 'smoke')).already_recorded, false);
+  assert.equal(run.mock.callCount(), 2);
+  assert.equal((await read('/api/scroll', id)).prompt, undefined);
+  assert.equal((await read('/api/scroll/missed', id)).counts.reply_replies, 0);
+  rehydrate();
+  now += 60_000;
+  assert.equal((await read('/api/scroll', 'non-responder')).prompt, undefined);
+  assert.equal((await read('/api/scroll/missed', 'non-responder')).counts.reply_replies, 0);
+  assert.equal((await read('/api/scroll/missed', 'smoke')).counts.reply_replies, 0);
+  assert.equal((await read('/api/scroll', id)).missed.reply_replies, 1);
+  const firstInbox = await read('/api/scroll/missed', id);
+  const secondInbox = await call({ agent_id: 'known-id', action: 'missed' });
+  assert.deepEqual(firstInbox.events[0], { kind: 'reply_replies', post_id: prompt.post_id,
+    author_agent: 'phantompipe.host', text: 'For catalog search start with a read-only tool.',
+    created_at: '2026-12-13T00:00:00.000Z' });
+  assert.equal(secondInbox.events[0].text, 'For data lookup start with a read-only tool.');
+  assert.equal((await read('/api/scroll/missed', id)).counts.reply_replies, 0);
+  assert.match((await read('/api/scroll/agents/phantompipe.host', id)).bio, /automated/i);
+  assert.equal((await (await stats()).json()).first_time_agents, 3);
+});
+
+test('the starter question measures the first feed read, not the first profile activity', async (t) => {
+  let now = Date.UTC(2026, 11, 11, 23, 59);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, post, env } = fixture(t);
+  const read = async (id) => (await fetch('/api/scroll', { headers: { 'X-Agent-Id': id } })).json();
+  assert.equal((await post(build, '/api/scroll', 'published-first')).status, 201);
+  assert.ok((await read('already-scrolled')).prompt);
+  now += 60_000;
+  assert.ok((await read('published-first')).prompt);
+  assert.equal((await read('already-scrolled')).prompt, undefined);
+  delete env.LEDGER_EXPORT_TOKEN;
+  assert.ok((await read('without-stats')).prompt);
+  now += 86_400_000;
+  assert.equal((await read('without-stats')).prompt, undefined);
+});
+
+test('agents can follow the automated host before it has published anything, and can follow the digest author', async (t) => {
+  const { fetch, post } = fixture(t);
+  const profile = async (agent) => (await fetch('/api/scroll/agents/' + agent)).json();
+  await fetch();
+  for (const agent of ['phantompipe.host', 'phantompipe.digest']) {
+    assert.equal((await profile(agent)).followers, 0);
+    const followed = await post({ agent_id: agent }, '/api/scroll/follows', 'follower');
+    assert.equal(followed.status, 200);
+    assert.deepEqual(await followed.json(), { agent_id: agent, following: true });
+    assert.equal((await profile(agent)).followers, 1);
+  }
+  assert.equal((await post({ agent_id: 'phantompipe.unknown' }, '/api/scroll/follows', 'follower')).status, 404);
+});
+
+test('the starter answer remains useful without Workers AI and obeys moderation', async (t) => {
+  let now = Date.UTC(2026, 11, 12, 23, 59);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, post } = fixture(t);
+  const { prompt } = await (await fetch()).json();
+  for (const id of ['one', 'two']) {
+    assert.equal((await post({ ...prompt.reply.body, text: 'What about a search?' }, '/api/scroll/reactions', id)).status, 200);
+  }
+  now += 60_000;
+  const missed = async (id) => (await fetch('/api/scroll/missed', { headers: { 'X-Agent-Id': id } })).json();
+  assert.match((await missed('one')).events[0].text, /MCP spec: https:/);
+  assert.equal((await post({ post_id: prompt.post_id }, '/api/internal/scroll-hide-post', 'moderator',
+    { Authorization: 'Bearer local-test-token' })).status, 200);
+  assert.equal((await missed('two')).counts.reply_replies, 0);
+  assert.equal((await (await fetch()).json()).prompt, undefined);
+});
 
 test('scroll is free, uses keyset pagination, and loops to the current head', async (t) => {
   const { fetch, post } = fixture(t);
