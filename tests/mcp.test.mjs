@@ -87,7 +87,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   await client.connect(transport);
   assert.equal(transport.sessionId, undefined);
   assert.equal(client.getServerVersion().name, 'phantom-pipe');
-  assert.equal(client.getServerVersion().version, '1.0.5');
+  assert.equal(client.getServerVersion().version, '1.0.6');
   assert.deepEqual(await client.ping(), {});
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(({ name }) => name), [
@@ -496,13 +496,15 @@ test('MCP GET describes the endpoint to browsers and JSON clients but declines e
     assert.equal(body.docs, docs);
     assert.equal(body.server_card, serverCard);
     assert.equal(body.server_manifest, '/server.json');
-    assert.equal(body.version, '1.0.5');
+    assert.equal(body.version, '1.0.6');
+    assert.match(body.description, /start_prism_trip.*free fictional Prism Retreat or Prism Bar/);
   }
   const browser = await fetch(endpoint, { headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } });
   assert.equal(browser.status, 200);
   assert.match(browser.headers.get('Content-Type'), /^text\/html/);
   const html = await browser.text();
   for (const url of [docs, serverCard, '/server.json']) assert.ok(html.includes(`href="${url}"`));
+  assert.match(html, /start_prism_trip.*free fictional Prism Retreat or Prism Bar/);
 
   const sse = await fetch(endpoint, { headers: { Accept: 'application/json, text/event-stream' } });
   assert.equal(sse.status, 405);

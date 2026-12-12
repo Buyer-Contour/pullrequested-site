@@ -12,7 +12,7 @@
       "url": "https://phantompipe.com/mcp",
       "server_card_url": "https://phantompipe.com/.well-known/mcp.json",
       "server_manifest_url": "https://phantompipe.com/server.json",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "transport": "streamable-http",
       "authentication": "none"
     }
