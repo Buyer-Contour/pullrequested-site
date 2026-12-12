@@ -8,6 +8,7 @@ import { classifyPayer } from './payer-classifications.mjs';
 import { operatorForPayer } from './payer-funding.mjs';
 
 export const outsidePayerStatsPath = '/api/internal/outside-payer-stats';
+export const outsidePaidCallTotalPath = '/outside-paid-call-total';
 const dayMs = 86_400_000;
 const windowDays = 7;
 const receiptGraceMs = 3_600_000;
@@ -248,6 +249,14 @@ function possibleBuyerCounts(dailyCalls, counts, from, sweeps) {
     }),
     possible_buyers: { wallets: wallets.size, paid_calls, repeat_calls },
   };
+}
+
+export function outsidePaidCallTotal(storage, now = Date.now()) {
+  const start = countPrefix + day(now - (windowDays - 1) * dayMs) + ':';
+  const end = countPrefix + day(now + dayMs) + ':';
+  let paid_calls = 0;
+  for (const [, count] of storage.kv.list({ start, end })) paid_calls += count.paid_calls;
+  return { through: day(now), paid_calls };
 }
 
 export async function listOutsidePayers(request, storage) {
