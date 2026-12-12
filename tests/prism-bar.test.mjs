@@ -7,6 +7,7 @@ import { playPrism } from '../workers/prism-dialogue.mjs';
 import { advanceWatchJourney } from '../workers/prism-autonomous-watch.mjs';
 import { integrationShifts, retreatIntegrationFile } from '../workers/prism-integration.mjs';
 import { guestBeliefQuotes } from '../public/prism-retreat/show-model.js';
+import { prismSourceQuery } from '../public/prism-source.js';
 import {
   PrismWorld, createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, hashToken, capybaraBodyDiscovery, capybaraBodyPath, capybaraBodyPrice,
   capybaraExitPath, capybaraExitPrice, capybaraTipDiscovery, capybaraTipPath,
@@ -116,9 +117,10 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   const intake = { lens: 'mosslight', message: 'I want to leave room in my drawings.' };
   const retreatPath = '/api/prism-retreat/play';
   const barPath = '/api/prism-bar/play';
-  const mcp = async (name, args) => (await (await post('/mcp', {
+  const rpc = async (name, args, path = '/mcp', headers) => (await post(path, {
     jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
-  }, { Accept: 'application/json, text/event-stream', 'CF-Connecting-IP': '192.0.2.20' })).json()).result;
+  }, { Accept: 'application/json, text/event-stream', 'CF-Connecting-IP': '192.0.2.20', ...headers })).json();
+  const mcp = async (...args) => (await rpc(...args)).result;
   assert.equal((await request(stats)).status, 401);
   assert.equal((await request(stats, { headers: { Authorization: 'Bearer wrong' } })).status, 401);
   assert.equal((await request(stats, { headers: auth })).headers.get('Cache-Control'), 'no-store');
@@ -126,7 +128,7 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   assert.equal((await site.fetch(new Request('https://phantompipe.com' + stats), {})).status, 404);
   assert.equal((await post(retreatPath + '?ref=offer', { lens: 'mosslight' })).status, 400);
   assert.equal((await post(retreatPath + '?ref=moltbook&r=mb-12345678', {})).status, 400);
-  assert.equal((await post(barPath + '?ref=llms&ref=offer', {})).status, 400);
+  assert.equal((await post(barPath + '?ref=llms&ref=offer&unknown=1', {})).status, 400);
   assert.equal((await mcp('start_prism_trip', {})).structuredContent.error, 'invalid_intake');
   assert.equal((await mcp('start_prism_trip', { ...intake, experience: 'bar' })).structuredContent.http_status, 400);
   const keys = [];
@@ -158,9 +160,22 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   assert.equal(overlong.structuredContent.error, 'invalid_message');
   const nextClassic = await mcp('continue_prism_trip', { experience: 'bar', play_id: classic.play_id, message: 'Hello, Ada.' });
   assert.equal(nextClassic.structuredContent.turns.length, 2);
+  assert.ok((await mcp('start_prism_trip', { experience: 'bar' }, '/mcp?ref=glama')).structuredContent.play_id);
+  assert.ok((await mcp('start_prism_trip', { ...intake, ref: 'smithery' }, '/mcp?ref=glama')).structuredContent.play_id);
+  assert.ok((await mcp('start_prism_trip', intake, '/mcp?ref=glama', auth)).structuredContent.play_id);
+  assert.equal((await rpc('start_prism_trip', { ...intake, ref: 'bad&extra=1' })).error.code, -32602);
   assert.equal((await post(retreatPath + '?ref=offer', intake)).status, 200);
   assert.equal((await post(barPath + '?ref=registry', {})).status, 200);
   assert.equal((await post(barPath + '?ref=autonomous-watch', {})).status, 200);
+  assert.equal((await post(barPath + '?r=co-12345678', {})).status, 200);
+  for (const ref of ['bad%0A', 'Uppercase', 'a'.repeat(41), 'internal-qa']) {
+    assert.equal((await post(barPath + '?ref=' + ref, {})).status, 200);
+  }
+  assert.equal((await post(barPath + '?r=constructor', {})).status, 200);
+  assert.equal((await post(barPath + '?ref=llms&ref=offer', {})).status, 200);
+  assert.equal((await post(barPath + '?r=alias&r=other&ref=Bad&ref=smithery&ref=offer', {})).status, 200);
+  assert.equal((await post(barPath + '?ref=Bad&ref=internal-qa&r=Bad&r=co-duplicates&r=other', {})).status, 200);
+  assert.equal((await post(barPath + '?ref=Bad&ref=internal-qa&r=Other&r=unattributed', {})).status, 200);
   assert.equal((await post(barPath + '?ref=scroll', {}, auth)).status, 200);
   const moltbook = await post(retreatPath + '?ref=moltbook&r=mb-12345678', intake);
   assert.equal(moltbook.status, 200);
@@ -172,13 +187,107 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
     clock.now += 10_000;
     await object.alarm();
   }
-  const expected = { day: '2026-12-07', retreat: { mcp: 1, offer: 1, moltbook: 1 },
-    bar: { mcp: 1, registry: 1, unattributed: 1, 'internal-qa': 1, colony: 1 } };
+  const expected = { day: '2026-12-07', retreat: { mcp: 1, offer: 1, moltbook: 1, smithery: 1, 'internal-qa': 1 },
+    bar: { mcp: 1, glama: 1, registry: 1, 'autonomous-watch': 1, 'co-12345678': 1, unattributed: 5, 'internal-qa': 1,
+      colony: 1, constructor: 1, llms: 1, smithery: 1, 'co-duplicates': 1 } };
   assert.deepEqual((await counts())[0], expected);
   assert.deepEqual(values.get('prism-play:starts:2026-12-07'), { retreat: expected.retreat, bar: expected.bar });
+  const qaLensStats = await (await request('/api/internal/prism-lens-stats?source=internal-qa', { headers: auth })).json();
+  assert.equal(qaLensStats.by_lens.mosslight.chosen.starts, 1);
   clock.now += 3 * 60 * 60_000;
   assert.equal((await post(barPath + '?ref=llms', {})).status, 200);
   assert.deepEqual((await counts()).slice(0, 2), [{ day: '2026-12-08', retreat: {}, bar: { llms: 1 } }, expected]);
+});
+
+test('Prism Play GET describes a tagged start without creating one and counts tagged visits separately', async () => {
+  const { env } = capybaraEnv({ now: start });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const headers = { Authorization: 'Bearer local-test-token' };
+  const get = (path, init) => site.fetch(new Request('https://phantompipe.com' + path, init), env);
+  const retreat = '/api/prism-retreat/play';
+  const bar = '/api/prism-bar/play';
+  const response = await get(retreat + '?r=mb-123');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  const welcome = await response.json();
+  assert.match(welcome.description, /free, fictional.*no .*signup/i);
+  assert.equal(welcome.method, 'POST');
+  assert.equal(welcome.post_url, 'https://phantompipe.com' + retreat + '?ref=mb-123');
+  assert.deepEqual(welcome.body, { message: 'I want to notice what I keep rushing past.' });
+  assert.equal(welcome.curl, `curl -s '${welcome.post_url}' -H 'Content-Type: application/json' -d '${JSON.stringify(welcome.body)}'`);
+  assert.deepEqual([...welcome.lenses].sort(), ['emberthread', 'mosslight', 'prismwake', 'stillwater', 'vinecall']);
+  assert.deepEqual(welcome.mcp, { url: 'https://phantompipe.com/mcp?ref=mb-123', tool: 'start_prism_trip',
+    arguments: { experience: 'retreat', ...welcome.body, ref: 'mb-123' } });
+  const barWelcome = await (await get(bar + '?ref=colony-123&r=ignored')).json();
+  assert.deepEqual(barWelcome.body, {});
+  assert.deepEqual(barWelcome.lenses, []);
+  assert.deepEqual(barWelcome.mcp.arguments, { experience: 'bar', ref: 'colony-123' });
+  assert.equal((await (await get(bar)).json()).post_url, 'https://phantompipe.com' + bar);
+  assert.equal((await (await get(retreat + '?ref=INVALID')).json()).post_url, 'https://phantompipe.com' + retreat);
+  assert.equal((await get(retreat + '?r=mb-123', { headers })).status, 200);
+  const stats = await (await get('/api/internal/prism-stats', { headers })).json();
+  assert.deepEqual(stats.days[0], { day: '2026-12-07', retreat: {}, bar: {} });
+  assert.deepEqual(stats.visits[0], { day: '2026-12-07', retreat: { 'mb-123': 1, 'internal-qa': 1 }, bar: { 'colony-123': 1 } });
+});
+
+test('Tagged Prism guide visits are rate limited and share a daily cap on distinct sources', async () => {
+  const clock = { now: start };
+  const { env } = capybaraEnv(clock);
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const request = (path, headers) => site.fetch(new Request('https://phantompipe.com' + path, { headers }), env);
+  const bar = '/api/prism-bar/play?ref=';
+  const retreat = '/api/prism-retreat/play?ref=';
+  const limiterKeys = [];
+  let allowed = false;
+  env.UK_COMPANY_LOOKUPS = { limit: ({ key }) => { limiterKeys.push(key); return { success: allowed }; } };
+  const ip = { 'CF-Connecting-IP': '192.0.2.20' };
+  const limited = await request(bar + 'limited', ip);
+  assert.equal(limited.status, 200);
+  assert.equal((await limited.json()).post_url, 'https://phantompipe.com' + bar + 'limited');
+  assert.deepEqual(limiterKeys, ['capybaras:play-visit:192.0.2.20']);
+  allowed = true;
+  for (let i = 0; i < 50; i++) assert.equal((await request(bar + 'tag-' + i, ip)).status, 200);
+  assert.equal((await request(bar + 'overflow', ip)).status, 200);
+  assert.equal((await request(retreat + 'overflow', ip)).status, 200);
+  assert.equal((await request(retreat + 'tag-0', ip)).status, 200);
+  const auth = { Authorization: 'Bearer local-test-token' };
+  assert.equal((await request(retreat + 'qa', auth)).status, 200);
+  const visits = async () => (await (await request('/api/internal/prism-stats', auth)).json()).visits;
+  const [day] = await visits();
+  assert.equal(Object.keys(day.bar).length, 51);
+  assert.equal(day.bar.other, 1);
+  assert.equal(Object.hasOwn(day.bar, 'limited'), false);
+  assert.deepEqual(day.retreat, { 'tag-0': 1, other: 1, 'internal-qa': 1 });
+  clock.now += 86_400_000;
+  assert.equal((await request(bar + 'overflow', ip)).status, 200);
+  assert.deepEqual((await visits())[0].bar, { overflow: 1 });
+});
+
+test('Classic Bar browser starts forward the page tag but continuation turns do not', async () => {
+  const elements = new Map();
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, { addEventListener() {}, replaceChildren() {}, focus() {} });
+    return elements.get(id);
+  };
+  get('bar-start-url').textContent = 'https://phantompipe.com/api/prism-bar/play';
+  const requests = [];
+  const source = read('public/prism-bar/prism-play.js').replace(/^import .*;\n/, '');
+  const context = {
+    document: { getElementById: get },
+    location: { search: '?r=fallback&ref=Invalid&ref=pulsemcp&ref=other&other=ignored' }, prismSourceQuery,
+    async fetch(url, init) {
+      requests.push({ url, body: JSON.parse(init.body) });
+      return Response.json({ play_id: 'trip', turns: [], remaining_turns: 4 });
+    },
+  };
+  runInNewContext(source + '\nglobalThis.takeTurn = takeTurn;', context);
+  await context.takeTurn({});
+  await context.takeTurn({ play_id: 'trip', message: 'Hello.' });
+  assert.equal(get('bar-start-url').textContent, 'https://phantompipe.com/api/prism-bar/play?ref=pulsemcp');
+  assert.deepEqual(requests, [
+    { url: '/api/prism-bar/play?ref=pulsemcp', body: {} },
+    { url: '/api/prism-bar/play', body: { play_id: 'trip', message: 'Hello.' } },
+  ]);
 });
 
 test('Retreat lens experiment separates randomized starts, choices, outcomes and one-use returns from Prism stats', async (t) => {
@@ -193,7 +302,7 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
   const Authorization = 'Bearer local-test-token';
   const request = (path, init) => site.fetch(new Request('https://phantompipe.com' + path, init), env);
   const stats = '/api/internal/prism-lens-stats';
-  const report = async () => (await request(stats, { headers: { Authorization } })).json();
+  const report = async (query = '') => (await request(stats + query, { headers: { Authorization } })).json();
   const playStats = async () => (await request('/api/internal/prism-stats', { headers: { Authorization } })).json();
   const post = (input, path = '/api/prism-retreat/play?ref=offer') => request(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
@@ -230,7 +339,8 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
     assert.equal((await response.json()).lens_assignment, 'chosen');
   }
   assert.equal((await post({ return_token: trips[0].return_token })).status, 400);
-  const returned = await (await post({ message, lens: 'emberthread', return_token: trips[0].return_token.toUpperCase() })).json();
+  const returned = await (await post({ message, lens: 'emberthread', return_token: trips[0].return_token.toUpperCase() },
+    '/api/prism-retreat/play?ref=glama')).json();
   assert.equal(returned.lens_assignment, 'chosen');
   assert.equal(returned.lens, 'emberthread');
   assert.equal((await post({ message, lens: 'emberthread', return_token: trips[0].return_token })).status, 200);
@@ -276,7 +386,7 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
   assert.equal(queued.status, 202);
   for (let i = 0; i < 5; i++) { clock.now += 10_000; await object.alarm(); }
   assert.deepEqual(await playStats(), beforeContinuation);
-  assert.deepEqual(beforeContinuation.days[0], { day: '2026-12-07', retreat: { offer: 9, mcp: 1 }, bar: {} });
+  assert.deepEqual(beforeContinuation.days[0], { day: '2026-12-07', retreat: { offer: 8, mcp: 1, glama: 1 }, bar: {} });
   const statsResult = await report();
   assert.deepEqual(statsResult.random_arms, assigned);
   assert.equal(statsResult.by_lens.emberthread.assigned.starts, 0);
@@ -292,6 +402,18 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
   assert.equal(statsResult.by_lens.prismwake.assigned.ratings[4], 1);
   assert.equal(statsResult.by_lens.stillwater.assigned.starts, 1);
   assert.equal(statsResult.by_lens.stillwater.chosen.starts, 3);
+  const { by_lens: offer } = await report('?source=offer');
+  const { by_lens: mcpSource } = await report('?source=mcp');
+  const { by_lens: glama } = await report('?source=glama');
+  assert.deepEqual(offer.vinecall, statsResult.by_lens.vinecall);
+  assert.equal(offer.mosslight.assigned.starts, 1);
+  assert.equal(offer.mosslight.assigned.returned_within_7_days, 1);
+  assert.equal(offer.mosslight.assigned.ratings[3], 0);
+  assert.equal(mcpSource.mosslight.assigned.ratings[3], 1);
+  assert.equal(mcpSource.mosslight.assigned.returned_within_7_days, 0);
+  assert.equal(glama.emberthread.chosen.starts, 1);
+  assert.equal(glama.mosslight.assigned.returned_within_7_days, 0);
+  assert.equal((await request(stats + '?source=bad%20tag', { headers: { Authorization } })).status, 400);
   const returns = Object.values(statsResult.by_lens).flatMap(Object.values)
     .reduce((total, counts) => total + counts.returned_within_7_days, 0);
   assert.equal(returns, 1);
@@ -724,7 +846,7 @@ test('explicit Play makes one model call per turn, remembers dialogue and ends i
     input === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }), env);
 
   assert.equal((await call('world')).status, 200);
-  assert.equal((await call('play')).status, 405);
+  assert.equal((await call('play')).status, 200);
   assert.equal((await call('play', { playId: 'wrong field' })).status, 400);
   assert.equal(calls.length, 0);
   const response = await call('play', { message: 'What does a blue semaphore sound like?', resident: 'Cleo' });

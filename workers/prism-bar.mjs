@@ -2,7 +2,9 @@ import { Buffer } from 'node:buffer';
 import { nextLinksSchema } from './next-routes.mjs';
 import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
 import { chargeForResult, isRouteHealthProbe, ledgerTokenError } from './pay-per-call.mjs';
-import { barPlayPath, retreatPlayPath, prismPlaySource, prismStartStats, recordPrismStart } from './prism-discovery.mjs';
+import {
+  barPlayPath, retreatPlayPath, prismQuerySource, prismStartStats, prismWelcome, recordPrismTraffic, validPrismSource,
+} from './prism-discovery.mjs';
 import { prismLensStats } from './prism-experiment.mjs';
 import { requestReferralTags } from './referral-tags.mjs';
 import {
@@ -341,17 +343,30 @@ export async function handleBarWorld(request, env) {
 }
 
 export async function handleBarPlay(request, env, retreat = false) {
-  if (request.method !== 'POST') return methodNotAllowed(request, 'POST');
+  if (!['GET', 'POST'].includes(request.method)) return methodNotAllowed(request, 'GET, POST');
+  const params = new URL(request.url).searchParams;
+  const source = prismQuerySource(params);
+  const trafficSource = () => request.headers.has('Authorization') && !ledgerTokenError(request, env) ? 'internal-qa' : source;
+  if (request.method === 'GET') {
+    if (source && env.PRISM_WORLD) {
+      try {
+        if (await permitted(request, env, 'play-visit')) {
+          await worldCall(env, '/visit', { experience: retreat ? 'retreat' : 'bar', source: trafficSource() });
+        }
+      } catch {
+        console.warn('prism_visit_unavailable');
+      }
+    }
+    return json(prismWelcome(retreat, source));
+  }
   const mediaType = request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
   if (mediaType !== 'application/json') return fail('unsupported_media_type', 415);
   if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
   let input;
-  let ref;
   try {
-    const params = new URL(request.url).searchParams;
-    ref = params.get('ref');
-    if (params.size !== Number(ref !== null)) throw new Error();
     params.delete('ref');
+    params.delete('r');
+    if (params.size) throw new Error();
     input = await readInput(request, retreat ?
       ['play_id', 'message', 'lens', 'visibility', 'action', 'rating', 'return_token'] : ['play_id', 'message', 'resident'],
     retreat ? 16_384 : 4096, params, retreat ? 'rating' : undefined) ?? {};
@@ -361,8 +376,7 @@ export async function handleBarPlay(request, env, retreat = false) {
       return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
     }
     if (input.play_id === undefined) {
-      input.startSource = request.headers.has('Authorization') && !ledgerTokenError(request, env) ?
-        'internal-qa' : prismPlaySource(ref);
+      input.startSource = trafficSource() ?? 'unattributed';
     }
     const response = await worldCall(env, retreat ? '/retreat/play' : '/play', input);
     return json(await response.json(), response.status);
@@ -373,8 +387,10 @@ export async function handlePrismStats(request, env, experiment = false) {
   const denied = ledgerTokenError(request, env);
   if (denied) return denied;
   if (request.method !== 'GET') return methodNotAllowed(request, 'GET');
+  const sources = experiment ? new URL(request.url).searchParams.getAll('source') : [];
+  if (sources.length && (sources.length !== 1 || !validPrismSource(sources[0]))) return fail('invalid_query', 400);
   try {
-    return await worldCall(env, experiment ? '/lens-stats' : '/stats');
+    return await worldCall(env, experiment ? '/lens-stats' + (sources.length ? '?source=' + sources[0] : '') : '/stats');
   } catch {
     return fail('bar_unavailable', 503);
   }
@@ -523,16 +539,23 @@ export class PrismWorld {
       return Response.json(prismStartStats(this.storage.kv, now), { headers: { 'Cache-Control': 'no-store' } });
     }
     if (url.pathname === '/lens-stats' && request.method === 'GET') {
-      return Response.json(prismLensStats(this.storage.kv), { headers: { 'Cache-Control': 'no-store' } });
+      return Response.json(prismLensStats(this.storage.kv, url.searchParams.get('source') ?? undefined), {
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    }
+    if (url.pathname === '/visit' && request.method === 'POST') {
+      const { experience, source } = await request.json();
+      recordPrismTraffic(this.storage.kv, now, experience, source, 'visits');
+      return new Response(null, { status: 204 });
     }
     if ((url.pathname === '/play' || url.pathname === '/retreat/play') && request.method === 'POST') {
       const { startSource, ...input } = await request.json();
       const retreat = url.pathname === '/retreat/play';
       const play = retreat ? playPrismRetreat : playPrism;
-      const { status, ...result } = await play(this.storage.kv, this.env.AI, input, now);
+      const source = validPrismSource(startSource) ? startSource : 'unattributed';
+      const { status, ...result } = await play(this.storage.kv, this.env.AI, retreat ? { ...input, startSource: source } : input, now);
       if (status === 200 && input.play_id === undefined) {
-        recordPrismStart(this.storage.kv, now, retreat ? 'retreat' : 'bar',
-          startSource === 'internal-qa' ? startSource : prismPlaySource(startSource));
+        recordPrismTraffic(this.storage.kv, now, retreat ? 'retreat' : 'bar', source);
       }
       return Response.json(result, { status });
     }

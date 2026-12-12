@@ -47,7 +47,9 @@ function get(path, init) {
 
 test('successful tagged page GETs log the tag and path without other query parameters', async (t) => {
   const log = t.mock.method(console, 'log', () => {});
-  assert.equal((await get('/prism-bar?r=mb-69b940de&extra=ignored')).status, 200);
+  const bar = await get('/prism-bar?r=mb-69b940de&extra=ignored');
+  assert.equal(bar.status, 200);
+  assert.match(bar.headers.get('Link'), /\/api\/prism-bar\/play\?ref=mb-69b940de>/);
   assert.equal((await get('/docs/?r=mb-docs')).status, 200);
   await get('/docs/?r=mb-docs', { method: 'HEAD' });
   await get('/docs/?r=mb-docs&r=ambiguous');

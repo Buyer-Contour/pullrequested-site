@@ -269,20 +269,20 @@ const strictPass = ({ missing, weak }) => !missing.length && !weak.length;
 
 function recordExitRating(kv, play, rating) {
   if (rating === undefined) return;
-  recordLensOutcome(kv, play.lens, play.lensAssignment, { rating });
+  recordLensOutcome(kv, play.lens, play.lensAssignment, play.startSource, { rating });
   play.rated = true;
 }
 
 function saveTurn(kv, id, play, retreat, remaining, now, rating, returnToken) {
   const startToken = play.lensAssignment && play.turns.length === 1 ?
-    recordLensStart(kv, now, play.lens, play.lensAssignment, returnToken) : undefined;
+    recordLensStart(kv, now, play.lens, play.lensAssignment, play.startSource, returnToken) : undefined;
   let parsed;
   if (retreat && !remaining) {
     play.integrationAt = now;
     play.insightsId = crypto.randomUUID();
     parsed = integrationShifts(play.turns);
     if (play.lensAssignment) {
-      recordLensOutcome(kv, play.lens, play.lensAssignment, { integrated: true, pass: strictPass(parsed) });
+      recordLensOutcome(kv, play.lens, play.lensAssignment, play.startSource, { integrated: true, pass: strictPass(parsed) });
     }
     recordExitRating(kv, play, rating);
   }
@@ -314,14 +314,14 @@ function carryRetreat(kv, id, play, message, now, rating) {
     return { status: 400, error: 'no_new_shifts', integration_file, carry: carryOffer(id, parsed) };
   }
   if (play.lensAssignment && !strictPass(original) && strictPass(parsed)) {
-    recordLensOutcome(kv, play.lens, play.lensAssignment, { pass: true });
+    recordLensOutcome(kv, play.lens, play.lensAssignment, play.startSource, { pass: true });
   }
   recordExitRating(kv, play, rating);
   kv.put(playKey(id), { ...play, carryUsed: true });
   return { ...receipt(id, play, true, 0), integration_file };
 }
 
-async function play(kv, ai, { play_id, message, resident, lens, visibility, action, rating, return_token }, now, timeout, retreat) {
+async function play(kv, ai, { play_id, message, resident, lens, visibility, action, rating, return_token, startSource }, now, timeout, retreat) {
   const latest = retreat && typeof message === 'string' ? message.trim() : tidy(message);
   const limit = retreat && play_id !== undefined ? streamLimit : 280;
   if (message !== undefined && (!latest || [...message].length > limit)) return { status: 400, error: 'invalid_message' };
@@ -373,7 +373,10 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
     const seat = reservePrismPlay(kv, now, { resident, lens: retreat ? lens ?? assignRetreatLens() : undefined, visibility });
     if (!seat) return { status: 429, error: 'play_budget_exhausted' };
     ({ id, play } = seat);
-    if (retreat) play.lensAssignment = lens === undefined ? 'assigned' : 'chosen';
+    if (retreat) {
+      play.lensAssignment = lens === undefined ? 'assigned' : 'chosen';
+      if (startSource !== undefined) play.startSource = startSource;
+    }
   }
 
   const beat = phases[play.turns.length];

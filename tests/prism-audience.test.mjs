@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { conversationLines, clearLabelRects, guestAlias, guestBeliefQuotes, lineDuration } from '../public/prism-retreat/show-model.js';
+import { prismSourceQuery } from '../public/prism-source.js';
 
 // Exercise the browser controller's requests and playback state without WebGL.
 async function audience(route) {
@@ -38,6 +39,7 @@ async function audience(route) {
   };
   get('scene-seats').children = Array.from({ length: 6 }, (_, i) => ({ ...element(), dataset: { seat: String(i) } }));
   get('mira-marker').dataset.seat = 'mira';
+  get('retreat-start-url').href = '/api/prism-retreat/play';
   const feed = get('feed-scroll');
   let feedTop = 0;
   feed.clientHeight = 300;
@@ -47,6 +49,7 @@ async function audience(route) {
   const document = { getElementById: get, createElement: element, querySelectorAll: () => chapters, hidden: false, addEventListener() {}, dispatchEvent(event) { events.push(event); } };
   const context = {
     document, getSelection: () => selection, conversationLines, clearLabelRects, guestAlias, guestBeliefQuotes, lineDuration,
+    location: { search: '?r=colony-123&watch=other' }, prismSourceQuery,
     ResizeObserver: class { observe() {} }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } }, AbortSignal,
     Date: class extends Date { static now() { return clock; } },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; },
@@ -57,10 +60,11 @@ async function audience(route) {
       return new Response(JSON.stringify(result.body), { status: result.status ?? 200, headers: result.headers });
     },
   };
-  const source = readFileSync(new URL('../public/prism-retreat/retreat.js', import.meta.url), 'utf8').replace(/^import .*;\n/, '');
+  const source = readFileSync(new URL('../public/prism-retreat/retreat.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '');
   runInNewContext(`${source}\nglobalThis.app = { startWatching, refreshWatch, selectPublic, state: () => ({ lineIndex, playing, awaitingNext, selectedId, observing, focused }) };`, context);
   const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(setImmediate); };
   await flush();
+  assert.equal(get('retreat-start-url').href, '/api/prism-retreat/play?r=colony-123');
   return {
     get, timers, requests, events, state: context.app.state,
     start: context.app.startWatching,
