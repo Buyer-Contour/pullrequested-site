@@ -346,12 +346,12 @@ export async function handleBarPlay(request, env, retreat = false) {
   if (!['GET', 'POST'].includes(request.method)) return methodNotAllowed(request, 'GET, POST');
   const params = new URL(request.url).searchParams;
   const source = prismQuerySource(params);
-  const trafficSource = () => request.headers.has('Authorization') && !ledgerTokenError(request, env) ? 'internal-qa' : source;
+  const isInternalQa = () => request.headers.has('Authorization') && !ledgerTokenError(request, env);
   if (request.method === 'GET') {
-    if (source && env.PRISM_WORLD) {
+    if (source && env.PRISM_WORLD && !isInternalQa()) {
       try {
         if (await permitted(request, env, 'play-visit')) {
-          await worldCall(env, '/visit', { experience: retreat ? 'retreat' : 'bar', source: trafficSource() });
+          await worldCall(env, '/visit', { experience: retreat ? 'retreat' : 'bar', source });
         }
       } catch {
         console.warn('prism_visit_unavailable');
@@ -376,7 +376,7 @@ export async function handleBarPlay(request, env, retreat = false) {
       return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
     }
     if (input.play_id === undefined) {
-      input.startSource = trafficSource() ?? 'unattributed';
+      input.startSource = isInternalQa() ? 'internal-qa' : source ?? 'unattributed';
     }
     const response = await worldCall(env, retreat ? '/retreat/play' : '/play', input);
     return json(await response.json(), response.status);
