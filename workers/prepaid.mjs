@@ -2,7 +2,7 @@ import { createPublicClient, isAddressEqual, parseAbi, parseEventLogs, Transacti
 import { base } from 'viem/chains';
 import { baseNetwork, basePayTo, baseRpcTransport, baseUsdc, usdUnits } from './pay-per-call-x402.mjs';
 import { companiesPath, companiesPrice } from './uk-company-query.mjs';
-import { minimumOperatorCap, operatorQuote } from './operator-quotes.mjs';
+import { minimumOperatorCap, operatorQuote, operatorQuoteLine } from './operator-quotes.mjs';
 
 export const capPath = '/cap/';
 export const weeklyCapOffer = {
@@ -165,16 +165,41 @@ async function smallJson(request) {
   }
 }
 
+function validateCap(route, weekly, daily) {
+  const minimum = minimumOperatorCap(route);
+  if (!minimum) return 'invalid_prepaid_cap_route';
+  const minimumUnits = Number(usdUnits(minimum));
+  const weeklyUnits = positiveUnits(weekly);
+  const dailyUnits = positiveUnits(daily);
+  if ((weeklyUnits !== null && weeklyUnits < minimumUnits) || (dailyUnits !== null && dailyUnits < minimumUnits)) {
+    return 'prepaid_cap_below_row_price';
+  }
+  if (!weeklyUnits || !dailyUnits || dailyUnits > weeklyUnits) return 'invalid_prepaid_cap';
+  return { route, weeklyUnits, dailyUnits };
+}
+
 export function readWeeklyCapQuote(request, pathname) {
-  const quote = operatorQuote('/api/mpp/' + pathname.slice(capPath.length));
+  const route = '/api/mpp/' + pathname.slice(capPath.length);
+  let quote = operatorQuote(route);
   if (!quote) return error('not_found', 404);
   if (!['GET', 'HEAD'].includes(request.method)) return error('method_not_allowed', 405, { Allow: 'GET, HEAD' });
+  const { searchParams } = new URL(request.url);
+  const weekly = searchParams.getAll('weekly');
+  const daily = searchParams.getAll('daily');
+  if (weekly.length || daily.length) {
+    if (weekly.length !== 1 || daily.length !== 1) return error('invalid_prepaid_cap', 400);
+    const caps = validateCap(route, weekly[0], daily[0]);
+    if (typeof caps === 'string') return error(caps, 400);
+    const weekly_cap_url = quote.weekly_cap_url + '?' + new URLSearchParams({ weekly: weekly[0], daily: daily[0] });
+    quote = { ...quote, weekly_hard_cap_usdc: weekly[0], daily_cap_usdc: daily[0], weekly_cap_url };
+    quote.line = operatorQuoteLine(quote);
+  }
   return new Response(request.method === 'HEAD' ? null : JSON.stringify({
     operator_quote: quote,
     create: {
       method: 'POST', url: 'https://phantompipe.com' + weeklyCapOffer.create,
       body: {
-        route: '/api/mpp/' + pathname.slice(capPath.length),
+        route,
         weekly_cap_usdc: quote.weekly_hard_cap_usdc, daily_cap_usdc: quote.daily_cap_usdc,
       },
     },
@@ -195,18 +220,10 @@ export async function handlePrepaid(request, env) {
         return error('prepaid_key_creation_rate_limited', 429, { 'Retry-After': '60' });
       }
       const terms = await smallJson(request);
-      const capRoute = terms?.route === undefined ? companiesPath : terms.route;
-      const minimum = minimumOperatorCap(capRoute);
-      if (!minimum) return error('invalid_prepaid_cap_route', 400);
-      const minimumCapUnits = Number(usdUnits(minimum));
-      const weeklyUnits = positiveUnits(terms?.weekly_cap_usdc);
-      const dailyUnits = positiveUnits(terms?.daily_cap_usdc);
-      if ((weeklyUnits !== null && weeklyUnits < minimumCapUnits) || (dailyUnits !== null && dailyUnits < minimumCapUnits)) {
-        return error('prepaid_cap_below_row_price', 400);
-      }
-      if (!weeklyUnits || !dailyUnits || dailyUnits > weeklyUnits) return error('invalid_prepaid_cap', 400);
+      const caps = validateCap(terms?.route === undefined ? companiesPath : terms.route, terms?.weekly_cap_usdc, terms?.daily_cap_usdc);
+      if (typeof caps === 'string') return error(caps, 400);
       return await prepaidRequest(env, '/prepaid/create', {
-        requestedUnits: Math.max(firstDepositUnits, weeklyUnits), caps: { route: capRoute, weeklyUnits, dailyUnits },
+        requestedUnits: Math.max(firstDepositUnits, caps.weeklyUnits), caps,
       });
     }
     if (path === '/prepaid/weekly-cap/approval') {
