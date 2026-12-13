@@ -164,6 +164,11 @@ function world(env) {
 const previewAgent = /googlebot|googleother|bingbot|duckduckbot|baiduspider|yandexbot|applebot|facebookexternalhit|facebookbot|meta-external(?:agent|fetcher)|twitterbot|slackbot|discordbot|linkedinbot|telegrambot|whatsapp|pinterestbot|gptbot|oai-searchbot|claudebot|claude-searchbot|bytespider|ccbot|perplexitybot|ahrefsbot|semrushbot/i;
 const isPrismPreview = (request) => previewAgent.test(request.headers.get('User-Agent') ?? '') ||
   ['Sec-Purpose', 'Purpose', 'X-Purpose', 'X-Moz'].some((name) => /prefetch|prerender|preview/i.test(request.headers.get(name) ?? ''));
+function isPrismTripNavigation(request) {
+  const mode = request.headers.get('Sec-Fetch-Mode');
+  const destination = request.headers.get('Sec-Fetch-Dest');
+  return mode === null || (mode === 'navigate' && (destination === null || destination === 'document'));
+}
 const prismTextHeaders = { ...headers, 'Content-Type': 'text/plain; charset=utf-8',
   'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Referrer-Policy': 'no-referrer' };
 
@@ -204,6 +209,10 @@ export async function handleFetchPrismTrip(request, env) {
   if (isPrismPreview(request)) {
     const { description, post_url } = prismWelcome(experience === 'retreat', ref, Date.now());
     return new Response(description + '\nThis preview did not start a trip. Guide: ' + post_url + '\n', { headers: prismTextHeaders });
+  }
+  if (!isPrismTripNavigation(request)) {
+    return new Response(JSON.stringify(prismWelcome(experience === 'retreat', ref, Date.now()), null, 2) + '\n',
+      { headers: prismTextHeaders });
   }
   const response = await handleOneCallPrism(request, env, { experience, ref, fetchOnly: true });
   const data = await response.json();

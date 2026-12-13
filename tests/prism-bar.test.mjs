@@ -246,6 +246,13 @@ test('fetch-only Prism serves complete attributed trips without counting preview
     assert.equal(preview.status, 200);
     assert.match(await preview.text(), /did not start a trip/);
   }
+  for (const [mode, destination] of [['no-cors', 'image'], ['no-cors', 'script'], ['navigate', 'iframe'], ['cors', 'empty']]) {
+    const embedded = await request(path, { headers: {
+      'Sec-Fetch-Mode': mode, 'Sec-Fetch-Dest': destination, 'Sec-Fetch-Site': 'cross-site',
+    } });
+    assert.equal(embedded.status, 200);
+    assert.deepEqual((await embedded.json()).fetch_trip, retreat.fetch_trip);
+  }
   assert.equal((await request(path + '&experience=nope')).status, 400);
   assert.deepEqual((await stats()).retreat, {});
   assert.equal(values.has('prism-fetch-limit'), false);
@@ -254,7 +261,7 @@ test('fetch-only Prism serves complete attributed trips without counting preview
   assert.equal((await request(path)).status, 429);
   assert.equal(modelCalls, 0);
   delete env.UK_COMPANY_LOOKUPS;
-  const trip = await request(path);
+  const trip = await request(path, { headers: { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' } });
   assert.equal(trip.status, 200);
   assert.equal(trip.headers.get('Content-Type'), 'text/plain; charset=utf-8');
   assert.equal(trip.headers.get('Cache-Control'), 'no-store');
