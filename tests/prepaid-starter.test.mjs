@@ -215,6 +215,9 @@ test('all paid site routes publish the same operator quote and a preset cap requ
   const docs = read('docs/index.html');
   const llms = read('llms.txt');
   const full = read('llms-full.txt');
+  assert.match(operatorQuote('/api/mpp/fx-rate').dedup_key, /base \+ quote \+ amount \+ requested date \+ rate_date/);
+  assert.match(operatorQuote('/api/mpp/payer-check').dedup_key, /address \+ .*user-agent \(ua\)/);
+  assert.match(operatorQuote('/api/mpp/capybara-tip').dedup_key, /amount \+ note/);
   for (const entry of [...offer.pay_per_call, { ...listing, url: listing.pay_url }]) {
     const route = new URL(entry.url).pathname;
     const quote = operatorQuote(route);

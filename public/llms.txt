@@ -41,12 +41,12 @@ Weekly-cap link (relative to https://phantompipe.com) | Expected rows/day | Dedu
 /cap/rival-changes | no daily feed; one weekly report, budgeted for 10 changed fields | week + rival + field | 0.1
 /cap/buyer-map | 0–1 company research bundles | input domain | 0.0105
 /cap/sec-filings | 0–20 filings per daily lookup | accession | 0.0105
-/cap/web-read | 0–1 page snapshots | final_url + fetched_at | 0.0105
-/cap/fx-rate | one daily rate snapshot or conversion; weekends may reuse the prior observation | currency pair + observation date | 0.0105
+/cap/web-read | 0–1 page snapshots | requested URL + fetched_at | 0.0105
+/cap/fx-rate | one daily rate snapshot or conversion; weekends may reuse the prior observation | base + quote + amount + requested date + rate_date (latest table: rate_date) | 0.0105
 /cap/ip-lookup | 0–1 address records | input IP address | 0.0105
-/cap/weather | up to 25 hourly forecasts per daily location lookup | location + forecast timestamp | 0.0105
+/cap/weather | up to 25 hourly forecasts per daily location lookup | resolved city ID or coordinates + forecast timestamp | 0.0105
 /cap/wallet-check | one wallet snapshot per daily lookup | address + block_number | 0.0105
-/cap/payer-check | one classification result per daily lookup | input address | 0.0105
+/cap/payer-check | one classification result per daily lookup | address + optional normalized user-agent (ua) | 0.0105
 /cap/wallet-watch | up to 24 checks/day for seven days; change events only on free polling | watch ID + event id | 0.009948
 /cap/token-check | one token snapshot per daily lookup | address + block_number | 0.0105
 /cap/base-gas | one block snapshot per daily poll | block_number | 0.007
@@ -55,11 +55,11 @@ Weekly-cap link (relative to https://phantompipe.com) | Expected rows/day | Dedu
 /cap/company-card | one company card per daily lookup | input domain | 0.035
 /cap/package-check | one release report per daily lookup; advisory count varies | ecosystem + package + version (advisories: OSV ID) | 0.0105
 /cap/name-lookup | 0–1 resolution reports | normalized input name or address | 0.0105
-/cap/sanctions-check | one screening result per daily lookup; matches vary | normalized input + list publication dates | 0.0105
+/cap/sanctions-check | one screening result per daily lookup; matches vary | input type + normalized address or name + list dates | 0.0105
 /cap/counterparty-check | one counterparty report per daily lookup | input address + finalized block | 0.028
 /cap/listing-check | one listing report per daily lookup | input route URL | 0.0105
 /cap/listing-protection | four checks/day for 30 days; no fixed number of alerts | watch_id | 0.006
 /cap/capybara-body | no daily rows; one rental per purchase | rental_id | 0.003541
 /cap/capybara-exit | no daily rows; one exit per trip | rental_id + trip_id | 0.001505
-/cap/capybara-tip | no daily rows; one minimum tip per week in this budget | rental_id + trip_id | 0.001505
+/cap/capybara-tip | no daily rows; one minimum tip per week in this budget | rental_id + trip_id + amount + note | 0.001505
 /cap/listing-order | no daily rows; one report for up to five routes per order | order_id | 1.5
