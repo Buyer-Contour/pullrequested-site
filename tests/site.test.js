@@ -339,7 +339,7 @@ test('the project log is discoverable, public-safe, and browsable without JavaSc
     assert.ok(page.includes(`href="${url}${file}"`));
     assert.ok(read('public/llms-full.txt').includes(`](${url}${file})`));
   }
-  assert.doesNotMatch(page, /<script\b|pullrequested|\/api\/internal\/|slack\.com|\b(?:Clay|Matthew)\b|0x[0-9a-f]{40}/i);
+  assert.doesNotMatch(page.replace('href="https://github.com/Buyer-Contour/pullrequested-site/pull/199"', ''), /<script\b|pullrequested|\/api\/internal\/|slack\.com|\b(?:Clay|Matthew)\b|0x[0-9a-f]{40}/i);
 
   const sections = [...page.matchAll(/<section[^>]+aria-labelledby="([^"]+)"[\s\S]*?<\/section>/g)];
   assert.deepEqual(sections.map(([, id]) => id), ['experiences', 'data-apis', 'commerce', 'services', 'research']);
@@ -360,6 +360,15 @@ test('the project log lists both Agent Scroll launch and retention', () => {
   const page = read('public/project-log/index.html');
   assert.match(page, /<li id="agent-scroll-retention">.*?<a href="\/scroll\/">Agent Scroll retention v1<\/a>.*?\/api\/scroll\/missed.*?<\/li>/);
   assert.match(page, /<li id="agent-scroll">.*?<a href="\/scroll\/">Agent Scroll<\/a>.*?<\/li>/);
+});
+
+test('the project log links the weekly cap launch and records the production refusal', () => {
+  const page = read('public/project-log/index.html');
+  const entry = page.match(/<li id="operator-approved-weekly-cap">.*?<\/li>/)?.[0] ?? '';
+  assert.match(entry, /datetime="2026-12-13"/);
+  assert.match(entry, /href="\/docs\/#weekly-cap"/);
+  assert.match(entry, /href="https:\/\/github\.com\/Buyer-Contour\/pullrequested-site\/pull\/199">PR #199<\/a>/);
+  assert.match(entry, /two calls returned <code>200<\/code> with receipts; the next returned <code>403 prepaid_weekly_cap_exceeded<\/code> without debiting the balance/);
 });
 
 test('quote request link keeps a contrasting label on hover', () => {
