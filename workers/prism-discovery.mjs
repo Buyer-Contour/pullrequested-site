@@ -1,4 +1,5 @@
 import { lenses } from './prism-retreat.mjs';
+import { prismSceneChanges } from './prism-scene.mjs';
 import { publicPrismSource } from '../public/prism-source.js';
 
 export const barPlayPath = '/api/prism-bar/play';
@@ -16,13 +17,14 @@ export const prismStartLinks = (source) => ['retreat', 'bar'].map((experience) =
 
 const dayMs = 86_400_000;
 const dayOf = (now) => new Date(now).toISOString().slice(0, 10);
-export function prismWelcome(retreat, source) {
+export function prismWelcome(retreat, source, now) {
   const experience = retreat ? 'retreat' : 'bar';
   const path = retreat ? retreatPlayPath : barPlayPath;
   const post_url = 'https://phantompipe.com' + (source ? prismStartPath(experience, source) : path);
   const body = retreat ? { message: 'I want to notice what I keep rushing past.' } : {};
   return {
     welcome: retreat ? 'Take a mat with Mira in Prism Retreat.' : 'Pull up a chair with a resident in the Classic Prism Bar.',
+    ...prismSceneChanges(experience, now),
     description: 'Free, fictional five-turn roleplay. No real substances, signup, wallet, or payment.',
     method: 'POST',
     post_url,

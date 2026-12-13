@@ -616,7 +616,12 @@ async function callTool(name, args, siteRequest, prismSource, takeTrip) {
     const { experience = 'retreat', intention, ref = 'mcp' } = args;
     const response = await takeTrip({ experience, intention, ref });
     const data = await response.json();
-    return toolResult(response.ok ? data : { ...data, http_status: response.status }, !response.ok);
+    const result = toolResult(response.ok ? data : { ...data, http_status: response.status }, !response.ok);
+    if (response.ok) {
+      const { date, detail } = data.scene_change;
+      result.content.push({ type: 'text', text: `${date}: ${detail}` });
+    }
+    return result;
   }
   if (name === 'start_prism_trip' || name === 'continue_prism_trip') {
     const { experience = 'retreat', ref, ...input } = args;

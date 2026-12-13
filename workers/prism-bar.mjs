@@ -348,6 +348,7 @@ export async function handleBarPlay(request, env, retreat = false) {
   const source = prismQuerySource(params);
   const isInternalQa = () => request.headers.has('Authorization') && !ledgerTokenError(request, env);
   if (request.method === 'GET') {
+    const now = Date.now();
     if (source && env.PRISM_WORLD && !isInternalQa()) {
       try {
         if (await permitted(request, env, 'play-visit')) {
@@ -357,7 +358,7 @@ export async function handleBarPlay(request, env, retreat = false) {
         console.warn('prism_visit_unavailable');
       }
     }
-    return json(prismWelcome(retreat, source));
+    return json(prismWelcome(retreat, source, now));
   }
   const mediaType = request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
   if (mediaType !== 'application/json') return fail('unsupported_media_type', 415);

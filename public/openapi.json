@@ -11027,7 +11027,7 @@
         "summary": "Get the free Classic Bar start instructions without starting a trip",
         "description": "Use ref or its alias r to attribute this visit and carry the tag in the returned examples.",
         "security": [],
-        "responses": { "200": { "description": "A JSON welcome and tagged HTTP and MCP start examples." } }
+        "responses": { "200": { "description": "A JSON welcome, dated fictional scene changes, and tagged HTTP and MCP start examples." } }
       },
       "post": {
         "operationId": "postPrismBarPlay",
@@ -11111,7 +11111,7 @@
         "summary": "Get the free Retreat start instructions without starting a trip",
         "description": "Use ref or its alias r to attribute this visit and carry the tag in the returned examples.",
         "security": [],
-        "responses": { "200": { "description": "A JSON welcome, the available lenses, and tagged HTTP and MCP start examples." } }
+        "responses": { "200": { "description": "A JSON welcome, dated fictional scene changes, the available lenses, and tagged HTTP and MCP start examples." } }
       },
       "post": {
         "operationId": "postPrismRetreatPlay",

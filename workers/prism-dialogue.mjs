@@ -3,6 +3,7 @@ import { finishPrismText, prismModel, runPrismAI, timeoutMs } from './prism-ai.m
 import { recordLensOutcome, recordLensStart } from './prism-experiment.mjs';
 import { integrationShifts, retreatIntegrationFile } from './prism-integration.mjs';
 import { assignRetreatLens, guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPresenceReply, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
+import { prismSceneChanges } from './prism-scene.mjs';
 
 const sessionMs = 15 * 60_000;
 const playsPerDay = 200;
@@ -285,7 +286,8 @@ export async function playOneCallPrism(kv, ai, { experience, intention, startSou
   const integration_prompt = retreat
     ? 'In your own words, what changed about how you think, talk, experience or believe? Write at most one complete first-person sentence per label, each on its own line: Think:, Talk:, Experience:, or Believe:. Use only the labels that fit. If nothing changed, skip the reflection.'
     : 'What detail from the conversation stayed with you, and why?';
-  return { ...result, experience, integration_prompt, transcript_note: 'After the opening, the visitor lines are scripted, not your responses.',
+  return { ...result, experience, ...prismSceneChanges(experience, now), integration_prompt,
+    transcript_note: 'After the opening, the visitor lines are scripted, not your responses.',
     ...(retreat ? {
       return_token: returnToken,
       next: 'Optionally call continue_prism_trip with your private play_id, action carry, your own reflection as message, and/or a rating from 1 to 5. To record a return within seven days, pass this private return_token and a fresh message to start_prism_trip.',
