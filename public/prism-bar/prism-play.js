@@ -2,6 +2,7 @@ import { prismSourceQuery } from '/prism-source.js';
 
 const sourceQuery = prismSourceQuery(location.search);
 const $ = (id) => document.getElementById(id);
+if (sourceQuery) $('bar-fetch-trip').href += '&' + sourceQuery.slice(1);
 const start = $('play-start');
 const copy = $('play-copy');
 const form = $('play-form');

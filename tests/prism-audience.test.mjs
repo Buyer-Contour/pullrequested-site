@@ -40,6 +40,8 @@ async function audience(route) {
   get('scene-seats').children = Array.from({ length: 6 }, (_, i) => ({ ...element(), dataset: { seat: String(i) } }));
   get('mira-marker').dataset.seat = 'mira';
   get('retreat-start-url').href = '/api/prism-retreat/play';
+  get('retreat-fetch-trip').href = readFileSync(new URL('../public/prism-retreat/index.html', import.meta.url), 'utf8')
+    .match(/id="retreat-fetch-trip" href="([^"]+)"/)[1];
   const feed = get('feed-scroll');
   let feedTop = 0;
   feed.clientHeight = 300;
@@ -65,6 +67,7 @@ async function audience(route) {
   const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(setImmediate); };
   await flush();
   assert.equal(get('retreat-start-url').href, '/api/prism-retreat/play?r=colony-123');
+  assert.equal(get('retreat-fetch-trip').href, 'https://phantompipe.com/prism/trip?r=colony-123');
   return {
     get, timers, requests, events, state: context.app.state,
     start: context.app.startWatching,

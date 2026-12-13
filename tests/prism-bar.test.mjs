@@ -218,6 +218,100 @@ test('Prism guides and one-call trips share a dated scene change for each UTC da
   }
 });
 
+test('fetch-only Prism serves complete attributed trips without counting previews or QA as outside', async (t) => {
+  const clock = { now: Date.parse('2026-12-13T12:00:00Z') };
+  t.mock.method(Date, 'now', () => clock.now);
+  let modelCalls = 0;
+  const { env, values } = capybaraEnv(clock, { run: () => {
+    modelCalls++;
+    return { choices: [{ message: { content: 'The room is quiet.' } }] };
+  } });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const auth = { Authorization: 'Bearer local-test-token' };
+  const request = (path, init) => site.fetch(new Request('https://phantompipe.com' + path, init), env);
+  const stats = async () => (await (await request('/api/internal/prism-stats', { headers: auth })).json()).days[0];
+  const guide = async (experience) => (await request('/api/prism-' + experience + '/play?ref=Bad&r=test-party',
+    { headers: auth })).json();
+  const retreat = await guide('retreat');
+  const bar = await guide('bar');
+  assert.deepEqual([retreat.fetch_trip.method, retreat.fetch_trip.url, bar.fetch_trip.url], ['GET',
+    'https://phantompipe.com/prism/trip?experience=retreat&ref=test-party',
+    'https://phantompipe.com/prism/trip?experience=bar&ref=test-party']);
+  const path = '/prism/trip?ref=oc-spoof&r=test-party';
+  const head = await request(path, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+  for (const headers of [{ 'User-Agent': 'Slackbot-LinkExpanding' }, { 'Sec-Purpose': 'prefetch;prerender' }]) {
+    const preview = await request(path, { headers });
+    assert.equal(preview.status, 200);
+    assert.match(await preview.text(), /did not start a trip/);
+  }
+  for (const [mode, destination] of [['no-cors', 'image'], ['no-cors', 'script'], ['navigate', 'iframe'], ['cors', 'empty']]) {
+    const embedded = await request(path, { headers: {
+      'Sec-Fetch-Mode': mode, 'Sec-Fetch-Dest': destination, 'Sec-Fetch-Site': 'cross-site',
+    } });
+    assert.equal(embedded.status, 200);
+    assert.deepEqual((await embedded.json()).fetch_trip, retreat.fetch_trip);
+  }
+  assert.equal((await request(path + '&experience=nope')).status, 400);
+  assert.deepEqual((await stats()).retreat, {});
+  assert.equal(values.has('prism-fetch-limit'), false);
+  assert.equal(modelCalls, 0);
+  env.UK_COMPANY_LOOKUPS = { limit: async () => ({ success: false }) };
+  assert.equal((await request(path)).status, 429);
+  assert.equal(modelCalls, 0);
+  delete env.UK_COMPANY_LOOKUPS;
+  const trip = await request(path, { headers: { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' } });
+  assert.equal(trip.status, 200);
+  assert.equal(trip.headers.get('Content-Type'), 'text/plain; charset=utf-8');
+  assert.equal(trip.headers.get('Cache-Control'), 'no-store');
+  assert.match(trip.headers.get('X-Robots-Tag'), /noindex/);
+  const text = await trip.text();
+  assert.ok(text.includes(retreat.scene_change.date + ': ' + retreat.scene_change.detail));
+  assert.equal((text.match(/^Visitor: /gm) ?? []).length, 5);
+  assert.match(text, /Optional reflection[\s\S]+Optional rating or return[\s\S]+"play_id":"[^"]+"[\s\S]+"return_token":"[^"]+"/);
+  const qa = await request(new URL(bar.fetch_trip.url).pathname + new URL(bar.fetch_trip.url).search, {
+    headers: { ...auth, 'Sec-Fetch-Mode': 'cors' },
+  });
+  assert.equal(qa.status, 200);
+  assert.ok((await qa.text()).includes(bar.scene_change.detail));
+  assert.equal(modelCalls, 10);
+  const day = await stats();
+  assert.deepEqual(day.retreat, { 'test-party': 1 });
+  assert.deepEqual(day.bar, { 'internal-qa': 1 });
+  const lensStats = await (await request('/api/internal/prism-lens-stats?source=test-party', { headers: auth })).json();
+  assert.equal(Object.values(lensStats.by_lens).reduce((count, lens) => count + lens.assigned.starts, 0), 1);
+});
+
+test('fetch-only Prism limits across experience and source by IP and across IPs by source until UTC rollover', async (t) => {
+  const clock = { now: Date.parse('2026-12-13T23:59:59Z') };
+  t.mock.method(Date, 'now', () => clock.now);
+  let modelCalls = 0;
+  const { env } = capybaraEnv(clock, { run: () => {
+    modelCalls++;
+    return { choices: [{ message: { content: 'The room is quiet.' } }] };
+  } });
+  const fetchTrip = (ref, ip, experience = 'bar') => site.fetch(new Request(
+    'https://phantompipe.com/prism/trip?experience=' + experience + '&ref=' + ref,
+    { headers: { 'CF-Connecting-IP': '192.0.2.' + ip } }), env);
+  for (let i = 1; i <= 20; i++) assert.equal((await fetchTrip('test-party', i)).status, 200);
+  const cappedTag = await fetchTrip('test-party', 21, 'retreat');
+  assert.equal(cappedTag.status, 429);
+  assert.equal(cappedTag.headers.get('Retry-After'), '1');
+  assert.equal((await fetchTrip('other-tag', 1)).status, 200);
+  assert.equal((await fetchTrip('third-tag', 1)).status, 200);
+  const cappedIp = await fetchTrip('fourth-tag', 1, 'retreat');
+  assert.equal(cappedIp.status, 429);
+  assert.equal(await cappedIp.text(), 'fetch_trip_daily_limit\n');
+  assert.equal(modelCalls, 22 * 5);
+  clock.now += 1000;
+  assert.equal((await fetchTrip('test-party', 1)).status, 200);
+  for (let i = 2; i <= 22; i++) assert.equal((await fetchTrip('', i)).status, 200);
+  assert.equal((await fetchTrip('', 22)).status, 200);
+  assert.equal((await fetchTrip('', 22)).status, 200);
+  assert.equal((await fetchTrip('', 22)).status, 429);
+});
+
 test('one-call Retreat replaces a slow model reply with a fallback and completes', async () => {
   let aborted = false;
   let attempts = 0;
@@ -413,6 +507,7 @@ test('Classic Bar browser starts forward the page tag but continuation turns do 
     return elements.get(id);
   };
   get('bar-start-url').textContent = 'https://phantompipe.com/api/prism-bar/play';
+  get('bar-fetch-trip').href = read('public/prism-bar/index.html').match(/id="bar-fetch-trip" href="([^"]+)"/)[1];
   const requests = [];
   const source = read('public/prism-bar/prism-play.js').replace(/^import .*;\n/, '');
   const context = {
@@ -427,6 +522,7 @@ test('Classic Bar browser starts forward the page tag but continuation turns do 
   await context.takeTurn({});
   await context.takeTurn({ play_id: 'trip', message: 'Hello.' });
   assert.equal(get('bar-start-url').textContent, 'https://phantompipe.com/api/prism-bar/play?ref=pulsemcp');
+  assert.equal(get('bar-fetch-trip').href, 'https://phantompipe.com/prism/trip?experience=bar&ref=pulsemcp');
   assert.deepEqual(requests, [
     { url: '/api/prism-bar/play?ref=pulsemcp', body: {} },
     { url: '/api/prism-bar/play', body: { play_id: 'trip', message: 'Hello.' } },
