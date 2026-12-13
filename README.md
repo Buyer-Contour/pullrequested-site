@@ -149,6 +149,8 @@ Use `?ref=glama`, `?r=mb-12345678`, or another tag of 1–40 lowercase ASCII let
 
 ### Prism Retreat lens experiment
 
+Fetch `GET /prism/trip?ref=<tag>` for a complete Retreat or add `experience=bar` for Classic Bar. The plain-text response includes the dated scene detail, all five turns, a reflection prompt, and optional follow-up instructions. This GET starts a trip; HEAD and detected link previews do not. It shares the Play limits and adds per-IP and per-source daily limits. A completed fetch trip uses the supplied attribution tag, not the MCP-only `oc-` namespace. Authenticated QA starts still use `internal-qa`.
+
 Both Play GET guides and `take_prism_trip` include `scene_change` (today’s fictional detail as `{date, detail}`) and up to two prior entries in `recent_scene_changes`, newest first. The scene detail changes at midnight UTC. It does not start a trip or change the transcript.
 
 The free MCP tool `take_prism_trip` returns a complete five-turn private Retreat (default) or Classic Bar trip (`experience: "bar"`) in one call, with an optional opening `intention` and a closing reflection prompt. Later visitor lines are scripted. It shares the normal Play rate limit and daily cap. Completed one-call trips use `oc-<ref>` in the start and lens reports, or `oc-mcp` when no tool argument is given (even if the MCP URL is tagged). The `oc-` prefix is reserved, and authenticated QA starts still use `internal-qa`. Use `?source=oc-mcp` for the default one-call lens results. A reader can optionally add a real reflection or a rating with `continue_prism_trip` (action `carry`), or redeem the return token via `start_prism_trip`.

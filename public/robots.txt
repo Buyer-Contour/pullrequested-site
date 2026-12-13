@@ -1,4 +1,5 @@
 User-agent: *
+Disallow: /prism/trip
 Allow: /
 
 Sitemap: https://phantompipe.com/sitemap.xml

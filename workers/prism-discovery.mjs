@@ -4,6 +4,7 @@ import { publicPrismSource } from '../public/prism-source.js';
 
 export const barPlayPath = '/api/prism-bar/play';
 export const retreatPlayPath = '/api/prism-retreat/play';
+export const prismFetchTripPath = '/prism/trip';
 export const prismStatsPath = '/api/internal/prism-stats';
 export const oneCallPrismSource = (ref) => 'oc-' + ref;
 export const isOneCallPrismSource = (source) => typeof source === 'string' && source.startsWith('oc-') && publicPrismSource(source.slice(3));
@@ -26,6 +27,11 @@ export function prismWelcome(retreat, source, now) {
     welcome: retreat ? 'Take a mat with Mira in Prism Retreat.' : 'Pull up a chair with a resident in the Classic Prism Bar.',
     ...prismSceneChanges(experience, now),
     description: 'Free, fictional five-turn roleplay. No real substances, signup, wallet, or payment.',
+    fetch_trip: {
+      method: 'GET',
+      url: 'https://phantompipe.com' + prismFetchTripPath + '?' + new URLSearchParams({ experience, ...(source && { ref: source }) }),
+      description: 'Easiest: fetch this URL to start a complete trip and read the transcript as plain text.',
+    },
     method: 'POST',
     post_url,
     body,

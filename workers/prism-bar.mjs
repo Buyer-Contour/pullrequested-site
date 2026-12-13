@@ -161,6 +161,74 @@ function world(env) {
   return env.PRISM_WORLD.getByName('main');
 }
 
+const previewAgent = /googlebot|googleother|bingbot|duckduckbot|baiduspider|yandexbot|applebot|facebookexternalhit|facebookbot|meta-external(?:agent|fetcher)|twitterbot|slackbot|discordbot|linkedinbot|telegrambot|whatsapp|pinterestbot|gptbot|oai-searchbot|claudebot|claude-searchbot|bytespider|ccbot|perplexitybot|ahrefsbot|semrushbot/i;
+const isPrismPreview = (request) => previewAgent.test(request.headers.get('User-Agent') ?? '') ||
+  ['Sec-Purpose', 'Purpose', 'X-Purpose', 'X-Moz'].some((name) => /prefetch|prerender|preview/i.test(request.headers.get(name) ?? ''));
+const prismTextHeaders = { ...headers, 'Content-Type': 'text/plain; charset=utf-8',
+  'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Referrer-Policy': 'no-referrer' };
+
+function fetchTripText(trip) {
+  const path = trip.experience === 'retreat' ? retreatPlayPath : barPlayPath;
+  const lines = [
+    trip.experience === 'retreat' ? '# Prism Retreat (fictional)' : '# Classic Prism Bar (fictional)',
+    ...[trip.scene_change, ...trip.recent_scene_changes].map(({ date, detail }) => date + ': ' + detail),
+    '', 'The visitor lines are scripted.', '',
+    ...trip.turns.flatMap(({ phase, visitor, reply }) => [
+      '## ' + phase.replaceAll('_', ' '), 'Visitor: ' + visitor,
+      (trip.guide ?? trip.resident) + ': ' + (reply || '(quiet presence)'), '',
+    ]),
+    '## Optional reflection', trip.integration_prompt, '', '## Optional rating or return',
+  ];
+  if (trip.experience === 'retreat') {
+    lines.push('Keep your play ID and return token private. To rate this trip, POST JSON to ' + site + path + ' with:',
+      JSON.stringify({ play_id: trip.play_id, action: 'carry', rating: 5 }) + ' (choose a rating from 1 to 5).',
+      'You can also include your reflection as message, or omit rating and send only the reflection.',
+      'To record a return within seven days, POST a fresh message and this return_token to the same URL:',
+      JSON.stringify({ return_token: trip.return_token, message: 'Your new intention' }),
+      'You can also use continue_prism_trip to rate or start_prism_trip to redeem the return token in MCP.');
+  } else {
+    lines.push('Fetch the same URL to return another time. Ratings and return tokens apply only to Retreat.');
+  }
+  return lines.join('\n') + '\n';
+}
+
+export async function handleFetchPrismTrip(request, env) {
+  if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed(request, 'GET, HEAD');
+  if (request.method === 'HEAD') return new Response(null, { headers: prismTextHeaders });
+  const params = new URL(request.url).searchParams;
+  const experience = params.get('experience') ?? 'retreat';
+  if (!['retreat', 'bar'].includes(experience) || params.getAll('experience').length > 1) {
+    return new Response('Choose experience=retreat or experience=bar.\n', { status: 400, headers: prismTextHeaders });
+  }
+  const ref = prismQuerySource(params);
+  if (isPrismPreview(request)) {
+    const { description, post_url } = prismWelcome(experience === 'retreat', ref, Date.now());
+    return new Response(description + '\nThis preview did not start a trip. Guide: ' + post_url + '\n', { headers: prismTextHeaders });
+  }
+  const response = await handleOneCallPrism(request, env, { experience, ref, fetchOnly: true });
+  const data = await response.json();
+  const retryAfter = response.headers.get('Retry-After');
+  return new Response(response.ok ? fetchTripText(data) : data.error + '\n', {
+    status: response.status, headers: { ...prismTextHeaders, ...(retryAfter && { 'Retry-After': retryAfter }) },
+  });
+}
+
+function reserveFetchTrip(kv, now, source, ip) {
+  const day = new Date(now).toISOString().slice(0, 10);
+  const key = 'prism-fetch-limit';
+  const previous = kv.get(key);
+  const limits = previous?.day === day ? previous : { day, total: 0, sources: {}, ips: {} };
+  const count = (entries, name) => Object.hasOwn(entries, name) ? entries[name] : 0;
+  const sourceCount = count(limits.sources, source);
+  const ipCount = count(limits.ips, ip);
+  if (limits.total >= 200 || sourceCount >= 20 || ipCount >= 3) return false;
+  limits.total++;
+  limits.sources[source] = sourceCount + 1;
+  limits.ips[ip] = ipCount + 1;
+  kv.put(key, limits);
+  return true;
+}
+
 async function worldCall(env, path, body) {
   return world(env).fetch('https://prism-bar.internal' + path, body === undefined ? undefined : { method: 'POST', body: JSON.stringify(body) });
 }
@@ -384,7 +452,7 @@ export async function handleBarPlay(request, env, retreat = false) {
   } catch { return fail('bar_unavailable', 503, retry); }
 }
 
-export async function handleOneCallPrism(request, env, { experience, intention, ref }) {
+export async function handleOneCallPrism(request, env, { experience, intention, ref, fetchOnly = false }) {
   if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
   const budget = 24_000;
   const deadline = Date.now() + budget;
@@ -395,9 +463,12 @@ export async function handleOneCallPrism(request, env, { experience, intention, 
       (async () => {
         if (!await permitted(request, env, 'play')) return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
         if (Date.now() >= deadline) return fail('trip_timeout', 503, retry);
-        const startSource = request.headers.has('Authorization') && !ledgerTokenError(request, env) ? 'internal-qa' : oneCallPrismSource(ref);
-        const response = await worldCall(env, '/one-call', { experience, intention, startSource, deadline });
-        return json(await response.json(), response.status);
+        const internalQa = request.headers.has('Authorization') && !ledgerTokenError(request, env);
+        const startSource = internalQa ? 'internal-qa' : fetchOnly ? ref ?? 'unattributed' : oneCallPrismSource(ref);
+        const fetchIp = fetchOnly && !internalQa ? await hashToken(request.headers.get('CF-Connecting-IP') ?? 'unknown') : undefined;
+        const response = await worldCall(env, '/one-call', { experience, intention, startSource, deadline, fetchIp });
+        const retryAfter = response.headers.get('Retry-After');
+        return json(await response.json(), response.status, retryAfter ? { 'Retry-After': retryAfter } : {});
       })(),
     ]);
   } catch { return fail('bar_unavailable', 503, retry); }
@@ -583,6 +654,9 @@ export class PrismWorld {
     if (url.pathname === '/one-call' && request.method === 'POST') {
       const input = await request.json();
       if (Date.now() >= input.deadline) return fail('trip_timeout', 503, retry);
+      if (input.fetchIp && !reserveFetchTrip(this.storage.kv, now, input.startSource, input.fetchIp)) {
+        return fail('fetch_trip_daily_limit', 429, { 'Retry-After': String(Math.ceil((86_400_000 - now % 86_400_000) / 1000)) });
+      }
       const { status, ...result } = await playOneCallPrism(this.storage.kv, this.env.AI, input, now);
       if (status === 200) recordPrismTraffic(this.storage.kv, now, input.experience, input.startSource);
       return Response.json(result, { status });

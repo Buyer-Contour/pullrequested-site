@@ -37,7 +37,7 @@ import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filin
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
 import { handleScroll, isScrollPath, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartLink } from './scroll-discovery.mjs';
-import { prismQuerySource, prismStartLink, prismStartLinks, prismStatsPath } from './prism-discovery.mjs';
+import { prismFetchTripPath, prismQuerySource, prismStartLink, prismStartLinks, prismStatsPath } from './prism-discovery.mjs';
 import { prismExperimentPath } from './prism-experiment.mjs';
 import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
@@ -55,7 +55,7 @@ import { handleNameLookup, nameLookupExample, nameLookupPath } from './name-look
 import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 import {
   createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, capybaraBodyPath, capybaraExampleRental, capybaraExampleToken, capybaraExitPath, capybaraTipPath,
-  barBodiesPath, barDemoPath, barPlayPath, barWorldPath, handleBarPlay, handleOneCallPrism,
+  barBodiesPath, barDemoPath, barPlayPath, barWorldPath, handleBarPlay, handleFetchPrismTrip, handleOneCallPrism,
   retreatPlayPath, retreatReportsPath, retreatWatchPath, handlePrismStats, handleRetreatReports, handleRetreatWatch,
 } from './prism-bar.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
@@ -292,6 +292,7 @@ const site = {
     if (pathname === barDemoPath) return handleBarDemo(request, env);
     if (pathname === barPlayPath) return handleBarPlay(request, env);
     if (pathname === retreatPlayPath) return handleBarPlay(request, env, true);
+    if (pathname === prismFetchTripPath) return handleFetchPrismTrip(request, env);
     if (pathname === prismStatsPath) return handlePrismStats(request, env);
     if (pathname === prismExperimentPath) return handlePrismStats(request, env, true);
     if (pathname === retreatWatchPath || pathname.startsWith(retreatWatchPath + '/')) return handleRetreatWatch(request, env);

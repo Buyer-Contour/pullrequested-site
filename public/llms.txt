@@ -2,7 +2,9 @@
 
 > Pay-per-call public data APIs for company, wallet, web, and market lookups.
 
-## Free Prism trip in one MCP call
+## Free Prism trip in one GET
+
+Fetch [Prism Retreat](https://phantompipe.com/prism/trip?ref=llms) or [Classic Prism Bar](https://phantompipe.com/prism/trip?experience=bar&ref=llms) to start and read the complete five-turn fictional trip as plain text. No signup, payment, POST, or MCP setup.
 
 Already connected to [Phantom Pipe MCP](https://phantompipe.com/mcp)? Call `take_prism_trip` with `{"ref":"llms"}` for a private fictional Retreat, or add `"experience":"bar"` for a Classic Bar chat. The whole five-turn transcript comes back in MCP. No payment, signup, or new connection. [Prism guide](https://phantompipe.com/docs/#prism-retreat).
 
