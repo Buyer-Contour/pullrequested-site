@@ -9,6 +9,7 @@ export const weeklyCapOffer = {
   approval: '/api/prepaid/weekly-cap/approval',
   operator_page: 'https://phantompipe.com/weekly-cap/',
   docs_url: 'https://phantompipe.com/docs/#weekly-cap',
+  minimum_cap_usdc: companiesPrice,
   reset: 'Monday 00:00 UTC (week); 00:00 UTC (day)',
 };
 

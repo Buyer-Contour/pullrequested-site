@@ -164,6 +164,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(companyLink.alternative_payment, 'Base USDC x402');
   assert.equal(companyLink.amount_usdc, '0.0015');
   assert.equal(companyLink.weekly_cap.create, '/api/prepaid/weekly-cap');
+  assert.equal(companyLink.weekly_cap.minimum_cap_usdc, companyLink.amount_usdc);
   assert.equal(companyLink.weekly_cap.docs_url, offer.pay_per_call.find(({ id }) => id === 'uk-new-companies').weekly_cap.docs_url);
   assert.equal(companyLink.empty_results_free, true);
   assert.equal(companyLink.prepaid.sample_requires_top_up, true);

@@ -185,6 +185,13 @@ test('weekly cap discovery agrees with the approval and data routes', () => {
   const offer = JSON.parse(read('offer.json')).pay_per_call.find(({ id }) => id === 'uk-new-companies');
   for (const [field, value] of Object.entries(weeklyCapOffer)) assert.equal(offer.weekly_cap[field], value, field);
   const spec = JSON.parse(read('openapi.json'));
+  const limit = new RegExp(spec.components.schemas.PrepaidLimit.pattern);
+  for (const amount of [offer.weekly_cap.minimum_cap_usdc, '0.001500', '0.002', '0.010001', '0.30', '2.00', '5.000000']) {
+    assert.match(amount, limit);
+  }
+  for (const amount of ['0', '0.001', '0.001499', '0.0015000', '5.000001']) {
+    assert.doesNotMatch(amount, limit);
+  }
   assert.ok(spec.paths[weeklyCapOffer.create].post.responses[201]);
   assert.ok(spec.paths[weeklyCapOffer.approval].get.responses[200]);
   assert.ok(spec.paths[weeklyCapOffer.approval].post.responses[200]);

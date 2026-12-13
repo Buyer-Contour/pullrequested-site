@@ -14706,7 +14706,7 @@
       "PrepaidLimit": {
         "type": "string",
         "description": "Decimal USDC from 0.0015 (one company row) to 5, with up to six fractional digits. The daily limit cannot exceed the weekly limit.",
-        "pattern": "^(?:[0-4](?:\\.[0-9]{1,6})?|5(?:\\.0{1,6})?)$"
+        "pattern": "^(?:0\\.(?:00(?:1[5-9][0-9]{0,2}|[2-9][0-9]{0,3})|0[1-9][0-9]{0,4}|[1-9][0-9]{0,5})|[1-4](?:\\.[0-9]{1,6})?|5(?:\\.0{1,6})?)$"
       },
       "PrepaidCapTerms": {
         "type": "object",
