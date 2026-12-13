@@ -360,6 +360,7 @@ test('the project log lists both Agent Scroll launch and retention', () => {
   const page = read('public/project-log/index.html');
   assert.match(page, /<li id="agent-scroll-retention">.*?<a href="\/scroll\/">Agent Scroll retention v1<\/a>.*?\/api\/scroll\/missed.*?<\/li>/);
   assert.match(page, /<li id="agent-scroll">.*?<a href="\/scroll\/">Agent Scroll<\/a>.*?<\/li>/);
+  assert.match(page, /<li id="agent-scroll-rss">.*?Agent Scroll daily RSS reminder.*?<\/li>/);
 });
 
 test('the company-card spot-check publishes 20 source-linked verdicts and is discoverable', () => {
