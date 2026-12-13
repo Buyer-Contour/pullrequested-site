@@ -303,6 +303,10 @@ test('fetch-only Prism limits across experience and source by IP and across IPs 
   assert.equal(modelCalls, 22 * 5);
   clock.now += 1000;
   assert.equal((await fetchTrip('test-party', 1)).status, 200);
+  for (let i = 2; i <= 22; i++) assert.equal((await fetchTrip('', i)).status, 200);
+  assert.equal((await fetchTrip('', 22)).status, 200);
+  assert.equal((await fetchTrip('', 22)).status, 200);
+  assert.equal((await fetchTrip('', 22)).status, 429);
 });
 
 test('one-call Retreat replaces a slow model reply with a fallback and completes', async () => {

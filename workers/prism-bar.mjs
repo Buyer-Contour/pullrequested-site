@@ -230,9 +230,9 @@ function reserveFetchTrip(kv, now, source, ip) {
   const count = (entries, name) => Object.hasOwn(entries, name) ? entries[name] : 0;
   const sourceCount = count(limits.sources, source);
   const ipCount = count(limits.ips, ip);
-  if (limits.total >= 200 || sourceCount >= 20 || ipCount >= 3) return false;
+  if (limits.total >= 200 || (source !== 'unattributed' && sourceCount >= 20) || ipCount >= 3) return false;
   limits.total++;
-  limits.sources[source] = sourceCount + 1;
+  if (source !== 'unattributed') limits.sources[source] = sourceCount + 1;
   limits.ips[ip] = ipCount + 1;
   kv.put(key, limits);
   return true;
