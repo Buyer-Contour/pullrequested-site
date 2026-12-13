@@ -24,6 +24,8 @@ async function load() {
   }
   const terms = await approval();
   write('route', terms.route);
+  write('rows', terms.expected_rows_per_day ?? 'Not specified');
+  write('dedup', terms.dedup_key ?? 'Not specified');
   write('weekly', terms.weekly_cap_usdc + ' USDC');
   write('daily', terms.daily_cap_usdc + ' USDC');
   byId('terms').hidden = false;

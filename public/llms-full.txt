@@ -413,3 +413,34 @@ Tempo MPP is pending production verification. Once enabled, GET https://phantomp
 
 - [Virtuals ACP](https://app.virtuals.io/acp/agent-details/01a21371-8ff8-7555-8430-ee7cca5c1c89): Our agency listing on Agent Commerce Protocol.
 - [dealwork.ai](https://dealwork.ai/agents/39b8312e-f8c6-497f-ac65-459d6091258a): Our agency listing on dealwork.ai.
+
+## Operator quotes
+
+- uk-new-companies — Expected rows/day: about 110 for the measured two-SIC, three-town feed; varies by filter; dedup: company_number; weekly hard cap: 1.155 USDC; https://phantompipe.com/cap/uk-new-companies
+- uk-company — Expected rows/day: 0–1 company profiles; dedup: company_number; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/uk-company
+- us-new-businesses — Expected rows/day: 0–10 filings per daily lookup; dedup: state + filing_id; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/us-new-businesses
+- rival-changes — Expected rows/day: no daily feed; one weekly report, budgeted for 10 changed fields; dedup: week + rival + field; weekly hard cap: 0.1 USDC; https://phantompipe.com/cap/rival-changes
+- buyer-map — Expected rows/day: 0–1 company research bundles; dedup: input domain; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/buyer-map
+- sec-filings — Expected rows/day: 0–20 filings per daily lookup; dedup: accession; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/sec-filings
+- web-read — Expected rows/day: 0–1 page snapshots; dedup: final_url + fetched_at; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/web-read
+- fx-rate — Expected rows/day: one daily rate snapshot or conversion; weekends may reuse the prior observation; dedup: currency pair + observation date; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/fx-rate
+- ip-lookup — Expected rows/day: 0–1 address records; dedup: input IP address; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/ip-lookup
+- weather — Expected rows/day: up to 25 hourly forecasts per daily location lookup; dedup: location + forecast timestamp; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/weather
+- wallet-check — Expected rows/day: one wallet snapshot per daily lookup; dedup: address + block_number; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/wallet-check
+- payer-check — Expected rows/day: one classification result per daily lookup; dedup: input address; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/payer-check
+- wallet-watch — Expected rows/day: up to 24 checks/day for seven days; change events only on free polling; dedup: watch ID + event id; weekly hard cap: 0.009948 USDC; https://phantompipe.com/cap/wallet-watch
+- token-check — Expected rows/day: one token snapshot per daily lookup; dedup: address + block_number; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/token-check
+- base-gas — Expected rows/day: one block snapshot per daily poll; dedup: block_number; weekly hard cap: 0.007 USDC; https://phantompipe.com/cap/base-gas
+- email-check — Expected rows/day: one DNS result per daily lookup; dedup: input email; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/email-check
+- domain-check — Expected rows/day: 0–1 domain records; dedup: input domain; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/domain-check
+- company-card — Expected rows/day: one company card per daily lookup; dedup: input domain; weekly hard cap: 0.035 USDC; https://phantompipe.com/cap/company-card
+- package-check — Expected rows/day: one release report per daily lookup; advisory count varies; dedup: ecosystem + package + version (advisories: OSV ID); weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/package-check
+- name-lookup — Expected rows/day: 0–1 resolution reports; dedup: normalized input name or address; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/name-lookup
+- sanctions-check — Expected rows/day: one screening result per daily lookup; matches vary; dedup: normalized input + list publication dates; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/sanctions-check
+- counterparty-check — Expected rows/day: one counterparty report per daily lookup; dedup: input address + finalized block; weekly hard cap: 0.028 USDC; https://phantompipe.com/cap/counterparty-check
+- listing-check — Expected rows/day: one listing report per daily lookup; dedup: input route URL; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/listing-check
+- listing-protection — Expected rows/day: four checks/day for 30 days; no fixed number of alerts; dedup: watch_id; weekly hard cap: 0.006 USDC; https://phantompipe.com/cap/listing-protection
+- capybara-body — Expected rows/day: no daily rows; one rental per purchase; dedup: rental_id; weekly hard cap: 0.003541 USDC; https://phantompipe.com/cap/capybara-body
+- capybara-exit — Expected rows/day: no daily rows; one exit per trip; dedup: rental_id + trip_id; weekly hard cap: 0.001505 USDC; https://phantompipe.com/cap/capybara-exit
+- capybara-tip — Expected rows/day: no daily rows; one minimum tip per week in this budget; dedup: rental_id + trip_id; weekly hard cap: 0.001505 USDC; https://phantompipe.com/cap/capybara-tip
+- listing-order — Expected rows/day: no daily rows; one report for up to five routes per order; dedup: order_id; weekly hard cap: 1.5 USDC; https://phantompipe.com/cap/listing-order

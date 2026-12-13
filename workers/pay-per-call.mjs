@@ -10,6 +10,7 @@ import { expireOutsidePayers, listOutsidePayers, outsidePaidCallTotal, outsidePa
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
 import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
+import { operatorQuote } from './operator-quotes.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
 import { scrollStartLink, scrollStartUrl } from './scroll-discovery.mjs';
@@ -169,14 +170,14 @@ const paymentRecovery = {
   company_payment_failed: 'Check the original payment status before fetching a fresh challenge on the same URL.',
 };
 
-export function failure(error, status, sourceAt = null, headers, source, filter) {
+export function failure(error, status, sourceAt = null, headers, source, filter, quote) {
   const details = typeof error === 'string' ? { error } : { error: error.message, ...error.details };
   const nextStep = Object.hasOwn(paymentRecovery, details.error) ? paymentRecovery[details.error] : undefined;
   if (status === 402) {
     headers = { ...headers, Link: scrollStartLink('402') };
   }
   return json({ ...(status === 402 && { prepaid: prepaidSteps }), ...details, ...(nextStep && { next_step: nextStep }),
-    ...(status === 402 && { request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402') }),
+    ...(status === 402 && { request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402'), operator_quote: quote }),
     ...(filter && { filter, snapshot_date: sourceAt?.slice(0, 10) ?? null }),
     data_source: source, source_retrieved_at: sourceAt }, status,
   details.error === 'company_receipt_pending' ? { 'Retry-After': '5', ...headers } : headers);
@@ -319,12 +320,13 @@ async function charge(request, env, {
   sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
   oncePerOrder = false, perPayment = false,
   recoverX402 = false, replaySnapshot, perBlock = false, challengeMetadata,
-  allowPrepaid = true, checkLookup,
+  allowPrepaid = true, allowCappedPrepaid = false, checkLookup,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
   let sourceAt = result?.source_retrieved_at ?? null;
-  const fail = (error, status, date = sourceAt, headers) => failure(error, status, date, headers, source, filter);
+  const operatorTerms = operatorQuote(scope.split(':', 1)[0]);
+  const fail = (error, status, date = sourceAt, headers) => failure(error, status, date, headers, source, filter, operatorTerms);
   const authorization = request.headers.get('Authorization');
   const legacyX402 = request.headers.get('X-Payment');
   const modernX402 = request.headers.get('Payment-Signature');
@@ -350,8 +352,8 @@ async function charge(request, env, {
     }
     const terms = { scope, description, oncePerOrder, perPayment, perBlock, ...(exampleUrl && { docsExample: true }) };
     const bearer = /^Bearer(?:\s|$)/i.test(authorization ?? '');
-    if (bearer && !allowPrepaid) return fail('unsupported_payment_rail', 400);
     const keyHash = bearer ? await prepaidKeyHash(authorization) : null;
+    if (bearer && !allowPrepaid && (!allowCappedPrepaid || !keyHash)) return fail('unsupported_payment_rail', 400);
     if (bearer && !keyHash) return fail('invalid_prepaid_key', 401);
     if (sample && !keyHash) return fail('sample_requires_prepaid_key', 401);
     if (bearer && replaySnapshot) {
@@ -439,7 +441,7 @@ async function charge(request, env, {
       if (!header && deadline > Date.now()) {
         const paid = await payment.charge({ ...terms, amount, meta: { source_retrieved_at: sourceAt } })(request);
         if (paid.status !== 402) header = (await paid.withReceipt(json(result))).headers.get('Payment-Receipt');
-        else if (deadline > Date.now()) return paymentError(paid.challenge, sourceAt, false, undefined, source);
+        else if (deadline > Date.now()) return paymentError(paid.challenge, sourceAt, false, undefined, source, { operator_quote: operatorTerms });
         else header = await confirmedTempoPayment(credential, transaction, config);
       }
       if (!header) return fail('company_payment_expired', 410, sourceAt);
@@ -494,7 +496,7 @@ async function charge(request, env, {
     let prepaidError;
     if (bearer) {
       const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample, oncePerOrder, perBlock,
-        docsExample: terms.docsExample, ...attribution });
+        requiresCap: !allowPrepaid, docsExample: terms.docsExample, ...attribution });
       if (response.ok) return response;
       const { error, weekly_cap, quoted_usdc } = await response.json();
       if (weekly_cap) return fail({ message: error, details: { weekly_cap, quoted_usdc } }, response.status);
@@ -553,11 +555,11 @@ async function charge(request, env, {
           prepaid: allowPrepaid ? prepaid : null, ...(x402Enabled && { x402: { ...x402Steps, amount } }), mpp,
         },
         ...(quoted && { quote_expires_at: new Date(quoted.expiresAt).toISOString() }),
-        filter: result.filter, snapshot_date: result.snapshot_date, sources: result.sources, ...challengeMetadata,
+        filter: result.filter, snapshot_date: result.snapshot_date, sources: result.sources, ...challengeMetadata, operator_quote: operatorTerms,
       });
     if (payInBrowser) {
       response.headers.set('Vary', 'Accept');
-      if (authorization === null) return browserPaywall(response, x402.v2);
+      if (authorization === null) return browserPaywall(response, x402.v2, operatorTerms);
     }
     return response;
   } catch {
@@ -803,7 +805,8 @@ export class PayPerCallLedger {
       legacy, free: isFree, filter, oncePerOrder, perPayment, recoverX402, perBlock, docsExample, referralTag } = input;
     const attribution = referralTag ? { referralTag } : {};
     const sourceAt = result.source_retrieved_at ?? null;
-    const fail = (error, status, date = sourceAt) => failure(error, status, date, undefined, result.data_source, filter);
+    const quote = operatorQuote(scope.split(':', 1)[0]);
+    const fail = (error, status, date = sourceAt) => failure(error, status, date, undefined, result.data_source, filter, quote);
     const identity = version ? 'base:' + proof.nonce : 'tempo:' + proof.hash;
     const snapshot = perBlock ? 'block-' + result.block_number : result.snapshot_date ?? sourceAt?.slice(0, 10) ?? '';
     const key = oncePerOrder ? orderKey(scope)

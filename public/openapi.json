@@ -464,7 +464,7 @@
     },
     "/api/prepaid/weekly-cap": {
       "post": {
-        "summary": "Create a capped UK new-companies key and operator approval link",
+        "summary": "Create a route-bound capped prepaid key and operator approval link",
         "description": "Send only approval_url to the operator. Keep the prepaid key private; it is shown once. The operator funds and confirms one Base USDC transfer on the approval page. The key cannot spend until approved. Limits reset at midnight UTC daily and Monday midnight UTC weekly. Top-ups do not raise the limits.",
         "externalDocs": { "url": "https://phantompipe.com/docs/#weekly-cap" },
         "security": [],
@@ -476,6 +476,7 @@
                 "type": "object",
                 "required": ["weekly_cap_usdc", "daily_cap_usdc"],
                 "properties": {
+                  "route": { "type": "string", "default": "/api/mpp/uk-new-companies", "description": "Paid API path from the operator quote." },
                   "weekly_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
                   "daily_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" }
                 }
@@ -505,7 +506,7 @@
               }
             }
           },
-          "400": { "description": "Invalid amount, daily limit greater than weekly limit, or prepaid_cap_below_row_price when either cap is less than 0.0015 USDC." },
+          "400": { "description": "Unknown paid route, invalid amount, daily limit greater than weekly limit, or either limit below the route's minimum charge." },
           "429": { "description": "Too many new requests." },
           "503": { "description": "Could not reserve a deposit quote." }
         }
@@ -2595,6 +2596,7 @@
     },
     "/api/mpp/listing-protection": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: four checks/day for 30 days; no fixed number of alerts; dedup: watch_id; weekly hard cap: 0.006 USDC; https://phantompipe.com/cap/listing-protection","expected_rows_per_day":"four checks/day for 30 days; no fixed number of alerts","dedup_key":"watch_id","weekly_hard_cap_usdc":"0.006","daily_cap_usdc":"0.006","weekly_cap_url":"https://phantompipe.com/cap/listing-protection"},
         "operationId": "buyListingProtection",
         "summary": "Buy a 30-day paid API and Bazaar watch",
         "description": "Bare GET returns a discovery-only 402. Submit the public bare GET path you operate and its Base recipient wallet for a payable challenge. Retry the same URL with one credential. Checks every six hours; no automatic renewal or webhook.",
@@ -2649,6 +2651,7 @@
     },
     "/api/mpp/listing-check": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: one listing report per daily lookup; dedup: input route URL; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/listing-check","expected_rows_per_day":"one listing report per daily lookup","dedup_key":"input route URL","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/listing-check"},
         "operationId": "getListingCheck",
         "summary": "Check paid API listing readiness and get exact fixes",
         "description": "A bare GET returns a discovery-only 402. Supply the public endpoint URL to get a payable challenge; retry the same URL with one payment credential. Invalid or unreachable URLs are not charged.",
@@ -2841,6 +2844,7 @@
     },
     "/api/mpp/listing-order": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: no daily rows; one report for up to five routes per order; dedup: order_id; weekly hard cap: 1.5 USDC; https://phantompipe.com/cap/listing-order","expected_rows_per_day":"no daily rows; one report for up to five routes per order","dedup_key":"order_id","weekly_hard_cap_usdc":"1.5","daily_cap_usdc":"1.5","weekly_cap_url":"https://phantompipe.com/cap/listing-order"},
         "summary": "Start or pay a $1.50 directory listing job",
         "description": "Start without credentials and retain the URL from the 303 redirect. Pay on that URL with a funded prepaid Bearer key, or via Base x402 or Tempo MPP, and keep the order and transaction references for intake.",
         "security": [
@@ -2955,6 +2959,7 @@
     },
     "/api/mpp/uk-new-companies": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: about 110 for the measured two-SIC, three-town feed; varies by filter; dedup: company_number; weekly hard cap: 1.155 USDC; https://phantompipe.com/cap/uk-new-companies","expected_rows_per_day":"about 110 for the measured two-SIC, three-town feed; varies by filter","dedup_key":"company_number","weekly_hard_cap_usdc":"1.155","daily_cap_usdc":"0.165","weekly_cap_url":"https://phantompipe.com/cap/uk-new-companies"},
         "operationId": "getUkNewCompanies",
         "x-weekly-cap": "https://phantompipe.com/docs/#weekly-cap",
         "summary": "Poll UK incorporations for free daily: save next_since, then GET the same filter with since=<cursor>",
@@ -3409,6 +3414,7 @@
     },
     "/api/mpp/us-new-businesses": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–10 filings per daily lookup; dedup: state + filing_id; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/us-new-businesses","expected_rows_per_day":"0–10 filings per daily lookup","dedup_key":"state + filing_id","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/us-new-businesses"},
         "operationId": "getUsNewBusinesses",
         "summary": "Find recent business filings in Colorado and New York",
         "description": "Returns up to 10 recent filings from official state open-data APIs, newest first. Coverage is limited to the source datasets and New York lists active entities only. Use optional state, day window, exact source entity type or name keyword filters. Includes dataset links, reuse terms and upstream update times. A non-empty response costs 0.0015 USDC with a prepaid Bearer key or via Base x402 (gas paid by the service), or 0.0015 OUSD via Tempo MPP (network fees extra). Empty results are free. Repeat with the same payer, normalized filter and UTC snapshot date to receive the saved result without another charge.",
@@ -4062,6 +4068,7 @@
     },
     "/api/mpp/buyer-map": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–1 company research bundles; dedup: input domain; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/buyer-map","expected_rows_per_day":"0–1 company research bundles","dedup_key":"input domain","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/buyer-map"},
         "operationId": "getBuyerMap",
         "summary": "Get a one-call account research buyer map",
         "description": "Returns dated CC0 Wikidata account facts, signals, evidence-backed role hypotheses and gaps for one domain. Empty and ambiguous matches are free. Non-empty results cost 0.0015 USDC with a prepaid Bearer key or via Base x402 (gas paid by the service), or 0.0015 OUSD via Tempo MPP (network fees extra). An authenticated repeat for the same payer, normalized domain and UTC snapshot date returns the saved result without another charge.",
@@ -4230,6 +4237,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–1 company research bundles; dedup: input domain; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/buyer-map","expected_rows_per_day":"0–1 company research bundles","dedup_key":"input domain","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/buyer-map"},
         "operationId": "postBuyerMap",
         "summary": "Get a buyer map using a JSON request body",
         "description": "Same result and terms as GET. Send the domain in JSON, not in the query. An empty body or empty object without credentials returns a discovery-only 402; send a domain without credentials to get a payable challenge. Repeat the same normalized domain and payer for the saved result within the UTC snapshot day.",
@@ -4378,6 +4386,7 @@
     },
     "/api/mpp/uk-company": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–1 company profiles; dedup: company_number; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/uk-company","expected_rows_per_day":"0–1 company profiles","dedup_key":"company_number","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/uk-company"},
         "operationId": "getUkCompany",
         "summary": "Look up one UK company by number",
         "description": "Supply a Companies House number in the query. A match returns the dated public register profile; no match is free. Same payer, normalized number and UTC snapshot date is charged once.",
@@ -4489,6 +4498,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–1 company profiles; dedup: company_number; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/uk-company","expected_rows_per_day":"0–1 company profiles","dedup_key":"company_number","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/uk-company"},
         "operationId": "postUkCompany",
         "summary": "Look up one UK company by number",
         "description": "Send the company number as JSON. An empty body or empty object without credentials returns a discovery-only 402.",
@@ -4610,6 +4620,7 @@
     },
     "/api/mpp/sec-filings": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–20 filings per daily lookup; dedup: accession; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/sec-filings","expected_rows_per_day":"0–20 filings per daily lookup","dedup_key":"accession","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/sec-filings"},
         "operationId": "getSecFilings",
         "summary": "Look up SEC EDGAR filings",
         "description": "Look up issuer CIK, name, SIC and up to 20 latest SEC filings by ticker or CIK, optionally filtered by form. Includes accession numbers, EDGAR links, 8-K items, source date and public-domain EDGAR metadata attribution. A bounded archive scan may return fewer than 20 results with older_filings_not_scanned set. Empty results are free. Supply exactly one of ticker or CIK. A bare request returns a discovery-only 402. Repeat for the same payer, normalized issuer and forms on the same UTC day without another charge.",
@@ -4731,6 +4742,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–20 filings per daily lookup; dedup: accession; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/sec-filings","expected_rows_per_day":"0–20 filings per daily lookup","dedup_key":"accession","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/sec-filings"},
         "operationId": "postSecFilings",
         "summary": "Look up SEC EDGAR filings using POST",
         "description": "Same fields and pricing as GET. Put ticker or CIK and optional forms in the query or JSON body, not both. An empty POST without credentials returns a discovery-only 402.",
@@ -4866,6 +4878,7 @@
     },
     "/api/mpp/web-read": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–1 page snapshots; dedup: final_url + fetched_at; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/web-read","expected_rows_per_day":"0–1 page snapshots","dedup_key":"final_url + fetched_at","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/web-read"},
         "operationId": "getWebRead",
         "summary": "Fetch a public URL as clean markdown",
         "description": "Fetch a caller-specified public http(s) URL and return clean markdown, title, final URL after redirects, fetch time and normalized content type. Blocks private, loopback, link-local, metadata and non-http(s) addresses, follows up to 5 redirects manually with the same checks, caps download size and time, and never charges for unreachable URLs or detected block pages. A bare request returns a discovery-only 402. Repeat for the same payer, normalized URL and UTC day without another charge.",
@@ -4971,6 +4984,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–1 page snapshots; dedup: final_url + fetched_at; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/web-read","expected_rows_per_day":"0–1 page snapshots","dedup_key":"final_url + fetched_at","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/web-read"},
         "operationId": "postWebRead",
         "summary": "Fetch a public URL as clean markdown using POST",
         "description": "Same fields and pricing as GET. Put url in the query or JSON body, not both. An empty POST without credentials returns a discovery-only 402.",
@@ -5090,6 +5104,7 @@
     },
     "/api/mpp/ip-lookup": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–1 address records; dedup: input IP address; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/ip-lookup","expected_rows_per_day":"0–1 address records","dedup_key":"input IP address","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/ip-lookup"},
         "operationId": "getIpLookup",
         "summary": "IP address ASN and geolocation lookup",
         "description": "Look up a public IPv4 or IPv6 address for ASN, network owner, country, region, city and approximate coordinates. Includes dataset dates and attribution. Timezone is null because DB-IP City Lite does not include IANA timezones. A bare request returns a discovery-only 402. The same payer and normalized IP are charged once per UTC day.",
@@ -5186,6 +5201,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–1 address records; dedup: input IP address; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/ip-lookup","expected_rows_per_day":"0–1 address records","dedup_key":"input IP address","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/ip-lookup"},
         "operationId": "postIpLookup",
         "summary": "IP address ASN and geolocation lookup",
         "description": "Look up a public IPv4 or IPv6 address for ASN, network owner, country, region, city and approximate coordinates. Includes dataset dates and attribution. Timezone is null because DB-IP City Lite does not include IANA timezones. A bare request returns a discovery-only 402. The same payer and normalized IP are charged once per UTC day.",
@@ -5297,6 +5313,7 @@
     },
     "/api/mpp/weather": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: up to 25 hourly forecasts per daily location lookup; dedup: location + forecast timestamp; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/weather","expected_rows_per_day":"up to 25 hourly forecasts per daily location lookup","dedup_key":"location + forecast timestamp","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/weather"},
         "operationId": "getWeather",
         "summary": "Current weather and 24-hour forecast",
         "description": "Get the current-hour forecast and next 24 hourly forecasts from MET Norway Locationforecast 2.0. Supply lat and lon, or city with optional country (GeoNames cities15000). Returns the location, forecast source date and attribution. The current value is a forecast, not a station observation. Same payer and normalized query are charged once per UTC day; replay returns the original result.",
@@ -5431,6 +5448,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: up to 25 hourly forecasts per daily location lookup; dedup: location + forecast timestamp; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/weather","expected_rows_per_day":"up to 25 hourly forecasts per daily location lookup","dedup_key":"location + forecast timestamp","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/weather"},
         "operationId": "discoverWeather",
         "summary": "Discover the weather route",
         "description": "An empty POST is a discovery probe only and cannot be paid. Use GET with a location to purchase a forecast.",
@@ -5446,6 +5464,7 @@
     },
     "/api/mpp/fx-rate": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: one daily rate snapshot or conversion; weekends may reuse the prior observation; dedup: currency pair + observation date; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/fx-rate","expected_rows_per_day":"one daily rate snapshot or conversion; weekends may reuse the prior observation","dedup_key":"currency pair + observation date","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/fx-rate"},
         "operationId": "getFxRate",
         "summary": "Convert currencies at ECB reference rates",
         "description": "Use ECB reference rates for price conversion, invoicing and multi-currency pricing. Convert currencies via EUR, with the rate, converted amount, actual observation date and source attribution. For weekends or holidays, use the latest common rate on or before the requested date. The underlying rates are available free of charge from the ECB. Omit all parameters for the latest complete set of rates against EUR, or supply base, quote and amount for a conversion. Both modes return a payable 402 without payment credentials. Repeat with the same payer and normalized query on the same UTC day without another charge.",
@@ -5572,6 +5591,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: one daily rate snapshot or conversion; weekends may reuse the prior observation; dedup: currency pair + observation date; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/fx-rate","expected_rows_per_day":"one daily rate snapshot or conversion; weekends may reuse the prior observation","dedup_key":"currency pair + observation date","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/fx-rate"},
         "operationId": "postFxRate",
         "summary": "Convert currencies at ECB reference rates",
         "description": "Use ECB reference rates for price conversion, invoicing and multi-currency pricing. Same fields and pricing as GET. Put the fields in a JSON body or the query, not both. An empty POST requests the latest complete set of rates against EUR. Both modes return a payable 402 without payment credentials. The underlying reference rates are available free of charge from the ECB.",
@@ -5715,6 +5735,7 @@
     },
     "/api/mpp/wallet-check": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: one wallet snapshot per daily lookup; dedup: address + block_number; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/wallet-check","expected_rows_per_day":"one wallet snapshot per daily lookup","dedup_key":"address + block_number","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/wallet-check"},
         "operationId": "getWalletCheck",
         "summary": "Check a Base wallet or ERC-8004 agent address",
         "description": "Read code presence, nonce, ETH and USDC balances and ERC-8004 agent NFT ownership at a finalized Base block. Costs 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. A repeat for the same payer, normalized address and UTC snapshot date returns the saved result without another charge.\n\nOn Dec. 5, 2026, independent tester Settled paid 0.0015 USDC on Base for wallet-check and received 687 bytes of JSON. Its delivery check reported `as_advertised` (15 of 15 schema fields present). [View Settled’s receipt](https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check).",
@@ -5818,6 +5839,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: one wallet snapshot per daily lookup; dedup: address + block_number; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/wallet-check","expected_rows_per_day":"one wallet snapshot per daily lookup","dedup_key":"address + block_number","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/wallet-check"},
         "operationId": "postWalletCheck",
         "summary": "Check a Base wallet using a JSON request body",
         "description": "Same fields and pricing as GET, with address in JSON, not in the query. An empty body or object without credentials returns a discovery-only 402.\n\nOn Dec. 5, 2026, independent tester Settled paid 0.0015 USDC on Base for wallet-check and received 687 bytes of JSON. Its delivery check reported `as_advertised` (15 of 15 schema fields present). [View Settled’s receipt](https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check).",
@@ -5933,6 +5955,7 @@
     },
     "/api/mpp/payer-check": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: one classification result per daily lookup; dedup: input address; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/payer-check","expected_rows_per_day":"one classification result per daily lookup","dedup_key":"input address","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/payer-check"},
         "operationId": "getPayerCheck",
         "summary": "Check a Base wallet for observed x402 payer activity",
         "description": "Read the Phantom Pipe payer census. Unlisted does not mean organic. An optional User-Agent is a separate, unauthenticated signal. Listed and unlisted results cost 0.0015; same payer and normalized query are charged once per UTC day.",
@@ -6259,6 +6282,7 @@
     },
     "/api/mpp/wallet-watch": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: up to 24 checks/day for seven days; change events only on free polling; dedup: watch ID + event id; weekly hard cap: 0.009948 USDC; https://phantompipe.com/cap/wallet-watch","expected_rows_per_day":"up to 24 checks/day for seven days; change events only on free polling","dedup_key":"watch ID + event id","weekly_hard_cap_usdc":"0.009948","daily_cap_usdc":"0.009948","weekly_cap_url":"https://phantompipe.com/cap/wallet-watch"},
         "operationId": "getWalletWatch",
         "summary": "Buy a seven-day Base wallet watch",
         "description": "Track finalized ETH, native Base USDC and ERC-8004 IdentityRegistry NFT balances hourly. Add a nonzero address to get a payable challenge. Bare requests are discovery only. Pay 0.009948 USDC prepaid (recommended), 0.009948 USDC via Base x402, or 0.009948 OUSD via Tempo MPP; then poll for free.",
@@ -6374,6 +6398,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: up to 24 checks/day for seven days; change events only on free polling; dedup: watch ID + event id; weekly hard cap: 0.009948 USDC; https://phantompipe.com/cap/wallet-watch","expected_rows_per_day":"up to 24 checks/day for seven days; change events only on free polling","dedup_key":"watch ID + event id","weekly_hard_cap_usdc":"0.009948","daily_cap_usdc":"0.009948","weekly_cap_url":"https://phantompipe.com/cap/wallet-watch"},
         "operationId": "postWalletWatch",
         "summary": "Buy a seven-day Base wallet watch using JSON",
         "description": "Send one nonzero Base address in JSON, not the query. An empty POST returns a discovery-only 402. Payment and polling are identical to GET.",
@@ -6551,6 +6576,7 @@
     },
     "/api/mpp/token-check": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: one token snapshot per daily lookup; dedup: address + block_number; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/token-check","expected_rows_per_day":"one token snapshot per daily lookup","dedup_key":"address + block_number","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/token-check"},
         "operationId": "getTokenCheck",
         "summary": "Check a Base ERC-20 token contract",
         "description": "Read code presence, name, symbol, decimals and total supply at a finalized Base block. Missing or unreadable token methods return null. Costs 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. A repeat for the same payer, normalized address and UTC snapshot date returns the saved result without another charge.",
@@ -6654,6 +6680,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: one token snapshot per daily lookup; dedup: address + block_number; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/token-check","expected_rows_per_day":"one token snapshot per daily lookup","dedup_key":"address + block_number","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/token-check"},
         "operationId": "postTokenCheck",
         "summary": "Check a Base token using POST",
         "description": "Same fields and pricing as GET. Send the address in the query or as JSON, not both; an empty POST without credentials returns a discovery-only 402.",
@@ -6781,6 +6808,7 @@
     },
     "/api/mpp/base-gas": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: one block snapshot per daily poll; dedup: block_number; weekly hard cap: 0.007 USDC; https://phantompipe.com/cap/base-gas","expected_rows_per_day":"one block snapshot per daily poll","dedup_key":"block_number","weekly_hard_cap_usdc":"0.007","daily_cap_usdc":"0.001","weekly_cap_url":"https://phantompipe.com/cap/base-gas"},
         "operationId": "getBaseGas",
         "summary": "Poll Base gas before sending a transaction",
         "description": "Poll before sending Base transactions to decide when to send, set maxFeePerGas and priority fees, and budget ETH or USDC transfer costs. Returns the latest Base block, base fee, 10th/50th/90th percentile priority fees, and Chainlink ETH/USD with its source date. Transfer estimates cover L2 execution, not L1 data or operator fees. No parameters needed. An unpaid GET returns a payable 402 with discovery schemas. Costs 0.001 USDC with prepaid or Base x402, or 0.001 OUSD via Tempo MPP. Each payer is charged once per Base block.",
@@ -6884,6 +6912,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: one block snapshot per daily poll; dedup: block_number; weekly hard cap: 0.007 USDC; https://phantompipe.com/cap/base-gas","expected_rows_per_day":"one block snapshot per daily poll","dedup_key":"block_number","weekly_hard_cap_usdc":"0.007","daily_cap_usdc":"0.001","weekly_cap_url":"https://phantompipe.com/cap/base-gas"},
         "operationId": "postBaseGas",
         "summary": "Poll Base gas before sending a transaction",
         "description": "Poll before sending Base transactions to decide when to send, set maxFeePerGas and priority fees, and budget ETH or USDC transfer costs. Returns the latest Base block, base fee, 10th/50th/90th percentile priority fees, and Chainlink ETH/USD with its source date. Transfer estimates cover L2 execution, not L1 data or operator fees. No body needed. An unpaid POST returns a payable 402 with discovery schemas. Costs 0.001 USDC with prepaid or Base x402, or 0.001 OUSD via Tempo MPP. Each payer is charged once per Base block.",
@@ -6999,6 +7028,7 @@
     },
     "/api/mpp/email-check": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: one DNS result per daily lookup; dedup: input email; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/email-check","expected_rows_per_day":"one DNS result per daily lookup","dedup_key":"input email","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/email-check"},
         "operationId": "getEmailCheck",
         "summary": "Check email syntax and DNS mail routing",
         "description": "Check ASCII email syntax, public DNS domain and MX routing, and disposable, role-account and free-provider flags. No SMTP probing or mailbox verification. Returns likely for explicit MX on a non-disposable domain, unknown for implicit routing or a routable disposable domain, and no for NXDOMAIN, null MX or no route. Costs 0.0015 USDC prepaid or via Base x402, or 0.0015 OUSD via Tempo MPP, once per payer, lowercase email and UTC date.",
@@ -7102,6 +7132,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: one DNS result per daily lookup; dedup: input email; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/email-check","expected_rows_per_day":"one DNS result per daily lookup","dedup_key":"input email","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/email-check"},
         "operationId": "postEmailCheck",
         "summary": "Check email syntax and DNS mail routing using POST",
         "description": "Same fields and pricing as GET. Send email in the query or JSON body, not both. An empty POST returns a discovery-only 402.",
@@ -7229,6 +7260,7 @@
     },
     "/api/mpp/sanctions-check": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: one screening result per daily lookup; matches vary; dedup: normalized input + list publication dates; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/sanctions-check","expected_rows_per_day":"one screening result per daily lookup; matches vary","dedup_key":"normalized input + list publication dates","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/sanctions-check"},
         "operationId": "getSanctionsCheck",
         "summary": "Informational OFAC SDN and UK sanctions list match",
         "description": "Look up one digital-currency address or name against the OFAC SDN and FCDO UK Sanctions lists. Informational list match with each list’s publication date, not a compliance determination or screening of record. Match and no-match results both cost 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD with Tempo MPP. Send exactly one address or name. Use query parameters. A repeat for the same payer and normalized query on the same UTC snapshot date returns the saved result.",
@@ -7438,6 +7470,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: one screening result per daily lookup; matches vary; dedup: normalized input + list publication dates; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/sanctions-check","expected_rows_per_day":"one screening result per daily lookup; matches vary","dedup_key":"normalized input + list publication dates","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/sanctions-check"},
         "operationId": "postSanctionsCheck",
         "summary": "Informational OFAC SDN and UK sanctions list match",
         "description": "Look up one digital-currency address or name against the OFAC SDN and FCDO UK Sanctions lists. Informational list match with each list’s publication date, not a compliance determination or screening of record. Match and no-match results both cost 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD with Tempo MPP. Send exactly one address or name. Use JSON or query parameters, not both. A repeat for the same payer and normalized query on the same UTC snapshot date returns the saved result.",
@@ -7662,6 +7695,7 @@
     },
     "/api/mpp/counterparty-check": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: one counterparty report per daily lookup; dedup: input address + finalized block; weekly hard cap: 0.028 USDC; https://phantompipe.com/cap/counterparty-check","expected_rows_per_day":"one counterparty report per daily lookup","dedup_key":"input address + finalized block","weekly_hard_cap_usdc":"0.028","daily_cap_usdc":"0.004","weekly_cap_url":"https://phantompipe.com/cap/counterparty-check"},
         "operationId": "getCounterpartyCheck",
         "summary": "Run a Base counterparty check bundle (wallet, names, sanctions)",
         "description": "Check one nonzero Base address in one call: wallet-check (contract status, nonce, ETH/USDC balances, ERC-8004), Basename/ENS reverse name-lookup, and OFAC SDN + FCDO UK Sanctions check together with one summary. Informational list match with each list’s publication date, not a compliance determination or screening of record. Costs 0.004 USDC with a prepaid Bearer key or Base x402, or 0.004 OUSD via Tempo MPP. A repeat for the same payer, normalized address and UTC snapshot date returns the saved result without another charge.",
@@ -7892,6 +7926,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: one counterparty report per daily lookup; dedup: input address + finalized block; weekly hard cap: 0.028 USDC; https://phantompipe.com/cap/counterparty-check","expected_rows_per_day":"one counterparty report per daily lookup","dedup_key":"input address + finalized block","weekly_hard_cap_usdc":"0.028","daily_cap_usdc":"0.004","weekly_cap_url":"https://phantompipe.com/cap/counterparty-check"},
         "operationId": "postCounterpartyCheck",
         "summary": "Run a Base counterparty check bundle using POST",
         "description": "Same fields and pricing as GET. Informational list match with each list’s publication date, not a compliance determination or screening of record. Send address in query parameters or as a JSON body, not both; an empty POST without credentials returns a discovery-only 402.",
@@ -8137,6 +8172,7 @@
     },
     "/api/mpp/domain-check": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–1 domain records; dedup: input domain; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/domain-check","expected_rows_per_day":"0–1 domain records","dedup_key":"input domain","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/domain-check"},
         "operationId": "getDomainCheck",
         "summary": "Check domain registration and email DNS",
         "description": "Read registration and email DNS facts for one .com or .net domain from registry RDAP (via IANA bootstrap) and public DNS over HTTPS. Mail provider is inferred from primary MX hosts. Costs 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. A repeat for the same payer, normalized domain and UTC snapshot date returns the saved result without another charge.",
@@ -8243,6 +8279,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–1 domain records; dedup: input domain; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/domain-check","expected_rows_per_day":"0–1 domain records","dedup_key":"input domain","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/domain-check"},
         "operationId": "postDomainCheck",
         "summary": "Check domain registration and email DNS using POST",
         "description": "Same fields and pricing as GET. Send the domain in the query or as JSON, not both; an empty POST without credentials returns a discovery-only 402.",
@@ -8373,6 +8410,7 @@
     },
     "/api/mpp/company-card": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: one company card per daily lookup; dedup: input domain; weekly hard cap: 0.035 USDC; https://phantompipe.com/cap/company-card","expected_rows_per_day":"one company card per daily lookup","dedup_key":"input domain","weekly_hard_cap_usdc":"0.035","daily_cap_usdc":"0.005","weekly_cap_url":"https://phantompipe.com/cap/company-card"},
         "operationId": "getCompanyCard",
         "summary": "Get an open-data company card by domain",
         "description": "Public website metadata, DNS, .com/.net RDAP where available, a candidate registry match and an informational OFAC/UK sanctions check on the best available name. Read gaps before using the result. Partial cards can be payable. See https://phantompipe.com/docs/#company-card.",
@@ -8437,6 +8475,7 @@
     },
     "/api/mpp/package-check": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: one release report per daily lookup; advisory count varies; dedup: ecosystem + package + version (advisories: OSV ID); weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/package-check","expected_rows_per_day":"one release report per daily lookup; advisory count varies","dedup_key":"ecosystem + package + version (advisories: OSV ID)","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/package-check"},
         "operationId": "getPackageCheck",
         "summary": "Package vulnerability check",
         "description": "Check one exact npm or PyPI release for known vulnerabilities in approved OSV.dev sources and get the registry’s latest version and deprecation or yanked status. A no-match result is not proof that the release is safe. A bare GET or empty POST returns a discovery-only 402. Supply ecosystem, name and version without credentials to get a payable challenge. Costs 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD via Tempo MPP. The same payer and normalized query are charged once per UTC day.",
@@ -8631,6 +8670,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: one release report per daily lookup; advisory count varies; dedup: ecosystem + package + version (advisories: OSV ID); weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/package-check","expected_rows_per_day":"one release report per daily lookup; advisory count varies","dedup_key":"ecosystem + package + version (advisories: OSV ID)","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/package-check"},
         "operationId": "postPackageCheck",
         "summary": "Package vulnerability check using POST",
         "description": "Same fields and price as GET. Send a query or JSON body, not both. An empty request is discovery-only.",
@@ -8841,6 +8881,7 @@
     },
     "/api/mpp/name-lookup": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–1 resolution reports; dedup: normalized input name or address; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/name-lookup","expected_rows_per_day":"0–1 resolution reports","dedup_key":"normalized input name or address","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/name-lookup"},
         "operationId": "getNameLookup",
         "summary": "Resolve a Basename or ENS name, or an address to its primary names",
         "description": "Send exactly one of name or address. A name returns its ETH address record (Basenames read on Base, ENS names on Ethereum mainnet through the ENS Universal Resolver); an address returns its verified ENS and Basename primary names. Costs 0.0015 USDC with a prepaid Bearer key or via Base x402, or 0.0015 OUSD via Tempo MPP. Unresolved lookups return HTTP 200 free. A repeat for the same payer, normalized query and UTC snapshot date returns the saved result without another charge.",
@@ -8958,6 +8999,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: 0–1 resolution reports; dedup: normalized input name or address; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/name-lookup","expected_rows_per_day":"0–1 resolution reports","dedup_key":"normalized input name or address","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/name-lookup"},
         "operationId": "postNameLookup",
         "summary": "Resolve a Basename, ENS name or address using a JSON request body",
         "description": "Same fields and pricing as GET, with name or address in JSON, not in the query. An empty body or object without credentials returns a discovery-only 402.",
@@ -9065,6 +9107,7 @@
     },
     "/api/mpp/rival-changes": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: no daily feed; one weekly report, budgeted for 10 changed fields; dedup: week + rival + field; weekly hard cap: 0.1 USDC; https://phantompipe.com/cap/rival-changes","expected_rows_per_day":"no daily feed; one weekly report, budgeted for 10 changed fields","dedup_key":"week + rival + field","weekly_hard_cap_usdc":"0.1","daily_cap_usdc":"0.1","weekly_cap_url":"https://phantompipe.com/cap/rival-changes"},
         "operationId": "getRivalChanges",
         "summary": "Weekly change report for three tracked rivals",
         "description": "Set rivals (and optionally week). Compares this ISO week's snapshot of public sources for Milo (Plazmi), Botto and Infinite Objects with the previous stored week. Every row has source_url and last_checked. Changed fields cost 0.01 each with a prepaid Bearer key, Base x402 (USDC), or Tempo MPP (OUSD). Unchanged, baseline and unavailable rows are free, and a report with no changed fields returns 200 without a challenge. An authenticated repeat for the same payer, week and rival set gets the saved report without another charge.",
@@ -9239,6 +9282,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: no daily feed; one weekly report, budgeted for 10 changed fields; dedup: week + rival + field; weekly hard cap: 0.1 USDC; https://phantompipe.com/cap/rival-changes","expected_rows_per_day":"no daily feed; one weekly report, budgeted for 10 changed fields","dedup_key":"week + rival + field","weekly_hard_cap_usdc":"0.1","daily_cap_usdc":"0.1","weekly_cap_url":"https://phantompipe.com/cap/rival-changes"},
         "operationId": "postRivalChanges",
         "summary": "Weekly rival change report using POST",
         "description": "Same fields, pricing and responses as GET, sent as a JSON body; repeat the same body when paying. An empty POST without credentials returns a discovery-only 402.",
@@ -9309,6 +9353,7 @@
     },
     "/api/mpp/capybara-body": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: no daily rows; one rental per purchase; dedup: rental_id; weekly hard cap: 0.003541 USDC; https://phantompipe.com/cap/capybara-body","expected_rows_per_day":"no daily rows; one rental per purchase","dedup_key":"rental_id","weekly_hard_cap_usdc":"0.003541","daily_cap_usdc":"0.003541","weekly_cap_url":"https://phantompipe.com/cap/capybara-body"},
         "operationId": "getCapybaraBody",
         "summary": "Rent a capybara body for ten minutes",
         "description": "Rent one body in the shared capybara world. Bare requests are discovery only. Pay 0.003541 USDC prepaid (recommended), via Base x402, or 0.003541 OUSD via Tempo MPP. The rental includes 900 free sense/act/dose calls and one Prism order at a time; a served trip is locked for 180 seconds. A new session value starts a separate rental on the same UTC day.",
@@ -9659,6 +9704,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: no daily rows; one rental per purchase; dedup: rental_id; weekly hard cap: 0.003541 USDC; https://phantompipe.com/cap/capybara-body","expected_rows_per_day":"no daily rows; one rental per purchase","dedup_key":"rental_id","weekly_hard_cap_usdc":"0.003541","daily_cap_usdc":"0.003541","weekly_cap_url":"https://phantompipe.com/cap/capybara-body"},
         "operationId": "postCapybaraBody",
         "summary": "Rent a capybara body for ten minutes using JSON",
         "description": "Send the same fields as a JSON body instead of the query. An empty POST returns a discovery-only 402.",
@@ -10019,6 +10065,7 @@
     },
     "/api/mpp/capybara-exit": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: no daily rows; one exit per trip; dedup: rental_id + trip_id; weekly hard cap: 0.001505 USDC; https://phantompipe.com/cap/capybara-exit","expected_rows_per_day":"no daily rows; one exit per trip","dedup_key":"rental_id + trip_id","weekly_hard_cap_usdc":"0.001505","daily_cap_usdc":"0.001505","weekly_cap_url":"https://phantompipe.com/cap/capybara-exit"},
         "operationId": "getCapybaraExit",
         "summary": "Exit a locked Prism trip early",
         "description": "A served Prism trip cannot be ended by the body. Pay 0.001505 to end the active trip now. Only checked, locked trips get a payable challenge.",
@@ -10237,6 +10284,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: no daily rows; one exit per trip; dedup: rental_id + trip_id; weekly hard cap: 0.001505 USDC; https://phantompipe.com/cap/capybara-exit","expected_rows_per_day":"no daily rows; one exit per trip","dedup_key":"rental_id + trip_id","weekly_hard_cap_usdc":"0.001505","daily_cap_usdc":"0.001505","weekly_cap_url":"https://phantompipe.com/cap/capybara-exit"},
         "operationId": "postCapybaraExit",
         "summary": "Exit a locked Prism trip early using JSON",
         "description": "Send the same fields as a JSON body instead of the query. An empty POST returns a discovery-only 402.",
@@ -10466,6 +10514,7 @@
     },
     "/api/mpp/capybara-tip": {
       "get": {
+        "x-operator-quote": {"line":"Expected rows/day: no daily rows; one minimum tip per week in this budget; dedup: rental_id + trip_id; weekly hard cap: 0.001505 USDC; https://phantompipe.com/cap/capybara-tip","expected_rows_per_day":"no daily rows; one minimum tip per week in this budget","dedup_key":"rental_id + trip_id","weekly_hard_cap_usdc":"0.001505","daily_cap_usdc":"0.001505","weekly_cap_url":"https://phantompipe.com/cap/capybara-tip"},
         "operationId": "getCapybaraTip",
         "summary": "Tip the Prism bartender",
         "description": "After a trip ends, tip 0.001505 to 1.00 USD; the challenge amount equals the amount field. One tip per trip.",
@@ -10722,6 +10771,7 @@
         }
       },
       "post": {
+        "x-operator-quote": {"line":"Expected rows/day: no daily rows; one minimum tip per week in this budget; dedup: rental_id + trip_id; weekly hard cap: 0.001505 USDC; https://phantompipe.com/cap/capybara-tip","expected_rows_per_day":"no daily rows; one minimum tip per week in this budget","dedup_key":"rental_id + trip_id","weekly_hard_cap_usdc":"0.001505","daily_cap_usdc":"0.001505","weekly_cap_url":"https://phantompipe.com/cap/capybara-tip"},
         "operationId": "postCapybaraTip",
         "summary": "Tip the Prism bartender using JSON",
         "description": "Send the same fields as a JSON body instead of the query. An empty POST returns a discovery-only 402.",
@@ -14705,14 +14755,16 @@
       },
       "PrepaidLimit": {
         "type": "string",
-        "description": "Decimal USDC from 0.0015 (one company row) to 5, with up to six fractional digits. The daily limit cannot exceed the weekly limit.",
-        "pattern": "^(?:0\\.(?:00(?:1[5-9][0-9]{0,2}|[2-9][0-9]{0,3})|0[1-9][0-9]{0,4}|[1-9][0-9]{0,5})|[1-4](?:\\.[0-9]{1,6})?|5(?:\\.0{1,6})?)$"
+        "description": "Decimal USDC from the route's minimum charge to 5, with up to six fractional digits. The daily limit cannot exceed the weekly limit.",
+        "pattern": "^(?:0\\.(?:00[1-9][0-9]{0,3}|0[1-9][0-9]{0,4}|[1-9][0-9]{0,5})|[1-4](?:\\.[0-9]{1,6})?|5(?:\\.0{1,6})?)$"
       },
       "PrepaidCapTerms": {
         "type": "object",
         "required": ["route", "weekly_cap_usdc", "daily_cap_usdc", "approved", "reset"],
         "properties": {
-          "route": { "const": "/api/mpp/uk-new-companies" },
+          "route": { "type": "string", "example": "/api/mpp/uk-new-companies" },
+          "expected_rows_per_day": { "type": "string" },
+          "dedup_key": { "type": "string" },
           "weekly_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
           "daily_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
           "approved": { "type": "boolean" },

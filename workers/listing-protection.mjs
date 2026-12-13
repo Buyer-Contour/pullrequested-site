@@ -56,7 +56,7 @@ export const protectionDiscovery = {
   outputExample: order(example, Date.parse('2026-12-08T12:00:00Z'), exampleId, 'A'.repeat(43)),
 };
 export const protectionExampleUrl = 'https://phantompipe.com' + protectionPath + '?' + new URLSearchParams(example);
-const terms = { amount: protectionPrice, perPayment: true, allowPrepaid: false, source,
+const terms = { amount: protectionPrice, perPayment: true, allowPrepaid: false, allowCappedPrepaid: true, source,
   description: 'Phantom Pipe Protection: 30-day opt-in payment route, Base wallet and Bazaar watch',
   docsUrl: protectionDocs, discovery: protectionDiscovery };
 const fail = (error, status, headers) => failure(error, status, null, headers, source);

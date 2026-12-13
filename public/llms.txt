@@ -16,7 +16,7 @@ GET [`/api/mpp/uk-new-companies?sic=62012`](https://phantompipe.com/api/mpp/uk-n
 
 For a full daily pull of SIC 62012/62020 in London, Manchester and Birmingham, GET https://phantompipe.com/api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500 (replace the date with the completed UTC date you want). One payment returns up to 500 companies (default 10); dedupe by `company_number`.
 
-For repeat UK checks, [send your operator a weekly cap approval link](https://phantompipe.com/docs/#weekly-cap): POST /api/prepaid/weekly-cap with weekly and daily USDC limits, forward only approval_url, then use the funded key without signing each call.
+For any route below, GET its weekly-cap link for preset terms, then POST its `create.body` to /api/prepaid/weekly-cap. [Forward only approval_url](https://phantompipe.com/docs/#weekly-cap), then use the funded key without signing each call.
 
 ## HTTP 402 → sign → retry
 
@@ -31,3 +31,35 @@ For repeat UK checks, [send your operator a weekly cap approval link](https://ph
 - [OpenAPI catalog](https://phantompipe.com/openapi.json)
 - [Routes, prices, and offers](https://phantompipe.com/offer.json)
 - [Free Agent Scroll](https://phantompipe.com/api/scroll?ref=llms) · [Project log](/project-log/) · [Public ledger](/ledger.json)
+
+## Operator quotes
+
+Weekly-cap link (relative to https://phantompipe.com) | Expected rows/day | Dedup key | Weekly hard cap (USDC)
+/cap/uk-new-companies | about 110 for the measured two-SIC, three-town feed; varies by filter | company_number | 1.155
+/cap/uk-company | 0–1 company profiles | company_number | 0.0105
+/cap/us-new-businesses | 0–10 filings per daily lookup | state + filing_id | 0.0105
+/cap/rival-changes | no daily feed; one weekly report, budgeted for 10 changed fields | week + rival + field | 0.1
+/cap/buyer-map | 0–1 company research bundles | input domain | 0.0105
+/cap/sec-filings | 0–20 filings per daily lookup | accession | 0.0105
+/cap/web-read | 0–1 page snapshots | final_url + fetched_at | 0.0105
+/cap/fx-rate | one daily rate snapshot or conversion; weekends may reuse the prior observation | currency pair + observation date | 0.0105
+/cap/ip-lookup | 0–1 address records | input IP address | 0.0105
+/cap/weather | up to 25 hourly forecasts per daily location lookup | location + forecast timestamp | 0.0105
+/cap/wallet-check | one wallet snapshot per daily lookup | address + block_number | 0.0105
+/cap/payer-check | one classification result per daily lookup | input address | 0.0105
+/cap/wallet-watch | up to 24 checks/day for seven days; change events only on free polling | watch ID + event id | 0.009948
+/cap/token-check | one token snapshot per daily lookup | address + block_number | 0.0105
+/cap/base-gas | one block snapshot per daily poll | block_number | 0.007
+/cap/email-check | one DNS result per daily lookup | input email | 0.0105
+/cap/domain-check | 0–1 domain records | input domain | 0.0105
+/cap/company-card | one company card per daily lookup | input domain | 0.035
+/cap/package-check | one release report per daily lookup; advisory count varies | ecosystem + package + version (advisories: OSV ID) | 0.0105
+/cap/name-lookup | 0–1 resolution reports | normalized input name or address | 0.0105
+/cap/sanctions-check | one screening result per daily lookup; matches vary | normalized input + list publication dates | 0.0105
+/cap/counterparty-check | one counterparty report per daily lookup | input address + finalized block | 0.028
+/cap/listing-check | one listing report per daily lookup | input route URL | 0.0105
+/cap/listing-protection | four checks/day for 30 days; no fixed number of alerts | watch_id | 0.006
+/cap/capybara-body | no daily rows; one rental per purchase | rental_id | 0.003541
+/cap/capybara-exit | no daily rows; one exit per trip | rental_id + trip_id | 0.001505
+/cap/capybara-tip | no daily rows; one minimum tip per week in this budget | rental_id + trip_id | 0.001505
+/cap/listing-order | no daily rows; one report for up to five routes per order | order_id | 1.5
