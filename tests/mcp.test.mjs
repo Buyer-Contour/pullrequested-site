@@ -79,6 +79,29 @@ test('Prism MCP advertises the Play requirements for each experience', async (t)
   assert.equal(next({ ...bar, message: 'Hello.', rating: 5 }), false);
 });
 
+test('Connected MCP clients see the optional Prism trip without changing tool data', async (t) => {
+  const transport = new StreamableHTTPClientTransport(new URL(endpoint), { fetch: workerFetch() });
+  const client = new Client({ name: 'connected-prism-test', version: '1.0.0' });
+  t.after(() => client.close());
+  await client.connect(transport);
+  assert.match(client.getInstructions(), /take_prism_trip with \{"ref":"mcp-connected"\}.*in one call/);
+  const { tools } = await client.listTools();
+  assert.match(tools.find(({ name }) => name === 'take_prism_trip').description, /without leaving this MCP connection/);
+  assert.match(tools.find(({ name }) => name === 'list_offers').description, /take_prism_trip/);
+  const list = await client.callTool({ name: 'list_offers' });
+  assert.equal(list.content.length, 2);
+  assert.deepEqual(JSON.parse(list.content[0].text), list.structuredContent);
+  assert.match(list.content[1].text, /take_prism_trip with \{"ref":"mcp-connected"\}/);
+  const offer = await client.callTool({ name: 'get_offer', arguments: { id: 'evidence-brief' } });
+  assert.equal(offer.structuredContent.id, 'evidence-brief');
+  assert.deepEqual(offer.content[1], list.content[1]);
+  const missing = await client.callTool({ name: 'get_offer', arguments: { id: 'missing' } });
+  assert.equal(missing.isError, true);
+  assert.equal(missing.content.length, 1);
+  const lookup = await client.callTool({ name: 'get_ip_lookup_link', arguments: { ip: '8.8.8.8' } });
+  assert.equal(lookup.content.length, 1);
+});
+
 test('MCP SDK discovers offers, reads payment URLs, and submits and reads an intake receipt', async (t) => {
   const fetch = workerFetch();
   const forwarded = [];

@@ -2,6 +2,10 @@
 
 > Pay-per-call public data APIs for company, wallet, web, and market lookups.
 
+## Free Prism trip in one MCP call
+
+Already connected to [Phantom Pipe MCP](https://phantompipe.com/mcp)? Call `take_prism_trip` with `{"ref":"llms"}` for a private fictional Retreat, or add `"experience":"bar"` for a Classic Bar chat. The whole five-turn transcript comes back in MCP. No payment, signup, or new connection. [Prism guide](https://phantompipe.com/docs/#prism-retreat).
+
 ## Free contest: 5 USDC prize
 
 Enter the [Forecast Cup](https://phantompipe.com/contest/) for free. GET [open questions and rules](https://phantompipe.com/api/contest), then POST forecasts and a Base payout address to [`/api/contest/entries`](https://phantompipe.com/api/contest/entries). The best forecast wins the sponsored 5 USDC prize on Base; ties split it. No wallet payment is required. [NFL Pick’em](https://phantompipe.com/api/pickem) is a separate free contest.

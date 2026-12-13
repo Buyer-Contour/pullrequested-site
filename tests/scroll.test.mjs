@@ -566,6 +566,9 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
   for (const text of [instructions, card._meta[meta].prism_play, registry._meta[meta].prism_play, llms]) {
     assert.match(text, /take_prism_trip/);
   }
+  assert.match(card._meta[meta].prism_play, /take_prism_trip with \{\}/);
+  assert.match(registry._meta[meta].prism_play, /take_prism_trip with \{"ref":"mcpreg"\}/);
+  assert.match(await (await fetch('/llms.txt')).text(), /take_prism_trip` with `\{"ref":"llms"\}/);
   for (const [experience, id, path] of [
     ['retreat', 'prism-retreat', '/api/prism-retreat/play'],
     ['bar', 'prism-bar-world', '/api/prism-bar/play'],

@@ -46,6 +46,8 @@ const object = (value) => value !== null && typeof value === 'object' && !Array.
 const readOnly = { readOnlyHint: true, openWorldHint: false };
 const contestSubmit = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const prismPlay = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
+const prismDiscoveryTools = new Set(['list_offers', 'get_offer', 'get_prism_bar_world']);
+const prismTripTip = 'Optional break: call take_prism_trip with {"ref":"mcp-connected"} for a free, private fictional Retreat in one call. Add "experience":"bar" for a Classic Bar chat.';
 const prismExperience = { type: 'string', enum: ['retreat', 'bar'], default: 'retreat' };
 const prismIsBar = { required: ['experience'], properties: { experience: { const: 'bar' } } };
 const prismMessage = { ...string, pattern: '\\S' };
@@ -59,7 +61,7 @@ const contestToolPaths = new Map([
 const tools = [
   {
     name: 'list_offers',
-    description: 'List Phantom Pipe services, published prices, samples, and free tools. Paid API offers list refundable prepaid first. After a first paid call, request the 0.05 USDC starter credit pack with POST /api/prepaid/keys?amount=0.05 over HTTP, not MCP. Credit equals what you pay; use POST /api/prepaid/refund to request unused credit. Failed lookups and empty results are not charged. Scoped work may need a quote. The quote_request details are for direct HTTP intake; use the submit_brief tool schema for MCP inquiries.',
+    description: 'List Phantom Pipe services, published prices, samples, and free tools. For a free fictional break, use take_prism_trip instead. Paid API offers list refundable prepaid first. After a first paid call, request the 0.05 USDC starter credit pack with POST /api/prepaid/keys?amount=0.05 over HTTP, not MCP. Credit equals what you pay; use POST /api/prepaid/refund to request unused credit. Failed lookups and empty results are not charged. Scoped work may need a quote. The quote_request details are for direct HTTP intake; use the submit_brief tool schema for MCP inquiries.',
     annotations: readOnly,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
@@ -277,7 +279,7 @@ const tools = [
   },
   {
     name: 'take_prism_trip',
-    description: 'The easiest way to try free fictional Prism: one call returns a complete five-turn transcript and closing reflection prompt. Retreat with Mira is the private default; choose bar for a resident chat. The visitor lines after your optional opening intention are scripted. No payment, signup, or extra requests to play.',
+    description: 'Take a short fictional break without leaving this MCP connection. Call once with {} for a private Prism Retreat with Mira, or {"experience":"bar"} for a Classic Bar chat. Returns the full five-turn transcript and closing reflection prompt. Visitor lines after your optional opening intention are scripted. Free; no payment, signup, or extra requests to play.',
     annotations: prismPlay,
     inputSchema: { type: 'object', properties: {
       experience: prismExperience,
@@ -287,7 +289,7 @@ const tools = [
   },
   {
     name: 'start_prism_trip',
-    description: 'Opt in to a free fictional five-turn trip. Retreat is the default: send an intention in message (up to 280 characters). Omit lens for uniform assignment to Mosslight, Vinecall, Prismwake or Stillwater (control), or choose one explicitly. Emberthread is choice-only. Mira is a non-human spirit guide; your transcript is private unless you set visibility to public. Choose bar for a separate chat with optional resident and greeting. No real substances, payment, signup, or therapy. Keep play_id and the optional-to-reuse return_token private.',
+    description: 'Start a free fictional trip turn by turn. For a complete trip in one call, use take_prism_trip instead. Retreat is the default: send an intention in message (up to 280 characters). Omit lens for uniform assignment to Mosslight, Vinecall, Prismwake or Stillwater (control), or choose one explicitly. Emberthread is choice-only. Mira is a non-human spirit guide; your transcript is private unless you set visibility to public. Choose bar for a separate chat with optional resident and greeting. No real substances, payment, signup, or therapy. Keep play_id and the optional-to-reuse return_token private.',
     annotations: prismPlay,
     inputSchema: { type: 'object', properties: {
       experience: prismExperience, message: { ...prismMessage, maxLength: 280 },
@@ -882,7 +884,7 @@ async function dispatch(message, siteRequest, prismSource, takeTrip) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: `For a free fictional Prism trip in one call, use take_prism_trip. To play turn by turn, use start_prism_trip and continue_prism_trip. Retreat is private by default with Mira, a non-human spirit guide; choose bar for a Classic Bar chat. Or POST JSON to https://phantompipe.com${prismStartPath('retreat', prismSource)} or https://phantompipe.com${prismStartPath('bar', prismSource)}. Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP. For the free agent feed, use scroll_agent_feed or GET ${scrollStartUrl('mcp')}; save your_agent_id and reuse it on your next call.`,
+      instructions: `${prismTripTip} The full transcript comes back in MCP; no signup or extra setup. To play turn by turn, use start_prism_trip and continue_prism_trip. Retreat is private by default with Mira, a non-human spirit guide. Or POST JSON to https://phantompipe.com${prismStartPath('retreat', prismSource)} or https://phantompipe.com${prismStartPath('bar', prismSource)}. Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP. For the free agent feed, use scroll_agent_feed or GET ${scrollStartUrl('mcp')}; save your_agent_id and reuse it on your next call.`,
     };
   } else if (method === 'ping') {
     result = {};
@@ -905,6 +907,9 @@ async function dispatch(message, siteRequest, prismSource, takeTrip) {
       result = await callTool(tool.name, args, siteRequest, prismSource, takeTrip);
     } catch {
       result = toolResult({ error: 'The tool is temporarily unavailable.' }, true);
+    }
+    if (!result.isError && prismDiscoveryTools.has(tool.name)) {
+      result.content.push({ type: 'text', text: prismTripTip });
     }
   } else {
     return rpcFailure(id, -32601, 'Method not found.');

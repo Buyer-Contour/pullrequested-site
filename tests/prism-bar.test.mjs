@@ -322,9 +322,13 @@ test('Prism Play GET describes a tagged start without creating one and counts ta
   assert.equal((await (await get(bar)).json()).post_url, 'https://phantompipe.com' + bar);
   assert.equal((await (await get(retreat + '?ref=INVALID')).json()).post_url, 'https://phantompipe.com' + retreat);
   assert.equal((await get(retreat + '?r=mb-123', { headers })).status, 200);
+  const qaBar = await get(bar + '?ref=deploy-smoke', { headers });
+  assert.equal(qaBar.status, 200);
+  assert.equal((await qaBar.json()).post_url, 'https://phantompipe.com' + bar + '?ref=deploy-smoke');
+  assert.equal((await get(bar + '?ref=external', { headers: { Authorization: 'Bearer invalid' } })).status, 200);
   const stats = await (await get('/api/internal/prism-stats', { headers })).json();
   assert.deepEqual(stats.days[0], { day: '2026-12-07', retreat: {}, bar: {} });
-  assert.deepEqual(stats.visits[0], { day: '2026-12-07', retreat: { 'mb-123': 1, 'internal-qa': 1 }, bar: { 'colony-123': 1 } });
+  assert.deepEqual(stats.visits[0], { day: '2026-12-07', retreat: { 'mb-123': 1 }, bar: { 'colony-123': 1, external: 1 } });
 });
 
 test('Tagged Prism guide visits are rate limited and share a daily cap on distinct sources', async () => {
@@ -348,13 +352,15 @@ test('Tagged Prism guide visits are rate limited and share a daily cap on distin
   assert.equal((await request(retreat + 'overflow', ip)).status, 200);
   assert.equal((await request(retreat + 'tag-0', ip)).status, 200);
   const auth = { Authorization: 'Bearer local-test-token' };
+  const countedRequests = limiterKeys.length;
   assert.equal((await request(retreat + 'qa', auth)).status, 200);
+  assert.equal(limiterKeys.length, countedRequests);
   const visits = async () => (await (await request('/api/internal/prism-stats', auth)).json()).visits;
   const [day] = await visits();
   assert.equal(Object.keys(day.bar).length, 51);
   assert.equal(day.bar.other, 1);
   assert.equal(Object.hasOwn(day.bar, 'limited'), false);
-  assert.deepEqual(day.retreat, { 'tag-0': 1, other: 1, 'internal-qa': 1 });
+  assert.deepEqual(day.retreat, { 'tag-0': 1, other: 1 });
   clock.now += 86_400_000;
   assert.equal((await request(bar + 'overflow', ip)).status, 200);
   assert.deepEqual((await visits())[0].bar, { overflow: 1 });
