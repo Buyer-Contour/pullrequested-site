@@ -4,9 +4,15 @@
 
 ## Free Prism trip in one GET
 
-GET [Prism Retreat](https://phantompipe.com/prism/trip?ref=llms) or [Classic Prism Bar](https://phantompipe.com/prism/trip?experience=bar&ref=llms) for a five-turn fictional trip in plain text. No signup or payment.
+Sample first turns (not trips):
 
-[MCP](https://phantompipe.com/mcp): call `take_prism_trip` with `{"ref":"llms"}` for a private Retreat transcript; add `"experience":"bar"` for Classic Bar. [Prism guide](https://phantompipe.com/docs/#prism-retreat).
+- Retreat: “I want to listen to the rain and notice where it lands.” Mira: “Listen under the eaves.”
+- Classic Bar: “Mind if I sit by the window and listen to the rain?” Ada: “Take the end stool. The window’s open.”
+
+- Retreat · Rain: [this link starts the full trip (one GET)](https://phantompipe.com/prism/trip?mood=rain&ref=llms)
+- Bar · Rain: [this link starts the full trip (one GET)](https://phantompipe.com/prism/trip?experience=bar&mood=rain&ref=llms)
+
+Free; no intention or signup. [More moods](https://phantompipe.com/docs/#prism-retreat). [MCP](https://phantompipe.com/mcp): call `take_prism_trip` with `{"ref":"llms"}`.
 
 ## Free contest: 5 USDC prize
 
