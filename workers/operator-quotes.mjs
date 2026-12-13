@@ -36,6 +36,8 @@ const paidRoutes = [...offer.pay_per_call, {
   id: 'listing-order', url: listing.pay_url, payment: listing.alternative_payment,
 }];
 const decimal = (units) => (units / 1_000_000).toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+export const operatorQuoteLine = ({ expected_rows_per_day, dedup_key, weekly_hard_cap_usdc, weekly_cap_url }) =>
+  `Expected rows/day: ${expected_rows_per_day}; dedup: ${dedup_key}; weekly hard cap: ${weekly_hard_cap_usdc} USDC; ${weekly_cap_url}`;
 const quotes = new Map(paidRoutes.map((entry) => {
   const route = new URL(entry.url).pathname;
   const [expected_rows_per_day, dedup_key, unitsPerDay, days] = plans[entry.id];
@@ -44,13 +46,8 @@ const quotes = new Map(paidRoutes.map((entry) => {
   const daily_cap_usdc = decimal(unitMicros * unitsPerDay);
   const weekly_hard_cap_usdc = decimal(unitMicros * unitsPerDay * days);
   const weekly_cap_url = 'https://phantompipe.com/cap/' + entry.id;
-  return [route, {
-    unitPrice,
-    quote: {
-      line: `Expected rows/day: ${expected_rows_per_day}; dedup: ${dedup_key}; weekly hard cap: ${weekly_hard_cap_usdc} USDC; ${weekly_cap_url}`,
-      expected_rows_per_day, dedup_key, weekly_hard_cap_usdc, daily_cap_usdc, weekly_cap_url,
-    },
-  }];
+  const quote = { expected_rows_per_day, dedup_key, weekly_hard_cap_usdc, daily_cap_usdc, weekly_cap_url };
+  return [route, { unitPrice, quote: { line: operatorQuoteLine(quote), ...quote } }];
 }));
 
 export const operatorQuote = (route) => quotes.get(route)?.quote;

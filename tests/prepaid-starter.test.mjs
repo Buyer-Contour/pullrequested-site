@@ -240,6 +240,68 @@ test('all paid site routes publish the same operator quote and a preset cap requ
   assert.equal((await site.fetch(new Request(origin + '/cap/no-route'), {})).status, 404);
 });
 
+test('custom preset limits match the created cap and operator deposit instructions', async () => {
+  const values = new Map();
+  const storage = {
+    kv: { get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)) },
+    transactionSync: (callback) => callback(),
+  };
+  const env = {
+    UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
+    PAY_PER_CALL_STATE: { getByName: () => ({
+      fetch: (url, init) => handlePrepaidLedger(storage, new URL(url).pathname, JSON.parse(init.body)),
+    }) },
+  };
+  const cap = origin + '/cap/uk-new-companies';
+  const url = cap + '?weekly=2.00&daily=0.30';
+  const request = (url, init) => site.fetch(new Request(url, init), env);
+  const response = await request(url + '&r=mb-2b1aa694');
+  assert.equal(response.status, 200);
+  const { operator_quote: quote, create } = await response.json();
+  assert.deepEqual(create.body, { route: weeklyCapOffer.route, weekly_cap_usdc: '2.00', daily_cap_usdc: '0.30' });
+  assert.equal(quote.weekly_hard_cap_usdc, '2.00');
+  assert.equal(quote.daily_cap_usdc, '0.30');
+  assert.equal(quote.weekly_cap_url, url);
+  assert.match(quote.line, /weekly hard cap: 2\.00 USDC/);
+  const pending = await request(create.url, { method: create.method, body: JSON.stringify(create.body) });
+  assert.equal(pending.status, 201);
+  const { approval_url } = await pending.json();
+  const approval = await request(origin + weeklyCapOffer.approval, {
+    headers: { Authorization: 'Bearer ' + new URL(approval_url).hash.slice(1) },
+  });
+  assert.equal(approval.status, 200);
+  const terms = await approval.json();
+  assert.equal(terms.route, weeklyCapOffer.route);
+  assert.equal(terms.weekly_cap_usdc, '2.000000');
+  assert.equal(terms.daily_cap_usdc, '0.300000');
+  assert.equal(terms.deposit.amount_usdc, '2.000000');
+  assert.equal(terms.approved, false);
+  for (const [query, error] of [
+    ['weekly=2.00', 'invalid_prepaid_cap'],
+    ['weekly=2.00&daily=0.30&daily=0.31', 'invalid_prepaid_cap'],
+    ['weekly=5.000001&daily=0.30', 'invalid_prepaid_cap'],
+    ['weekly=0.20&daily=0.30', 'invalid_prepaid_cap'],
+    ['weekly=2.00&daily=0.001499', 'prepaid_cap_below_row_price'],
+  ]) {
+    const invalid = await request(cap + '?' + query);
+    assert.equal(invalid.status, 400, query);
+    assert.equal((await invalid.json()).error, error);
+  }
+  for (const response of [
+    await request(origin + '/cap/rival-changes?weekly=0.10&daily=0.0015'),
+    await request(create.url, {
+      method: create.method, body: JSON.stringify({
+        route: '/api/mpp/rival-changes', weekly_cap_usdc: '0.10', daily_cap_usdc: '0.0015',
+      }),
+    }),
+  ]) {
+    assert.equal(response.status, 400);
+    const { error, next_step } = await response.json();
+    assert.equal(error, 'prepaid_cap_below_row_price');
+    assert.match(next_step, /at least 0\.01 USDC/);
+  }
+});
+
 test('a non-UK preset can be funded and can spend only within its route and cap', async () => {
   const values = new Map();
   const storage = {
