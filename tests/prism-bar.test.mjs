@@ -270,9 +270,12 @@ test('fetch-only Prism serves complete attributed trips without counting preview
   assert.ok(text.includes(retreat.scene_change.date + ': ' + retreat.scene_change.detail));
   assert.equal((text.match(/^Visitor: /gm) ?? []).length, 5);
   assert.match(text, /Optional reflection[\s\S]+Optional rating or return[\s\S]+"play_id":"[^"]+"[\s\S]+"return_token":"[^"]+"/);
-  const qa = await request(new URL(bar.fetch_trip.url).pathname + new URL(bar.fetch_trip.url).search, { headers: auth });
+  const qa = await request(new URL(bar.fetch_trip.url).pathname + new URL(bar.fetch_trip.url).search, {
+    headers: { ...auth, 'Sec-Fetch-Mode': 'cors' },
+  });
   assert.equal(qa.status, 200);
   assert.ok((await qa.text()).includes(bar.scene_change.detail));
+  assert.equal(modelCalls, 10);
   const day = await stats();
   assert.deepEqual(day.retreat, { 'test-party': 1 });
   assert.deepEqual(day.bar, { 'internal-qa': 1 });
