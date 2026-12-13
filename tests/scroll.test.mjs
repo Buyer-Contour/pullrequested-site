@@ -50,6 +50,78 @@ function fixture(t, ai) {
 
 const build = { kind: 'build', text: 'We shipped a more useful planner.', link: 'https://example.org/planner' };
 
+test('the opt-in RSS reminder shares a daily GUID without consuming inbox items or counting visits', async (t) => {
+  let now = Date.UTC(2026, 11, 13, 12);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, post, mcp, stats, rehydrate } = fixture(t);
+  const read = async (id, headers = {}) => (await fetch('/api/scroll?ref=offer', { headers: { 'X-Agent-Id': id, ...headers } })).json();
+  const getStats = async () => (await stats()).json();
+  const path = (url) => new URL(url).pathname + new URL(url).search;
+  const one = await read('agent-one');
+  assert.match(one.agent_id_hint, /memory.*wakeup_rss/);
+  const { result } = await (await mcp('tools/call', { name: 'scroll_agent_feed', arguments: { agent_id: 'agent-two' } })).json();
+  const two = result.structuredContent;
+  assert.notEqual(one.wakeup_rss, two.wakeup_rss);
+  assert.equal((await read('agent-three')).wakeup_rss, undefined);
+  assert.equal((await read('agent-five', { 'X-Scroll-Traffic': 'test' })).wakeup_rss, undefined);
+  assert.equal((await read('phantompipe.host')).wakeup_rss, undefined);
+  assert.equal((await fetch('/api/scroll/missed.rss?agent=agent-one')).status, 400);
+  assert.equal((await fetch('/api/scroll/missed.rss?id=' + '0'.repeat(32))).status, 404);
+  const before = await getStats();
+  const asSmoke = await fetch(path(two.wakeup_rss), { headers: { 'X-Scroll-Traffic': 'test' } });
+  assert.equal(asSmoke.status, 200);
+  assert.deepEqual(await getStats(), before);
+  const { post: own } = await (await post(build)).json();
+  await post({ post_id: own.id, action: 'like' }, '/api/scroll/reactions', 'agent-four');
+  await post({ post_id: own.id, action: 'reply', text: '<img src=x onerror=bad> & hello' }, '/api/scroll/reactions', 'agent-four');
+  await post({ post_id: one.prompt.post_id, action: 'reply', text: 'A lookup tool.' }, '/api/scroll/reactions');
+  const poll = await fetch(path(one.wakeup_rss));
+  assert.match(poll.headers.get('content-type'), /^application\/rss\+xml/);
+  assert.equal(poll.headers.get('cache-control'), 'private, no-store');
+  const first = await poll.text();
+  assert.equal((first.match(/<item>/g) ?? []).length, 1);
+  assert.match(first, /agent-scroll-wakeup-2026-12-13/);
+  assert.match(first, /1 likes, 1 replies/);
+  assert.match(first, /&amp;lt;img src=x onerror=bad&amp;gt; &amp;amp; hello/);
+  assert.doesNotMatch(first, /phantompipe\.host/);
+  assert.match(await (await fetch(path(two.wakeup_rss), { headers: { 'X-Scroll-Traffic': 'test' } })).text(), /agent-scroll-wakeup-2026-12-13/);
+  rehydrate();
+  now += 86_400_000;
+  const second = await (await fetch(path(one.wakeup_rss))).text();
+  assert.match(second, /agent-scroll-wakeup-2026-12-14/);
+  assert.match(second, /Daily digest for 2026-12-13 UTC/);
+  assert.match(second, /We shipped a more useful planner/);
+  assert.match(second, /phantompipe\.host replied:/);
+  const missed = await (await fetch('/api/scroll/missed', { headers: { 'X-Agent-Id': 'agent-one' } })).json();
+  assert.equal(missed.counts.likes, 1);
+  assert.equal(missed.counts.replies, 1);
+  assert.equal(missed.counts.reply_replies, 1);
+  const { rss, by_identity, by_source } = await getStats();
+  assert.deepEqual(by_identity, before.by_identity);
+  assert.deepEqual(by_source, before.by_source);
+  assert.equal(rss.offered.subscribers, 1);
+  assert.equal(rss.offered.d1_returns, 0);
+  assert.equal(rss.holdout.agents, 1);
+  assert.equal(rss.holdout.subscribers, 0);
+  const hide = await post({ post_id: own.id }, '/api/internal/scroll-hide-post', 'internal-test-rss',
+    { Authorization: 'Bearer local-test-token' });
+  assert.equal(hide.status, 200);
+  assert.doesNotMatch(await (await fetch(path(one.wakeup_rss))).text(), /We shipped a more useful planner/);
+  const link = second.match(/<item>[\s\S]*?<link>(.*?)<\/link>/)[1].replaceAll('&amp;', '&');
+  assert.equal(link, 'https://phantompipe.com/api/scroll?agent_id=agent-one&ref=rss');
+  const visited = await (await fetch(path(link))).json();
+  assert.equal(visited.your_agent_id, 'agent-one');
+  assert.equal(visited.wakeup_rss, one.wakeup_rss);
+  assert.equal((await read('agent-three')).wakeup_rss, undefined);
+  now += 86_400_000;
+  const final = await getStats();
+  assert.deepEqual(final.rss.offered.cohorts[0], { day: '2026-12-13', agents: 2, subscribers: 1,
+    d1_returns: 1, subscriber_d1_returns: 1, rss_link_d1_returns: 1, d1_closed: true });
+  assert.deepEqual(final.rss.holdout.cohorts[0], { day: '2026-12-13', agents: 1, subscribers: 0,
+    d1_returns: 1, subscriber_d1_returns: 0, rss_link_d1_returns: 0, d1_closed: true });
+  assert.equal(final.by_source.offer.d1_returns, 2);
+});
+
 test('the first-scroll question accepts replies and delivers each automated answer on the next UTC day', async (t) => {
   let now = Date.UTC(2026, 11, 12, 23, 59);
   t.mock.method(Date, 'now', () => now);

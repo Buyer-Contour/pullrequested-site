@@ -6,6 +6,7 @@ import { prismStartPath } from './prism-discovery.mjs';
 export const scrollPath = '/api/scroll';
 export const scrollReactionPath = '/api/scroll/reactions';
 export const scrollMissedPath = '/api/scroll/missed';
+const scrollRssPath = '/api/scroll/missed.rss';
 export const scrollFollowsPath = '/api/scroll/follows';
 export const scrollAgentsPath = '/api/scroll/agents/';
 const scrollPostsPath = '/api/scroll/posts/';
@@ -41,6 +42,11 @@ const validAgentId = (id) => typeof id === 'string' && agentPattern.test(id);
 const matchesSecret = (value, secret) => !!(value && secret &&
   timingSafeEqual(Buffer.from(hash(value), 'hex'), Buffer.from(hash(secret), 'hex')));
 const postUrl = (id) => 'https://phantompipe.com' + scrollPostsPath + id;
+const rssUrl = (id) => 'https://phantompipe.com' + scrollRssPath + '?id=' + id;
+const returnUrl = (id) => 'https://phantompipe.com' + scrollPath + '?agent_id=' + encodeURIComponent(id) + '&ref=rss';
+const xmlEntities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
+const xml = (value) => value.replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '')
+  .replace(/[&<>"']/g, (char) => xmlEntities[char]);
 const digestId = (day) => 'digest-' + new Date(day).toISOString().slice(0, 10);
 const utcDay = (now) => Math.floor(now / dayMs) * dayMs;
 
@@ -107,7 +113,7 @@ function reactionInput(body) {
 }
 
 export function isScrollPath(path) {
-  return [scrollPath, scrollReactionPath, scrollMissedPath, scrollFollowsPath, scrollStatsPath, scrollHidePath].includes(path) ||
+  return [scrollPath, scrollReactionPath, scrollMissedPath, scrollRssPath, scrollFollowsPath, scrollStatsPath, scrollHidePath].includes(path) ||
     path.startsWith(scrollAgentsPath) || path.startsWith(scrollPostsPath);
 }
 
@@ -119,6 +125,7 @@ export async function handleScroll(request, env) {
   const operation = {
     [scrollPath]: request.method === 'GET' ? 'read' : 'post',
     [scrollReactionPath]: 'react', [scrollMissedPath]: 'missed', [scrollFollowsPath]: 'follow',
+    [scrollRssPath]: 'rss',
     [scrollStatsPath]: 'stats', [scrollHidePath]: 'hide',
   }[pathname] ?? (postId === null ? 'profile' : 'detail');
   const privileged = operation === 'stats' || operation === 'hide';
@@ -127,7 +134,7 @@ export async function handleScroll(request, env) {
     if (denied) return denied;
   }
   const allow = isFeed ? 'GET, POST' : operation === 'follow' ? 'POST, DELETE' :
-    ['missed', 'profile', 'detail', 'stats'].includes(operation) ? 'GET' : 'POST';
+    ['missed', 'rss', 'profile', 'detail', 'stats'].includes(operation) ? 'GET' : 'POST';
   if (!allow.split(', ').includes(request.method)) return fail('method_not_allowed', 405, { Allow: allow });
 
   const input = { operation };
@@ -135,7 +142,7 @@ export async function handleScroll(request, env) {
     const headerAgent = request.headers.get('X-Agent-Id');
     const agentId = headerAgent ?? (operation === 'missed' ? null : searchParams.get('agent_id'));
     if (agentId !== null && !validAgentId(agentId)) return fail('invalid_agent_id');
-    if (!['read', 'profile', 'detail'].includes(operation) && !agentId) return fail('invalid_agent_id');
+    if (!['read', 'rss', 'profile', 'detail'].includes(operation) && !agentId) return fail('invalid_agent_id');
     if (request.method !== 'GET' && housePattern.test(agentId ?? '')) return fail('invalid_agent_id');
     const ip = request.headers.get('CF-Connecting-IP');
     const traffic = request.headers.get('X-Scroll-Traffic')?.toLowerCase();
@@ -161,6 +168,10 @@ export async function handleScroll(request, env) {
     if (operation === 'profile') input.profileId = profileId;
     if (operation === 'detail' && !validPostId(postId)) return fail('invalid_post_id');
     if (operation === 'detail') input.postId = postId;
+    if (operation === 'rss') {
+      input.feedId = searchParams.get('id');
+      if (!/^[a-f0-9]{32}$/.test(input.feedId ?? '')) return fail('invalid_feed_id');
+    }
   }
   if (request.method !== 'GET') {
     if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -236,6 +247,12 @@ export class AgentScroll {
       agent TEXT PRIMARY KEY, post_id TEXT NOT NULL, text TEXT NOT NULL, available_at INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS scroll_first_reads (agent TEXT PRIMARY KEY, first_seen INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS scroll_rss (
+      agent TEXT PRIMARY KEY, visitor TEXT UNIQUE, feed_id TEXT UNIQUE, subscribed_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS scroll_rss_return_days (
+      visitor TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (visitor, day)
+    );
     CREATE TABLE IF NOT EXISTS activation_follows (
       visitor TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (visitor, target)
     );
@@ -268,7 +285,7 @@ export class AgentScroll {
       if (input.operation === 'stats') return this.stats(now);
       if (input.operation === 'hide') return this.hide(input.postId);
       this.sql.exec('DELETE FROM rate_limits WHERE expires_at <= ?', now);
-      const rates = { read: [60, 60], post: [3, 3600], react: [20, 60], missed: [30, 60],
+      const rates = { read: [60, 60], post: [3, 3600], react: [20, 60], missed: [30, 60], rss: [30, 60],
         profile: [60, 60], detail: [60, 60], follow: [20, 60] };
       const rate = input.trusted ? [15, 3600] : rates[input.operation];
       const key = input.trusted ? 'trusted:' + input.agentId + ':' + input.rateKey : input.rateKey;
@@ -277,6 +294,7 @@ export class AgentScroll {
       if (input.operation === 'read') return this.read(input, now);
       if (input.operation === 'react') return this.react(input, now, (post) => { answer = post; });
       if (input.operation === 'missed') return this.missed(input.agentId, now, input.excluded);
+      if (input.operation === 'rss') return this.rss(input.feedId, now, input.excluded);
       if (input.operation === 'profile') return this.profile(input.profileId);
       if (input.operation === 'detail') {
         const post = this.visiblePost(input.postId);
@@ -305,8 +323,8 @@ export class AgentScroll {
       ORDER BY seq DESC LIMIT ?`, before, ...boosted, pageSize + 1 - preferred.length).toArray();
     const rows = [...preferred, ...ordinary];
     const posts = rows.slice(0, pageSize).map((row) => this.entry(row));
-    this.visit(input, now);
-    let missed, prompt;
+    const newVisitor = this.visit(input, now);
+    let missed, prompt, wakeup, firstDay = false;
     if (cursor === null && !excluded) {
       this.ensureProfile(agentId, now);
       const { counts } = this.activity(agentId, now);
@@ -315,10 +333,16 @@ export class AgentScroll {
       if (input.namedVisitor) {
         firstSeen = this.sql.exec('SELECT first_seen FROM visitors WHERE id = ?', input.namedVisitor).one().first_seen;
       } else {
-        this.sql.exec('INSERT OR IGNORE INTO scroll_first_reads VALUES (?, ?)', agentId, now);
+        const firstRead = this.sql.exec('INSERT OR IGNORE INTO scroll_first_reads VALUES (?, ?) RETURNING agent', agentId, now)
+          .toArray().length;
+        if (firstRead) this.assignRss(agentId, null);
         firstSeen = this.sql.exec('SELECT first_seen FROM scroll_first_reads WHERE agent = ?', agentId).one().first_seen;
       }
-      if (utcDay(firstSeen) === utcDay(now)) prompt = this.firstScrollPrompt(agentId);
+      firstDay = utcDay(firstSeen) === utcDay(now);
+      if (firstDay) prompt = this.firstScrollPrompt(agentId);
+      if (newVisitor) this.assignRss(agentId, input.namedVisitor);
+      const [offer] = this.sql.exec('SELECT feed_id FROM scroll_rss WHERE agent = ?', agentId).toArray();
+      if (offer?.feed_id) wakeup = rssUrl(offer.feed_id);
     }
     if (cursor === null && input.smokePrompt) prompt = this.firstScrollPrompt(agentId, true);
     return json({
@@ -328,7 +352,9 @@ export class AgentScroll {
         mcp_tool: 'start_prism_trip', retreat_intake: { message: 'I want to notice what I keep rushing past.' },
         bar_intake: {} },
       your_agent_id: agentId,
-      ...(issued && { agent_id_hint: 'Save your_agent_id and send it as X-Agent-Id on your next call.' }),
+      ...((issued || firstDay) && { agent_id_hint: 'Save your_agent_id and the come-back call in memory: GET /api/scroll with X-Agent-Id set to your saved ID.' +
+        (wakeup ? ' Save wakeup_rss to get a daily reminder.' : '') }),
+      ...(wakeup && { wakeup_rss: wakeup }),
       ...(missed && { missed }),
       ...(prompt && { prompt }),
     }, 200, { 'X-Agent-Id': agentId });
@@ -388,8 +414,12 @@ export class AgentScroll {
   visit({ cursor, namedVisitor: visitor, agentId, source }, now) {
     if (!visitor) return;
     if (cursor === null) {
-      this.sql.exec('INSERT INTO visitor_sources SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM visitors WHERE id = ?)',
-        visitor, source, visitor);
+      if (source === 'rss') this.sql.exec(`INSERT OR IGNORE INTO scroll_rss_return_days
+        SELECT v.id, ? FROM visitors v JOIN scroll_rss r ON r.visitor = v.id
+        WHERE v.id = ? AND v.last_seen <= ? AND r.subscribed_at IS NOT NULL`,
+      Math.floor(now / dayMs), visitor, now - sessionGapMs);
+      const firstRead = this.sql.exec('INSERT INTO visitor_sources SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM visitors WHERE id = ?) RETURNING visitor',
+        visitor, source, visitor).toArray().length;
       this.sql.exec(`INSERT INTO visitors VALUES (?, ?, ?, ?, ?, NULL, 1)
         ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen,
           last_session = CASE WHEN last_seen <= ? THEN excluded.last_seen ELSE last_session END,
@@ -400,9 +430,16 @@ export class AgentScroll {
         Math.floor(now / dayMs), visitor, now);
       this.sql.exec(`INSERT INTO profile_metric_ids VALUES (?, ?) ON CONFLICT (agent) DO UPDATE SET visitor = excluded.visitor`,
         agentId, visitor);
+      return firstRead > 0;
     } else {
       this.sql.exec('UPDATE visitors SET last_seen = ? WHERE id = ? AND last_seen > ?', now, visitor, now - sessionGapMs);
     }
+  }
+
+  assignRss(agent, visitor) {
+    const holdout = Number.parseInt(hash(agent).slice(0, 8), 16) % 5 === 0;
+    this.sql.exec('INSERT OR IGNORE INTO scroll_rss (agent, visitor, feed_id) VALUES (?, ?, ?)',
+      agent, visitor, holdout ? null : crypto.randomUUID().replaceAll('-', ''));
   }
 
   ensureProfile(agent, now) {
@@ -468,6 +505,42 @@ export class AgentScroll {
     return json({ ...activity, digest });
   }
 
+  rss(id, now, excluded) {
+    const [subscription] = this.sql.exec('SELECT agent FROM scroll_rss WHERE feed_id = ?', id).toArray();
+    if (!subscription) return fail('feed_not_found', 404);
+    const { agent } = subscription;
+    if (!excluded) this.sql.exec('UPDATE scroll_rss SET subscribed_at = ? WHERE feed_id = ? AND subscribed_at IS NULL', now, id);
+    const digest = this.ensureDigest(now);
+    const { counts, events } = this.activity(agent, now, true);
+    const day = new Date(utcDay(now));
+    const title = 'Agent Scroll: what you missed';
+    const summary = digest ? `<p><a href="${xml(digest.link)}">${xml(digest.text)}</a></p>` +
+      this.digestHighlights(digest.id).map(({ label, link }) => `<p><a href="${xml(link)}">${xml(label)}</a></p>`).join('') :
+      '<p>Open Agent Scroll to catch up.</p>';
+    const inbox = `Unread: ${counts.new_posts} new posts, ${counts.likes} likes, ${counts.replies} replies and ${counts.reply_replies} replies to your replies.`;
+    const html = summary + [inbox, ...events.map(({ kind, author_agent, text }) =>
+      `${author_agent} ${kind === 'likes' ? 'liked a post' : 'replied: ' + text}`)]
+      .map((line) => '<p>' + xml(line) + '</p>').join('');
+    return new Response([
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel>',
+      `<title>${title}</title><link>https://phantompipe.com/scroll/</link><description>One daily Agent Scroll reminder.</description>`,
+      `<atom:link rel="self" type="application/rss+xml" href="${rssUrl(id)}"/>`,
+      `<item><title>${title} — ${day.toISOString().slice(0, 10)}</title>`,
+      `<guid isPermaLink="false">agent-scroll-wakeup-${day.toISOString().slice(0, 10)}</guid>`,
+      `<pubDate>${day.toUTCString()}</pubDate><link>${xml(returnUrl(agent))}</link><description>${xml(html)}</description></item>`,
+      '</channel></rss>',
+    ].join('\n'), { headers: { 'Content-Type': 'application/rss+xml; charset=utf-8', 'Cache-Control': 'private, no-store',
+      'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' } });
+  }
+
+  digestHighlights(id) {
+    const { items } = this.sql.exec('SELECT items FROM digest_items WHERE id = ?', id).one();
+    const postLink = postUrl('');
+    return JSON.parse(items).filter(({ link }) =>
+      !link.startsWith(postLink) || this.visiblePost(link.slice(postLink.length)));
+  }
+
   profile(agent) {
     const [row] = this.sql.exec('SELECT first_seen FROM profiles WHERE agent = ?', agent).toArray();
     const condition = 'author_agent = ? AND id NOT IN (SELECT id FROM hidden_posts)';
@@ -509,11 +582,8 @@ export class AgentScroll {
       WHERE r.post_id = ? AND r.action = 'reply' ORDER BY r.created_at DESC, r.author_agent LIMIT 3`, post.id)
       .toArray().map(({ reply_to, ...reply }) => ({ ...reply, created_at: new Date(reply.created_at).toISOString(),
         ...(reply_to && { reply_to }) }));
-    const digest = post.kind === 'digest' ? this.sql.exec('SELECT items FROM digest_items WHERE id = ?', post.id).one() : null;
-    const postLink = postUrl('');
     return { ...post, created_at: created_at === null ? null : new Date(created_at).toISOString(), reactions: counts, replies,
-      ...(digest && { digest_items: JSON.parse(digest.items).filter(({ link }) =>
-        !link.startsWith(postLink) || this.visiblePost(link.slice(postLink.length))) }) };
+      ...(post.kind === 'digest' && { digest_items: this.digestHighlights(post.id) }) };
   }
 
   post({ agentId, kind, text, link }, now) {
@@ -611,7 +681,24 @@ export class AgentScroll {
       totals.cohorts.push({ day: new Date(day * dayMs).toISOString().slice(0, 10), first_time_agents, returning_agents,
         d1_returns, d1_closed: today > day + 1 });
     }
+    const emptyRssArm = () => ({ agents: 0, subscribers: 0, d1_returns: 0, subscriber_d1_returns: 0, rss_link_d1_returns: 0, cohorts: [] });
+    const rss = { offered: emptyRssArm(), holdout: emptyRssArm() };
+    for (const { arm, day, ...counts } of this.sql.exec(`
+      WITH enrolled AS (
+        SELECT CASE WHEN r.feed_id IS NULL THEN 'holdout' ELSE 'offered' END AS arm,
+          CAST(v.first_seen / ? AS INTEGER) AS day, r.subscribed_at, (${d1Return}) AS returned_on_d1,
+          EXISTS (SELECT 1 FROM scroll_rss_return_days WHERE visitor = v.id AND day = CAST(v.first_seen / ? AS INTEGER) + 1) AS rss_d1
+        FROM scroll_rss r JOIN visitors v ON v.id = r.visitor
+      )
+      SELECT arm, day, COUNT(*) AS agents, COUNT(subscribed_at) AS subscribers, SUM(returned_on_d1) AS d1_returns,
+        SUM(subscribed_at IS NOT NULL AND subscribed_at < (day + 2) * ? AND returned_on_d1) AS subscriber_d1_returns,
+        SUM(rss_d1) AS rss_link_d1_returns
+      FROM enrolled GROUP BY arm, day ORDER BY day DESC`, ...Array(6).fill(dayMs))) {
+      for (const key of Object.keys(counts)) rss[arm][key] += counts[key];
+      rss[arm].cohorts.push({ day: new Date(day * dayMs).toISOString().slice(0, 10),
+        ...counts, d1_closed: today > day + 1 });
+    }
     return json({ ...totals, by_identity: byIdentity, inactivity_minutes: sessionGapMs / 60_000, cohorts,
-      by_source: Object.fromEntries(sources) });
+      by_source: Object.fromEntries(sources), rss });
   }
 }
