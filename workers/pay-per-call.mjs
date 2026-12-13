@@ -320,7 +320,7 @@ async function charge(request, env, {
   sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
   oncePerOrder = false, perPayment = false,
   recoverX402 = false, replaySnapshot, perBlock = false, challengeMetadata,
-  allowPrepaid = true, allowCappedPrepaid = false, checkLookup,
+  allowPrepaid = true, allowCappedPrepaid = false, checkLookup, prepaidRetry,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -356,6 +356,9 @@ async function charge(request, env, {
     if (bearer && !allowPrepaid && (!allowCappedPrepaid || !keyHash)) return fail('unsupported_payment_rail', 400);
     if (bearer && !keyHash) return fail('invalid_prepaid_key', 401);
     if (sample && !keyHash) return fail('sample_requires_prepaid_key', 401);
+    if (bearer && prepaidRetry?.originalId) {
+      return await prepaidRequest(env, '/prepaid/paid-purchase', { keyHash, scope, retryId: prepaidRetry.originalId });
+    }
     if (bearer && replaySnapshot) {
       const existing = await prepaidRequest(env, '/prepaid/paid-purchase', { keyHash, scope, snapshot: replaySnapshot });
       if (existing.status !== 404) return existing;
@@ -496,7 +499,7 @@ async function charge(request, env, {
     let prepaidError;
     if (bearer) {
       const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample, oncePerOrder, perBlock,
-        requiresCap: !allowPrepaid, docsExample: terms.docsExample, ...attribution });
+        requiresCap: !allowPrepaid, retryId: prepaidRetry?.id, docsExample: terms.docsExample, ...attribution });
       if (response.ok) return response;
       const { error, weekly_cap, quoted_usdc } = await response.json();
       if (weekly_cap) return fail({ message: error, details: { weekly_cap, quoted_usdc } }, response.status);

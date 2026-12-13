@@ -341,6 +341,7 @@ function balance(account) {
 }
 
 const buyerSampleKey = (id) => 'prepaid:sample:' + id;
+const purchaseRetryKey = (id, retryId) => 'prepaid:purchase-retry:' + id + ':' + retryId;
 const walletSampleKey = (address) => 'prepaid:sample-wallet:' + address;
 const topUpPrefix = 'prepaid:top-up:';
 const topUpFundersKey = (id, hash) => 'prepaid:top-up-funders:' + id + ':' + hash;
@@ -522,8 +523,9 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
   }
   if (path === '/prepaid/balance') return json(balance(account));
   if (path === '/prepaid/paid-purchase') {
-    const { scope, snapshot } = input;
-    const purchase = kv.get('prepaid:purchase:' + id + ':' + snapshot + ':' + scope);
+    const { scope, snapshot, retryId } = input;
+    const key = retryId ? kv.get(purchaseRetryKey(id, retryId)) : 'prepaid:purchase:' + id + ':' + snapshot + ':' + scope;
+    const purchase = key && kv.get(key);
     return purchase?.scope === scope
       ? json(purchase.result, 200, { 'Prepaid-Receipt': purchase.receipt })
       : error('prepaid_purchase_not_found', 404);
@@ -631,7 +633,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     return response;
   }
   if (path !== '/prepaid/purchase') return error('not_found', 404);
-  const { scope, result, units, free, sample, perBlock, requiresCap } = input;
+  const { scope, result, units, free, sample, perBlock, requiresCap, retryId } = input;
   if (requiresCap && !account.cap) return error('unsupported_payment_rail', 400);
   if (account.cap && scope.split(':', 1)[0] !== (account.cap.route ?? companiesPath)) {
     return error('prepaid_weekly_cap_route_mismatch', 403);
@@ -685,6 +687,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     const receipt = crypto.randomUUID();
     if (sample) recordSampleWallets(kv, id, account.fundingWallets);
     kv.put(key, { scope, result, receipt });
+    if (retryId) kv.put(purchaseRetryKey(id, retryId), key);
     if (orderKey) kv.put(orderKey, { paid: true, result, prepaidReceipt: receipt });
     if (!sample) event = {
       rail: 'prepaid_debit', scope, receipt, units, funders: account.fundingWallets, debitWallets, query: result.filter, companies: result.companies,

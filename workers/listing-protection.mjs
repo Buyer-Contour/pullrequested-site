@@ -14,6 +14,7 @@ const interval = dayMs / 4;
 const period = 30 * dayMs;
 const retainFor = 7 * dayMs;
 const tokenHeader = 'Protection-Token';
+const retryHeader = 'Protection-Retry-Id';
 const statusMessage = {
   pending: 'Benvenuto. The family is getting your first check ready.',
   active: 'The family is keeping an eye on your listing.',
@@ -96,6 +97,10 @@ export async function handleProtection(request, env) {
   const x402 = request.headers.has('Payment-Signature') || request.headers.has('X-Payment');
   const suppliedToken = request.headers.get(tokenHeader);
   if (suppliedToken !== null && (!x402 || !tokenPattern.test(suppliedToken))) return fail('invalid_protection_token', 400);
+  const retryId = request.headers.get(retryHeader);
+  if (retryId !== null && (x402 || !/^Bearer /i.test(request.headers.get('Authorization') ?? '') || !idPattern.test(retryId))) {
+    return fail('invalid_protection_retry', 400);
+  }
   try {
     if (!env.LISTING_PROTECTION) return unavailable();
     if ((x402 || request.headers.has('Authorization')) && !await permitted(request, env, 'buy')) {
@@ -104,6 +109,7 @@ export async function handleProtection(request, env) {
     const draft = order(watch, Date.now(), undefined, suppliedToken ?? undefined);
     const paid = await chargeForResult(request, env, {
       ...terms, scope: protectionPath + ':' + digest(JSON.stringify(watch)).toString('hex'), result: draft,
+      prepaidRetry: { id: draft.watch_id, originalId: retryId },
     });
     if (!paid.ok) {
       if (x402 && paid.status === 503) {
@@ -130,8 +136,12 @@ export async function handleProtection(request, env) {
     } catch {
       headers.set('Retry-After', '30');
       if (x402 && ownsToken) headers.set(tokenHeader, watch_token);
+      const prepaid = headers.has('Prepaid-Receipt');
+      if (prepaid) headers.set(retryHeader, rest.watch_id);
       return Response.json({ ...rest, error: 'protection_activation_pending', charged: true,
-        next_step: 'Retry the same purchase with the original payment credential and any Protection-Token response header. Do not pay again.',
+        next_step: prepaid
+          ? 'Retry the same URL with the original prepaid key and the Protection-Retry-Id response header. Do not pay again.'
+          : 'Retry the same purchase with the original payment credential and any Protection-Token response header. Do not pay again.',
       }, { status: 503, headers });
     }
     return Response.json(ownsToken ? saved : rest, { headers });

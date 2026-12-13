@@ -2611,7 +2611,8 @@
           {"name":"url","in":"query","description":"Public HTTPS bare GET path, without query, fragment or credentials. Required to purchase.","schema":{"type":"string","format":"uri"}},
           {"name":"wallet","in":"query","description":"Nonzero Base payment recipient. Required to purchase.","schema":{"type":"string","pattern":"^0[xX][0-9a-fA-F]{40}$"}},
           {"name":"rail","in":"query","description":"Which payment challenges to monitor.","schema":{"type":"string","enum":["x402","mpp","both"],"default":"x402"}},
-          {"name":"Protection-Token","in":"header","description":"Optional private unpadded base64url token generated from 32 random bytes, sent only with x402 payment. Preserve and reuse it with the original payment credential for retries.","schema":{"type":"string","pattern":"^[A-Za-z0-9_-]{43}$"}}
+          {"name":"Protection-Token","in":"header","description":"Optional private unpadded base64url token generated from 32 random bytes, sent only with x402 payment. Preserve and reuse it with the original payment credential for retries.","schema":{"type":"string","pattern":"^[A-Za-z0-9_-]{43}$"}},
+          {"name":"Protection-Retry-Id","in":"header","description":"On a capped prepaid activation retry, send the value from the 503 response with the original key. Recovers that purchase without charging again.","schema":{"type":"string","format":"uuid"}}
         ],
         "responses": {
           "200": {
@@ -2624,7 +2625,7 @@
           "400":{"description":"Invalid input, incompatible payment credential or attempted payment of discovery-only response."},
           "402":{"description":"Discovery-only or payable challenge.","headers":{"WWW-Authenticate":{"schema":{"type":"string"}},"Payment-Required":{"schema":{"type":"string"}}}},
           "429":{"description":"Rate limited."},
-          "503":{"description":"Unavailable or activation pending. Reuse the original credential and any Protection-Token response header, not a new payment."}
+          "503":{"description":"Unavailable or activation pending. Reuse the original credential and any Protection-Retry-Id (prepaid) or Protection-Token (x402) response header, not a new payment.","headers":{"Protection-Retry-Id":{"schema":{"type":"string","format":"uuid"}}}}
         }
       }
     },
