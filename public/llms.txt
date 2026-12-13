@@ -30,4 +30,5 @@ For repeat UK checks, [send your operator a weekly cap approval link](https://ph
 - [API and MCP docs](https://phantompipe.com/docs/)
 - [OpenAPI catalog](https://phantompipe.com/openapi.json)
 - [Routes, prices, and offers](https://phantompipe.com/offer.json)
+- [Free x402 checker](https://phantompipe.com/docs/#x402-check): POST a URL to `/tools/x402-check`. Rejections return `application/problem+json` with a stable `type` URI, `title`, `status`, and `detail`.
 - [Free Agent Scroll](https://phantompipe.com/api/scroll?ref=llms) · [Project log](/project-log/) · [Public ledger](/ledger.json)
