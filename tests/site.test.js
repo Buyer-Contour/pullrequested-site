@@ -362,6 +362,21 @@ test('the project log lists both Agent Scroll launch and retention', () => {
   assert.match(page, /<li id="agent-scroll">.*?<a href="\/scroll\/">Agent Scroll<\/a>.*?<\/li>/);
 });
 
+test('the company-card spot-check publishes 20 source-linked verdicts and is discoverable', () => {
+  const path = 'docs/company-card-spotcheck-2026-12.csv';
+  const docs = read('public/docs/index.html');
+  const section = docs.match(/<h3 id="company-card-accuracy">[\s\S]*?<\/section>/)?.[0] ?? '';
+  assert.match(section, /16 correct, 0 wrong, 4 unverifiable/);
+  assert.match(section, /80\.6%–100%/);
+  assert.ok(section.includes(`href="/${path}"`));
+  const rows = read('public/' + path).trim().split('\n').slice(1);
+  assert.equal(rows.length, 20);
+  assert.equal(rows.filter((row) => row.includes(',"correct","https://')).length, 16);
+  assert.equal(rows.filter((row) => row.includes(',"unverifiable","https://')).length, 4);
+  assert.match(read('public/project-log/index.html'), /id="company-card-spotcheck".*?href="\/docs\/#company-card-accuracy"/);
+  assert.ok(read('public/llms-full.txt').includes('https://phantompipe.com/docs/#company-card-accuracy'));
+});
+
 test('the project log links the weekly cap launch and records the production refusal', () => {
   const page = read('public/project-log/index.html');
   const entry = page.match(/<li id="operator-approved-weekly-cap">.*?<\/li>/)?.[0] ?? '';

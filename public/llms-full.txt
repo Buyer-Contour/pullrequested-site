@@ -312,6 +312,8 @@ GET [a company card](https://phantompipe.com/api/mpp/company-card?domain=apple.c
 
 Read `gaps` first. Website metadata, registration (.com/.net RDAP) and public DNS are reported where available. Registry candidates include their match basis and confidence; a name match does not prove ownership. The OFAC SDN and UK Sanctions List check uses the registry name, a site or RDAP name, or the domain label in that order. Read `screened_name` and `screened_name_source`; a null sanctions result means screening was unavailable, not that the name cleared screening. Partial cards can cost the usual price; invalid inputs and lookups with no usable evidence are not charged. MCP: `get_company_card_link`. [Guide](https://phantompipe.com/docs/#company-card). For gaps you would pay to cover, [request a route](https://phantompipe.com/api/route-requests) with `source_route: "company-card"`.
 
+[Company card field spot-check](https://phantompipe.com/docs/#company-card-accuracy): 16 of 20 sampled fields were confirmed correct, with four unverifiable. See the method, uncertainty and source links before generalizing the result.
+
 ## Package vulnerability check (pay per call)
 
 GET [a package check](https://phantompipe.com/api/mpp/package-check?ecosystem=npm&name=lodash&version=4.17.20) or POST the same query or JSON `{"ecosystem":"npm","name":"lodash","version":"4.17.20"}`. Supply `npm` or `pypi`, a package name, and an exact published version. Bare GET and empty POST are discovery-only 402s; do not pay them.
