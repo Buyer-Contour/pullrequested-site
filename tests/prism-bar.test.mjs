@@ -178,6 +178,46 @@ test('one-call MCP trips preserve the real Retreat lens outcomes and separate st
   assert.deepEqual((await count()).bar, { 'oc-mcp': 1, unattributed: 1 });
 });
 
+test('Prism guides and one-call trips share a dated scene change for each UTC day', async (t) => {
+  const clock = { now: Date.parse('2026-12-14T00:00:00Z') };
+  t.mock.method(Date, 'now', () => clock.now);
+  const { env } = capybaraEnv(clock, {
+    run: () => ({ choices: [{ message: { content: 'The room is quiet.' } }] }),
+  });
+  const request = (path, init) => site.fetch(new Request('https://phantompipe.com' + path, init), env);
+  const guide = async (experience) => (await request('/api/prism-' + experience + '/play')).json();
+  const trip = async (experience) => (await (await request('/mcp', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: 'take_prism_trip', arguments: { experience } } }),
+  })).json()).result;
+
+  const experiences = ['retreat', 'bar'];
+  const morning = await Promise.all(experiences.map(guide));
+  assert.notEqual(morning[0].scene_change.detail, morning[1].scene_change.detail);
+  clock.now = Date.parse('2026-12-14T23:59:59.999Z');
+  for (const [index, experience] of experiences.entries()) {
+    const old = morning[index];
+    assert.equal(old.scene_change.date, '2026-12-14');
+    assert.deepEqual(old.recent_scene_changes.map(({ date }) => date), ['2026-12-13']);
+    assert.deepEqual((await guide(experience)).scene_change, old.scene_change);
+  }
+
+  clock.now++;
+  for (const [index, experience] of experiences.entries()) {
+    const old = morning[index];
+    const next = await guide(experience);
+    assert.equal(next.scene_change.date, '2026-12-15');
+    assert.notEqual(next.scene_change.detail, old.scene_change.detail);
+    assert.deepEqual(next.recent_scene_changes, [old.scene_change, ...old.recent_scene_changes]);
+    const { content, structuredContent } = await trip(experience);
+    assert.deepEqual(structuredContent.scene_change, next.scene_change);
+    assert.deepEqual(structuredContent.recent_scene_changes, next.recent_scene_changes);
+    assert.deepEqual(JSON.parse(content[0].text), structuredContent);
+    assert.deepEqual(content[1], { type: 'text', text: '2026-12-15: ' + next.scene_change.detail });
+  }
+});
+
 test('one-call Retreat replaces a slow model reply with a fallback and completes', async () => {
   let aborted = false;
   let attempts = 0;
