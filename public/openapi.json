@@ -462,6 +462,105 @@
         }
       }
     },
+    "/api/prepaid/weekly-cap": {
+      "post": {
+        "summary": "Create a capped UK new-companies key and operator approval link",
+        "description": "Send only approval_url to the operator. Keep the prepaid key private; it is shown once. The operator funds and confirms one Base USDC transfer on the approval page. The key cannot spend until approved. Limits reset at midnight UTC daily and Monday midnight UTC weekly. Top-ups do not raise the limits.",
+        "externalDocs": { "url": "https://phantompipe.com/docs/#weekly-cap" },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["weekly_cap_usdc", "daily_cap_usdc"],
+                "properties": {
+                  "weekly_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
+                  "daily_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" }
+                }
+              },
+              "example": { "weekly_cap_usdc": "2.00", "daily_cap_usdc": "0.30" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "A pending capped prepaid key and shareable operator link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/PrepaidBalance" },
+                    {
+                      "type": "object",
+                      "required": ["key", "approval_url", "weekly_cap"],
+                      "properties": {
+                        "key": { "type": "string" },
+                        "approval_url": { "type": "string", "format": "uri" }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid amount, daily limit greater than weekly limit, or prepaid_cap_below_row_price when either cap is less than 0.0015 USDC." },
+          "429": { "description": "Too many new requests." },
+          "503": { "description": "Could not reserve a deposit quote." }
+        }
+      }
+    },
+    "/api/prepaid/weekly-cap/approval": {
+      "get": {
+        "summary": "Read operator approval terms and the pending deposit quote",
+        "security": [{ "PrepaidApproval": [] }],
+        "responses": {
+          "200": {
+            "description": "Approval terms with deposit instructions if not yet approved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/PrepaidCapTerms" },
+                    { "type": "object", "properties": { "deposit": { "$ref": "#/components/schemas/PrepaidDeposit" } } }
+                  ]
+                }
+              }
+            }
+          },
+          "401": { "description": "Invalid approval token." },
+          "503": { "description": "Approval service unavailable." }
+        }
+      },
+      "post": {
+        "summary": "Confirm the finalized Base USDC transfer and approve the cap",
+        "security": [{ "PrepaidApproval": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["tx_hash"],
+                "properties": { "tx_hash": { "type": "string", "pattern": "^0x[0-9a-fA-F]{64}$" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approved and funded; retrying the same hash is safe.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PrepaidCapTerms" } } }
+          },
+          "400": { "description": "Invalid transaction hash or no matching deposit." },
+          "401": { "description": "Invalid approval token." },
+          "409": { "description": "The transfer is not finalized, has been claimed, or the claim window has closed." },
+          "429": { "description": "Too many claim attempts." },
+          "503": { "description": "Base RPC or approval service unavailable." }
+        }
+      }
+    },
     "/api/prepaid/keys": {
       "post": {
         "summary": "Create a prepaid buyer account and key",
@@ -500,40 +599,7 @@
                         "key": {
                           "type": "string"
                         },
-                        "deposit": {
-                          "type": "object",
-                          "required": [
-                            "network",
-                            "asset",
-                            "pay_to",
-                            "amount_usdc",
-                            "expires_at",
-                            "claim_by"
-                          ],
-                          "properties": {
-                            "network": {
-                              "const": "eip155:8453"
-                            },
-                            "asset": {
-                              "type": "string"
-                            },
-                            "pay_to": {
-                              "type": "string"
-                            },
-                            "amount_usdc": {
-                              "type": "string",
-                              "example": "0.100001"
-                            },
-                            "expires_at": {
-                              "type": "string",
-                              "format": "date-time"
-                            },
-                            "claim_by": {
-                              "type": "string",
-                              "format": "date-time"
-                            }
-                          }
-                        }
+                        "deposit": { "$ref": "#/components/schemas/PrepaidDeposit" }
                       }
                     }
                   ]
@@ -2890,6 +2956,7 @@
     "/api/mpp/uk-new-companies": {
       "get": {
         "operationId": "getUkNewCompanies",
+        "x-weekly-cap": "https://phantompipe.com/docs/#weekly-cap",
         "summary": "Poll UK incorporations for free daily: save next_since, then GET the same filter with since=<cursor>",
         "description": "Pay for the first non-empty result and save next_since. Poll daily with GET using the same filter and since=<cursor>. A 200 with changed:false is free; pay only when new companies appear. Build lead lists of recent UK incorporations from Companies House. Filter by 1 to 10 five-digit SIC codes, a 1–90 day incorporation window (default 30) or one UTC date, and optionally up to 3 registered-office towns. Set limit=500 for a daily pull (default 10). Returns active companies, newest first, with company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record. Deduplicate by company_number. Empty results are free. Each company returned costs 0.0015 USDC with a prepaid Bearer key or via Base x402 (gas paid by the service), or 0.0015 OUSD via Tempo MPP (network fees extra). An authenticated repeat for the same payer, normalized filter, since value (or no cursor) and UTC snapshot date gets the original saved result without another charge. Open a valid lookup URL in a browser to pay via Base x402.",
         "x-example-url": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
@@ -3268,7 +3335,7 @@
             }
           },
           "403": {
-            "description": "sample_requires_top_up: claim a finalized Base USDC deposit using the prepaid instructions in the response.",
+            "description": "sample_requires_top_up, prepaid_weekly_cap_pending, prepaid_daily_cap_exceeded, or prepaid_weekly_cap_exceeded. Cap refusals include quoted_usdc and weekly_cap; no charge is made.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11885,7 +11952,12 @@
       "PrepaidKey": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Prepaid key returned only by POST /api/prepaid/keys."
+        "description": "Prepaid key returned once by POST /api/prepaid/keys or POST /api/prepaid/weekly-cap."
+      },
+      "PrepaidApproval": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Approval token in the operator link's URL fragment. Authorizes reading terms and confirming the funding transfer, not spending."
       },
       "X402Credential": {
         "type": "apiKey",
@@ -14619,6 +14691,49 @@
           }
         }
       },
+      "PrepaidDeposit": {
+        "type": "object",
+        "required": ["network", "asset", "pay_to", "amount_usdc", "expires_at", "claim_by"],
+        "properties": {
+          "network": { "const": "eip155:8453" },
+          "asset": { "type": "string" },
+          "pay_to": { "type": "string" },
+          "amount_usdc": { "type": "string", "example": "0.100001" },
+          "expires_at": { "type": "string", "format": "date-time" },
+          "claim_by": { "type": "string", "format": "date-time" }
+        }
+      },
+      "PrepaidLimit": {
+        "type": "string",
+        "description": "Decimal USDC from 0.0015 (one company row) to 5, with up to six fractional digits. The daily limit cannot exceed the weekly limit.",
+        "pattern": "^(?:0\\.(?:00(?:1[5-9][0-9]{0,2}|[2-9][0-9]{0,3})|0[1-9][0-9]{0,4}|[1-9][0-9]{0,5})|[1-4](?:\\.[0-9]{1,6})?|5(?:\\.0{1,6})?)$"
+      },
+      "PrepaidCapTerms": {
+        "type": "object",
+        "required": ["route", "weekly_cap_usdc", "daily_cap_usdc", "approved", "reset"],
+        "properties": {
+          "route": { "const": "/api/mpp/uk-new-companies" },
+          "weekly_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
+          "daily_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
+          "approved": { "type": "boolean" },
+          "reset": { "const": "Monday 00:00 UTC (week); 00:00 UTC (day)" }
+        }
+      },
+      "PrepaidCapStatus": {
+        "allOf": [
+          { "$ref": "#/components/schemas/PrepaidCapTerms" },
+          {
+            "type": "object",
+            "required": ["day_start", "week_start", "daily_remaining_usdc", "weekly_remaining_usdc"],
+            "properties": {
+              "day_start": { "type": "string", "format": "date-time" },
+              "week_start": { "type": "string", "format": "date-time" },
+              "daily_remaining_usdc": { "type": "string" },
+              "weekly_remaining_usdc": { "type": "string" }
+            }
+          }
+        ]
+      },
       "PrepaidBalance": {
         "type": "object",
         "required": [
@@ -14637,7 +14752,8 @@
           "balance": {
             "type": "string",
             "example": "0.003501"
-          }
+          },
+          "weekly_cap": { "$ref": "#/components/schemas/PrepaidCapStatus" }
         }
       },
       "UKCompanyNumber": {

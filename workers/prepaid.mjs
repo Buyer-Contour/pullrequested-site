@@ -1,12 +1,25 @@
 import { createPublicClient, isAddressEqual, parseAbi, parseEventLogs, TransactionReceiptNotFoundError, zeroAddress } from 'viem';
 import { base } from 'viem/chains';
-import { baseNetwork, basePayTo, baseRpcTransport, baseUsdc } from './pay-per-call-x402.mjs';
+import { baseNetwork, basePayTo, baseRpcTransport, baseUsdc, usdUnits } from './pay-per-call-x402.mjs';
+import { companiesPath, companiesPrice } from './uk-company-query.mjs';
+
+export const weeklyCapOffer = {
+  route: companiesPath,
+  create: '/api/prepaid/weekly-cap',
+  approval: '/api/prepaid/weekly-cap/approval',
+  operator_page: 'https://phantompipe.com/weekly-cap/',
+  docs_url: 'https://phantompipe.com/docs/#weekly-cap',
+  minimum_cap_usdc: companiesPrice,
+  reset: 'Monday 00:00 UTC (week); 00:00 UTC (day)',
+};
 
 const routes = new Map([
   ['/api/prepaid/keys', ['POST', '/prepaid/create']],
   ['/api/prepaid/top-up', ['POST', '/prepaid/top-up']],
   ['/api/prepaid/balance', ['GET', '/prepaid/balance']],
   ['/api/prepaid/refund', ['GET, POST', '/prepaid/refund']],
+  [weeklyCapOffer.create, ['POST', '/prepaid/weekly-cap']],
+  [weeklyCapOffer.approval, ['GET, POST', '/prepaid/weekly-cap/approval']],
 ]);
 const usdcEvents = parseAbi([
   'event Transfer(address indexed from, address indexed to, uint256 value)',
@@ -16,6 +29,7 @@ const hashPattern = /^0x[\da-f]{64}$/i;
 const addressPattern = /^0x[\da-f]{40}$/i;
 const refundIdPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 const firstDepositUnits = 5_001;
+const minimumCapUnits = Number(usdUnits(companiesPrice));
 const defaultLastDepositUnits = 10_000;
 const lastDepositUnits = 5_000_000;
 const depositSlotCount = defaultLastDepositUnits - firstDepositUnits + 1;
@@ -67,6 +81,7 @@ export const prepaidRecovery = {
   prepaid_quote_requires_empty_body: 'Request a quote with ?amount and no body. To claim a transfer, remove the amount query parameter and send JSON {"tx_hash":"0x…"}.',
   deposit_not_finalized: 'Wait for Base finalization and retry the same claim with the same hash and key. Do not send another transfer.',
   deposit_claim_window_expired: 'POST /api/prepaid/keys?amount=0.10 (replace 0.10 with the amount you want) with the same Bearer key for fresh deposit instructions.',
+  approval_claim_window_expired: 'Do not send another transfer. If you have not paid, ask your agent for a new approval link.',
   no_matching_deposit: 'Check that a direct, finalized Base USDC transfer (not an x402 payment) used the exact reserved amount and address before expires_at.',
   deposit_already_claimed: 'Use the key for the buyer that claimed this deposit; do not send another transfer to retry the claim.',
   prepaid_rpc_unavailable: 'Retry the same claim with the same hash and key later. Do not send another transfer.',
@@ -75,6 +90,11 @@ export const prepaidRecovery = {
   sample_already_used: 'The sample limit applies to the buyer and each funding wallet across keys. Remove sample=true for a regular lookup.',
   sample_funding_history_unavailable: 'Wait for Retry-After, then retry the same sample URL with the same key.',
   insufficient_prepaid_balance: 'Check GET /api/prepaid/balance and credit a top-up with the same Bearer key, or remove it and use one of the other rails.',
+  prepaid_cap_below_row_price: 'Set both caps to at least ' + companiesPrice + ' USDC, the price of one UK company row.',
+  prepaid_weekly_cap_pending: 'Have your operator fund and confirm the original approval link before using this key.',
+  prepaid_daily_cap_exceeded: 'Stop paid calls for this UTC day. Check the next quote before retrying.',
+  prepaid_weekly_cap_exceeded: 'Stop paid calls until Monday 00:00 UTC. Adding funds does not increase your cap.',
+  prepaid_weekly_cap_route_mismatch: 'This capped key can only spend on ' + companiesPath + '.',
 };
 
 const json = (body, status = 200, headers) => Response.json(body, {
@@ -89,18 +109,31 @@ function usdc(units) {
   return String(value / 1_000_000n) + '.' + String(value % 1_000_000n).padStart(6, '0');
 }
 
-function depositAmountUnits(amount) {
-  if (!/^(?:[0-4](?:\.[0-9]{1,6})?|5(?:\.0{1,6})?)$/.test(amount)) return null;
+function positiveUnits(amount) {
+  if (typeof amount !== 'string' || !/^(?:[0-4](?:\.[0-9]{1,6})?|5(?:\.0{1,6})?)$/.test(amount)) return null;
   const [whole, fraction = ''] = amount.split('.');
   const units = Number(whole) * 1_000_000 + Number(fraction.padEnd(6, '0'));
-  return units >= firstDepositUnits && units <= lastDepositUnits ? units : null;
+  return units > 0 ? units : null;
+}
+
+function depositAmountUnits(amount) {
+  const units = positiveUnits(amount);
+  return units >= firstDepositUnits ? units : null;
+}
+
+function randomToken(prefix) {
+  return prefix + Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex');
+}
+
+async function tokenHash(token) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  return Buffer.from(hash).toString('hex');
 }
 
 export async function prepaidKeyHash(authorization) {
   const match = /^Bearer (pp_[a-f0-9]{64})$/i.exec(authorization ?? '');
   if (!match || !/^pp_[a-f0-9]{64}$/.test(match[1])) return null;
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(match[1]));
-  return Buffer.from(hash).toString('hex');
+  return tokenHash(match[1]);
 }
 
 export function prepaidRequest(env, path, input) {
@@ -139,6 +172,33 @@ export async function handlePrepaid(request, env) {
   if (!method.split(', ').includes(request.method)) return error('method_not_allowed', 405, { Allow: method });
   try {
     const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+    if (path === '/prepaid/weekly-cap') {
+      if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'prepaid:' + ip })).success) {
+        return error('prepaid_key_creation_rate_limited', 429, { 'Retry-After': '60' });
+      }
+      const terms = await smallJson(request);
+      const weeklyUnits = positiveUnits(terms?.weekly_cap_usdc);
+      const dailyUnits = positiveUnits(terms?.daily_cap_usdc);
+      if ((weeklyUnits !== null && weeklyUnits < minimumCapUnits) || (dailyUnits !== null && dailyUnits < minimumCapUnits)) {
+        return error('prepaid_cap_below_row_price', 400);
+      }
+      if (!weeklyUnits || !dailyUnits || dailyUnits > weeklyUnits) return error('invalid_prepaid_cap', 400);
+      return await prepaidRequest(env, '/prepaid/create', {
+        requestedUnits: Math.max(firstDepositUnits, weeklyUnits), caps: { weeklyUnits, dailyUnits },
+      });
+    }
+    if (path === '/prepaid/weekly-cap/approval') {
+      const match = /^Bearer (pa_[a-f0-9]{64})$/.exec(request.headers.get('Authorization') ?? '');
+      if (!match) return error('invalid_prepaid_approval', 401);
+      const approvalHash = await tokenHash(match[1]);
+      if (request.method === 'GET') return await prepaidRequest(env, path, { approvalHash });
+      const hash = (await smallJson(request))?.tx_hash;
+      if (typeof hash !== 'string' || !hashPattern.test(hash)) return error('invalid_top_up', 400);
+      const limits = await Promise.all(['prepaid-claim-ip:' + ip, 'prepaid-claim-approval:' + approvalHash]
+        .map((key) => env.UK_COMPANY_LOOKUPS.limit({ key })));
+      if (limits.some(({ success }) => !success)) return error('prepaid_claim_rate_limited', 429, { 'Retry-After': '60' });
+      return await prepaidRequest(env, '/prepaid/top-up', { approvalHash, hash: hash.toLowerCase() });
+    }
     const quoteTopUp = path === '/prepaid/top-up' && searchParams.has('amount');
     if (path === '/prepaid/create' || quoteTopUp) {
       if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'prepaid:' + ip })).success) {
@@ -221,8 +281,41 @@ export async function verifyBaseDeposit(env, hash, findReservation, creditedIndi
   return { logs: [...logs.values()] };
 }
 
+function capWindows(cap, now = Date.now()) {
+  const day = new Date(now);
+  day.setUTCHours(0, 0, 0, 0);
+  const week = new Date(day);
+  week.setUTCDate(week.getUTCDate() - (week.getUTCDay() + 6) % 7);
+  const dayStart = day.toISOString();
+  const weekStart = week.toISOString();
+  return {
+    dayStart, weekStart,
+    dailySpent: cap.dayStart === dayStart ? cap.dailySpent : 0,
+    weeklySpent: cap.weekStart === weekStart ? cap.weeklySpent : 0,
+  };
+}
+
+function capTerms(cap) {
+  return {
+    route: companiesPath, weekly_cap_usdc: usdc(cap.weeklyUnits), daily_cap_usdc: usdc(cap.dailyUnits),
+    approved: !!cap.approvalTx, reset: weeklyCapOffer.reset,
+  };
+}
+
+function capStatus(cap, windows = capWindows(cap)) {
+  return {
+    ...capTerms(cap),
+    day_start: windows.dayStart, week_start: windows.weekStart,
+    daily_remaining_usdc: usdc(cap.dailyUnits - windows.dailySpent),
+    weekly_remaining_usdc: usdc(cap.weeklyUnits - windows.weeklySpent),
+  };
+}
+
 function balance(account) {
-  return { buyer_id: account.id, currency: 'USDC', balance: usdc(account.balanceUnits) };
+  return {
+    buyer_id: account.id, currency: 'USDC', balance: usdc(account.balanceUnits),
+    ...(account.cap && { weekly_cap: capStatus(account.cap) }),
+  };
 }
 
 const buyerSampleKey = (id) => 'prepaid:sample:' + id;
@@ -361,13 +454,16 @@ function reserveDeposit(kv, now, requestedUnits) {
 export async function handlePrepaidLedger(storage, path, input, verifyDeposit, notify, orderKey, recordPurchase) {
   const { kv } = storage;
   if (path === '/prepaid/create') {
-    const key = input.keyHash ? null : 'pp_' + Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex');
+    const key = input.keyHash ? null : randomToken('pp_');
     const keyHash = input.keyHash ?? await prepaidKeyHash('Bearer ' + key);
+    const approval = key && input.caps ? randomToken('pa_') : null;
+    const approvalHash = approval && await tokenHash(approval);
     return storage.transactionSync(() => {
       const id = key ? crypto.randomUUID() : kv.get('prepaid:key:' + keyHash);
       const accountKey = 'prepaid:account:' + id;
       const account = key ? { id, balanceUnits: '0', funderBalances: {} } : id && kv.get(accountKey);
       if (!account) return error('invalid_prepaid_key', 401);
+      if (account.cap && !account.cap.approvalTx) return error('prepaid_weekly_cap_pending', 403);
       const now = Math.floor(Date.now() / 1000);
       const { requestedUnits } = input;
       if (!account.deposit || now >= account.deposit.claimBy || (requestedUnits !== undefined &&
@@ -378,17 +474,27 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
           kv.put(previousDepositKey(account.deposit.units), { ...account.deposit, buyerId: id });
         }
         account.deposit = deposit;
+        if (approval) {
+          account.cap = input.caps;
+          kv.put('prepaid:approval:' + approvalHash, id);
+        }
         kv.put(accountKey, account);
         if (key) kv.put('prepaid:key:' + keyHash, id);
       }
-      const details = { ...balance(account), deposit: depositInstructions(account.deposit) };
+      const details = { ...balance(account), ...(approval
+        ? { approval_url: weeklyCapOffer.operator_page + '#' + approval }
+        : { deposit: depositInstructions(account.deposit) }) };
       return key ? json({ key, ...details }, 201) : json(details);
     });
   }
-  const id = kv.get('prepaid:key:' + input.keyHash);
+  const id = input.approvalHash
+    ? kv.get('prepaid:approval:' + input.approvalHash) : kv.get('prepaid:key:' + input.keyHash);
   const accountKey = 'prepaid:account:' + id;
   const account = id && kv.get(accountKey);
-  if (!account) return error('invalid_prepaid_key', 401);
+  if (!account) return error(input.approvalHash ? 'invalid_prepaid_approval' : 'invalid_prepaid_key', 401);
+  if (path === '/prepaid/weekly-cap/approval') {
+    return json({ ...capTerms(account.cap), ...(!account.cap.approvalTx && { deposit: depositInstructions(account.deposit) }) });
+  }
   if (path === '/prepaid/balance') return json(balance(account));
   if (path === '/prepaid/paid-purchase') {
     const { scope, snapshot } = input;
@@ -436,13 +542,18 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     return response;
   }
   if (path === '/prepaid/top-up') {
+    if (input.approvalHash && account.cap.approvalTx && account.cap.approvalTx !== input.hash) {
+      return error('prepaid_already_approved', 409);
+    }
+    if (!input.approvalHash && account.cap && !account.cap.approvalTx) return error('prepaid_weekly_cap_pending', 403);
     const receiptKey = topUpPrefix + id + ':' + input.hash;
     const prior = kv.get(receiptKey);
     const fundersKey = topUpFundersKey(id, input.hash);
-    if (prior && kv.get(fundersKey)) return json({ ...prior, ...balance(account) });
+    if (prior && kv.get(fundersKey)) return json(input.approvalHash ? capTerms(account.cap) : { ...prior, ...balance(account) });
     const claimAt = Math.floor(Date.now() / 1000);
+    const expired = input.approvalHash ? 'approval_claim_window_expired' : 'deposit_claim_window_expired';
     if (!prior && (!account.deposit || claimAt >= account.deposit.claimBy)) {
-      return error('deposit_claim_window_expired', 409);
+      return error(expired, 409);
     }
     let deposit;
     const findReservation = (units) => depositForAmount(kv, account, units);
@@ -454,14 +565,17 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     let event;
     const response = storage.transactionSync(() => {
       const current = kv.get(accountKey);
+      if (input.approvalHash && current.cap.approvalTx && current.cap.approvalTx !== input.hash) {
+        return error('prepaid_already_approved', 409);
+      }
       const credited = kv.get(receiptKey);
-      if (credited && kv.get(fundersKey)) return json({ ...credited, ...balance(current) });
+      if (credited && kv.get(fundersKey)) return json(input.approvalHash ? capTerms(current.cap) : { ...credited, ...balance(current) });
       const now = Math.floor(Date.now() / 1000);
       const logs = credited ? deposit.logs : deposit.logs.filter(({ units, start }) => {
         const reservation = depositForAmount(kv, current, units);
         return reservation && reservation.start === start && now < reservation.claimBy;
       });
-      if (!logs.length) return error('deposit_claim_window_expired', 409);
+      if (!logs.length) return error(expired, 409);
       const keys = logs.map(({ index }) => creditKey(input.hash, index));
       if (credited && (keys.length !== credited.log_indices.length || keys.some((key) => kv.get(key) !== id))) {
         return error('no_matching_deposit', 400);
@@ -479,18 +593,20 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
         current.legacyRefundReview = true;
       }
       addFunding(current.funderBalances, logs);
+      if (input.approvalHash) current.cap.approvalTx = input.hash;
       const topUp = { tx_hash: input.hash, credited_usdc: usdc(units), log_indices: logs.map(({ index }) => index) };
       for (const key of keys) kv.put(key, id);
       kv.put(accountKey, current);
       kv.put(receiptKey, topUp);
       event = { rail: 'prepaid_top_up', scope: '/api/prepaid/top-up', transaction: input.hash, deposits: logs };
-      return json({ ...topUp, ...balance(current) });
+      return json(input.approvalHash ? capTerms(current.cap) : { ...topUp, ...balance(current) });
     });
     if (event) notify?.(event);
     return response;
   }
   if (path !== '/prepaid/purchase') return error('not_found', 404);
   const { scope, result, units, free, sample, perBlock } = input;
+  if (account.cap && scope.split(':', 1)[0] !== companiesPath) return error('prepaid_weekly_cap_route_mismatch', 403);
   const snapshot = perBlock ? 'block-' + result.block_number : result.snapshot_date ?? result.source_retrieved_at?.slice(0, 10) ?? '';
   const key = sample ? buyerSampleKey(id) : 'prepaid:purchase:' + id + ':' + snapshot + ':' + scope;
   if (sample && !free && kv.get(fundingBackfillKey) !== true && kv.get(key)?.scope !== scope) {
@@ -518,6 +634,17 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     }
     if (free) return json(result);
     if (purchased) return error('sample_already_used', 409);
+    const cap = account.cap;
+    if (cap && !sample) {
+      const windows = capWindows(cap);
+      const status = capStatus(cap, windows);
+      const debit = Number(units);
+      const refusal = !cap.approvalTx ? 'prepaid_weekly_cap_pending'
+        : debit > cap.weeklyUnits - windows.weeklySpent ? 'prepaid_weekly_cap_exceeded'
+        : debit > cap.dailyUnits - windows.dailySpent ? 'prepaid_daily_cap_exceeded' : null;
+      if (refusal) return json({ error: refusal, quoted_usdc: usdc(units), weekly_cap: status }, 403);
+      account.cap = { ...cap, ...windows, dailySpent: windows.dailySpent + debit, weeklySpent: windows.weeklySpent + debit };
+    }
     if (!sample && BigInt(account.balanceUnits) < BigInt(units)) return error('insufficient_prepaid_balance', 402);
     let debitWallets;
     if (!sample) {

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>Approve a weekly spend cap — Phantom Pipe</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/weekly-cap/approval.js" defer></script>
+</head>
+<body>
+  <header class="site-header wrap">
+    <a class="wordmark" href="/" aria-label="Phantom Pipe home"><img src="/favicon.svg" alt="" width="28" height="28">Phantom Pipe</a>
+    <nav aria-label="Main navigation"><a href="/docs/#weekly-cap">API docs</a></nav>
+  </header>
+  <main class="wrap">
+    <article class="api-docs" aria-labelledby="heading">
+      <header class="notes-intro">
+        <p class="eyebrow">Operator approval · Base USDC</p>
+        <h1 id="heading">Approve a <em>weekly spend cap.</em></h1>
+        <p class="lede">Fund your agent once. Its key pays for UK new-company rows without another signature and won't spend above the approved limits.</p>
+      </header>
+      <section class="notes-section notes-prose" aria-label="Approval details">
+        <p id="status" role="status">Loading approval terms…</p>
+        <noscript><p>Enable JavaScript to view and confirm this approval request.</p></noscript>
+        <div id="terms" hidden>
+          <dl>
+            <dt>Allowed route</dt><dd><code id="route"></code></dd>
+            <dt>Weekly limit</dt><dd id="weekly"></dd>
+            <dt>Daily limit</dt><dd id="daily"></dd>
+          </dl>
+          <p>Spend resets at midnight UTC each day and on Mondays at midnight UTC each week. Unused credit doesn't expire. There's no recurring wallet charge; spending stops if credit runs out.</p>
+        </div>
+        <div id="payment" hidden>
+          <div id="transfer">
+            <h2>Make one direct Base USDC transfer</h2>
+            <p>Send exactly <strong id="amount"></strong> to <code id="recipient"></code> using your wallet on Base. Use native Base USDC (token <code id="asset"></code>), not ETH or a payment on another network.</p>
+            <p>The exact transfer amount identifies this request and may differ slightly from the weekly limit. Send it only once before <strong id="expires"></strong>. The spend limits do not change.</p>
+          </div>
+          <form id="claim" class="quote-form">
+            <label for="tx">Base transaction hash</label>
+            <input id="tx" name="tx" required pattern="0x[0-9a-fA-F]{64}" autocomplete="off" spellcheck="false" placeholder="0x…">
+            <p>Confirm the same transfer before <strong id="claim-by"></strong>. If Base hasn't finalized it yet, retry with the same hash, not another payment.</p>
+            <button class="button" id="confirm" type="submit">Confirm transfer and approve</button>
+          </form>
+        </div>
+        <p><a href="/docs/#weekly-cap">How capped prepaid keys and refunds work</a></p>
+      </section>
+    </article>
+  </main>
+</body>
+</html>

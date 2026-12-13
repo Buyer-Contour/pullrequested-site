@@ -496,7 +496,8 @@ async function charge(request, env, {
       const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample, oncePerOrder, perBlock,
         docsExample: terms.docsExample, ...attribution });
       if (response.ok) return response;
-      const { error } = await response.json();
+      const { error, weekly_cap, quoted_usdc } = await response.json();
+      if (weekly_cap) return fail({ message: error, details: { weekly_cap, quoted_usdc } }, response.status);
       if (error === 'sample_requires_top_up') {
         return fail({ message: error, details: { prepaid: prepaidOffer, docs_url: docsUrl } }, response.status);
       }

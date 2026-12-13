@@ -148,6 +148,8 @@ const pages = new Map([
   ['/scroll/', '/scroll/index.html'],
   ['/contest', '/contest/index.html'],
   ['/contest/', '/contest/index.html'],
+  ['/weekly-cap', '/weekly-cap/index.html'],
+  ['/weekly-cap/', '/weekly-cap/index.html'],
   ['/thanks', '/thanks/index.html'],
   ['/thanks/', '/thanks/index.html'],
 ]);
