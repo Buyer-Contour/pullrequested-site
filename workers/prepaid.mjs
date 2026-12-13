@@ -91,7 +91,6 @@ export const prepaidRecovery = {
   sample_already_used: 'The sample limit applies to the buyer and each funding wallet across keys. Remove sample=true for a regular lookup.',
   sample_funding_history_unavailable: 'Wait for Retry-After, then retry the same sample URL with the same key.',
   insufficient_prepaid_balance: 'Check GET /api/prepaid/balance and credit a top-up with the same Bearer key, or remove it and use one of the other rails.',
-  prepaid_cap_below_row_price: 'Set both caps to at least ' + companiesPrice + ' USDC, the price of one UK company row.',
   prepaid_weekly_cap_pending: 'Have your operator fund and confirm the original approval link before using this key.',
   prepaid_daily_cap_exceeded: 'Stop paid calls for this UTC day. Check the next quote before retrying.',
   prepaid_weekly_cap_exceeded: 'Stop paid calls until Monday 00:00 UTC. Adding funds does not increase your cap.',
@@ -167,14 +166,17 @@ async function smallJson(request) {
 
 function validateCap(route, weekly, daily) {
   const minimum = minimumOperatorCap(route);
-  if (!minimum) return 'invalid_prepaid_cap_route';
+  if (!minimum) return error('invalid_prepaid_cap_route', 400);
   const minimumUnits = Number(usdUnits(minimum));
   const weeklyUnits = positiveUnits(weekly);
   const dailyUnits = positiveUnits(daily);
   if ((weeklyUnits !== null && weeklyUnits < minimumUnits) || (dailyUnits !== null && dailyUnits < minimumUnits)) {
-    return 'prepaid_cap_below_row_price';
+    return json({
+      error: 'prepaid_cap_below_row_price',
+      next_step: 'Set both caps to at least ' + minimum + ' USDC, this route’s minimum charge.',
+    }, 400);
   }
-  if (!weeklyUnits || !dailyUnits || dailyUnits > weeklyUnits) return 'invalid_prepaid_cap';
+  if (!weeklyUnits || !dailyUnits || dailyUnits > weeklyUnits) return error('invalid_prepaid_cap', 400);
   return { route, weeklyUnits, dailyUnits };
 }
 
@@ -189,7 +191,7 @@ export function readWeeklyCapQuote(request, pathname) {
   if (weekly.length || daily.length) {
     if (weekly.length !== 1 || daily.length !== 1) return error('invalid_prepaid_cap', 400);
     const caps = validateCap(route, weekly[0], daily[0]);
-    if (typeof caps === 'string') return error(caps, 400);
+    if (caps instanceof Response) return caps;
     const weekly_cap_url = quote.weekly_cap_url + '?' + new URLSearchParams({ weekly: weekly[0], daily: daily[0] });
     quote = { ...quote, weekly_hard_cap_usdc: weekly[0], daily_cap_usdc: daily[0], weekly_cap_url };
     quote.line = operatorQuoteLine(quote);
@@ -221,7 +223,7 @@ export async function handlePrepaid(request, env) {
       }
       const terms = await smallJson(request);
       const caps = validateCap(terms?.route === undefined ? companiesPath : terms.route, terms?.weekly_cap_usdc, terms?.daily_cap_usdc);
-      if (typeof caps === 'string') return error(caps, 400);
+      if (caps instanceof Response) return caps;
       return await prepaidRequest(env, '/prepaid/create', {
         requestedUnits: Math.max(firstDepositUnits, caps.weeklyUnits), caps,
       });

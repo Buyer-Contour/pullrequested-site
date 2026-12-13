@@ -287,6 +287,19 @@ test('custom preset limits match the created cap and operator deposit instructio
     assert.equal(invalid.status, 400, query);
     assert.equal((await invalid.json()).error, error);
   }
+  for (const response of [
+    await request(origin + '/cap/rival-changes?weekly=0.10&daily=0.0015'),
+    await request(create.url, {
+      method: create.method, body: JSON.stringify({
+        route: '/api/mpp/rival-changes', weekly_cap_usdc: '0.10', daily_cap_usdc: '0.0015',
+      }),
+    }),
+  ]) {
+    assert.equal(response.status, 400);
+    const { error, next_step } = await response.json();
+    assert.equal(error, 'prepaid_cap_below_row_price');
+    assert.match(next_step, /at least 0\.01 USDC/);
+  }
 });
 
 test('a non-UK preset can be funded and can spend only within its route and cap', async () => {
