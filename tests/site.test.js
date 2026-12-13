@@ -366,7 +366,7 @@ test('the project log links the weekly cap launch and records the production ref
   const page = read('public/project-log/index.html');
   const entry = page.match(/<li id="operator-approved-weekly-cap">.*?<\/li>/)?.[0] ?? '';
   assert.match(entry, /datetime="2026-12-13"/);
-  assert.match(entry, /href="\/weekly-cap\/"/);
+  assert.match(entry, /href="\/docs\/#weekly-cap"/);
   assert.match(entry, /href="https:\/\/github\.com\/Buyer-Contour\/pullrequested-site\/pull\/199">PR #199<\/a>/);
   assert.match(entry, /two calls returned <code>200<\/code> with receipts; the next returned <code>403 prepaid_weekly_cap_exceeded<\/code> without debiting the balance/);
 });
