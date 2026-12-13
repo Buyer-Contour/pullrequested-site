@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { Challenge } from 'mppx';
+import { operatorQuote } from '../workers/operator-quotes.mjs';
 import { chargeForResult } from '../workers/pay-per-call.mjs';
 import { handlePrepaid, handlePrepaidLedger, payPerCallLedgerName, weeklyCapOffer } from '../workers/prepaid.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
@@ -63,6 +65,9 @@ test('the starter pack is presented in the 402 body and static discovery', async
   });
   assert.equal(response.status, 402, await response.clone().text());
   const body = await response.json();
+  assert.deepEqual(body.operator_quote, operatorQuote(scope));
+  assert.equal(Challenge.fromResponse(response).request.amount, '1500');
+  assert.equal(JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64')).accepts[0].amount, '1500');
   assert.deepEqual(Object.keys(body.payment_options), ['prepaid', 'x402', 'mpp']);
   assert.match(body.prepaid.deposit_quote, starterQuote);
   for (const file of ['offer.json', 'openapi.json']) {
@@ -189,7 +194,8 @@ test('weekly cap discovery agrees with the approval and data routes', () => {
   for (const amount of [offer.weekly_cap.minimum_cap_usdc, '0.001500', '0.002', '0.010001', '0.30', '2.00', '5.000000']) {
     assert.match(amount, limit);
   }
-  for (const amount of ['0', '0.001', '0.001499', '0.0015000', '5.000001']) {
+  for (const amount of ['0.001', '0.001499']) assert.match(amount, limit);
+  for (const amount of ['0', '0.000999', '0.0015000', '5.000001']) {
     assert.doesNotMatch(amount, limit);
   }
   assert.ok(spec.paths[weeklyCapOffer.create].post.responses[201]);
@@ -199,4 +205,73 @@ test('weekly cap discovery agrees with the approval and data routes', () => {
   assert.match(read('docs/index.html'), /id="weekly-cap"/);
   assert.match(read('llms.txt'), /\/api\/prepaid\/weekly-cap/);
   assert.match(read('llms-full.txt'), /\/api\/prepaid\/weekly-cap/);
+});
+
+test('all paid site routes publish the same operator quote and a preset cap request', async () => {
+  const read = (file) => readFileSync(new URL('../public/' + file, import.meta.url), 'utf8');
+  const offer = JSON.parse(read('offer.json'));
+  const listing = offer.fixed_price_services.services.find(({ id }) => id === 'x402-listing');
+  const spec = JSON.parse(read('openapi.json'));
+  const docs = read('docs/index.html');
+  const llms = read('llms.txt');
+  const full = read('llms-full.txt');
+  assert.match(operatorQuote('/api/mpp/fx-rate').dedup_key, /base \+ quote \+ amount \+ requested date \+ rate_date/);
+  assert.match(operatorQuote('/api/mpp/payer-check').dedup_key, /address \+ .*user-agent \(ua\)/);
+  assert.match(operatorQuote('/api/mpp/capybara-tip').dedup_key, /amount \+ note/);
+  for (const entry of [...offer.pay_per_call, { ...listing, url: listing.pay_url }]) {
+    const route = new URL(entry.url).pathname;
+    const quote = operatorQuote(route);
+    assert.ok(quote, route);
+    assert.deepEqual(entry.operator_quote, quote, route);
+    for (const method of entry.methods ?? [entry.method ?? 'GET']) {
+      assert.deepEqual(spec.paths[route][method.toLowerCase()]['x-operator-quote'], quote, route);
+    }
+    assert.ok(docs.includes('href="' + quote.weekly_cap_url + '"'), route);
+    assert.ok(llms.includes([new URL(quote.weekly_cap_url).pathname, quote.expected_rows_per_day,
+      quote.dedup_key, quote.weekly_hard_cap_usdc].join(' | ')) && full.includes(quote.line), route);
+    const response = await site.fetch(new Request(quote.weekly_cap_url), {});
+    assert.equal(response.status, 200, route);
+    const preset = await response.json();
+    assert.deepEqual(preset.operator_quote, quote);
+    assert.deepEqual(preset.create.body, {
+      route, weekly_cap_usdc: quote.weekly_hard_cap_usdc, daily_cap_usdc: quote.daily_cap_usdc,
+    });
+  }
+  assert.equal((await site.fetch(new Request(origin + '/cap/no-route'), {})).status, 404);
+});
+
+test('a non-UK preset can be funded and can spend only within its route and cap', async () => {
+  const values = new Map();
+  const storage = {
+    kv: { get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)) },
+    transactionSync: (callback) => callback(),
+  };
+  const env = {
+    UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
+    PAY_PER_CALL_STATE: { getByName: () => ({
+      fetch: (url, init) => handlePrepaidLedger(storage, new URL(url).pathname, JSON.parse(init.body), async (_, reservation) => ({
+        logs: [{ from, index: 0, units: 7_000, start: reservation(7_000).start }],
+      })),
+    }) },
+  };
+  const post = (path, body, headers) => site.fetch(new Request(origin + path, { method: 'POST', body: JSON.stringify(body), headers }), env);
+  const preset = await (await site.fetch(new Request(origin + '/cap/base-gas'), env)).json();
+  const created = await post(weeklyCapOffer.create, preset.create.body);
+  assert.equal(created.status, 201);
+  const { key, approval_url, weekly_cap } = await created.json();
+  assert.equal(weekly_cap.route, '/api/mpp/base-gas');
+  assert.equal(weekly_cap.weekly_cap_usdc, '0.007000');
+  const call = (scope, amount = '0.001') => chargeForResult(new Request(origin + weekly_cap.route, {
+    headers: { Authorization: 'Bearer ' + key },
+  }), env, { scope, amount, description: 'Test data', result: {} });
+  const route = weekly_cap.route;
+  assert.equal((await (await call(route + ':one')).json()).error, 'prepaid_weekly_cap_pending');
+  const headers = { Authorization: 'Bearer ' + new URL(approval_url).hash.slice(1) };
+  const terms = await (await site.fetch(new Request(origin + weeklyCapOffer.approval, { headers }), env)).json();
+  assert.equal(terms.dedup_key, 'block_number');
+  assert.equal((await post(weeklyCapOffer.approval, { tx_hash: hash }, headers)).status, 200);
+  assert.equal([...values.entries()].find(([id]) => id.startsWith('prepaid:top-up:'))[1].weekly_cap_approval.route, route);
+  assert.equal((await (await call('/api/mpp/uk-new-companies')).json()).error, 'prepaid_weekly_cap_route_mismatch');
+  assert.ok((await call(route + ':one')).headers.has('Prepaid-Receipt'));
+  assert.equal((await (await call(route + ':two')).json()).error, 'prepaid_daily_cap_exceeded');
 });

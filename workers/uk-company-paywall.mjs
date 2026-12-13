@@ -34,12 +34,13 @@ function htmlResponse(content, response) {
   return new Response(content, { status: response.status, headers });
 }
 
-export function renderCompanyPaywall(response, offer) {
+export function renderCompanyPaywall(response, offer, quote) {
   const html = evmPaywall.generateHtml(offer.accepts[0], offer, { appName: 'Phantom Pipe', testnet: false });
   if (!html.includes(coinbaseConnector)) throw new Error('Unsupported x402 paywall template');
+  const banner = quote ? `<p style="margin:0;padding:.75rem;text-align:center;background:#fff;color:#111">${escapeHtml(quote.line.replace(quote.weekly_cap_url, ''))}<a href="${quote.weekly_cap_url}">Weekly cap</a></p>` : '';
   return htmlResponse(html.replace('</head>', () => retryAccept + '</head>')
     .replace(coinbaseConnector, coinbaseEoaConnector)
-    .replace('<body>', '<body><p style="margin:0;padding:.75rem;text-align:center;background:#fff;color:#111">Payment network: <strong>Base</strong></p>'), response);
+    .replace('<body>', '<body><p style="margin:0;padding:.75rem;text-align:center;background:#fff;color:#111">Payment network: <strong>Base</strong></p>' + banner), response);
 }
 
 export async function renderCompanyResults(response, label = 'UK new companies') {

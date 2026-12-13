@@ -5140,6 +5140,44 @@ test('listing protection publishes small dual-rail discovery and only activates 
   assert.equal(outbound.mock.callCount(), 0);
 });
 
+test('a capped prepaid listing watch retries activation after midnight without a second debit', async (t) => {
+  const start = Date.parse('2026-12-12T23:59:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const { env, dbs, request } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/weekly-cap', {
+    method: 'POST', body: JSON.stringify({ route: protectionPath, daily_cap_usdc: '0.006', weekly_cap_usdc: '0.012' }),
+  })).json();
+  const { kv } = dbs.get('company-payment-ledger');
+  const accountKey = 'prepaid:account:' + buyer_id;
+  const account = kv.get(accountKey);
+  kv.put(accountKey, { ...account, balanceUnits: '12000', cap: { ...account.cap, approvalTx: tx } });
+  const auth = { Authorization: 'Bearer ' + key };
+  const path = protectionExampleUrl.slice(origin.length);
+  let available = false;
+  const activate = t.mock.fn((url, init) => available ? new Response(null) : new Response(null, { status: 503 }));
+  env.LISTING_PROTECTION = { getByName: () => ({ fetch: activate }) };
+  const pending = await request(path, { headers: auth });
+  assert.equal(pending.status, 503, await pending.clone().text());
+  const { watch_id } = await pending.json();
+  assert.equal(pending.headers.get('Protection-Retry-Id'), watch_id);
+  assert.equal(kv.get(accountKey).balanceUnits, '6000');
+  assert.equal(activate.mock.callCount(), 1);
+
+  t.mock.timers.setTime(start + 60_000);
+  available = true;
+  const headers = { ...auth, 'Protection-Retry-Id': watch_id };
+  assert.equal((await request(path.replace('rail=both', 'rail=mpp'), { headers })).status, 404);
+  assert.equal(activate.mock.callCount(), 1);
+  const retry = await request(path, { headers });
+  assert.equal(retry.status, 200, await retry.clone().text());
+  assert.equal(retry.headers.get('Prepaid-Receipt'), pending.headers.get('Prepaid-Receipt'));
+  const saved = await retry.json();
+  assert.equal(saved.watch_id, watch_id);
+  assert.equal(saved.watch_token, JSON.parse(activate.mock.calls[0].arguments[1].body).watch_token);
+  assert.equal(activate.mock.callCount(), 2);
+  assert.equal(kv.get(accountKey).balanceUnits, '6000');
+});
+
 test('listing protection alarms report broken and recovered checks, listing age, and finalized wallet activity', async (t) => {
   const now = Date.parse('2026-12-08T12:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now });

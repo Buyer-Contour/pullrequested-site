@@ -20,7 +20,7 @@
       <header class="notes-intro">
         <p class="eyebrow">Operator approval · Base USDC</p>
         <h1 id="heading">Approve a <em>weekly spend cap.</em></h1>
-        <p class="lede">Fund your agent once. Its key pays for UK new-company rows without another signature and won't spend above the approved limits.</p>
+        <p class="lede">Fund your agent once. Its key pays only for the approved route without another signature and won't spend above the approved limits.</p>
       </header>
       <section class="notes-section notes-prose" aria-label="Approval details">
         <p id="status" role="status">Loading approval terms…</p>
@@ -28,6 +28,8 @@
         <div id="terms" hidden>
           <dl>
             <dt>Allowed route</dt><dd><code id="route"></code></dd>
+            <dt>Expected rows/day</dt><dd id="rows"></dd>
+            <dt>Dedup key</dt><dd id="dedup"></dd>
             <dt>Weekly limit</dt><dd id="weekly"></dd>
             <dt>Daily limit</dt><dd id="daily"></dd>
           </dl>
