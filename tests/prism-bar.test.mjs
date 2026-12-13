@@ -237,7 +237,29 @@ test('fetch-only Prism serves complete attributed trips without counting preview
   assert.deepEqual([retreat.fetch_trip.method, retreat.fetch_trip.url, bar.fetch_trip.url], ['GET',
     'https://phantompipe.com/prism/trip?experience=retreat&ref=test-party',
     'https://phantompipe.com/prism/trip?experience=bar&ref=test-party']);
-  const path = '/prism/trip?ref=oc-spoof&r=test-party';
+  for (const [experience, guide, moods] of [
+    ['retreat', retreat, ['rain', 'lantern', 'quiet', 'moss']],
+    ['bar', bar, ['rain', 'lantern', 'quiet', 'vinyl']],
+  ]) {
+    const sample = guide.sample_first_turn;
+    assert.equal(sample.label, 'Sample first turn (not a trip)');
+    assert.deepEqual(guide.mood_links, moods.map((mood) => ({
+      mood, label: 'this link starts the full trip (one GET)',
+      url: 'https://phantompipe.com/prism/trip?experience=' + experience + '&mood=' + mood + '&ref=test-party',
+    })));
+    const docs = read('public/docs/index.html').replaceAll('&amp;', '&');
+    const llms = read('public/llms.txt');
+    const sampleCopy = '“' + sample.visitor + '” ' + sample.speaker + ': “' + sample.reply + '”';
+    assert.ok(docs.includes('Visitor: ' + sampleCopy));
+    assert.ok(llms.includes(sampleCopy));
+    for (const { mood, url, label } of guide.mood_links) {
+      assert.ok(docs.includes('href="' + url.replace('ref=test-party', 'ref=docs') + '" rel="nofollow">' + label));
+      if (mood === 'rain') {
+        assert.ok(llms.includes('[' + label + '](' + url.replace('ref=test-party', 'ref=llms').replace('experience=retreat&', '') + ')'));
+      }
+    }
+  }
+  const path = '/prism/trip?ref=oc-spoof&r=test-party&mood=rain';
   const head = await request(path, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), '');
@@ -254,6 +276,9 @@ test('fetch-only Prism serves complete attributed trips without counting preview
     assert.deepEqual((await embedded.json()).fetch_trip, retreat.fetch_trip);
   }
   assert.equal((await request(path + '&experience=nope')).status, 400);
+  for (const query of ['mood=', 'mood=toString', 'mood=vinyl', 'mood=rain&mood=quiet']) {
+    assert.equal((await request('/prism/trip?' + query)).status, 400);
+  }
   assert.deepEqual((await stats()).retreat, {});
   assert.equal(values.has('prism-fetch-limit'), false);
   assert.equal(modelCalls, 0);
@@ -269,12 +294,16 @@ test('fetch-only Prism serves complete attributed trips without counting preview
   const text = await trip.text();
   assert.ok(text.includes(retreat.scene_change.date + ': ' + retreat.scene_change.detail));
   assert.equal((text.match(/^Visitor: /gm) ?? []).length, 5);
+  assert.equal(text.match(/^Visitor: (.*)$/m)?.[1], retreat.sample_first_turn.visitor);
   assert.match(text, /Optional reflection[\s\S]+Optional rating or return[\s\S]+"play_id":"[^"]+"[\s\S]+"return_token":"[^"]+"/);
-  const qa = await request(new URL(bar.fetch_trip.url).pathname + new URL(bar.fetch_trip.url).search, {
+  const barMood = new URL(bar.mood_links[0].url);
+  const qa = await request(barMood.pathname + barMood.search, {
     headers: { ...auth, 'Sec-Fetch-Mode': 'cors' },
   });
   assert.equal(qa.status, 200);
-  assert.ok((await qa.text()).includes(bar.scene_change.detail));
+  const barText = await qa.text();
+  assert.ok(barText.includes(bar.scene_change.detail));
+  assert.equal(barText.match(/^Visitor: (.*)$/m)?.[1], bar.sample_first_turn.visitor);
   assert.equal(modelCalls, 10);
   const day = await stats();
   assert.deepEqual(day.retreat, { 'test-party': 1 });

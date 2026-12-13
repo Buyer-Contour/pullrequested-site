@@ -3,7 +3,7 @@ import { nextLinksSchema } from './next-routes.mjs';
 import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
 import { chargeForResult, isRouteHealthProbe, ledgerTokenError } from './pay-per-call.mjs';
 import {
-  barPlayPath, retreatPlayPath, isOneCallPrismSource, oneCallPrismSource, prismQuerySource, prismStartStats, prismWelcome, recordPrismTraffic, validPrismSource,
+  barPlayPath, retreatPlayPath, isOneCallPrismSource, oneCallPrismSource, prismMoodIntention, prismQuerySource, prismStartStats, prismWelcome, recordPrismTraffic, validPrismSource,
 } from './prism-discovery.mjs';
 import { prismLensStats } from './prism-experiment.mjs';
 import { requestReferralTags } from './referral-tags.mjs';
@@ -214,7 +214,13 @@ export async function handleFetchPrismTrip(request, env) {
     return new Response(JSON.stringify(prismWelcome(experience === 'retreat', ref, Date.now()), null, 2) + '\n',
       { headers: prismTextHeaders });
   }
-  const response = await handleOneCallPrism(request, env, { experience, ref, fetchOnly: true });
+  const moods = params.getAll('mood');
+  const intention = moods.length === 1 ? prismMoodIntention(experience, moods[0]) : undefined;
+  if (moods.length && !intention) {
+    return new Response('Choose one mood from the ' + experience + ' guide: ' + site +
+      (experience === 'retreat' ? retreatPlayPath : barPlayPath) + '\n', { status: 400, headers: prismTextHeaders });
+  }
+  const response = await handleOneCallPrism(request, env, { experience, intention, ref, fetchOnly: true });
   const data = await response.json();
   const retryAfter = response.headers.get('Retry-After');
   return new Response(response.ok ? fetchTripText(data) : data.error + '\n', {

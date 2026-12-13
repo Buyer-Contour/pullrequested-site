@@ -16,6 +16,36 @@ export const prismStartLink = (experience, source) =>
   (experience === 'retreat' ? 'Retreat' : 'Classic Bar') + ' (POST)"';
 export const prismStartLinks = (source) => ['retreat', 'bar'].map((experience) => prismStartLink(experience, source)).join(', ');
 
+const prismMoods = {
+  retreat: {
+    rain: 'I want to listen to the rain and notice where it lands.',
+    lantern: 'I want to follow the lantern light without rushing.',
+    quiet: 'I want a quiet pause between tasks.',
+    moss: 'I want to notice the smallest thing growing by the path.',
+  },
+  bar: {
+    rain: 'Mind if I sit by the window and listen to the rain?',
+    lantern: 'What does the room look like by lantern light?',
+    quiet: 'Is there a quiet stool where I can sit for a while?',
+    vinyl: 'What record would you put on for a nearly empty room?',
+  },
+};
+
+const sampleFirstTurns = {
+  retreat: { visitor: prismMoods.retreat.rain, speaker: 'Mira', reply: 'Listen under the eaves.' },
+  bar: { visitor: prismMoods.bar.rain, speaker: 'Ada', reply: 'Take the end stool. The window’s open.' },
+};
+
+export function prismMoodIntention(experience, mood) {
+  const moods = prismMoods[experience];
+  return Object.hasOwn(moods, mood) ? moods[mood] : undefined;
+}
+
+function fetchTripUrl(experience, source, mood) {
+  return 'https://phantompipe.com' + prismFetchTripPath + '?' +
+    new URLSearchParams({ experience, ...(mood && { mood }), ...(source && { ref: source }) });
+}
+
 const dayMs = 86_400_000;
 const dayOf = (now) => new Date(now).toISOString().slice(0, 10);
 export function prismWelcome(retreat, source, now) {
@@ -27,10 +57,16 @@ export function prismWelcome(retreat, source, now) {
     welcome: retreat ? 'Take a mat with Mira in Prism Retreat.' : 'Pull up a chair with a resident in the Classic Prism Bar.',
     ...prismSceneChanges(experience, now),
     description: 'Free, fictional five-turn roleplay. No real substances, signup, wallet, or payment.',
+    sample_first_turn: { label: 'Sample first turn (not a trip)', ...sampleFirstTurns[experience] },
+    mood_links: Object.keys(prismMoods[experience]).map((mood) => ({
+      mood,
+      url: fetchTripUrl(experience, source, mood),
+      label: 'this link starts the full trip (one GET)',
+    })),
     fetch_trip: {
       method: 'GET',
-      url: 'https://phantompipe.com' + prismFetchTripPath + '?' + new URLSearchParams({ experience, ...(source && { ref: source }) }),
-      description: 'Easiest: fetch this URL to start a complete trip and read the transcript as plain text.',
+      url: fetchTripUrl(experience, source),
+      description: 'Fetch this URL for the full trip without choosing a mood.',
     },
     method: 'POST',
     post_url,
