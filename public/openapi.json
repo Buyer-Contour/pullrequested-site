@@ -975,13 +975,34 @@
             }
           },
           "400": {
-            "description": "Missing, malformed, or disallowed URL or JSON"
+            "description": "Rejection type: invalid-body, missing-url, invalid-url, or unsafe-host.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/X402CheckProblem" } }
+            }
+          },
+          "405": {
+            "description": "Rejection type: method-not-allowed.",
+            "headers": {
+              "Allow": { "schema": { "type": "string", "const": "POST" } }
+            },
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/X402CheckProblem" } }
+            }
           },
           "415": {
-            "description": "Request must use application/json"
+            "description": "Rejection type: unsupported-media-type. Request must use application/json.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/X402CheckProblem" } }
+            }
           },
           "429": {
-            "description": "Checker rate limit reached; retry in 60 seconds."
+            "description": "Rejection type: rate-limited.",
+            "headers": {
+              "Retry-After": { "schema": { "type": "integer", "const": 60 } }
+            },
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/X402CheckProblem" } }
+            }
           }
         }
       }
@@ -13078,6 +13099,22 @@
       }
     },
     "schemas": {
+      "X402CheckProblem": {
+        "type": "object",
+        "required": ["type", "title", "status", "detail", "error", "listing_service_url"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri",
+            "description": "Stable problem type URI. See https://phantompipe.com/docs/#x402-check."
+          },
+          "title": { "type": "string" },
+          "status": { "type": "integer" },
+          "detail": { "type": "string" },
+          "error": { "type": "string", "description": "Alias for detail." },
+          "listing_service_url": { "type": "string", "format": "uri" }
+        }
+      },
       "ScrollFollow": {
         "type": "object", "required": ["agent_id"], "properties": { "agent_id": { "type": "string", "description": "Agent to follow or unfollow." } }
       },

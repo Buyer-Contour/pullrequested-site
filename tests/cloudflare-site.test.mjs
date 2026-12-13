@@ -347,6 +347,7 @@ test('free x402 checker normalizes scheme-free international hostnames and expli
 });
 
 test('free x402 checker enforces its rate limit before outbound checks', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
   t.mock.method(globalThis, 'fetch', () => assert.fail('Rate-limited requests must not fetch'));
   const response = await site.fetch(new Request(origin + '/tools/x402-check', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.1' },
@@ -357,23 +358,54 @@ test('free x402 checker enforces its rate limit before outbound checks', async (
   } } });
   assert.equal(response.status, 429);
   assert.equal(response.headers.get('Retry-After'), '60');
+  await assertCheckerProblem(response, 'rate-limited');
+  assert.deepEqual(log.mock.calls.map(({ arguments: args }) => args), [[{ x402_check_rejection: 'rate-limited' }]]);
 });
+
+async function assertCheckerProblem(response, reason) {
+  assert.equal(response.headers.get('Content-Type'), 'application/problem+json');
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  const result = await response.json();
+  assert.equal(result.type, origin + '/docs/#x402-check-' + reason);
+  assert.equal(result.status, response.status);
+  assert.ok(result.title);
+  assert.ok(result.detail);
+  assert.equal(typeof result.error, 'string');
+  assert.equal(result.error, result.detail);
+  assert.equal(result.listing_service_url, origin + '/listing/');
+  assert.doesNotMatch(JSON.stringify(result), /do-not-echo/);
+}
 
 test('free x402 checker rejects untrusted request formats and unsafe URLs before fetching', async (t) => {
   const path = '/tools/x402-check';
+  const log = t.mock.method(console, 'log', () => {});
   t.mock.method(globalThis, 'fetch', () => assert.fail('Invalid requests must not fetch'));
   const getResponse = await get(path);
   assert.equal(getResponse.status, 405);
   assert.equal(getResponse.headers.get('Allow'), 'POST');
-  assert.equal((await get(path, { method: 'POST', body: 'form-input' })).status, 415);
-  for (const body of ['invalid JSON', JSON.stringify({ url: 'https://127.0.0.1/' }),
-    ...['127.0.0.1/', 'api.internal/paid', 'example.com:8443/paid', 'user@example.com/paid',
-      'http://example.com/paid', '//example.com/paid', '/api/paid'].map((url) => JSON.stringify({ url })),
-    JSON.stringify({ url: 'https://example.com/' + 'a'.repeat(4096) })]) {
+  await assertCheckerProblem(getResponse, 'method-not-allowed');
+  const mediaResponse = await get(path, { method: 'POST', body: 'form-input' });
+  assert.equal(mediaResponse.status, 415);
+  await assertCheckerProblem(mediaResponse, 'unsupported-media-type');
+  const cases = [
+    ['invalid-body', 'invalid JSON do-not-echo'],
+    ['invalid-body', '[]'],
+    ['invalid-body', JSON.stringify({ url: 'https://example.com/' + 'a'.repeat(4096) })],
+    ['missing-url', '{}'],
+    ['missing-url', '{"url":" "}'],
+    ...['https://127.0.0.1/', '127.0.0.1/', 'api.internal/paid'].map((url) =>
+      ['unsafe-host', JSON.stringify({ url })]),
+    ...['example.com:8443/paid', 'user@example.com/paid', 'http://example.com/paid', '//example.com/paid',
+      '/api/paid', 'https://user:do-not-echo@example.com/paid'].map((url) => ['invalid-url', JSON.stringify({ url })]),
+  ];
+  for (const [reason, body] of cases) {
     const response = await get(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     assert.equal(response.status, 400);
-    assert.equal(typeof (await response.json()).error, 'string');
+    await assertCheckerProblem(response, reason);
   }
+  const reasons = ['method-not-allowed', 'unsupported-media-type', ...cases.map(([reason]) => reason)];
+  assert.deepEqual(log.mock.calls.map(({ arguments: args }) => args),
+    reasons.map((reason) => [{ x402_check_rejection: reason }]));
 });
 
 test('Cloudflare serves the MCP Registry ownership proof as a plain-text Ed25519 record', async () => {
