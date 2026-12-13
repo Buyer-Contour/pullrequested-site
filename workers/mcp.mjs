@@ -16,7 +16,7 @@ import { quoteServices } from './quote-intake.mjs';
 import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
 import { companiesPath, companiesPrice, defaultCompanyLimit, maxCompanyLimit, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
 import { usBusinessesDiscovery, usBusinessesDocs, usBusinessesPath, usBusinessesPrice, parseUsBusinessQuery } from './us-business-query.mjs';
-import { prepaidOffer } from './prepaid.mjs';
+import { prepaidOffer, weeklyCapOffer } from './prepaid.mjs';
 import { fieldPrice, rivals, rivalsPath } from './rival-sources.mjs';
 import { validRivalWeek } from './rival-changes.mjs';
 import { tokenCheckDiscovery, tokenCheckDocs, tokenCheckPath, tokenCheckPrice } from './token-check.mjs';
@@ -704,6 +704,7 @@ async function callTool(name, args, siteRequest, prismSource, takeTrip) {
     return toolResult({ url: url.href, method: 'GET', payment: 'Tempo MPP', amount_ousd: companiesPrice,
       docs_url: 'https://phantompipe.com/docs/#uk-new-companies', pay_in_browser: url.href,
       alternative_payment: 'Base USDC x402', amount_usdc: companiesPrice, price_unit: 'company_returned', empty_results_free: true,
+      weekly_cap: weeklyCapOffer,
       prepaid: { ...prepaidOffer, sample_query: 'sample=true', sample_requires_top_up: true,
         sample_once_per: ['buyer_id', 'funding_wallet'] },
       charge_once_per: ['payer', 'normalized_filter', 'since_or_absent', 'utc_source_snapshot_date'] });

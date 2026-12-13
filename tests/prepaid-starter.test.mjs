@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { chargeForResult } from '../workers/pay-per-call.mjs';
-import { handlePrepaid, handlePrepaidLedger } from '../workers/prepaid.mjs';
+import { handlePrepaid, handlePrepaidLedger, payPerCallLedgerName, weeklyCapOffer } from '../workers/prepaid.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site from '../workers/site.mjs';
 
@@ -71,4 +71,119 @@ test('the starter pack is presented in the 402 body and static discovery', async
     assert.ok(quotes.length, file);
     for (const [, quote] of quotes) assert.match(quote, starterQuote, file);
   }
+});
+
+test('operator funding activates a UK-only key with atomic daily and weekly spend limits', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-11T23:59:00Z') });
+  const values = new Map();
+  const storage = {
+    kv: { get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)) },
+    transactionSync: (callback) => callback(),
+  };
+  let finalized = false;
+  const env = {
+    MPP_SECRET_KEY: 'test-only secret with more than 32 bytes',
+    UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
+    PAY_PER_CALL_STATE: { getByName: (name) => ({
+      fetch: (url, init) => {
+        if (name === payPerCallLedgerName) {
+          const verify = async (_, reservation) => finalized
+            ? { logs: [{ from, index: 0, units: 5_001, start: reservation(5_001).start }] }
+            : { pending: true };
+          return handlePrepaidLedger(storage, new URL(url).pathname, JSON.parse(init.body), verify);
+        }
+        assert.ok(name.startsWith('quote:'));
+        const query = JSON.parse(name.slice(name.indexOf('{')));
+        return Response.json({ result: {
+          companies: Array.from({ length: query.sic.includes('62020') ? 0 : query.limit }, (_, index) => ({
+            company_number: String(index).padStart(8, '0'),
+          })),
+          source_retrieved_at: new Date().toISOString(),
+        } });
+      },
+    }) },
+  };
+  const request = (path, init) => site.fetch(new Request(origin + path, init), env);
+  const post = (path, body, headers) => request(path, { method: 'POST', body: JSON.stringify(body), headers });
+  const terms = { weekly_cap_usdc: '0.003', daily_cap_usdc: '0.0015' };
+  assert.equal((await post(weeklyCapOffer.create, { ...terms, daily_cap_usdc: '0.004' })).status, 400);
+  const created = await post(weeklyCapOffer.create, terms);
+  assert.equal(created.status, 201);
+  const { key, approval_url, weekly_cap } = await created.json();
+  const { hash: fragment, pathname } = new URL(approval_url);
+  assert.equal(pathname, '/weekly-cap/');
+  assert.match(fragment, /^#pa_[a-f0-9]{64}$/);
+  assert.equal(weekly_cap.approved, false);
+  const headers = { Authorization: 'Bearer ' + key };
+  const approvalHeaders = { Authorization: 'Bearer ' + fragment.slice(1) };
+  const approve = (tx_hash) => post(weeklyCapOffer.approval, { tx_hash }, approvalHeaders);
+  const call = (query = 'sic=62012&limit=1') => request(weeklyCapOffer.route + '?' + query, { headers });
+  const balance = async () => (await request('/api/prepaid/balance', { headers })).json();
+  const termsResponse = await request(weeklyCapOffer.approval, { headers: approvalHeaders });
+  const quoted = await termsResponse.json();
+  assert.equal(quoted.deposit.amount_usdc, '0.005001');
+  assert.equal(quoted.deposit.pay_to, basePayTo);
+  assert.equal(quoted.weekly_cap_usdc, '0.003000');
+  assert.equal(quoted.key, undefined);
+  assert.equal((await request('/api/prepaid/balance', { headers: approvalHeaders })).status, 401);
+  assert.equal((await request(weeklyCapOffer.approval, { headers })).status, 401);
+  assert.equal((await post('/api/prepaid/top-up', { tx_hash: hash }, headers)).status, 403);
+  const pending = await call();
+  assert.equal(pending.status, 403);
+  assert.equal((await pending.json()).error, 'prepaid_weekly_cap_pending');
+  assert.equal((await approve(hash)).status, 409);
+  finalized = true;
+  assert.equal((await (await approve(hash)).json()).approved, true);
+  assert.equal((await approve(hash)).status, 200);
+  assert.equal((await approve('0x' + '2'.repeat(64))).status, 409);
+  assert.equal((await balance()).balance, '0.005001');
+
+  const outside = await chargeForResult(new Request(origin + '/outside', { headers }), env, {
+    scope: '/outside', amount: '0.0015', description: 'Another route', result: {},
+  });
+  assert.equal(outside.status, 403);
+  assert.equal((await outside.json()).error, 'prepaid_weekly_cap_route_mismatch');
+  const daily = await call('sic=62012&limit=2');
+  assert.equal(daily.status, 403);
+  assert.equal(daily.headers.has('Payment-Required'), false);
+  assert.equal(daily.headers.has('Prepaid-Receipt'), false);
+  const dailyBody = await daily.json();
+  assert.equal(dailyBody.error, 'prepaid_daily_cap_exceeded');
+  assert.equal(dailyBody.quoted_usdc, '0.003000');
+  assert.equal((await balance()).balance, '0.005001');
+
+  const sameDay = await Promise.all([call(), call('sic=62012&limit=1&town=London')]);
+  assert.deepEqual(sameDay.map(({ status }) => status).sort(), [200, 403]);
+  const winner = sameDay[0].ok ? 0 : 1;
+  const receipt = sameDay[winner].headers.get('Prepaid-Receipt');
+  assert.ok(receipt);
+  assert.equal((await (winner === 0 ? call() : call('sic=62012&limit=1&town=London'))).headers.get('Prepaid-Receipt'), receipt);
+  assert.equal((await call('sic=62020&limit=1')).headers.has('Prepaid-Receipt'), false);
+  assert.equal((await balance()).balance, '0.003501');
+  assert.equal((await balance()).weekly_cap.daily_remaining_usdc, '0.000000');
+
+  t.mock.timers.setTime(Date.parse('2026-12-12T00:00:00Z'));
+  assert.ok((await call()).headers.has('Prepaid-Receipt'));
+  t.mock.timers.setTime(Date.parse('2026-12-13T00:00:00Z'));
+  const weekly = await call();
+  assert.equal(weekly.status, 403);
+  assert.equal((await weekly.json()).error, 'prepaid_weekly_cap_exceeded');
+  assert.equal((await balance()).balance, '0.002001');
+  t.mock.timers.setTime(Date.parse('2026-12-14T00:00:00Z'));
+  assert.ok((await call()).headers.has('Prepaid-Receipt'));
+  assert.equal((await balance()).balance, '0.000501');
+});
+
+test('weekly cap discovery agrees with the approval and data routes', () => {
+  const read = (file) => readFileSync(new URL('../public/' + file, import.meta.url), 'utf8');
+  const offer = JSON.parse(read('offer.json')).pay_per_call.find(({ id }) => id === 'uk-new-companies');
+  for (const [field, value] of Object.entries(weeklyCapOffer)) assert.equal(offer.weekly_cap[field], value, field);
+  const spec = JSON.parse(read('openapi.json'));
+  assert.ok(spec.paths[weeklyCapOffer.create].post.responses[201]);
+  assert.ok(spec.paths[weeklyCapOffer.approval].get.responses[200]);
+  assert.ok(spec.paths[weeklyCapOffer.approval].post.responses[200]);
+  assert.equal(spec.paths[weeklyCapOffer.route].get['x-weekly-cap'], weeklyCapOffer.docs_url);
+  assert.match(read('docs/index.html'), /id="weekly-cap"/);
+  assert.match(read('llms.txt'), /\/api\/prepaid\/weekly-cap/);
+  assert.match(read('llms-full.txt'), /\/api\/prepaid\/weekly-cap/);
 });

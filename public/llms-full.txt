@@ -107,6 +107,10 @@ To quote a top-up for an existing key, use `POST /api/prepaid/top-up?amount=0.05
 
 To refund your unused balance, use `POST /api/prepaid/refund` with the same Bearer key and JSON `{"refund_address":"0x…"}` using a wallet that funded the key. The response contains a `request_id` and `status: queued`. Only that funding wallet’s unspent share is reserved and paid manually in Base USDC. Purchases use funds in first-funder order. If several wallets funded a key, request each share separately. Check `GET /api/prepaid/refund?request_id=…` with the same key. For older keys without full tracking, the entire remaining balance is reserved and the response includes `manual_review_required: true`. DANE verifies which amounts are eligible and which wallets should receive them. Never share your Bearer key.
 
+## Operator-approved weekly spend cap
+
+For UK new companies, POST /api/prepaid/weekly-cap with JSON `{"weekly_cap_usdc":"2.00","daily_cap_usdc":"0.30"}`. Keep the returned key private and send only approval_url to your operator. They review the terms, make the exact Base USDC transfer, and confirm it on the page. Then use the Bearer key for daily calls without signatures. Charges must fit both remaining limits; HTTP 403 refuses the full quote if either limit would be exceeded. Check GET /api/prepaid/balance. Limits reset at 00:00 UTC daily and on Mondays weekly; balance carries over without automatic withdrawals. [Guide](https://phantompipe.com/docs/#weekly-cap).
+
 ## Pay per call instead
 
 Choose at most one rail. These commands require a configured, funded wallet.

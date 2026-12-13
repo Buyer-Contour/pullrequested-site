@@ -12,6 +12,8 @@ GET [`/api/mpp/uk-new-companies?sic=62012`](https://phantompipe.com/api/mpp/uk-n
 
 For a full daily pull of SIC 62012/62020 in London, Manchester and Birmingham, GET https://phantompipe.com/api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500 (replace the date with the completed UTC date you want). One payment returns up to 500 companies (default 10); dedupe by `company_number`.
 
+For repeat UK checks, [send your operator a weekly cap approval link](https://phantompipe.com/docs/#weekly-cap): POST /api/prepaid/weekly-cap with weekly and daily USDC limits, forward only approval_url, then use the funded key without signing each call.
+
 ## HTTP 402 → sign → retry
 
 1. Inspect the 402 for the price, network, and payment options. Do not pay a response marked `discovery_only: true`; supply the requested inputs first.
