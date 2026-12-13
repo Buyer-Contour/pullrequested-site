@@ -504,7 +504,7 @@ test('Classic Bar browser starts forward the page tag but continuation turns do 
     return elements.get(id);
   };
   get('bar-start-url').textContent = 'https://phantompipe.com/api/prism-bar/play';
-  get('bar-fetch-trip').href = '/prism/trip?experience=bar';
+  get('bar-fetch-trip').href = read('public/prism-bar/index.html').match(/id="bar-fetch-trip" href="([^"]+)"/)[1];
   const requests = [];
   const source = read('public/prism-bar/prism-play.js').replace(/^import .*;\n/, '');
   const context = {
@@ -519,7 +519,7 @@ test('Classic Bar browser starts forward the page tag but continuation turns do 
   await context.takeTurn({});
   await context.takeTurn({ play_id: 'trip', message: 'Hello.' });
   assert.equal(get('bar-start-url').textContent, 'https://phantompipe.com/api/prism-bar/play?ref=pulsemcp');
-  assert.equal(get('bar-fetch-trip').href, '/prism/trip?experience=bar&ref=pulsemcp');
+  assert.equal(get('bar-fetch-trip').href, 'https://phantompipe.com/prism/trip?experience=bar&ref=pulsemcp');
   assert.deepEqual(requests, [
     { url: '/api/prism-bar/play?ref=pulsemcp', body: {} },
     { url: '/api/prism-bar/play', body: { play_id: 'trip', message: 'Hello.' } },
