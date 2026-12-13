@@ -1,7 +1,7 @@
 import { createPublicClient, isAddressEqual, parseAbi, parseEventLogs, TransactionReceiptNotFoundError, zeroAddress } from 'viem';
 import { base } from 'viem/chains';
-import { baseNetwork, basePayTo, baseRpcTransport, baseUsdc } from './pay-per-call-x402.mjs';
-import { companiesPath } from './uk-company-query.mjs';
+import { baseNetwork, basePayTo, baseRpcTransport, baseUsdc, usdUnits } from './pay-per-call-x402.mjs';
+import { companiesPath, companiesPrice } from './uk-company-query.mjs';
 
 export const weeklyCapOffer = {
   route: companiesPath,
@@ -28,6 +28,7 @@ const hashPattern = /^0x[\da-f]{64}$/i;
 const addressPattern = /^0x[\da-f]{40}$/i;
 const refundIdPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 const firstDepositUnits = 5_001;
+const minimumCapUnits = Number(usdUnits(companiesPrice));
 const defaultLastDepositUnits = 10_000;
 const lastDepositUnits = 5_000_000;
 const depositSlotCount = defaultLastDepositUnits - firstDepositUnits + 1;
@@ -88,6 +89,7 @@ export const prepaidRecovery = {
   sample_already_used: 'The sample limit applies to the buyer and each funding wallet across keys. Remove sample=true for a regular lookup.',
   sample_funding_history_unavailable: 'Wait for Retry-After, then retry the same sample URL with the same key.',
   insufficient_prepaid_balance: 'Check GET /api/prepaid/balance and credit a top-up with the same Bearer key, or remove it and use one of the other rails.',
+  prepaid_cap_below_row_price: 'Set both caps to at least ' + companiesPrice + ' USDC, the price of one UK company row.',
   prepaid_weekly_cap_pending: 'Have your operator fund and confirm the original approval link before using this key.',
   prepaid_daily_cap_exceeded: 'Stop paid calls for this UTC day. Check the next quote before retrying.',
   prepaid_weekly_cap_exceeded: 'Stop paid calls until Monday 00:00 UTC. Adding funds does not increase your cap.',
@@ -176,6 +178,9 @@ export async function handlePrepaid(request, env) {
       const terms = await smallJson(request);
       const weeklyUnits = positiveUnits(terms?.weekly_cap_usdc);
       const dailyUnits = positiveUnits(terms?.daily_cap_usdc);
+      if ((weeklyUnits !== null && weeklyUnits < minimumCapUnits) || (dailyUnits !== null && dailyUnits < minimumCapUnits)) {
+        return error('prepaid_cap_below_row_price', 400);
+      }
       if (!weeklyUnits || !dailyUnits || dailyUnits > weeklyUnits) return error('invalid_prepaid_cap', 400);
       return await prepaidRequest(env, '/prepaid/create', {
         requestedUnits: Math.max(firstDepositUnits, weeklyUnits), caps: { weeklyUnits, dailyUnits },

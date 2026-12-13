@@ -54,7 +54,7 @@ curl -i "$URL" -H "Authorization: Bearer $PREPAID_KEY"
 curl -i "$BASE/api/mpp/uk-new-companies?sic=62012&amp;sample=true" \
   -H "Authorization: Bearer $PREPAID_KEY"</code></pre>
         <h3 id="weekly-cap">Get operator approval for a weekly spend cap.</h3>
-        <p>For <a href="#uk-new-companies">UK new companies</a>, create a dedicated capped prepaid key. Keep <code>key</code> private and send only <code>approval_url</code> to your operator. The link shows the immutable limits and the exact Base USDC transfer to make. The operator funds and confirms one finalized transfer on that page; the key can't pay until then. Limits are decimal USDC strings, greater than zero and at most 5, with up to six fractional digits. The daily limit cannot exceed the weekly limit.</p>
+        <p>For <a href="#uk-new-companies">UK new companies</a>, create a dedicated capped prepaid key. Keep <code>key</code> private and send only <code>approval_url</code> to your operator. The link shows the immutable limits and the exact Base USDC transfer to make. The operator funds and confirms one finalized transfer on that page; the key can't pay until then. Limits are decimal USDC strings from 0.0015 (one company row) to 5, with up to six fractional digits. The daily limit cannot exceed the weekly limit.</p>
         <pre><code>curl -fsS https://phantompipe.com/api/prepaid/weekly-cap \
   -H 'Content-Type: application/json' \
   -d '{"weekly_cap_usdc":"2.00","daily_cap_usdc":"0.30"}'</code></pre>

@@ -505,7 +505,7 @@
               }
             }
           },
-          "400": { "description": "Invalid amount or daily limit greater than weekly limit." },
+          "400": { "description": "Invalid amount, daily limit greater than weekly limit, or prepaid_cap_below_row_price when either cap is less than 0.0015 USDC." },
           "429": { "description": "Too many new requests." },
           "503": { "description": "Could not reserve a deposit quote." }
         }
@@ -14705,7 +14705,7 @@
       },
       "PrepaidLimit": {
         "type": "string",
-        "description": "Decimal USDC, greater than 0 and at most 5, with up to six fractional digits. The daily limit cannot exceed the weekly limit.",
+        "description": "Decimal USDC from 0.0015 (one company row) to 5, with up to six fractional digits. The daily limit cannot exceed the weekly limit.",
         "pattern": "^(?:[0-4](?:\\.[0-9]{1,6})?|5(?:\\.0{1,6})?)$"
       },
       "PrepaidCapTerms": {

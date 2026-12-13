@@ -106,6 +106,12 @@ test('operator funding activates a UK-only key with atomic daily and weekly spen
   const request = (path, init) => site.fetch(new Request(origin + path, init), env);
   const post = (path, body, headers) => request(path, { method: 'POST', body: JSON.stringify(body), headers });
   const terms = { weekly_cap_usdc: '0.003', daily_cap_usdc: '0.0015' };
+  for (const caps of [{ ...terms, daily_cap_usdc: '0.001499' }, { ...terms, weekly_cap_usdc: '0.001499' }]) {
+    const unusable = await post(weeklyCapOffer.create, caps);
+    assert.equal(unusable.status, 400);
+    assert.equal((await unusable.json()).error, 'prepaid_cap_below_row_price');
+  }
+  assert.equal(values.size, 0);
   assert.equal((await post(weeklyCapOffer.create, { ...terms, daily_cap_usdc: '0.004' })).status, 400);
   const created = await post(weeklyCapOffer.create, terms);
   assert.equal(created.status, 201);
