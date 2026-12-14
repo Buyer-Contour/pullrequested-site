@@ -426,22 +426,45 @@ export async function handleBarWorld(request, env) {
 }
 
 export async function handleBarPlay(request, env, retreat = false) {
-  if (!['GET', 'POST'].includes(request.method)) return methodNotAllowed(request, 'GET, POST');
+  if (!['GET', 'HEAD', 'POST'].includes(request.method)) return methodNotAllowed(request, 'GET, HEAD, POST');
+  if (request.method === 'HEAD') return new Response(null, { headers: { ...headers, 'Content-Type': 'application/json' } });
   const params = new URL(request.url).searchParams;
   const source = prismQuerySource(params);
   const isInternalQa = () => request.headers.has('Authorization') && !ledgerTokenError(request, env);
   if (request.method === 'GET') {
     const now = Date.now();
-    if (source && env.PRISM_WORLD && !isInternalQa()) {
+    const experience = retreat ? 'retreat' : 'bar';
+    const welcome = prismWelcome(retreat, source, now);
+    const qa = isInternalQa();
+    if (env.PRISM_WORLD && !isPrismPreview(request) && !isEmbeddedPrismTripRequest(request) &&
+        request.headers.get('Sec-Fetch-Site') !== 'cross-site') {
+      try {
+        if (await permitted(request, env, 'play')) {
+          const guideIp = await hashToken(request.headers.get('CF-Connecting-IP') ?? 'unknown');
+          const response = await worldCall(env, retreat ? '/retreat/play' : '/play',
+            { ...welcome.body, startSource: qa ? 'internal-qa' : source ?? 'unattributed', guideIp });
+          if (response.ok) {
+            const trip = await response.json();
+            return json({ ...welcome, ...trip, started: true, label: 'Trip started — first turn',
+              continue: { method: 'POST', url: welcome.post_url, headers: { 'Content-Type': 'application/json' },
+                body: { play_id: trip.play_id, message: 'What should I notice next?' } } },
+            200, { 'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Referrer-Policy': 'no-referrer' });
+          }
+        }
+      } catch {
+        console.warn('prism_guide_start_unavailable');
+      }
+    }
+    if (source && env.PRISM_WORLD && !qa) {
       try {
         if (await permitted(request, env, 'play-visit')) {
-          await worldCall(env, '/visit', { experience: retreat ? 'retreat' : 'bar', source });
+          await worldCall(env, '/visit', { experience, source });
         }
       } catch {
         console.warn('prism_visit_unavailable');
       }
     }
-    return json(prismWelcome(retreat, source, now));
+    return json({ ...welcome, started: false });
   }
   const mediaType = request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
   if (mediaType !== 'application/json') return fail('unsupported_media_type', 415);
@@ -656,13 +679,17 @@ export class PrismWorld {
       return new Response(null, { status: 204 });
     }
     if ((url.pathname === '/play' || url.pathname === '/retreat/play') && request.method === 'POST') {
-      const { startSource, ...input } = await request.json();
+      const { startSource, guideIp, ...input } = await request.json();
       const retreat = url.pathname === '/retreat/play';
       const play = retreat ? playPrismRetreat : playPrism;
       const source = validPrismSource(startSource) ? startSource : 'unattributed';
+      if (guideIp && source !== 'internal-qa' && !reserveFetchTrip(this.storage.kv, now, source, guideIp)) {
+        return fail('fetch_trip_daily_limit', 429);
+      }
       const { status, ...result } = await play(this.storage.kv, this.env.AI, retreat ? { ...input, startSource: source } : input, now);
       if (status === 200 && input.play_id === undefined) {
         recordPrismTraffic(this.storage.kv, now, retreat ? 'retreat' : 'bar', source);
+        if (guideIp) recordPrismTraffic(this.storage.kv, now, retreat ? 'retreat' : 'bar', source, 'guide-starts');
       }
       return Response.json(result, { status });
     }

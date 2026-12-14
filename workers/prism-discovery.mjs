@@ -100,5 +100,5 @@ export function prismStartStats(kv, now) {
     const day = dayOf(now - i * dayMs);
     return { day, ...(kv.get(statsKey(day, metric)) ?? { retreat: {}, bar: {} }) };
   });
-  return { days: byDay('starts'), visits: byDay('visits') };
+  return { days: byDay('starts'), visits: byDay('visits'), guide_starts: byDay('guide-starts') };
 }

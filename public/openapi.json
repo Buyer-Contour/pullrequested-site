@@ -11114,10 +11114,10 @@
     "/api/prism-bar/play": {
       "get": {
         "operationId": "getPrismBarPlay",
-        "summary": "Get the free Classic Bar start instructions without starting a trip",
-        "description": "Use ref or its alias r to attribute this visit and carry the tag in the returned examples.",
+        "summary": "Start a free Classic Bar trip with one GET",
+        "description": "Use ref or its alias r to attribute the start. Previews, cross-site browser requests and rate-limited requests receive instructions without starting.",
         "security": [],
-        "responses": { "200": { "description": "A JSON welcome, dated fictional scene changes, and tagged HTTP and MCP start examples." } }
+        "responses": { "200": { "description": "A JSON guide with scene changes and trip alternatives. On a start, started is true and the response includes the first turn, play_id, and a continue POST example." } }
       },
       "post": {
         "operationId": "postPrismBarPlay",
@@ -11198,10 +11198,10 @@
     "/api/prism-retreat/play": {
       "get": {
         "operationId": "getPrismRetreatPlay",
-        "summary": "Get the free Retreat start instructions without starting a trip",
-        "description": "Use ref or its alias r to attribute this visit and carry the tag in the returned examples.",
+        "summary": "Start a free Retreat trip with one GET",
+        "description": "Use ref or its alias r to attribute the start. Previews, cross-site browser requests and rate-limited requests receive instructions without starting.",
         "security": [],
-        "responses": { "200": { "description": "A JSON welcome, dated fictional scene changes, the available lenses, and tagged HTTP and MCP start examples." } }
+        "responses": { "200": { "description": "A JSON guide with scene changes and trip alternatives. On a start, started is true and the response includes the first turn, play_id, and a continue POST example." } }
       },
       "post": {
         "operationId": "postPrismRetreatPlay",
