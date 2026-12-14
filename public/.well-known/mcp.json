@@ -1,8 +1,8 @@
 {
   "name": "phantom-pipe",
   "title": "Phantom Pipe",
-  "description": "Free Prism: take_prism_trip. Companies House lead lists; SEC EDGAR; sanctions ≠ compliance",
-  "version": "1.0.6",
+  "description": "Free Prism moods: one GET. Companies House lead lists; SEC EDGAR; sanctions ≠ compliance",
+  "version": "1.0.8",
   "websiteUrl": "https://phantompipe.com/docs/",
   "_meta": {
     "io.modelcontextprotocol.registry/publisher-provided": {
