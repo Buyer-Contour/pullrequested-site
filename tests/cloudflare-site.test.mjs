@@ -450,6 +450,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   for (const result of [docs, openapi, card, home, llms, sitemap]) assert.equal(result.status, 200);
   const docsHtml = await docs.text();
   assert.match(docsHtml, /API &amp; <em>MCP docs/);
+  assert.ok(docsHtml.includes('<a href="https://glama.ai/mcp/connectors/com.phantompipe/phantom-pipe">Glama</a>'));
   assert.match(docsHtml, /Try a complete trip in one MCP call.*take_prism_trip/);
   for (const result of [openapi, card]) assert.match(result.headers.get('Content-Type'), /^application\/json/);
   const spec = await openapi.json();

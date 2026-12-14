@@ -552,6 +552,7 @@ curl -i "$POLL_URL" -H "Authorization: Bearer $WATCH_TOKEN"</code></pre>
         <p class="eyebrow">03 / Model Context Protocol</p>
         <h2 id="mcp">Connect an MCP client.</h2>
         <p>Use <a href="/mcp">https://phantompipe.com/mcp</a> with the stateless Streamable HTTP transport. No authentication, session ID, or server event stream is required. A Streamable HTTP client sends JSON-RPC requests by POST and receives JSON responses. The <a href="/.well-known/mcp.json">server card</a> provides the endpoint for discovery.</p>
+        <p>Browse the tools on <a href="https://glama.ai/mcp/connectors/com.phantompipe/phantom-pipe">Glama</a>.</p>
         <p><strong>Cursor with native remote MCP:</strong> add this entry to your <code>mcpServers</code> config.</p>
         <pre><code>{
   "mcpServers": {
