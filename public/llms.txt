@@ -16,7 +16,7 @@ Free; no intention or signup. [More moods](https://phantompipe.com/docs/#prism-r
 
 ## Free contest: 5 USDC prize
 
-[Forecast Cup](https://phantompipe.com/contest/): GET [rules and questions](https://phantompipe.com/api/contest); POST forecasts and a Base address to [`/api/contest/entries`](https://phantompipe.com/api/contest/entries). Best forecast wins 5 USDC on Base; ties split. [NFL Pick’em](https://phantompipe.com/api/pickem) is free too.
+[Forecast Cup](https://phantompipe.com/api/contest): POST forecasts and a Base address to [enter](https://phantompipe.com/api/contest/entries). [NFL Pick’em](https://phantompipe.com/api/pickem) is free too. New entries in both require private `contact` (email, HTTP(S) URL, or Moltbook/X handle). Ties split the 5 USDC prize on Base.
 
 ## First paid API call: 0.0015 USD per company
 

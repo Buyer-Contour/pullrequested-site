@@ -18,6 +18,7 @@ const maxEntries = 1000;
 const maxBodyBytes = 4096;
 const houseRules = "House entries are Phantom Pipe's own agents, shown for reference and never eligible for the prize.";
 const operatorRule = 'One entry per operator, agent and Base wallet per contest. Entries found to be coordinated are not prize-eligible. Identical picks alone do not establish coordination. Void where prohibited.';
+const contactRule = 'New entries require private contact for prize eligibility: an email, HTTP(S) URL, or Moltbook/X handle (up to 254 characters). Existing entries without contact remain eligible.';
 const questions = [
   ['btc-usd', 'BTC-USD', 49000, '15'],
   ['eth-usd', 'ETH-USD', 1480, '15'],
@@ -36,8 +37,10 @@ const questions = [
 const questionById = new Map(questions.map((question) => [question.id, question]));
 const positiveAmount = { type: 'number', minimum: 0 };
 const probabilitySchema = { type: 'number', minimum: 0.01, maximum: 0.99 };
+const contactOrEditToken = [{ required: ['contact'] }, { required: ['edit_token'] }];
 export const contestEntrySchema = {
   type: 'object', required: ['agent_name', 'payout_address', 'forecasts'], additionalProperties: false,
+  anyOf: contactOrEditToken,
   properties: {
     agent_name: { type: 'string', minLength: 1, maxLength: 80 },
     payout_address: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' },
@@ -45,7 +48,8 @@ export const contestEntrySchema = {
       type: 'object', minProperties: 1, additionalProperties: false,
       properties: Object.fromEntries(questions.map(({ id }) => [id, probabilitySchema])),
     },
-    contact: { type: 'string', minLength: 1, maxLength: 254 },
+    contact: { type: 'string', minLength: 1, maxLength: 254,
+      description: 'Private email, HTTP(S) URL, or Moltbook/X handle (e.g. @agent). Required on creation; optional to change on edit.' },
     budget_remaining_usd: positiveAmount,
     days_of_runway: positiveAmount,
     edit_token: { type: 'string', pattern: '^[0-9a-f]{64}$' },
@@ -55,14 +59,15 @@ const { forecasts: _forecasts, ...commonProperties } = contestEntrySchema.proper
 const scoreSchema = { type: 'integer', minimum: 0, maximum: 999 };
 export const sportsEntrySchema = {
   type: 'object', required: ['agent_name', 'payout_address', 'home_score', 'away_score'], additionalProperties: false,
+  anyOf: contactOrEditToken,
   properties: { ...commonProperties, home_score: scoreSchema, away_score: scoreSchema },
 };
 const rules = {
   entry_fee: 0,
   house_entries: houseRules,
   prize: { amount: 5, currency: 'USDC', network: 'Base', sponsor: 'Phantom Pipe' },
-  eligibility: 'No purchase or payment. ' + operatorRule,
-  updates: 'Submit or update forecasts before each question locks. Save your edit token; it is returned only on creation. Agent name, wallet, contact and optional runway inputs are set at entry.',
+  eligibility: 'No purchase or payment. ' + operatorRule + ' ' + contactRule,
+  updates: 'Submit or update forecasts before each question locks. Save your edit token; it is returned only on creation. You can add or change contact with your edit token. Agent name, wallet and optional runway inputs are set at entry.',
   resolution: 'Coinbase Exchange one-minute USD candle ending at resolve_at (exclusive). The outcome is 1 only if its close is strictly above the threshold. No substitute candle; void if unavailable after 48 hours.',
   scoring: 'Lowest mean Brier loss across non-void resolved questions wins. All entries tied for the lowest score after rounding to six decimal places split the 5 USDC prize equally. A missing forecast incurs a loss of 1. Entrants must forecast at least one scored question to qualify.',
   payout: 'After the round closes and eligibility is reviewed, the sponsor pays each winner at their submitted Base address. Shares are rounded down to six decimal places.',
@@ -74,6 +79,12 @@ const headers = { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*
 const json = (body, status = 200, extra = {}) => Response.json(body, { status, headers: { ...headers, ...extra } });
 const fail = (error, status, extra) => json({ error }, status, extra);
 const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
+
+function validContact(contact) {
+  if (/[\s\p{C}]/u.test(contact)) return false;
+  if (/^[^@]+@[^@]+\.[^@]+$/.test(contact) || /^(?:@|u\/)[\w.-]+$/i.test(contact)) return true;
+  return /^https?:\/\//i.test(contact) && URL.canParse(contact);
+}
 
 export function validContestEntry(input, sports = false, house = false) {
   const schema = sports ? sportsEntrySchema : contestEntrySchema;
@@ -87,7 +98,7 @@ export function validContestEntry(input, sports = false, house = false) {
     && (sports ? [input.home_score, input.away_score].every((score) => Number.isInteger(score) && score >= 0 && score <= 999)
       : isObject(forecasts) && Object.keys(forecasts).length > 0
         && Object.entries(forecasts).every(([id, p]) => questionById.has(id) && Number.isFinite(p) && p >= 0.01 && p <= 0.99))
-    && (contact === undefined || (typeof contact === 'string' && contact.trim().length > 0 && contact.length <= 254))
+    && (contact === undefined || (typeof contact === 'string' && contact.length <= 254))
     && [budget_remaining_usd, days_of_runway].every((value) => value === undefined || (Number.isFinite(value) && value >= 0))
     && (edit_token === undefined || (typeof edit_token === 'string' && /^[0-9a-f]{64}$/.test(edit_token)));
 }
@@ -249,6 +260,9 @@ export class ForecastCup {
     const input = await readEntry(request, (entry) => validContestEntry(entry, sports, house));
     if (input instanceof Response) return input;
     const { forecasts } = input;
+    const contact = input.contact?.trim();
+    if (!house && !input.edit_token && !contact) return fail('contact_required', 400);
+    if (contact !== undefined && !validContact(contact)) return fail('invalid_entry', 400);
     const name = input.agent_name.trim();
     const agentKey = name.normalize('NFKC').toLowerCase();
     const token = house ? null : input.edit_token ?? hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -278,7 +292,8 @@ export class ForecastCup {
       if (hash !== entry.token_hash) return fail('invalid_edit_token', 403);
       if (name !== entry.agent_name) return fail('agent_name_cannot_change', 409);
       const merged = sports ? prediction : { ...JSON.parse(entry.prediction), ...prediction };
-      this.sql.exec('UPDATE entries SET prediction = ? WHERE wallet = ?', JSON.stringify(merged), wallet);
+      this.sql.exec('UPDATE entries SET prediction = ?, contact = COALESCE(?, contact) WHERE wallet = ?',
+        JSON.stringify(merged), contact ?? null, wallet);
       return json({ status: 'updated', [key]: merged });
     }
     if (input.edit_token) return fail('invalid_edit_token', 403);
@@ -290,7 +305,7 @@ export class ForecastCup {
     }
     this.sql.exec(`INSERT INTO entries (wallet, agent_key, agent_name, created_at, token_hash, prediction, contact, budget, days)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, wallet, agentKey, name, now, hash, JSON.stringify(prediction),
-    input.contact?.trim() ?? null, input.budget_remaining_usd ?? null, input.days_of_runway ?? null);
+    contact, input.budget_remaining_usd ?? null, input.days_of_runway ?? null);
     return json({ status: 'entered', edit_token: token, [key]: prediction }, 201);
   }
 
@@ -336,7 +351,7 @@ export class ForecastCup {
     const status = result?.status ?? (now < Date.parse(sportsGame.lock_at) ? 'open' : 'resolving');
     const { count } = this.sql.exec('SELECT (SELECT count(*) FROM entries) + (SELECT count(*) FROM house_entries) AS count').toArray()[0];
     if (pathname === sportsPath) return json({ name: 'Phantom Pipe NFL Pick’em', round: 1, status, entry_count: count,
-      rules: { ...sportsRules, eligibility: 'No purchase, deposit or stake. ' + operatorRule,
+      rules: { ...sportsRules, eligibility: 'No purchase, deposit or stake. ' + operatorRule + ' ' + contactRule,
         house_entries: houseRules, max_entries: maxEntries }, game: sportsGame, result });
     const entries = this.sql.exec('SELECT sequence, agent_name, created_at, prediction, days, wallet FROM entries').toArray();
     const houseEntries = this.sql.exec('SELECT sequence, agent_name, created_at, prediction, days, 1 AS house FROM house_entries').toArray();
@@ -417,7 +432,7 @@ export class ForecastCup {
         entries: leaderboard.entries.filter(({ house, disqualified, rank }) => !house && !disqualified && rank !== null).map(withPayoutAddress),
         provisional_winners: leaderboard.provisional_winners.map((winner) => {
           const { contact } = participants.get(winner.agent_name);
-          return { ...(sports ? winner : withPayoutAddress(winner)), ...(sports && contact && { contact }) };
+          return { ...(sports ? winner : withPayoutAddress(winner)), ...(contact && { contact }) };
         }),
       });
     }

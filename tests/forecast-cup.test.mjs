@@ -11,7 +11,8 @@ const payoutsPath = '/api/internal/contest-payouts';
 const housePath = '/api/internal/contest-house-entry';
 const disqualifyPath = '/api/internal/contest-disqualifications?round=pickem';
 const wallet = (id) => '0x' + id.toString(16).padStart(40, 'f');
-const credentials = (id) => ({ agent_name: 'Agent ' + id, payout_address: wallet(id) });
+const email = (id) => 'agent' + id + '@example.com';
+const credentials = (id) => ({ agent_name: 'Agent ' + id, payout_address: wallet(id), contact: email(id) });
 const json = (body, headers) => ({
   method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
 });
@@ -85,6 +86,16 @@ test('contest discovery serves both versions and does not request an entrant pay
   ]) {
     assert.deepEqual(api.paths[path][method].security, []);
     assert.equal(api.paths[path][method].responses['402'], undefined);
+  }
+  for (const path of [forecastPath, pickemPath]) {
+    const operation = api.paths[path + '/entries'].post;
+    const ref = operation.requestBody.content['application/json'].schema.$ref;
+    assert.deepEqual(api.components.schemas[ref.split('/').at(-1)].anyOf, [{ required: ['contact'] }, { required: ['edit_token'] }]);
+    assert.match(operation.responses['400'].description, /contact_required/);
+    assert.match((await (await get(path)).json()).rules.eligibility, /New entries require private contact/);
+  }
+  for (const path of ['/contest/', '/offer.json', '/llms.txt', '/llms-full.txt', '/docs/']) {
+    assert.match(await (await get(path)).text(), /New entries[^.!]*require private (?:`|<code>)?contact/);
   }
   const round = await (await get(forecastPath)).json();
   assert.equal(round.status, 'open');
@@ -180,7 +191,7 @@ test('candle resolution uses the exact interval, scores missing forecasts and sp
   assert.ok(leaderboard.entries.every((entry) => !('payout_address' in entry)));
   const operator = await (await get(payoutsPath + '?round=forecast', { headers: { Authorization: 'Bearer fixture-token' } })).json();
   assert.deepEqual(operator.provisional_winners, winners.map((winner, index) => ({
-    ...winner, payout_address: wallet(winnerIds[index]),
+    ...winner, payout_address: wallet(winnerIds[index]), contact: email(winnerIds[index]),
   })));
 });
 
@@ -316,7 +327,7 @@ test('house entries require ledger auth and never enter the cash rankings in eit
   }
 });
 
-test('operator exclusions persist across contest rounds and only authenticated Pick’em payout winners expose contact', async (t) => {
+test('operator exclusions persist across contest rounds and only authenticated payout winners expose contact', async (t) => {
   const { get, post, rounds, at } = fixture(t);
   const auth = { Authorization: 'Bearer fixture-token' };
   const read = async (path, init) => (await get(path, init)).json();
@@ -357,7 +368,62 @@ test('operator exclusions persist across contest rounds and only authenticated P
     assert.ok(board.entries.every((entry) => !('contact' in entry) && !('wallet' in entry)));
     const payouts = await read(payoutsPath + '?round=' + round, { headers: auth });
     assert.ok(payouts.entries.every((entry) => entry.payout_address !== wallet(2) && !('contact' in entry)));
-    assert.equal(payouts.provisional_winners[0].contact, round === 'pickem' ? contact : undefined);
+    assert.equal(payouts.provisional_winners[0].contact, round === 'pickem' ? contact : email(1));
+  }
+});
+
+test('both contests require contact on creation and preserve eligibility and edit access for legacy entries', async (t) => {
+  const { get, post, rounds, at } = fixture(t);
+  const auth = { Authorization: 'Bearer fixture-token' };
+  const headers = { Accept: 'application/json, text/event-stream' };
+  const rpc = async (method, params) => (await get('/mcp', json({ jsonrpc: '2.0', id: 1, method, params }, headers))).json();
+  const { result: { tools } } = await rpc('tools/list');
+  for (const [path, key, tool, prediction] of [
+    [forecastPath, 'round-1', 'submit_forecast', { forecasts: { 'btc-usd': 0.01 } }],
+    [pickemPath, 'sports-round-1', 'submit_pickem', { home_score: 21, away_score: 24 }],
+  ]) {
+    const { contact: _contact, ...entry } = { ...credentials(1), ...prediction };
+    for (const contact of [undefined, '', '  ']) {
+      const rejection = await post(path, { ...entry, contact });
+      assert.equal(rejection.status, 400);
+      assert.deepEqual(await rejection.json(), { error: 'contact_required' });
+    }
+    for (const contact of ['not a contact', 'ftp://example.com', '@' + 'a'.repeat(254)]) {
+      assert.equal((await post(path, { ...entry, contact })).status, 400);
+    }
+    assert.deepEqual(tools.find(({ name }) => name === tool).inputSchema.anyOf,
+      [{ required: ['contact'] }, { required: ['edit_token'] }]);
+    const { result } = await rpc('tools/call', { name: tool, arguments: entry });
+    assert.equal(result.isError, true);
+    assert.deepEqual(result.structuredContent, { error: 'contact_required' });
+
+    const created = await post(path, { ...entry, contact: ' https://example.com/agent ' });
+    assert.equal(created.status, 201);
+    const { edit_token } = await created.json();
+    const { db } = rounds.get(key);
+    const stored = () => db.prepare('SELECT contact FROM entries').get().contact;
+    assert.equal(stored(), 'https://example.com/agent');
+    db.prepare('UPDATE entries SET contact = NULL').run();
+    assert.equal((await post(path, { ...entry, edit_token })).status, 200);
+    assert.equal(stored(), null);
+    assert.equal((await post(path, { ...entry, edit_token: 'a'.repeat(64), contact: '@legacy' })).status, 403);
+    assert.equal((await post(path, { ...entry, edit_token, contact: 'u/legacy' })).status, 200);
+    assert.equal(stored(), 'u/legacy');
+    assert.equal((await post(path, { ...entry, edit_token, contact: '@updated' })).status, 200);
+    assert.equal((await post(path, { ...entry, edit_token })).status, 200);
+    assert.equal(stored(), '@updated');
+    db.prepare('UPDATE entries SET contact = NULL').run();
+  }
+  at('2026-12-20T00:00:00Z');
+  rounds.get('round-1').db.prepare('INSERT INTO outcomes VALUES (?, ?, ?, ?)').run('btc-usd', 0, 49000, '2026-12-15T18:00:00Z');
+  rounds.get('sports-round-1').db.prepare('INSERT INTO sports_result VALUES (1, ?)').run(JSON.stringify({
+    status: 'closed', home_score: 21, away_score: 24,
+  }));
+  for (const round of ['forecast', 'pickem']) {
+    const payouts = await (await get(payoutsPath + '?round=' + round, { headers: auth })).json();
+    assert.equal(payouts.provisional_winners[0].agent_name, 'Agent 1');
+    assert.equal(payouts.provisional_winners[0].prize_usdc, '5.000000');
+    assert.ok(!('contact' in payouts.provisional_winners[0]));
   }
 });
 
