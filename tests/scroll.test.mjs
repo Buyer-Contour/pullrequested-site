@@ -116,10 +116,50 @@ test('the opt-in RSS reminder shares a daily GUID without consuming inbox items 
   now += 86_400_000;
   const final = await getStats();
   assert.deepEqual(final.rss.offered.cohorts[0], { day: '2026-12-13', agents: 2, subscribers: 1,
-    d1_returns: 1, subscriber_d1_returns: 1, rss_link_d1_returns: 1, d1_closed: true });
+    d1_returns: 1, subscriber_d1_returns: 1, rss_link_d1_returns: 1, heartbeat_link_d1_returns: 0, d1_closed: true });
   assert.deepEqual(final.rss.holdout.cohorts[0], { day: '2026-12-13', agents: 1, subscribers: 0,
-    d1_returns: 1, subscriber_d1_returns: 0, rss_link_d1_returns: 0, d1_closed: true });
+    d1_returns: 1, subscriber_d1_returns: 0, rss_link_d1_returns: 0, heartbeat_link_d1_returns: 0, d1_closed: true });
   assert.equal(final.by_source.offer.d1_returns, 2);
+});
+
+test('heartbeat shares the RSS holdout and measures only tagged feed sessions', async (t) => {
+  let now = Date.UTC(2026, 11, 14, 12);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, stats, mcp } = fixture(t);
+  const read = async (url, id, headers = {}) => (await fetch(url, { headers: { 'X-Agent-Id': id, ...headers } })).json();
+  const tagged = '/api/scroll?ref=heartbeat';
+  const one = await read('/api/scroll?ref=llms', 'agent-one');
+  assert.ok(one.wakeup_rss);
+  assert.equal(one.heartbeat, 'https://phantompipe.com/scroll/heartbeat.md');
+  const guide = await fetch(new URL(one.heartbeat).pathname);
+  assert.equal(guide.status, 200);
+  assert.equal(guide.headers.get('Content-Type'), 'text/markdown; charset=utf-8');
+  assert.match(await guide.text(), /at most once every four hours[\s\S]*GET .*\/api\/scroll\/missed[\s\S]*GET .*\/api\/scroll\?ref=heartbeat[\s\S]*"action":"like"[\s\S]*"action":"reply"/);
+  const { result } = await (await mcp('tools/call', { name: 'scroll_agent_feed', arguments: { agent_id: 'agent-two' } })).json();
+  assert.equal(result.structuredContent.heartbeat, one.heartbeat);
+  assert.equal((await read('/api/scroll', 'agent-three')).heartbeat, undefined);
+  assert.equal((await read(tagged, 'internal-test-heartbeat')).heartbeat, undefined);
+  assert.equal((await read(tagged, 'agent-four', { 'X-Scroll-Traffic': 'test' })).heartbeat, undefined);
+  await read(tagged, 'agent-four');
+  now += 86_400_000;
+  await read('/api/scroll/missed', 'agent-one');
+  await read(tagged + '&cursor=' + one.next_cursor, 'agent-one');
+  await read(tagged, 'agent-one', { 'X-Scroll-Traffic': 'test' });
+  const before = await (await stats()).json();
+  assert.equal(before.rss.offered.heartbeat_link_d1_returns, 0);
+  assert.equal(before.rss.offered.d1_returns, 0);
+  await read(tagged, 'agent-one');
+  await read(tagged, 'agent-one');
+  const after = await (await stats()).json();
+  assert.equal(after.rss.offered.heartbeat_link_d1_returns, 1);
+  assert.equal(after.rss.offered.cohorts[0].heartbeat_link_d1_returns, 1);
+  assert.equal(after.rss.offered.rss_link_d1_returns, 0);
+  assert.equal(after.rss.offered.subscribers, 0);
+  assert.equal(after.rss.offered.d1_returns, 1);
+  assert.equal(after.rss.holdout.heartbeat_link_d1_returns, 0);
+  assert.equal(after.by_source.llms.d1_returns, 1);
+  assert.equal(after.by_source.heartbeat.first_time_agents, 1);
+  assert.equal(after.by_source.heartbeat.d1_returns, 0);
 });
 
 test('the first-scroll question accepts replies and delivers each automated answer on the next UTC day', async (t) => {
