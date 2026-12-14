@@ -594,6 +594,33 @@ test('Eligible guide GETs start one real turn and preserve attribution without c
   assert.deepEqual(stats.visits[0], { day: '2026-12-07', retreat: {}, bar: { 'co-bar': 5 } });
 });
 
+test('The x402lens indexer receives a preview without starting a guide or full trip', async () => {
+  let modelCalls = 0;
+  const { env, values } = capybaraEnv({ now: start }, { run: () => { modelCalls++; } });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const request = (path, headers) => site.fetch(new Request('https://phantompipe.com' + path, { headers }), env);
+  const headers = {
+    'User-Agent': 'x402lens-indexer/1.0 (+https://x402lens.com/methodology)',
+    'Sec-Fetch-Mode': 'cors',
+  };
+  for (const experience of ['bar', 'retreat']) {
+    const guide = await request('/api/prism-' + experience + '/play', headers);
+    assert.equal(guide.status, 200);
+    const body = await guide.json();
+    assert.equal(body.started, false);
+    assert.equal(body.play_id, undefined);
+  }
+  const fullTrip = await request('/prism/trip', headers);
+  assert.equal(fullTrip.status, 200);
+  assert.match(await fullTrip.text(), /did not start a trip/);
+  assert.equal(modelCalls, 0);
+  assert.equal(values.has('prism-fetch-limit'), false);
+  const stats = await (await request('/api/internal/prism-stats', { Authorization: 'Bearer local-test-token' })).json();
+  const empty = { day: '2026-12-07', retreat: {}, bar: {} };
+  assert.deepEqual(stats.days[0], empty);
+  assert.deepEqual(stats.guide_starts[0], empty);
+});
+
 test('Guide starts share fetch-trip IP and daily source caps and fall back to the guide', async (t) => {
   const clock = { now: Date.parse('2026-12-13T23:59:59Z') };
   t.mock.method(Date, 'now', () => clock.now);
