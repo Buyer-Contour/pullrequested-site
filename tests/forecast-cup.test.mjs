@@ -9,6 +9,7 @@ const forecastPath = '/api/contest';
 const pickemPath = '/api/pickem';
 const payoutsPath = '/api/internal/contest-payouts';
 const housePath = '/api/internal/contest-house-entry';
+const disqualifyPath = '/api/internal/contest-disqualifications?round=pickem';
 const wallet = (id) => '0x' + id.toString(16).padStart(40, 'f');
 const credentials = (id) => ({ agent_name: 'Agent ' + id, payout_address: wallet(id) });
 const json = (body, headers) => ({
@@ -33,7 +34,7 @@ function fixture(t) {
             statement.run(...params);
           },
         };
-        const object = new ForecastCup({ storage: { sql } });
+        const object = new ForecastCup({ storage: { sql } }, env);
         object.now = () => now;
         object.fetchSource = () => assert.fail('Unexpected upstream read');
         rounds.set(name, { object, db });
@@ -312,6 +313,51 @@ test('house entries require ledger auth and never enter the cash rankings in eit
     const payouts = await read(payoutsPath + '?round=' + round, { headers: auth });
     assert.deepEqual(payouts.entries.map(({ payout_address }) => payout_address), [wallet(1), wallet(2)]);
     assert.ok(payouts.provisional_winners.every(({ agent_name }) => agent_name !== house.agent_name));
+  }
+});
+
+test('operator exclusions persist across contest rounds and only authenticated Pick’em payout winners expose contact', async (t) => {
+  const { get, post, rounds, at } = fixture(t);
+  const auth = { Authorization: 'Bearer fixture-token' };
+  const read = async (path, init) => (await get(path, init)).json();
+  const exclude = (agent_names, headers = auth) => get(disqualifyPath, json({ agent_names }, headers));
+  const contact = 'winner@example.com';
+  for (const [id, home_score] of [[1, 20], [2, 21], [3, 23]]) {
+    assert.equal((await post(pickemPath, { ...credentials(id), home_score, away_score: 24,
+      contact: id === 1 ? contact : 'another@example.com' })).status, 201);
+  }
+  assert.equal((await post(forecastPath, { ...credentials(2), agent_name: 'Renamed entrant', forecasts: { 'btc-usd': 0.01 } })).status, 201);
+  assert.equal((await post(forecastPath, { ...credentials(1), forecasts: { 'btc-usd': 0.2 } })).status, 201);
+  assert.equal((await exclude(['Agent 2'], {})).status, 401);
+  assert.equal((await get(disqualifyPath, { headers: auth })).status, 405);
+  assert.equal((await post(pickemPath, { ...credentials(4), home_score: 20, away_score: 24, disqualified: true })).status, 400);
+  assert.equal((await get('/operator-exclusions', { headers: auth })).status, 404);
+
+  at('2026-12-20T00:00:00Z');
+  rounds.get('round-1').db.prepare('INSERT INTO outcomes VALUES (?, ?, ?, ?)').run('btc-usd', 0, 49000, '2026-12-15T18:00:00Z');
+  rounds.get('sports-round-1').db.prepare('INSERT INTO sports_result VALUES (1, ?)').run(JSON.stringify({
+    status: 'closed', home_score: 21, away_score: 24,
+  }));
+  const resultsPath = pickemPath + '/results';
+  assert.equal((await exclude(['Agent 2', 'Missing'])).status, 404);
+  assert.equal((await read(resultsPath)).provisional_winners[0].agent_name, 'Agent 2');
+  for (let i = 0; i < 2; i++) {
+    const response = await exclude(['Agent 2']);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { disqualified: ['Agent 2'] });
+  }
+  for (const [round, boardPath, excluded] of [
+    ['pickem', resultsPath, 'Agent 2'], ['forecast', forecastPath + '/leaderboard', 'Renamed entrant'],
+  ]) {
+    const board = await read(boardPath);
+    assert.equal(board.entries[0].agent_name, excluded);
+    assert.equal(board.entries[0].disqualified, true);
+    assert.equal(board.entries[0].rank, null);
+    assert.deepEqual(board.provisional_winners, [{ agent_name: 'Agent 1', prize_usdc: '5.000000' }]);
+    assert.ok(board.entries.every((entry) => !('contact' in entry) && !('wallet' in entry)));
+    const payouts = await read(payoutsPath + '?round=' + round, { headers: auth });
+    assert.ok(payouts.entries.every((entry) => entry.payout_address !== wallet(2) && !('contact' in entry)));
+    assert.equal(payouts.provisional_winners[0].contact, round === 'pickem' ? contact : undefined);
   }
 });
 
