@@ -19,7 +19,7 @@ import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { inspectProtection } from './listing-protection-checks.mjs';
 import { handleProtection, pollProtection, protectionExampleUrl, protectionPath, ProtectionWatches } from './listing-protection.mjs';
 import { handleMcp } from './mcp.mjs';
-import { contestEntryPaths, contestHouseEntryPath, contestPaths, contestPayoutPath, handleContest, readContestPayouts, resolveContests, submitContestHouseEntry } from './forecast-cup.mjs';
+import { contestDisqualificationPath, contestEntryPaths, contestHouseEntryPath, contestPaths, contestPayoutPath, disqualifyContestEntries, handleContest, readContestPayouts, resolveContests, submitContestHouseEntry } from './forecast-cup.mjs';
 import { nextRouteDescription } from './next-routes.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
 import { handlePayerCheck, payerCheckDescription, payerCheckPath } from './payer-check.mjs';
@@ -234,6 +234,7 @@ const site = {
     }
     if (pathname === contestPayoutPath) return ledgerTokenError(request, env) ?? readContestPayouts(request, env);
     if (pathname === contestHouseEntryPath) return ledgerTokenError(request, env) ?? submitContestHouseEntry(request, env);
+    if (pathname === contestDisqualificationPath) return ledgerTokenError(request, env) ?? disqualifyContestEntries(request, env);
     if (contestPaths.includes(pathname)) return handleContest(request, env, pathname);
     if (pathname === apiCatalogPath) return readApiCatalog(request);
     if (pathname === routeAcceptancePath) return readRouteAcceptance(request);

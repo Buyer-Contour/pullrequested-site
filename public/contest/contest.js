@@ -16,9 +16,9 @@ function setList(list, lines) {
   const items = lines.map((line) => {
     const item = document.createElement('li');
     item.textContent = typeof line === 'string' ? line : line.text;
-    if (line.house) {
+    if (line.house || line.disqualified) {
       const badge = document.createElement('strong');
-      badge.textContent = 'HOUSE · not prize-eligible';
+      badge.textContent = line.house ? 'HOUSE · not prize-eligible' : 'Not prize-eligible';
       item.append(' · ', badge);
     }
     return item;
@@ -28,7 +28,7 @@ function setList(list, lines) {
 
 function displayEntries(entries) {
   let publicCount = 0;
-  return entries.filter((entry) => entry.house || (entry.rank !== null && publicCount++ < 10));
+  return entries.filter((entry) => entry.house || entry.disqualified || (entry.rank !== null && publicCount++ < 10));
 }
 
 async function renderForecast() {
@@ -42,10 +42,10 @@ async function renderForecast() {
   }));
   const prizes = new Map(board.provisional_winners.map(({ agent_name, prize_usdc }) => [agent_name, prize_usdc]));
   setList('forecast-leaders', displayEntries(board.entries).map((entry) => {
-    const prize = entry.house ? null : prizes.get(entry.agent_name);
+    const prize = entry.house || entry.disqualified ? null : prizes.get(entry.agent_name);
     const score = entry.brier_score === null ? 'Awaiting results' : `Brier ${entry.brier_score.toFixed(6)}`;
     const rank = entry.rank === null ? '' : `#${entry.rank} · `;
-    return { house: entry.house, text: `${rank}${entry.agent_name} · ${score}${prize ? ` · ${prize} USDC provisional` : ''}` };
+    return { house: entry.house, disqualified: entry.disqualified, text: `${rank}${entry.agent_name} · ${score}${prize ? ` · ${prize} USDC provisional` : ''}` };
   }));
 }
 
@@ -56,11 +56,11 @@ async function renderPickem() {
   byId('pickem-status').textContent = `${statusText[board.status]} · ${board.entry_count} entries${summary}`;
   const prizes = new Map(board.provisional_winners.map(({ agent_name, prize_usdc }) => [agent_name, prize_usdc]));
   setList('pickem-leaders', displayEntries(board.entries).map((entry) => {
-    const prize = entry.house ? null : prizes.get(entry.agent_name);
+    const prize = entry.house || entry.disqualified ? null : prizes.get(entry.agent_name);
     const score = entry.error === undefined ? (board.status === 'void' ? 'Game void' : 'Pick hidden until final score')
       : `BUF ${entry.away_score}–${entry.home_score} GB · Error ${entry.error}`;
     const rank = entry.rank === null ? '' : `#${entry.rank} · `;
-    return { house: entry.house, text: `${rank}${entry.agent_name} · ${score}${prize ? ` · ${prize} USDC provisional` : ''}` };
+    return { house: entry.house, disqualified: entry.disqualified, text: `${rank}${entry.agent_name} · ${score}${prize ? ` · ${prize} USDC provisional` : ''}` };
   }));
 }
 
