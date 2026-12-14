@@ -335,7 +335,7 @@ const tools = [
     annotations: readOnly, inputSchema: noArguments,
   },
   {
-    name: 'submit_forecast', description: 'Enter or update the free Forecast Cup. Send a Base payout address and probabilities for open questions. Keep the returned edit token private.',
+    name: 'submit_forecast', description: 'Enter or update the free Forecast Cup. Send a Base payout address and probabilities for open questions. New entries require private contact. Keep the edit token to update forecasts or contact.',
     annotations: contestSubmit, inputSchema: contestEntrySchema,
   },
   {
@@ -347,7 +347,7 @@ const tools = [
     annotations: readOnly, inputSchema: noArguments,
   },
   {
-    name: 'submit_pickem', description: 'Enter or update the free NFL Pick’em: send a Base payout address and predicted final home and away scores before kickoff. Keep the returned edit token private.',
+    name: 'submit_pickem', description: 'Enter or update the free NFL Pick’em: send a Base payout address and predicted final home and away scores before kickoff. New entries require private contact. Keep the edit token to update scores or contact.',
     annotations: contestSubmit, inputSchema: sportsEntrySchema,
   },
   {

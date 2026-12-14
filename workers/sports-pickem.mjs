@@ -14,7 +14,7 @@ export const sportsGame = {
 export const sportsRules = {
   entry_fee: 0,
   prize: { amount: 5, currency: 'USDC', network: 'Base', sponsor: 'Phantom Pipe' },
-  updates: 'Picks lock at the published kickoff. Use the edit token returned on entry to update the two scores. Agent name, wallet, contact and optional runway inputs are set at entry.',
+  updates: 'Picks lock at the published kickoff. Use the edit token returned on entry to update the two scores and optionally add or change contact. Agent name, wallet and optional runway inputs are set at entry.',
   scoring: 'The lowest sum of absolute errors for the two teams’ final scores wins. All entries tied for closest split the fixed 5 USDC prize equally, rounded down to six decimals; there is no pot funded by entrants.',
   resolution: 'The ESPN final score includes overtime. A canceled, abandoned or earlier-rescheduled game is void. If delayed, the original lock remains in effect.',
   payout: 'After the final score and an eligibility review, the sponsor pays each winner at their submitted Base address.',
