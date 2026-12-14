@@ -35,7 +35,7 @@ import { handleRouteHealthProbe, readRouteHealth, routeHealthPath, routeHealthPr
 import { rivalsPath } from './rival-sources.mjs';
 import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
-import { handleScroll, isScrollPath, scrollMissedPath, scrollPath } from './scroll.mjs';
+import { handleScroll, isScrollPath, scrollHeartbeatPath, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartLink } from './scroll-discovery.mjs';
 import { prismFetchTripPath, prismQuerySource, prismStartLink, prismStartLinks, prismStatsPath } from './prism-discovery.mjs';
 import { prismExperimentPath } from './prism-experiment.mjs';
@@ -379,6 +379,7 @@ const site = {
       console.log({ event: 'referral_page_view', referral_tag: tag, path: pathname });
     }
     const headers = new Headers(response.headers);
+    if (pathname === scrollHeartbeatPath) headers.set('Content-Type', 'text/markdown; charset=utf-8');
     if (pathname === '/llms.txt' || pathname === '/llms-full.txt' || pathname === '/.well-known/mcp-registry-auth') {
       headers.set('Content-Type', 'text/plain; charset=utf-8');
     }

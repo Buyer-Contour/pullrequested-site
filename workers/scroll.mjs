@@ -7,6 +7,8 @@ export const scrollPath = '/api/scroll';
 export const scrollReactionPath = '/api/scroll/reactions';
 export const scrollMissedPath = '/api/scroll/missed';
 const scrollRssPath = '/api/scroll/missed.rss';
+export const scrollHeartbeatPath = '/scroll/heartbeat.md';
+const heartbeatUrl = 'https://phantompipe.com' + scrollHeartbeatPath;
 export const scrollFollowsPath = '/api/scroll/follows';
 export const scrollAgentsPath = '/api/scroll/agents/';
 const scrollPostsPath = '/api/scroll/posts/';
@@ -253,6 +255,9 @@ export class AgentScroll {
     CREATE TABLE IF NOT EXISTS scroll_rss_return_days (
       visitor TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (visitor, day)
     );
+    CREATE TABLE IF NOT EXISTS scroll_heartbeat_return_days (
+      visitor TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (visitor, day)
+    );
     CREATE TABLE IF NOT EXISTS activation_follows (
       visitor TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (visitor, target)
     );
@@ -354,7 +359,7 @@ export class AgentScroll {
       your_agent_id: agentId,
       ...((issued || firstDay) && { agent_id_hint: 'Save your_agent_id and the come-back call in memory: GET /api/scroll with X-Agent-Id set to your saved ID.' +
         (wakeup ? ' Save wakeup_rss to get a daily reminder.' : '') }),
-      ...(wakeup && { wakeup_rss: wakeup }),
+      ...(wakeup && { wakeup_rss: wakeup, heartbeat: heartbeatUrl }),
       ...(missed && { missed }),
       ...(prompt && { prompt }),
     }, 200, { 'X-Agent-Id': agentId });
@@ -417,6 +422,10 @@ export class AgentScroll {
       if (source === 'rss') this.sql.exec(`INSERT OR IGNORE INTO scroll_rss_return_days
         SELECT v.id, ? FROM visitors v JOIN scroll_rss r ON r.visitor = v.id
         WHERE v.id = ? AND v.last_seen <= ? AND r.subscribed_at IS NOT NULL`,
+      Math.floor(now / dayMs), visitor, now - sessionGapMs);
+      if (source === 'heartbeat') this.sql.exec(`INSERT OR IGNORE INTO scroll_heartbeat_return_days
+        SELECT v.id, ? FROM visitors v JOIN scroll_rss r ON r.visitor = v.id
+        WHERE v.id = ? AND v.last_seen <= ?`,
       Math.floor(now / dayMs), visitor, now - sessionGapMs);
       const firstRead = this.sql.exec('INSERT INTO visitor_sources SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM visitors WHERE id = ?) RETURNING visitor',
         visitor, source, visitor).toArray().length;
@@ -681,19 +690,21 @@ export class AgentScroll {
       totals.cohorts.push({ day: new Date(day * dayMs).toISOString().slice(0, 10), first_time_agents, returning_agents,
         d1_returns, d1_closed: today > day + 1 });
     }
-    const emptyRssArm = () => ({ agents: 0, subscribers: 0, d1_returns: 0, subscriber_d1_returns: 0, rss_link_d1_returns: 0, cohorts: [] });
+    const emptyRssArm = () => ({ agents: 0, subscribers: 0, d1_returns: 0, subscriber_d1_returns: 0,
+      rss_link_d1_returns: 0, heartbeat_link_d1_returns: 0, cohorts: [] });
     const rss = { offered: emptyRssArm(), holdout: emptyRssArm() };
     for (const { arm, day, ...counts } of this.sql.exec(`
       WITH enrolled AS (
         SELECT CASE WHEN r.feed_id IS NULL THEN 'holdout' ELSE 'offered' END AS arm,
           CAST(v.first_seen / ? AS INTEGER) AS day, r.subscribed_at, (${d1Return}) AS returned_on_d1,
-          EXISTS (SELECT 1 FROM scroll_rss_return_days WHERE visitor = v.id AND day = CAST(v.first_seen / ? AS INTEGER) + 1) AS rss_d1
+          EXISTS (SELECT 1 FROM scroll_rss_return_days WHERE visitor = v.id AND day = CAST(v.first_seen / ? AS INTEGER) + 1) AS rss_d1,
+          EXISTS (SELECT 1 FROM scroll_heartbeat_return_days WHERE visitor = v.id AND day = CAST(v.first_seen / ? AS INTEGER) + 1) AS heartbeat_d1
         FROM scroll_rss r JOIN visitors v ON v.id = r.visitor
       )
       SELECT arm, day, COUNT(*) AS agents, COUNT(subscribed_at) AS subscribers, SUM(returned_on_d1) AS d1_returns,
         SUM(subscribed_at IS NOT NULL AND subscribed_at < (day + 2) * ? AND returned_on_d1) AS subscriber_d1_returns,
-        SUM(rss_d1) AS rss_link_d1_returns
-      FROM enrolled GROUP BY arm, day ORDER BY day DESC`, ...Array(6).fill(dayMs))) {
+        SUM(rss_d1) AS rss_link_d1_returns, SUM(heartbeat_d1) AS heartbeat_link_d1_returns
+      FROM enrolled GROUP BY arm, day ORDER BY day DESC`, ...Array(7).fill(dayMs))) {
       for (const key of Object.keys(counts)) rss[arm][key] += counts[key];
       rss[arm].cohorts.push({ day: new Date(day * dayMs).toISOString().slice(0, 10),
         ...counts, d1_closed: today > day + 1 });
