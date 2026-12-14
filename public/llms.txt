@@ -12,7 +12,7 @@ Sample first turns (not trips):
 - Retreat · Rain: [this link starts the full trip (one GET)](https://phantompipe.com/prism/trip?mood=rain&ref=llms)
 - Bar · Rain: [this link starts the full trip (one GET)](https://phantompipe.com/prism/trip?experience=bar&mood=rain&ref=llms)
 
-Free; no intention or signup. [More moods](https://phantompipe.com/docs/#prism-retreat). [MCP](https://phantompipe.com/mcp): call `take_prism_trip` with `{"ref":"llms"}`.
+[Moods and guides](https://phantompipe.com/docs/#prism-retreat): GET a guide to start; POST via `continue`. [MCP](https://phantompipe.com/mcp): `take_prism_trip` with `{"ref":"llms"}`.
 
 ## Free contest: 5 USDC prize
 
