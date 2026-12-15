@@ -1256,6 +1256,56 @@
         }
       }
     },
+    "/docs/list-audit/": {
+      "get": {
+        "summary": "Purchased new-company list audit offer",
+        "responses": {
+          "200": {
+            "description": "Audit scope, Tempo MPP payment link, and CSV intake instructions.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "summary": "Read response headers",
+        "responses": {
+          "200": {
+            "description": "Audit offer page."
+          }
+        }
+      }
+    },
+    "/docs/list-audit": {
+      "get": {
+        "summary": "Alias for /docs/list-audit/",
+        "responses": {
+          "200": {
+            "description": "Audit offer page.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "summary": "Read response headers",
+        "responses": {
+          "200": {
+            "description": "Audit offer page."
+          }
+        }
+      }
+    },
     "/scraper-parser/": {
       "get": {
         "summary": "Fixed-price scraper and parser offer",
@@ -17159,6 +17209,19 @@
           "paid_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "service_slug": {
+            "const": "list-audit",
+            "description": "Included for a purchased new-company list audit."
+          },
+          "offer_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Offer details for a purchased new-company list audit."
+          },
+          "brief": {
+            "type": "string",
+            "description": "File and filter intake instructions for a purchased new-company list audit."
           }
         },
         "required": [

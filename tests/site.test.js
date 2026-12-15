@@ -10,7 +10,7 @@ const read = (path) => readFileSync(resolve(__dirname, '..', path), 'utf8');
 test('all public assets exist and are nonempty', () => {
   for (const path of [
     'index.html', 'quote/index.html', 'services/index.html', 'agent-bill-audit/index.html', 'scraper-parser/index.html',
-    'listing/index.html', 'thanks/index.html', 'styles.css', 'favicon.svg',
+    'listing/index.html', 'docs/list-audit/index.html', 'thanks/index.html', 'styles.css', 'favicon.svg',
     'fonts/newsreader-roman.woff2', 'fonts/newsreader-italic.woff2', 'fonts/OFL-Newsreader.txt',
     'offer.json', 'ledger.json', 'llms.txt', 'llms-full.txt', 'robots.txt', 'sitemap.xml',
     '.well-known/x402.json',
@@ -121,7 +121,7 @@ test('the fixed-price catalog and agent discovery agree with the Tempo MPP produ
   assert.equal(catalog.payment_provider, 'Tempo MPP');
   assert.match(read('public/index.html'), /<nav[^>]*>.*href="\/services\/">Fixed-price services/);
   assert.ok(read('public/sitemap.xml').includes(`<loc>${catalog.url}</loc>`));
-  assert.equal(catalog.services.length, 8);
+  assert.equal(catalog.services.length, 9);
   assert.equal(catalog.delivery_hours_from_brief, 48);
   assert.equal(catalog.revisions_included, 1);
   assert.equal(catalog.refund_if_not_delivered, true);
@@ -129,6 +129,7 @@ test('the fixed-price catalog and agent discovery agree with the Tempo MPP produ
     const displayName = name.replaceAll('&', '&amp;');
     const displayPrice = '$' + (price.amount_minor / 100).toFixed(2);
     const siteOrder = id === 'x402-listing';
+    const listAudit = id === 'list-audit';
     if (siteOrder) {
       assert.equal(delivery_hours_from_brief, 24);
       assert.equal(price.amount_minor, 150);
@@ -138,7 +139,7 @@ test('the fixed-price catalog and agent discovery agree with the Tempo MPP produ
       assert.equal(pay_url, `https://phantompipe.com/api/mpp/pay?product=${id}&v=svc-${id}`);
     }
     assert.equal(price.currency, 'USD');
-    const quotePageUrl = siteOrder ? pay_url : `https://phantompipe.com/q/${id}?v=svc-${id}`;
+    const quotePageUrl = (siteOrder || listAudit ? pay_url : `https://phantompipe.com/q/${id}?v=svc-${id}`).replaceAll('&', '&amp;');
     assert.ok(services.includes(`<h3>${displayName}</h3>`));
     assert.ok(services.includes(deliverable));
     assert.ok(services.includes(`href="${quotePageUrl}"`));
@@ -152,6 +153,13 @@ test('the fixed-price catalog and agent discovery agree with the Tempo MPP produ
       assert.ok(pageHtml.includes(forward_to_human.replaceAll('&', '&amp;')));
       assert.doesNotMatch(pageHtml, /Stripe Checkout|checkout\.stripe\.com|5 free sample rows|free sample/i);
       assert.ok(llms.includes(`(${page_url})`));
+      if (listAudit) {
+        assert.equal(delivery_hours_from_brief, 24);
+        assert.ok(read('public/llms.txt').includes(`(${page_url})`));
+        assert.ok(read('public/docs/index.html').includes(`href="${pagePath}"`));
+        assert.ok(read('public/project-log/index.html').includes(`href="${pagePath}"`));
+        assert.doesNotMatch(pageHtml, /\b(?:Clay|Matthew)\b|checkout|x402/i);
+      }
     }
   }
 });
@@ -670,6 +678,10 @@ test('Surge copy routes human and agent requests to FormSubmit', (t) => {
   assert.deepEqual(offer.fixed_price_services.services, expectedServices);
   assert.ok(llms.includes('(' + offer.fixed_price_services.url + ')'));
   assert.ok(asset('sitemap.xml').includes('<loc>' + offer.fixed_price_services.url + '</loc>'));
+  const listAudit = offer.fixed_price_services.services.find(({ id }) => id === 'list-audit');
+  assert.ok(llms.includes('(' + listAudit.page_url + ')'));
+  assert.ok(asset('llms.txt').includes('(' + listAudit.page_url + ')'));
+  assert.ok(asset('sitemap.xml').includes('<loc>' + listAudit.page_url + '</loc>'));
   assert.equal(asset(offer.receipts_url.slice(1) + 'index.html'), read('public/receipts/index.html'));
   assert.ok(llms.includes('(' + siteUrl + 'receipts/)'));
   assert.ok(asset('sitemap.xml').includes('<loc>' + siteUrl + 'receipts/</loc>'));
