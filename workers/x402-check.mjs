@@ -2,12 +2,18 @@ import { parseBareUrl, readBoundedJson, runX402Checks } from '../lib/x402-probe.
 import { protectionPath } from './listing-protection.mjs';
 
 export const x402CheckPath = '/tools/x402-check';
+const checkerUrl = 'https://phantompipe.com' + x402CheckPath;
 const listingServiceUrl = 'https://phantompipe.com/listing/';
+const exampleTarget = 'https://phantompipe.com/api/mpp/uk-new-companies';
+const example = {
+  get: `curl -sS '${checkerUrl}?url=${encodeURIComponent(exampleTarget)}'`,
+  post: `curl -sS '${checkerUrl}' -H 'Content-Type: application/json' -d '${JSON.stringify({ url: exampleTarget })}'`,
+};
 const problems = {
-  'method-not-allowed': [405, 'Method not allowed', 'Use POST with a JSON body.'],
+  'method-not-allowed': [405, 'Method not allowed', 'Use GET with a url query parameter or POST with a JSON body.'],
   'unsupported-media-type': [415, 'Unsupported media type', 'Use Content-Type: application/json.'],
   'invalid-body': [400, 'Invalid request body', 'Send a JSON object no larger than 4096 bytes.'],
-  'missing-url': [400, 'Missing URL', 'Send a nonempty URL string in the url field.'],
+  'missing-url': [400, 'Missing URL', 'Send a nonempty URL in the url query parameter or JSON field.'],
   'invalid-url': [400, 'Invalid URL', 'Enter a public HTTPS API URL up to 2048 characters, without credentials or a custom port.'],
   'unsafe-host': [400, 'Disallowed hostname', 'Use a public DNS hostname, not an IP address, local name, or reserved domain.'],
   'rate-limited': [429, 'Rate limit reached', 'The family is handling a few checks. Try again in a minute.'],
@@ -19,22 +25,30 @@ function problem(reason, headers) {
   return Response.json({
     type: 'https://phantompipe.com/docs/#x402-check-' + reason,
     title, status, detail, error: detail, listing_service_url: listingServiceUrl,
+    ...((reason === 'missing-url' || reason === 'method-not-allowed') ? { example } : {}),
   }, { status, headers: { 'Cache-Control': 'no-store', 'Content-Type': 'application/problem+json', ...headers } });
 }
 
 export async function handleX402Check(request, env, fetcher = fetch) {
-  if (request.method !== 'POST') return problem('method-not-allowed', { Allow: 'POST' });
-  if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-    return problem('unsupported-media-type');
+  let input;
+  if (request.method === 'GET') {
+    console.log({ x402_check_method: 'GET' });
+    input = new URL(request.url).searchParams.get('url');
+  } else if (request.method === 'POST') {
+    if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      return problem('unsupported-media-type');
+    }
+    let payload;
+    try {
+      payload = await readBoundedJson(request.body, 4096);
+    } catch {
+      return problem('invalid-body');
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return problem('invalid-body');
+    input = payload.url;
+  } else {
+    return problem('method-not-allowed', { Allow: 'GET, POST' });
   }
-  let payload;
-  try {
-    payload = await readBoundedJson(request.body, 4096);
-  } catch {
-    return problem('invalid-body');
-  }
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return problem('invalid-body');
-  let input = payload.url;
   if (typeof input !== 'string' || !input.trim()) return problem('missing-url');
   if (/^[^\s:/?#\\@]+(?::[0-9]+)?(?:[/?#]|$)/.test(input.trim())) {
     input = 'https://' + input.trim();
