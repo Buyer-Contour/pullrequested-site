@@ -3,13 +3,23 @@ import { evmPaywall } from '@x402/paywall/evm';
 const coinbaseConnector = 'TE({appName:window.x402.appName||"x402 Paywall"})';
 const coinbaseEoaConnector = 'TE({appName:window.x402.appName||"x402 Paywall",preference:"eoaOnly"})';
 
-const retryAccept = `<script>
+const retryPendingPayment = `async (input, init) => {
+  while (true) {
+    const response = await paymentFetch(input, init);
+    if (response.status !== 503 || (await response.clone().json().catch(() => null))?.error !== 'company_receipt_pending') return response;
+    const delay = Number(response.headers.get('Retry-After')) || 5;
+    await new Promise((resolve) => setTimeout(resolve, delay * 1000));
+  }
+}`;
+
+const retryAccept = (retryPending) => `<script>
 const paymentFetch = window.fetch.bind(window);
+const fetchWithPayment = ${retryPending ? retryPendingPayment : 'paymentFetch'};
 window.fetch = (input, init) => {
   const headers = new Headers(init?.headers);
   if (input === window.x402?.currentUrl && headers.has('PAYMENT-SIGNATURE')) {
     headers.set('Accept', 'text/html');
-    return paymentFetch(input, { ...init, headers });
+    return fetchWithPayment(input, { ...init, headers });
   }
   return paymentFetch(input, init);
 };
@@ -34,11 +44,11 @@ function htmlResponse(content, response) {
   return new Response(content, { status: response.status, headers });
 }
 
-export function renderCompanyPaywall(response, offer, quote) {
+export function renderCompanyPaywall(response, offer, quote, { retryPending = false } = {}) {
   const html = evmPaywall.generateHtml(offer.accepts[0], offer, { appName: 'Phantom Pipe', testnet: false });
   if (!html.includes(coinbaseConnector)) throw new Error('Unsupported x402 paywall template');
   const banner = quote ? `<p style="margin:0;padding:.75rem;text-align:center;background:#fff;color:#111">${escapeHtml(quote.line.replace(quote.weekly_cap_url, ''))}<a href="${quote.weekly_cap_url}">Weekly cap</a></p>` : '';
-  return htmlResponse(html.replace('</head>', () => retryAccept + '</head>')
+  return htmlResponse(html.replace('</head>', () => retryAccept(retryPending) + '</head>')
     .replace(coinbaseConnector, coinbaseEoaConnector)
     .replace('<body>', '<body><p style="margin:0;padding:.75rem;text-align:center;background:#fff;color:#111">Payment network: <strong>Base</strong></p>' + banner), response);
 }

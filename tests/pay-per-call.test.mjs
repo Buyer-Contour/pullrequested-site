@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { runInNewContext } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from '@x402/extensions/bazaar';
 import { Challenge, Credential, Receipt } from 'mppx';
@@ -23,6 +24,7 @@ import { packetToBytes } from 'viem/ens';
 import { privateKeyToAccount } from 'viem/accounts';
 import { Transaction } from 'viem/tempo';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
+import { listAuditBrief, listAuditUrl } from '../lib/payments/list-audit.mjs';
 import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { buildPackedIpData, uploadPackedIpData } from '../scripts/load-ip-lookup.mjs';
 import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
@@ -37,6 +39,7 @@ import { domainCheckDiscovery, domainCheckExample, domainCheckPath } from '../wo
 import { packageCheckDiscovery, packageCheckPath } from '../workers/package-check.mjs';
 import { fxLatestDiscovery, fxRateDiscovery, fxRatePath } from '../workers/fx-rate.mjs';
 import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath } from '../workers/ip-lookup.mjs';
+import { listAuditPath } from '../workers/list-audit.mjs';
 import { MetWeather, parseWeather, weatherDiscovery, weatherPath } from '../workers/weather.mjs';
 import site, { IpLookupData, UkCompanyResults } from '../workers/site.mjs';
 import { paymentState } from '../workers/payment-state.mjs';
@@ -7058,6 +7061,91 @@ test('name lookups debit a funded prepaid key once per normalized name and UTC d
   assert.equal(ens.name_type, 'ens');
   assert.equal(ens.resolver, ensResolver);
   assert.equal(ledger.get(accountKey).balanceUnits, '2000');
+});
+
+test('list audit offers Base x402 only and returns the settled transaction and intake without charging a retry', async (t) => {
+  const { env, request } = fixture();
+  env.CDP_API_KEY_ID = 'test-only';
+  env.CDP_API_KEY_SECRET = (await makeEd25519KeySecret()).secret;
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+  delete env.MPP_SECRET_KEY;
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const calls = [];
+  let inspections = 0;
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({
+    currentBlock: async () => '256',
+    inspect: async () => ++inspections === 1 ? { status: 'pending' } : { status: 'paid', hash: tx },
+  }));
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = String(input);
+    assert.equal(url, cdpFacilitatorUrl + (calls.length === 1 ? '/settle' : '/verify'));
+    calls.push(JSON.parse(init.body));
+    if (calls.length === 3) return Response.json({ isValid: false, invalidReason: 'insufficient_funds' });
+    if (calls.length === 2) return new Response(null, { status: 504 });
+    return Response.json({ isValid: true, payer: payer.address });
+  });
+  const challenge = await request(listAuditPath);
+  assert.equal(challenge.status, 402);
+  assert.equal(challenge.headers.get('WWW-Authenticate'), null);
+  const offer = JSON.parse(Buffer.from(challenge.headers.get('Payment-Required'), 'base64'));
+  assert.equal(offer.resource.url, origin + listAuditPath);
+  assert.equal(offer.accepts[0].amount, '750000');
+  assert.equal(offer.accepts[0].network, 'eip155:8453');
+  assert.equal(offer.accepts[0].asset, baseUsdc);
+  assert.equal(offer.accepts[0].payTo, basePayTo);
+  assertValidBazaar(offer.extensions.bazaar);
+  assert.equal((await challenge.json()).prepaid, undefined);
+  const browser = await request(listAuditPath, { headers: { Accept: 'text/html' } });
+  assert.equal(browser.status, 402);
+  const paywall = await browser.text();
+  assert.match(paywall, /Payment network: <strong>Base<\/strong>/);
+  for (const authorization of ['Bearer unsupported', 'Payment unsupported']) {
+    const denied = await request(listAuditPath, { headers: { Authorization: authorization } });
+    assert.equal(denied.status, 400);
+    assert.equal((await denied.json()).error, 'unsupported_payment_rail');
+  }
+  const underpaid = await request(listAuditPath, { headers: await signX402V2(payer, offer, 'a', '749999') });
+  assert.equal(underpaid.status, 400);
+  assert.equal(calls.length, 0);
+  const headers = await signX402V2(payer, offer, 'b', '750000');
+  const browserRequests = [];
+  const delays = [];
+  const window = {
+    x402: { currentUrl: origin + listAuditPath },
+    fetch: async (url, init) => {
+      const response = await request(new URL(url).pathname, init);
+      browserRequests.push([init.headers.get('Payment-Signature'), response.status]);
+      return response;
+    },
+  };
+  runInNewContext(paywall.match(/<script>\s*(const paymentFetch = [\s\S]*?)<\/script>/)[1], {
+    window, Headers, setTimeout: (resume, delay) => {
+      delays.push(delay);
+      resume();
+    },
+  });
+  const browserPaid = await window.fetch(window.x402.currentUrl, { headers });
+  const credential = new Headers(headers).get('Payment-Signature');
+  assert.deepEqual(browserRequests, [[credential, 503], [credential, 200]]);
+  assert.deepEqual(delays, [5000]);
+  assert.match(await browserPaid.text(), /Payment complete/);
+  const paid = await request(listAuditPath, { headers });
+  assert.equal(paid.status, 200);
+  const receipt = JSON.parse(Buffer.from(paid.headers.get('Payment-Response'), 'base64'));
+  assert.equal(receipt.transaction, tx);
+  const body = await paid.json();
+  assert.deepEqual(body, {
+    service_slug: 'list-audit', offer_url: listAuditUrl, brief: listAuditBrief, status: 'paid', channel: 'x402', payment_id: tx,
+  });
+  assert.deepEqual(calls[1].paymentPayload.extensions.bazaar, offer.extensions.bazaar);
+  const retry = await request(listAuditPath, { headers });
+  assert.deepEqual(await retry.json(), body);
+  assert.equal(calls.length, 2);
+  const unfunded = await request(listAuditPath, { headers: await signX402V2(payer, offer, 'c', '750000') });
+  assert.equal(unfunded.status, 402);
+  const error = await unfunded.json();
+  assert.equal(error.error, 'insufficient_base_usdc');
+  assert.equal(error.prepaid, undefined);
 });
 
 test('address lookups settle x402 through CDP after both chains are read and dedupe by address and UTC date', async (t) => {

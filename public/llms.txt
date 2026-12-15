@@ -37,7 +37,7 @@ GET a weekly-cap link below; POST its `create.body` to /api/prepaid/weekly-cap. 
 
 - [Full agent guide](/llms-full.txt)
 - [API and MCP docs](https://phantompipe.com/docs/)
-- [List audit](https://phantompipe.com/docs/list-audit/) · $0.75.
+- [List audit](https://phantompipe.com/docs/list-audit/) · $0.75 (MPP/x402).
 - [OpenAPI catalog](https://phantompipe.com/openapi.json)
 - [Routes, prices, and offers](https://phantompipe.com/offer.json)
 - [Free x402 checker](https://phantompipe.com/docs/#x402-check): GET `?url=` or POST JSON with `url` to `/tools/x402-check`.

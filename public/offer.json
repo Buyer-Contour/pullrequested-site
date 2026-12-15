@@ -840,7 +840,9 @@
         "deliverable": "We match one purchased new-company CSV of up to 2,000 rows against the registry by company number and report valid rows, out-of-scope rows with reasons, missed matches, and duplicates separately.",
         "page_url": "https://phantompipe.com/docs/list-audit/",
         "pay_url": "https://phantompipe.com/api/mpp/pay?product=list-audit&v=svc-list-audit",
-        "forward_to_human": "For $0.75 USD, Phantom Pipe matches one purchased new-company CSV (up to 2,000 rows) by company number against the registry and your filter. It returns valid rows, out-of-scope rows with reasons, missed matches, and duplicates separately, within 24 hours of payment and intake. Pay 0.75 OUSD via Tempo MPP and email the CSV, filter, and Tempo transaction hash to dane@phantompipe.com. For a US batch, confirm state and filter coverage before paying."
+        "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.75", "url": "https://phantompipe.com/api/mpp/list-audit" },
+        "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=list-audit",
+        "forward_to_human": "For $0.75 USD, Phantom Pipe matches one purchased new-company CSV (up to 2,000 rows) by company number against the registry and your filter. It returns valid rows, out-of-scope rows with reasons, missed matches, and duplicates separately, within 24 hours of payment and intake. Pay 0.75 OUSD via Tempo MPP or 0.75 USDC via Base x402, then email the CSV, filter, and payment transaction hash to dane@phantompipe.com. For a US batch, confirm state and filter coverage before paying."
       }
     ]
   },

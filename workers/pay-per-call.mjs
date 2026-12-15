@@ -320,7 +320,7 @@ async function charge(request, env, {
   sample = false, supportsSample = false, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
   oncePerOrder = false, perPayment = false,
   recoverX402 = false, replaySnapshot, perBlock = false, challengeMetadata,
-  allowPrepaid = true, allowCappedPrepaid = false, checkLookup, prepaidRetry,
+  allowPrepaid = true, allowCappedPrepaid = false, x402Only = false, checkLookup, prepaidRetry,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -350,6 +350,8 @@ async function charge(request, env, {
     if ((legacyX402 !== null && modernX402 !== null) || (authorization !== null && baseProof)) {
       return fail('use_one_payment_credential', 400);
     }
+    if (x402Only && authorization !== null) return fail('unsupported_payment_rail', 400);
+    if (x402Only && !x402Enabled) return fail('base_settlement_unavailable', 503);
     const terms = { scope, description, oncePerOrder, perPayment, perBlock, ...(exampleUrl && { docsExample: true }) };
     const bearer = /^Bearer(?:\s|$)/i.test(authorization ?? '');
     const keyHash = bearer ? await prepaidKeyHash(authorization) : null;
@@ -522,6 +524,13 @@ async function charge(request, env, {
         ? cdpSettlementInput(proof, x402Offer(resourceUrl, units, description, discovery, request.method), version)
         : undefined;
       return await settle(env, { ...terms, ...attribution, amount, result, proof, cdpRequest, filter, version, free: isFree });
+    }
+    if (x402Only) {
+      const offer = x402Offer(resourceUrl, units, description, discovery, request.method);
+      const response = json({ error: 'payment_required', ...offer.legacy, docs_url: docsUrl }, 402, {
+        'Payment-Required': offer.header, ...(browserPaywall && { Vary: 'Accept' }),
+      });
+      return browserPaywall ? browserPaywall(response, offer.v2) : response;
     }
     const { payment } = createPayment(env, pullOnly, !!discoveryOnly);
     const challenge = await payment.charge({

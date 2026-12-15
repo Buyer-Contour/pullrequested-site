@@ -125,7 +125,7 @@ test('the fixed-price catalog and agent discovery agree with the Tempo MPP produ
   assert.equal(catalog.delivery_hours_from_brief, 48);
   assert.equal(catalog.revisions_included, 1);
   assert.equal(catalog.refund_if_not_delivered, true);
-  for (const { id, name, price, deliverable, pay_url, page_url, forward_to_human, delivery_hours_from_brief } of catalog.services) {
+  for (const { id, name, price, deliverable, pay_url, page_url, forward_to_human, delivery_hours_from_brief, alternative_payment } of catalog.services) {
     const displayName = name.replaceAll('&', '&amp;');
     const displayPrice = '$' + (price.amount_minor / 100).toFixed(2);
     const siteOrder = id === 'x402-listing';
@@ -158,7 +158,13 @@ test('the fixed-price catalog and agent discovery agree with the Tempo MPP produ
         assert.ok(read('public/llms.txt').includes(`(${page_url})`));
         assert.ok(read('public/docs/index.html').includes(`href="${pagePath}"`));
         assert.ok(read('public/project-log/index.html').includes(`href="${pagePath}"`));
-        assert.doesNotMatch(pageHtml, /\b(?:Clay|Matthew)\b|checkout|x402/i);
+        assert.doesNotMatch(pageHtml, /\b(?:Clay|Matthew)\b|checkout/i);
+        assert.deepEqual(alternative_payment, {
+          protocol: 'x402', scheme: 'exact', network: 'eip155:8453', currency: 'USDC', amount: '0.75',
+          url: 'https://phantompipe.com/api/mpp/list-audit',
+        });
+        for (const html of [pageHtml, services]) assert.ok(html.includes(`href="${alternative_payment.url}"`));
+        assert.ok(llms.includes(`[0.75 USDC via Base x402](${alternative_payment.url})`));
       }
     }
   }
