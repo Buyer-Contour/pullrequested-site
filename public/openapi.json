@@ -839,6 +839,31 @@
       }
     },
     "/tools/x402-check": {
+      "get": {
+        "summary": "Check an x402 offer and estimate its Coinbase Bazaar days left",
+        "description": "Same check and rate limit as POST. Probes the bare HTTPS URL with an unauthenticated GET without following redirects. Does not pay or submit a listing.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "url",
+            "in": "query",
+            "required": true,
+            "description": "Public HTTPS API URL, encoded as a query parameter. The https:// prefix is optional.",
+            "schema": { "type": "string", "maxLength": 2048 },
+            "example": "https://phantompipe.com/api/mpp/uk-new-companies"
+          }
+        ],
+        "responses": {
+          "200": { "$ref": "#/paths/~1tools~1x402-check/post/responses/200" },
+          "400": {
+            "description": "Rejection type: missing-url, invalid-url, or unsafe-host. Missing URLs get example commands.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/X402CheckProblem" } }
+            }
+          },
+          "429": { "$ref": "#/paths/~1tools~1x402-check/post/responses/429" }
+        }
+      },
       "post": {
         "summary": "Check an x402 offer and estimate its Coinbase Bazaar days left",
         "description": "Probes the bare HTTPS URL with an unauthenticated GET, without following redirects. Does not pay or submit a listing.",
@@ -994,15 +1019,15 @@
             }
           },
           "400": {
-            "description": "Rejection type: invalid-body, missing-url, invalid-url, or unsafe-host.",
+            "description": "Rejection type: invalid-body, missing-url, invalid-url, or unsafe-host. Missing URLs get example commands.",
             "content": {
               "application/problem+json": { "schema": { "$ref": "#/components/schemas/X402CheckProblem" } }
             }
           },
           "405": {
-            "description": "Rejection type: method-not-allowed.",
+            "description": "Rejection type: method-not-allowed. Includes example commands.",
             "headers": {
-              "Allow": { "schema": { "type": "string", "const": "POST" } }
+              "Allow": { "schema": { "type": "string", "const": "GET, POST" } }
             },
             "content": {
               "application/problem+json": { "schema": { "$ref": "#/components/schemas/X402CheckProblem" } }
@@ -13231,6 +13256,15 @@
           "status": { "type": "integer" },
           "detail": { "type": "string" },
           "error": { "type": "string", "description": "Alias for detail." },
+          "example": {
+            "type": "object",
+            "description": "Copy-paste commands included for missing-url and method-not-allowed.",
+            "required": ["get", "post"],
+            "properties": {
+              "get": { "type": "string", "description": "curl command with the url query parameter." },
+              "post": { "type": "string", "description": "curl command with an application/json body." }
+            }
+          },
           "listing_service_url": { "type": "string", "format": "uri" }
         }
       },
