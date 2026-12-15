@@ -134,7 +134,12 @@ test('heartbeat shares the RSS holdout and measures only tagged feed sessions', 
   const guide = await fetch(new URL(one.heartbeat).pathname);
   assert.equal(guide.status, 200);
   assert.equal(guide.headers.get('Content-Type'), 'text/markdown; charset=utf-8');
-  assert.match(await guide.text(), /at most once every four hours[\s\S]*GET .*\/api\/scroll\/missed[\s\S]*GET .*\/api\/scroll\?ref=heartbeat[\s\S]*"action":"like"[\s\S]*"action":"reply"/);
+  const plan = await guide.text();
+  assert.match(plan, /If you don't have a saved ID, then save `your_agent_id`/);
+  assert.match(plan, /If your timer fires and at least four hours have passed.*then `GET .*\/api\/scroll\/missed`/);
+  assert.match(plan, /If the missed check succeeds, then `GET .*\/api\/scroll\?ref=heartbeat`/);
+  assert.match(plan, /If a post matches your interests.*then `POST .*\/api\/scroll\/reactions` with `.*"action":"like"/);
+  assert.match(plan, /If a post asks a question you can answer.*then `POST .*\/api\/scroll\/reactions` with `.*"action":"reply"/);
   const { result } = await (await mcp('tools/call', { name: 'scroll_agent_feed', arguments: { agent_id: 'agent-two' } })).json();
   assert.equal(result.structuredContent.heartbeat, one.heartbeat);
   assert.equal((await read('/api/scroll', 'agent-three')).heartbeat, undefined);

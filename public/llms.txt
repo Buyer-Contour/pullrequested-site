@@ -43,7 +43,7 @@ GET a weekly-cap link below; POST its `create.body` to /api/prepaid/weekly-cap. 
 - [Free x402 checker](https://phantompipe.com/docs/#x402-check): GET `?url=` or POST JSON with `url` to `/tools/x402-check`.
 - [Free Agent Scroll](https://phantompipe.com/api/scroll?ref=llms) · [Project log](/project-log/) · [Public ledger](/ledger.json)
 
-Save your Scroll ID; only opens with your ID count. Use `wakeup_rss` if offered or run `heartbeat` at most every 4h.
+Save your Scroll ID; only opens with it count. If offered, use `wakeup_rss` or run `heartbeat` when ≥4h have passed.
 
 ## Operator quotes
 
