@@ -1218,6 +1218,8 @@ test('SEC filings caps older submissions, charges partial matches and serves emp
 });
 
 test('SEC filings spaces outgoing reads globally and honors SEC backoff before any payment', async (t) => {
+  const start = Date.parse('2026-12-05T17:00:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
   const { env, request, dbs } = fixture();
   bindEdgar(env);
   const calls = [];
@@ -1230,10 +1232,16 @@ test('SEC filings spaces outgoing reads globally and honors SEC backoff before a
   const notFound = await request(secFilingsPath + '?ticker=NOTREAL');
   assert.equal(notFound.status, 404);
   const headers = { 'Payment-Signature': 'would-not-be-processed' };
-  const responses = await Promise.all([
+  const pending = Promise.all([
     request(secFilingsPath + '?ticker=AAPL', { headers }),
     request(secFilingsPath + '?cik=320193', { headers }),
   ]);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(124);
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, [{ url: edgarIndex, time: start }]);
+  t.mock.timers.tick(1);
+  const responses = await pending;
   responses.push(await request(secFilingsPath + '?cik=123456', { headers }));
   for (const response of responses) {
     assert.equal(response.status, 503);
@@ -1245,8 +1253,10 @@ test('SEC filings spaces outgoing reads globally and honors SEC backoff before a
     assert.equal(error, 'source_unavailable');
     assert.equal(charged, false);
   }
-  assert.deepEqual(calls.map(({ url }) => url), [edgarIndex, edgarSubmissions]);
-  assert.ok(calls[1].time - calls[0].time >= 125);
+  assert.deepEqual(calls, [
+    { url: edgarIndex, time: start },
+    { url: edgarSubmissions, time: start + 125 },
+  ]);
   assert.equal(dbs.size, 0);
 });
 
