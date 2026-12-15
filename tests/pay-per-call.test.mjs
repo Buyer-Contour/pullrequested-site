@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { runInNewContext } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from '@x402/extensions/bazaar';
 import { Challenge, Credential, Receipt } from 'mppx';
@@ -7060,14 +7061,18 @@ test('list audit offers Base x402 only and returns the settled transaction and i
   delete env.MPP_SECRET_KEY;
   const payer = privateKeyToAccount('0x' + '2'.repeat(64));
   const calls = [];
-  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256' }));
+  let inspections = 0;
+  t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({
+    currentBlock: async () => '256',
+    inspect: async () => ++inspections === 1 ? { status: 'pending' } : { status: 'paid', hash: tx },
+  }));
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = String(input);
     assert.equal(url, cdpFacilitatorUrl + (calls.length === 1 ? '/settle' : '/verify'));
     calls.push(JSON.parse(init.body));
     if (calls.length === 3) return Response.json({ isValid: false, invalidReason: 'insufficient_funds' });
-    return Response.json(calls.length === 1 ? { isValid: true, payer: payer.address } :
-      { success: true, transaction: tx, network: 'eip155:8453', payer: payer.address });
+    if (calls.length === 2) return new Response(null, { status: 504 });
+    return Response.json({ isValid: true, payer: payer.address });
   });
   const challenge = await request(listAuditPath);
   assert.equal(challenge.status, 402);
@@ -7082,7 +7087,8 @@ test('list audit offers Base x402 only and returns the settled transaction and i
   assert.equal((await challenge.json()).prepaid, undefined);
   const browser = await request(listAuditPath, { headers: { Accept: 'text/html' } });
   assert.equal(browser.status, 402);
-  assert.match(await browser.text(), /Payment network: <strong>Base<\/strong>/);
+  const paywall = await browser.text();
+  assert.match(paywall, /Payment network: <strong>Base<\/strong>/);
   for (const authorization of ['Bearer unsupported', 'Payment unsupported']) {
     const denied = await request(listAuditPath, { headers: { Authorization: authorization } });
     assert.equal(denied.status, 400);
@@ -7092,6 +7098,27 @@ test('list audit offers Base x402 only and returns the settled transaction and i
   assert.equal(underpaid.status, 400);
   assert.equal(calls.length, 0);
   const headers = await signX402V2(payer, offer, 'b', '750000');
+  const browserRequests = [];
+  const delays = [];
+  const window = {
+    x402: { currentUrl: origin + listAuditPath },
+    fetch: async (url, init) => {
+      const response = await request(new URL(url).pathname, init);
+      browserRequests.push([init.headers.get('Payment-Signature'), response.status]);
+      return response;
+    },
+  };
+  runInNewContext(paywall.match(/<script>\s*(const paymentFetch = [\s\S]*?)<\/script>/)[1], {
+    window, Headers, setTimeout: (resume, delay) => {
+      delays.push(delay);
+      resume();
+    },
+  });
+  const browserPaid = await window.fetch(window.x402.currentUrl, { headers });
+  const credential = new Headers(headers).get('Payment-Signature');
+  assert.deepEqual(browserRequests, [[credential, 503], [credential, 200]]);
+  assert.deepEqual(delays, [5000]);
+  assert.match(await browserPaid.text(), /Payment complete/);
   const paid = await request(listAuditPath, { headers });
   assert.equal(paid.status, 200);
   const receipt = JSON.parse(Buffer.from(paid.headers.get('Payment-Response'), 'base64'));

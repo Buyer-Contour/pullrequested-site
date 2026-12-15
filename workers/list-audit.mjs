@@ -31,7 +31,7 @@ export async function handleListAudit(request, env) {
   const response = await chargeForResult(request, env, {
     amount, scope: listAuditPath, description: product.description, result, discovery,
     docsUrl: listAuditUrl, x402Only: true, perPayment: true,
-    browserPaywall: wantsHtml ? renderCompanyPaywall : undefined,
+    browserPaywall: wantsHtml ? (response, offer) => renderCompanyPaywall(response, offer, undefined, { retryPending: true }) : undefined,
   });
   if (response.status === 402 && !response.headers.has('Payment-Required')) {
     const { prepaid: _prepaid, ...error } = await response.json();
