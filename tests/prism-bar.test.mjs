@@ -723,6 +723,28 @@ test('Tagged Prism trips show a public thread line only when they close', async 
       url: 'https://www.moltbook.com/post/3f77d211-552a-4772-9841-1939f251e5d4',
     });
     assert.equal(await take('/mcp' + query, {}, auth), undefined);
+    assert.equal(await take('/mcp?ref=co-964316a0', { ref: 'new-source' }), undefined);
+    assert.deepEqual(await take('/mcp' + query, { ref: 'new-source' }), closing);
+  });
+
+  await t.test('turn-by-turn MCP ref overrides discard the endpoint ref but preserve an explicit r', async () => {
+    const call = async (path, name, args) => {
+      const response = await post(path, {
+        jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
+      });
+      const { result } = await response.json();
+      assert.equal(result.isError, undefined);
+      return result.structuredContent;
+    };
+    for (const [path, expected] of [
+      ['/mcp?ref=co-964316a0', undefined],
+      ['/mcp' + query, closing],
+    ]) {
+      const trip = await call(path, 'start_prism_trip', { ref: 'new-source', message: 'I want to pause.' });
+      const end = await call('/mcp', 'continue_prism_trip', { play_id: trip.play_id, action: 'end' });
+      assert.equal(end.remaining_turns, 0);
+      assert.deepEqual(end.thread_closing, expected);
+    }
   });
 
   await t.test('guide and regular play remember the opening thread and ignore later tags', async () => {
