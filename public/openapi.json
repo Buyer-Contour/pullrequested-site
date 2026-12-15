@@ -1286,7 +1286,7 @@
         "summary": "Purchased new-company list audit offer",
         "responses": {
           "200": {
-            "description": "Audit scope, Tempo MPP payment link, and CSV intake instructions.",
+            "description": "Audit scope, Tempo MPP and Base x402 payment links, and CSV intake instructions.",
             "content": {
               "text/html": {
                 "schema": {
@@ -2585,7 +2585,7 @@
     "/api/mpp/pay": {
       "get": {
         "summary": "Request or settle a Tempo MPP charge",
-        "description": "Use either product (discovery only) or quote (challenge/settlement). Send a wallet-generated credential only to the final signed quote URL. No x402 support.",
+        "description": "Use either product (discovery only) or quote (challenge/settlement). Send a wallet-generated credential only to the final signed quote URL. For Base x402 on the list audit, use GET /api/mpp/list-audit instead.",
         "security": [
           {},
           {
@@ -2954,6 +2954,47 @@
           "503": {
             "$ref": "#/components/responses/PaymentUnavailable"
           }
+        }
+      }
+    },
+    "/api/mpp/list-audit": {
+      "get": {
+        "summary": "Pay 0.75 USDC on Base for a purchased new-company list audit",
+        "description": "Get the x402 challenge, then retry this URL with one payment credential. The receipt includes the Base transaction hash and CSV intake instructions. For Tempo MPP instead, use GET /api/mpp/pay?product=list-audit.",
+        "security": [{}, {"X402Credential": []}, {"X402LegacyCredential": []}],
+        "responses": {
+          "200": {
+            "description": "Settled Base payment. Browser clients requesting text/html get the receipt rendered as HTML.",
+            "headers": {
+              "Payment-Response": {"description": "Base64-encoded x402 v2 settlement receipt.", "schema": {"type": "string"}},
+              "X-Payment-Response": {"description": "Base64-encoded x402 v1 settlement receipt.", "schema": {"type": "string"}}
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["service_slug", "offer_url", "brief", "status", "channel", "payment_id"],
+                  "properties": {
+                    "service_slug": {"const": "list-audit"},
+                    "offer_url": {"const": "https://phantompipe.com/docs/list-audit/"},
+                    "brief": {"type": "string"},
+                    "status": {"const": "paid"},
+                    "channel": {"const": "x402"},
+                    "payment_id": {"type": "string", "pattern": "^0x[0-9a-fA-F]{64}$", "description": "Base transaction hash."}
+                  }
+                }
+              },
+              "text/html": {"schema": {"type": "string"}}
+            }
+          },
+          "400": {"description": "Invalid x402 credential, unsupported payment rail, or unexpected query parameters."},
+          "402": {
+            "description": "Payment required. Read the v2 requirements from Payment-Required or the v1 accepts array from the JSON body. Browser clients requesting text/html get a Base wallet paywall.",
+            "headers": {
+              "Payment-Required": {"description": "Base64-encoded exact Base USDC requirements (750000 atomic units) and Bazaar discovery metadata.", "schema": {"type": "string"}}
+            }
+          },
+          "503": {"description": "Base settlement is unavailable or a receipt is pending."}
         }
       }
     },

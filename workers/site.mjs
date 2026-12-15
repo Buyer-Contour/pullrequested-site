@@ -16,6 +16,7 @@ import { fxRateDescription, fxRateDiscovery, fxRatePath, handleFxRate } from './
 import { handleIpLookup, handleIpLookupData, ipLookupDataPath, ipLookupExample, ipLookupPath } from './ip-lookup.mjs';
 import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
+import { handleListAudit, listAuditPath } from './list-audit.mjs';
 import { inspectProtection } from './listing-protection-checks.mjs';
 import { handleProtection, pollProtection, protectionExampleUrl, protectionPath, ProtectionWatches } from './listing-protection.mjs';
 import { handleMcp } from './mcp.mjs';
@@ -270,6 +271,7 @@ const site = {
     if (pathname === buyerMapPath) return handleBuyerMap(request, env);
     if (pathname === listingCheckPath) return handleListingCheck(request, env, fetchForListingCheck);
     if (pathname === listingOrderPath) return handleListingOrder(request, env);
+    if (pathname === listAuditPath) return handleListAudit(request, env);
     if (pathname === protectionPath) return handleProtection(request, env);
     if (pathname.startsWith(protectionPath + '/')) return pollProtection(request, env, pathname.slice(protectionPath.length + 1));
     if (pathname === rivalsPath) return handleRivalChanges(request, env);

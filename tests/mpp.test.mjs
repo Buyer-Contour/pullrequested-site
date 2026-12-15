@@ -159,7 +159,7 @@ test('list-audit rejects card payment and returns audit intake and its Tempo tra
   assert.equal(body.service_slug, 'list-audit');
   assert.equal(body.payment_id, tx);
   assert.equal(body.offer_url, 'https://phantompipe.com/docs/list-audit/');
-  assert.match(body.brief, /CSV.*Tempo transaction hash.*dane@phantompipe.com/);
+  assert.match(body.brief, /CSV.*payment transaction hash.*dane@phantompipe.com/);
   assert.deepEqual(values.get(`paid/${body.quote_id}`), body);
 });
 

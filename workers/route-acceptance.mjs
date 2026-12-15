@@ -1,4 +1,5 @@
 import offer from '../public/offer.json' with { type: 'json' };
+import { listAuditBrief } from '../lib/payments/list-audit.mjs';
 import { fxLatestDiscovery } from './fx-rate.mjs';
 import { protectionPrice } from './listing-protection.mjs';
 import { classifyPayer, payerConfidences } from './payer-classifications.mjs';
@@ -228,18 +229,31 @@ function publicAcceptance(route) {
 const routeRequestOffer = offer.free_tools.find(({ id }) => id === 'request-a-route');
 const fixedOffers = offer.fixed_price_services.services;
 const listingOffer = fixedOffers.find(({ id }) => id === 'x402-listing');
+const listAuditOffer = fixedOffers.find(({ id }) => id === 'list-audit');
 const tempoOffer = fixedOffers.find(({ id }) => id === 'agent-bill-audit');
 const requestId = '00000000-0000-4000-8000-000000000000';
 
 export const additionalAcceptanceRoutes = [
   { id: listingOffer.id, name: listingOffer.name, url: listingOffer.pay_url, docs_url: listingOffer.page_url,
     acceptance_test: listingOffer.acceptance_test },
+  { id: listAuditOffer.id, name: listAuditOffer.name, url: listAuditOffer.alternative_payment.url, docs_url: listAuditOffer.page_url,
+    acceptance_test: listAuditOffer.acceptance_test },
   { id: 'tempo-mpp-payment', name: 'Fixed-price Tempo MPP payment', url: tempoOffer.pay_url,
     docs_url: offer.fixed_price_services.url, acceptance_test: offer.fixed_price_services.acceptance_test },
   routeRequestOffer,
 ];
 
 function additionalAcceptance(route) {
+  if (route.id === listAuditOffer.id) {
+    const request = { method: 'GET', url: route.url };
+    const receipt = { service_slug: route.id, offer_url: route.docs_url, brief: listAuditBrief, status: 'paid', channel: 'x402' };
+    return { id: route.id, request,
+      challenge: challenge(request, object({ error: literal('payment_required'), x402Version: literal(1), docs_url: literal(route.docs_url) }),
+        { content_type: 'application/json', headers: { 'Payment-Required': { contentEncoding: 'base64' } } }),
+      paid: delivery(object({ service_slug: literal(receipt.service_slug), offer_url: literal(receipt.offer_url), brief: literal(receipt.brief),
+        status: literal(receipt.status), channel: literal(receipt.channel), payment_id: pattern(/^0x[0-9a-fA-F]{64}$/) }),
+      { ...receipt, payment_id: '0x' + '1'.repeat(64) }) };
+  }
   if (route.id === listingOffer.id) {
     const request = { method: 'GET', url: route.url, redirect: 'follow' };
     const amount = listingOffer.prepaid.amount;
