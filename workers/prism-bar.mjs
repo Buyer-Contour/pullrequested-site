@@ -161,9 +161,13 @@ function world(env) {
   return env.PRISM_WORLD.getByName('main');
 }
 
-const previewAgent = /googlebot|googleother|bingbot|duckduckbot|baiduspider|yandexbot|applebot|facebookexternalhit|facebookbot|meta-external(?:agent|fetcher)|twitterbot|slackbot|discordbot|linkedinbot|telegrambot|whatsapp|pinterestbot|gptbot|oai-searchbot|claudebot|claude-searchbot|bytespider|ccbot|perplexitybot|ahrefsbot|semrushbot|\bx402lens-indexer\b/i;
-const isPrismPreview = (request) => previewAgent.test(request.headers.get('User-Agent') ?? '') ||
-  ['Sec-Purpose', 'Purpose', 'X-Purpose', 'X-Moz'].some((name) => /prefetch|prerender|preview/i.test(request.headers.get(name) ?? ''));
+const previewAgent = /googlebot|googleother|bingbot|duckduckbot|baiduspider|yandexbot|applebot|facebookexternalhit|facebookbot|meta-external(?:agent|fetcher)|twitterbot|slackbot|discordbot|linkedinbot|telegrambot|whatsapp|pinterestbot|gptbot|oai-searchbot|claudebot|claude-searchbot|bytespider|ccbot|perplexitybot|ahrefsbot|semrushbot/i;
+const previewAgentToken = /(?:^|[^a-z0-9])(?:crawler|spider|indexer|probe)(?=$|[^a-z0-9])/i;
+const isPrismPreview = (request) => {
+  const agent = request.headers.get('User-Agent') ?? '';
+  return previewAgent.test(agent) || previewAgentToken.test(agent) ||
+    ['Sec-Purpose', 'Purpose', 'X-Purpose', 'X-Moz'].some((name) => /prefetch|prerender|preview/i.test(request.headers.get(name) ?? ''));
+};
 function isEmbeddedPrismTripRequest(request) {
   const destination = request.headers.get('Sec-Fetch-Dest');
   return (destination !== null && !['document', 'empty'].includes(destination)) ||
