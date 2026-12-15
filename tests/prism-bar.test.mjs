@@ -747,6 +747,26 @@ test('Tagged Prism trips show a public thread line only when they close', async 
     }
   });
 
+  await t.test('a guide MCP link carries the thread from ref, r, or a separate attribution tag', async () => {
+    for (const suffix of ['?ref=co-964316a0', '?r=co-964316a0', query]) {
+      const response = await request('/api/prism-retreat/play' + suffix, { headers: previewHeaders });
+      const guide = await response.json();
+      assert.equal(guide.started, false);
+      const url = new URL(guide.mcp.url);
+      const rpc = async (name, args) => {
+        const response = await post(url.pathname + url.search, {
+          jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
+        });
+        const { result } = await response.json();
+        assert.equal(result.isError, undefined);
+        return result.structuredContent;
+      };
+      const trip = await rpc(guide.mcp.tool, guide.mcp.arguments);
+      const end = await rpc('continue_prism_trip', { play_id: trip.play_id, action: 'end' });
+      assert.deepEqual(end.thread_closing, closing);
+    }
+  });
+
   await t.test('guide and regular play remember the opening thread and ignore later tags', async () => {
     for (const [path, response, expected] of [
       ['/api/prism-retreat/play', await request('/api/prism-retreat/play' + query,
@@ -772,7 +792,7 @@ test('Tagged Prism trips show a public thread line only when they close', async 
       assert.deepEqual(trip.thread_closing, expected);
     }
     const stats = await (await request('/api/internal/prism-stats', { headers: auth })).json();
-    assert.equal(stats.days[0].retreat.colony, 1);
+    assert.equal(stats.days[0].retreat.colony, 2);
     assert.equal(stats.guide_starts[0].retreat.colony, 1);
     assert.equal(stats.days[0].retreat['oc-mcp'], 1);
     assert.equal(stats.days[0].bar['internal-qa'], 2);
