@@ -116,6 +116,8 @@ const pages = new Map([
   ['/', '/index.html'],
   ['/docs', '/docs/index.html'],
   ['/docs/', '/docs/index.html'],
+  ['/docs/list-audit', '/docs/list-audit/index.html'],
+  ['/docs/list-audit/', '/docs/list-audit/index.html'],
   ['/quote', '/quote/index.html'],
   ['/quote/', '/quote/index.html'],
   ['/lab-notes', '/lab-notes/index.html'],
@@ -203,7 +205,7 @@ async function taggedDiscovery(response, headers, url) {
     return Response.json(offer, { status: response.status, headers });
   }
   const text = await response.text();
-  const links = /https:\/\/phantompipe\.com\/(?:quote\/?|offer\.json|services\/|agent-bill-audit\/|scraper-parser\/|listing\/)?(?=[\s)]|$)|\/llms-full\.txt(?=\))/g;
+  const links = /https:\/\/phantompipe\.com\/(?:quote\/?|offer\.json|services\/|agent-bill-audit\/|scraper-parser\/|listing\/|docs\/list-audit\/)?(?=[\s)]|$)|\/llms-full\.txt(?=\))/g;
   return new Response(text.replace(links, (link) => withVariant(link, url)), { status: response.status, headers });
 }
 

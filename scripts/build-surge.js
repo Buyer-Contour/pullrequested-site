@@ -23,6 +23,7 @@ function buildSurge({ siteUrl, recipient, output }) {
   const projectLogUrl = new URL('/project-log/', site).href;
   const servicesUrl = new URL('/services/', site).href;
   const auditUrl = new URL('/agent-bill-audit/', site).href;
+  const listAuditUrl = new URL('/docs/list-audit/', site).href;
   const scraperUrl = new URL('/scraper-parser/', site).href;
   const listingUrl = new URL('/listing/', site).href;
   const receiptsUrl = new URL(offer.receipts_url, site).href;
@@ -81,6 +82,7 @@ function buildSurge({ siteUrl, recipient, output }) {
     .replaceAll(offer.url + 'quote', quoteUrl)
     .replace(offer.url + 'services/', servicesUrl)
     .replace(offer.url + 'agent-bill-audit/', auditUrl)
+    .replace(offer.url + 'docs/list-audit/', listAuditUrl)
     .replace(offer.url + 'scraper-parser/', scraperUrl)
     .replace(offer.url + 'listing/', listingUrl)
     .replace(offer.url + 'receipts/', receiptsUrl)
@@ -88,12 +90,15 @@ function buildSurge({ siteUrl, recipient, output }) {
     .replaceAll(offer.url + 'project-log/', projectLogUrl)
     .replace('(' + offer.url + ')', '(' + site.href + ')');
   write('llms-full.txt', llms);
-  write('llms.txt', read('llms.txt').replaceAll(offer.url + 'offer.json', new URL('/offer.json', site).href));
+  write('llms.txt', read('llms.txt')
+    .replaceAll(offer.url + 'offer.json', new URL('/offer.json', site).href)
+    .replace(offer.url + 'docs/list-audit/', listAuditUrl));
   write('robots.txt', read('robots.txt').replace(offer.url, site.href));
   write('sitemap.xml', read('sitemap.xml')
     .replace(offer.url + 'quote', quoteUrl)
     .replace(offer.url + 'services/', servicesUrl)
     .replace(offer.url + 'agent-bill-audit/', auditUrl)
+    .replace(offer.url + 'docs/list-audit/', listAuditUrl)
     .replace(offer.url + 'scraper-parser/', scraperUrl)
     .replace(offer.url + 'listing/', listingUrl)
     .replace(offer.url + 'receipts/', receiptsUrl)

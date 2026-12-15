@@ -114,6 +114,7 @@ test('fixed-price service products redirect to signed Tempo MPP quotes and issue
     ['agent-bill-audit', 75, '750000'],
     ['scraper-parser', 225, '2250000'],
     ['icp-lead-list', 540, '5400000'],
+    ['list-audit', 75, '750000'],
   ]) {
     const response = await handler(new Request(new URL(`${mppPath}?product=${slug}&v=svc-${slug}`, origin)));
     assert.equal(response.status, 303);
@@ -132,6 +133,34 @@ test('fixed-price service products redirect to signed Tempo MPP quotes and issue
     assert.equal(challenge.request.methodDetails.chainId, 4217);
   }
   assert.equal(values.size, 0);
+});
+
+test('list-audit rejects card payment and returns audit intake and its Tempo transaction after settlement', async () => {
+  const { store, values } = setup();
+  const handlers = createPaymentHandlers({
+    store, origin, signingSecret,
+    mppRail: {
+      verify: async () => {},
+      settle: async () => ({ transaction: tx, header: 'signed-receipt' }),
+    },
+  });
+  const opened = await handlers.mpp(new Request(new URL(`${mppPath}?product=list-audit&v=svc-list-audit`, origin)));
+  assert.equal(opened.status, 303);
+  const signed = new URL(opened.headers.get('Location'), origin);
+  const token = signed.searchParams.get('quote');
+  const card = await handlers.pay(new Request(new URL(`/api/pay?quote=${token}`, origin)));
+  assert.equal(card.status, 422);
+  assert.deepEqual(await card.json(), { error: 'quote_requires_tempo_mpp' });
+  const paid = await handlers.mpp(request(token, 'Payment test'));
+  assert.equal(paid.status, 200);
+  assert.equal(paid.headers.get('Payment-Receipt'), 'signed-receipt');
+  const body = await paid.json();
+  assert.equal(body.channel, 'mpp');
+  assert.equal(body.service_slug, 'list-audit');
+  assert.equal(body.payment_id, tx);
+  assert.equal(body.offer_url, 'https://phantompipe.com/docs/list-audit/');
+  assert.match(body.brief, /CSV.*Tempo transaction hash.*dane@phantompipe.com/);
+  assert.deepEqual(values.get(`paid/${body.quote_id}`), body);
 });
 
 test('the Tempo catalog item and acceptance request lead to a payable 402', async () => {
