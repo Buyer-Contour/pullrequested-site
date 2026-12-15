@@ -10,6 +10,7 @@ const field = $('play-message');
 const send = $('play-send');
 const status = $('play-status');
 const transcript = $('play-transcript');
+const closing = $('play-thread-closing');
 let play;
 
 async function takeTurn(input) {
@@ -46,6 +47,15 @@ async function takeTurn(input) {
       turn.append(label, you, resident);
       return turn;
     }));
+    closing.replaceChildren();
+    closing.hidden = !play.thread_closing;
+    if (play.thread_closing) {
+      const { label, line, attribution, url } = play.thread_closing;
+      const link = document.createElement('a');
+      link.href = url;
+      link.textContent = '@' + attribution;
+      closing.append(`${label} “${line}” — `, link);
+    }
     field.value = '';
     const remaining = play.remaining_turns;
     form.hidden = !remaining;

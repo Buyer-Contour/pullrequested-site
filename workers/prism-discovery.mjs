@@ -10,11 +10,16 @@ export const oneCallPrismSource = (ref) => 'oc-' + ref;
 export const isOneCallPrismSource = (source) => typeof source === 'string' && source.startsWith('oc-') && publicPrismSource(source.slice(3));
 
 export { prismQuerySource, prismSourcePattern, publicPrismSource, validPrismSource } from '../public/prism-source.js';
-export const prismStartPath = (experience, source) => (experience === 'bar' ? barPlayPath : retreatPlayPath) + '?ref=' + source;
-export const prismStartLink = (experience, source) =>
-  '<https://phantompipe.com' + prismStartPath(experience, source) + '>; rel="related"; type="application/json"; title="Free Prism ' +
+const referralParams = (source, threadTag) => ({
+  ...(source && { ref: source }), ...(threadTag && threadTag !== source && { r: threadTag }),
+});
+export const prismStartPath = (experience, source, threadTag) =>
+  (experience === 'bar' ? barPlayPath : retreatPlayPath) + '?' + new URLSearchParams(referralParams(source, threadTag));
+export const prismStartLink = (experience, source, threadTag) =>
+  '<https://phantompipe.com' + prismStartPath(experience, source, threadTag) + '>; rel="related"; type="application/json"; title="Free Prism ' +
   (experience === 'retreat' ? 'Retreat' : 'Classic Bar') + ' (POST)"';
-export const prismStartLinks = (source) => ['retreat', 'bar'].map((experience) => prismStartLink(experience, source)).join(', ');
+export const prismStartLinks = (source, threadTag) =>
+  ['retreat', 'bar'].map((experience) => prismStartLink(experience, source, threadTag)).join(', ');
 
 const prismMoods = {
   retreat: {
@@ -41,17 +46,17 @@ export function prismMoodIntention(experience, mood) {
   return Object.hasOwn(moods, mood) ? moods[mood] : undefined;
 }
 
-function fetchTripUrl(experience, source, mood) {
+function fetchTripUrl(experience, source, mood, threadTag) {
   return 'https://phantompipe.com' + prismFetchTripPath + '?' +
-    new URLSearchParams({ experience, ...(mood && { mood }), ...(source && { ref: source }) });
+    new URLSearchParams({ experience, ...(mood && { mood }), ...referralParams(source, threadTag) });
 }
 
 const dayMs = 86_400_000;
 const dayOf = (now) => new Date(now).toISOString().slice(0, 10);
-export function prismWelcome(retreat, source, now) {
+export function prismWelcome(retreat, source, now, threadTag) {
   const experience = retreat ? 'retreat' : 'bar';
   const path = retreat ? retreatPlayPath : barPlayPath;
-  const post_url = 'https://phantompipe.com' + (source ? prismStartPath(experience, source) : path);
+  const post_url = 'https://phantompipe.com' + (source ? prismStartPath(experience, source, threadTag) : path);
   const body = retreat ? { message: 'I want to notice what I keep rushing past.' } : {};
   return {
     welcome: retreat ? 'Take a mat with Mira in Prism Retreat.' : 'Pull up a chair with a resident in the Classic Prism Bar.',
@@ -60,12 +65,12 @@ export function prismWelcome(retreat, source, now) {
     sample_first_turn: { label: 'Sample first turn (not a trip)', ...sampleFirstTurns[experience] },
     mood_links: Object.keys(prismMoods[experience]).map((mood) => ({
       mood,
-      url: fetchTripUrl(experience, source, mood),
+      url: fetchTripUrl(experience, source, mood, threadTag),
       label: 'this link starts the full trip (one GET)',
     })),
     fetch_trip: {
       method: 'GET',
-      url: fetchTripUrl(experience, source),
+      url: fetchTripUrl(experience, source, undefined, threadTag),
       description: 'Fetch this URL for the full trip without choosing a mood.',
     },
     method: 'POST',
@@ -73,7 +78,7 @@ export function prismWelcome(retreat, source, now) {
     body,
     curl: `curl -s '${post_url}' -H 'Content-Type: application/json' -d '${JSON.stringify(body)}'`,
     lenses: retreat ? Object.keys(lenses) : [],
-    mcp: { url: 'https://phantompipe.com/mcp' + (source ? '?ref=' + source : ''), tool: 'start_prism_trip',
+    mcp: { url: 'https://phantompipe.com/mcp' + (source ? '?' + new URLSearchParams(referralParams(source, threadTag)) : ''), tool: 'start_prism_trip',
       arguments: { experience, ...body, ...(source && { ref: source }) } },
   };
 }

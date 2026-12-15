@@ -1,3 +1,5 @@
+import { prismQueryThread } from './prism-threads.js';
+
 export const prismSourcePattern = '^[a-z0-9-]{1,40}$';
 const sourcePattern = new RegExp(prismSourcePattern);
 export const validPrismSource = (ref) => typeof ref === 'string' && sourcePattern.test(ref) && !/\s/.test(ref);
@@ -13,6 +15,11 @@ function sourceEntry(params) {
 export const prismQuerySource = (params) => sourceEntry(params)?.[1];
 
 export function prismSourceQuery(search) {
-  const entry = sourceEntry(new URLSearchParams(search));
-  return entry ? '?' + new URLSearchParams([entry]) : '';
+  const params = new URLSearchParams(search);
+  const entry = sourceEntry(params);
+  if (!entry) return '';
+  const thread = prismQueryThread(params);
+  const forwarded = new URLSearchParams([entry]);
+  if (thread && thread !== entry[1]) forwarded.append('r', thread);
+  return '?' + forwarded;
 }
