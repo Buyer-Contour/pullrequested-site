@@ -594,31 +594,65 @@ test('Eligible guide GETs start one real turn and preserve attribution without c
   assert.deepEqual(stats.visits[0], { day: '2026-12-07', retreat: {}, bar: { 'co-bar': 5 } });
 });
 
-test('The x402lens indexer receives a preview without starting a guide or full trip', async () => {
+test('Bounded crawler UA tokens receive previews without starting a guide or full trip', async () => {
   let modelCalls = 0;
   const { env, values } = capybaraEnv({ now: start }, { run: () => { modelCalls++; } });
   env.LEDGER_EXPORT_TOKEN = 'local-test-token';
   const request = (path, headers) => site.fetch(new Request('https://phantompipe.com' + path, { headers }), env);
-  const headers = {
-    'User-Agent': 'x402lens-indexer/1.0 (+https://x402lens.com/methodology)',
-    'Sec-Fetch-Mode': 'cors',
-  };
-  for (const experience of ['bar', 'retreat']) {
-    const guide = await request('/api/prism-' + experience + '/play', headers);
-    assert.equal(guide.status, 200);
-    const body = await guide.json();
-    assert.equal(body.started, false);
-    assert.equal(body.play_id, undefined);
+  for (const agent of [
+    'x402lens-indexer/1.0 (+https://x402lens.com/methodology)',
+    'agents-trust-probe/1',
+    'Catalog_CRAWLER/2.0',
+    'Discovery (Spider)',
+    'Indexer',
+  ]) {
+    const headers = { 'User-Agent': agent, 'Sec-Fetch-Mode': 'cors' };
+    for (const experience of ['bar', 'retreat']) {
+      const guide = await request('/api/prism-' + experience + '/play', headers);
+      assert.equal(guide.status, 200);
+      const body = await guide.json();
+      assert.equal(body.started, false, agent);
+      assert.equal(body.play_id, undefined);
+    }
+    const fullTrip = await request('/prism/trip', headers);
+    assert.equal(fullTrip.status, 200);
+    assert.match(await fullTrip.text(), /did not start a trip/, agent);
   }
-  const fullTrip = await request('/prism/trip', headers);
-  assert.equal(fullTrip.status, 200);
-  assert.match(await fullTrip.text(), /did not start a trip/);
   assert.equal(modelCalls, 0);
   assert.equal(values.has('prism-fetch-limit'), false);
   const stats = await (await request('/api/internal/prism-stats', { Authorization: 'Bearer local-test-token' })).json();
   const empty = { day: '2026-12-07', retreat: {}, bar: {} };
   assert.deepEqual(stats.days[0], empty);
   assert.deepEqual(stats.guide_starts[0], empty);
+});
+
+test('Ordinary fetch and guest agent UAs still start guide and full trips', async (t) => {
+  const clients = [
+    { 'User-Agent': 'node', 'Sec-Fetch-Mode': 'cors' },
+    { 'User-Agent': 'curl/8.11.1' },
+    { 'User-Agent': 'python-requests/2.32.3' },
+    { 'User-Agent': 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; Claude-User/1.0; +https://www.anthropic.com/' },
+    { 'User-Agent': 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot' },
+    { 'User-Agent': 'ProbeClient/1.0 (Spiderling, IndexerClient, CrawlerClient)' },
+  ];
+  for (const headers of clients) {
+    await t.test(headers['User-Agent'], async () => {
+      const { env } = capybaraEnv({ now: start }, { run: () => ({
+        choices: [{ message: { content: 'A lantern lights the doorway.' } }],
+      }) });
+      const request = (path) => site.fetch(new Request('https://phantompipe.com' + path, { headers }), env);
+      for (const experience of ['bar', 'retreat']) {
+        const guide = await request('/api/prism-' + experience + '/play');
+        assert.equal(guide.status, 200);
+        const body = await guide.json();
+        assert.equal(body.started, true);
+        assert.ok(body.play_id);
+      }
+      const trip = await request('/prism/trip?mood=rain');
+      assert.equal(trip.status, 200);
+      assert.equal(((await trip.text()).match(/^Visitor: /gm) ?? []).length, 5);
+    });
+  }
 });
 
 test('Guide starts share fetch-trip IP and daily source caps and fall back to the guide', async (t) => {
