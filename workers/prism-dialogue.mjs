@@ -4,6 +4,7 @@ import { recordLensOutcome, recordLensStart } from './prism-experiment.mjs';
 import { integrationShifts, retreatIntegrationFile } from './prism-integration.mjs';
 import { assignRetreatLens, guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPresenceReply, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
 import { prismSceneChanges } from './prism-scene.mjs';
+import { prismThread } from '../public/prism-threads.js';
 
 const sessionMs = 15 * 60_000;
 const playsPerDay = 200;
@@ -269,7 +270,7 @@ const oneCallScript = {
   ],
 };
 
-export async function playOneCallPrism(kv, ai, { experience, intention, startSource, deadline }, now) {
+export async function playOneCallPrism(kv, ai, { experience, intention, startSource, threadTag, deadline }, now) {
   const retreat = experience === 'retreat';
   const script = oneCallScript[experience];
   const modelDeadline = Math.min(Date.now() + 18_000, deadline - 1000);
@@ -278,7 +279,7 @@ export async function playOneCallPrism(kv, ai, { experience, intention, startSou
     const timeout = Math.max(0, Math.min(4000, modelDeadline - Date.now()));
     result = await play(kv, ai, {
       message: index === 0 ? intention ?? line : line,
-      ...(index === 0 ? { startSource } : { play_id: result.play_id }),
+      ...(index === 0 ? { startSource, threadTag } : { play_id: result.play_id }),
     }, now, timeout, retreat, true);
     if (result.status !== 200) return result;
     if (index === 0) returnToken = result.return_token;
@@ -318,6 +319,11 @@ function recordExitRating(kv, play, rating) {
   play.rated = true;
 }
 
+function threadClosing(play) {
+  const thread = prismThread(play.threadTag);
+  return thread ? { thread_closing: { label: 'From the thread you came from:', ...thread } } : {};
+}
+
 function saveTurn(kv, id, play, retreat, remaining, now, rating, returnToken) {
   const startToken = play.lensAssignment && play.turns.length === 1 ?
     recordLensStart(kv, now, play.lens, play.lensAssignment, play.startSource, returnToken) : undefined;
@@ -332,7 +338,7 @@ function saveTurn(kv, id, play, retreat, remaining, now, rating, returnToken) {
     recordExitRating(kv, play, rating);
   }
   kv.put(playKey(id), play);
-  const result = receipt(id, play, retreat, remaining);
+  const result = { ...receipt(id, play, retreat, remaining), ...(!remaining && threadClosing(play)) };
   if (startToken) result.return_token = startToken;
   if (parsed) {
     result.integration_file = retreatIntegrationFile(play, now, parsed);
@@ -366,7 +372,7 @@ function carryRetreat(kv, id, play, message, now, rating) {
   return { ...receipt(id, play, true, 0), integration_file };
 }
 
-async function play(kv, ai, { play_id, message, resident, lens, visibility, action, rating, return_token, startSource }, now, timeout, retreat, fillTimeout = false) {
+async function play(kv, ai, { play_id, message, resident, lens, visibility, action, rating, return_token, startSource, threadTag }, now, timeout, retreat, fillTimeout = false) {
   const latest = retreat && typeof message === 'string' ? message.trim() : tidy(message);
   const limit = retreat && play_id !== undefined ? streamLimit : 280;
   if (message !== undefined && (!latest || [...message].length > limit)) return { status: 400, error: 'invalid_message' };
@@ -406,7 +412,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
       play.ended = true;
       recordExitRating(kv, play, rating);
       kv.put(playKey(id), play);
-      return receipt(id, play, retreat, 0);
+      return { ...receipt(id, play, retreat, 0), ...threadClosing(play) };
     }
   } else {
     if (resident !== undefined && (typeof resident !== 'string' || !Object.hasOwn(residents, resident))) {
@@ -418,6 +424,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
     const seat = reservePrismPlay(kv, now, { resident, lens: retreat ? lens ?? assignRetreatLens() : undefined, visibility });
     if (!seat) return { status: 429, error: 'play_budget_exhausted' };
     ({ id, play } = seat);
+    if (startSource !== 'internal-qa' && prismThread(threadTag)) play.threadTag = threadTag;
     if (retreat) {
       play.lensAssignment = lens === undefined ? 'assigned' : 'chosen';
       if (startSource !== undefined) play.startSource = startSource;

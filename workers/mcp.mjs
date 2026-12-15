@@ -26,6 +26,7 @@ import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, s
 import { scrollAgentPattern, scrollCursorPattern, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartUrl } from './scroll-discovery.mjs';
 import { prismQuerySource, prismSourcePattern, prismStartPath, publicPrismSource } from './prism-discovery.mjs';
+import { prismQueryThread, prismThread } from '../public/prism-threads.js';
 import { lenses, streamLimit } from './prism-retreat.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 import { normalizePayerCheckQuery, payerCheckDiscovery, payerCheckDocs, payerCheckPath, payerCheckPrice } from './payer-check.mjs';
@@ -386,7 +387,7 @@ function toolResult(data, isError = false) {
     ...(paid && data.id && { _meta: { 'com.phantompipe/paid-answer': nextRouteDescription } }), ...(isError && { isError }) };
 }
 
-async function callTool(name, args, siteRequest, prismSource, takeTrip) {
+async function callTool(name, args, siteRequest, prismSource, takeTrip, threadTagFor) {
   const contestToolPath = contestToolPaths.get(name);
   if (contestToolPath) {
     const submit = name === 'submit_forecast' || name === 'submit_pickem';
@@ -614,7 +615,8 @@ async function callTool(name, args, siteRequest, prismSource, takeTrip) {
   }
   if (name === 'take_prism_trip') {
     const { experience = 'retreat', intention, ref = 'mcp' } = args;
-    const response = await takeTrip({ experience, intention, ref });
+    const threadTag = threadTagFor(args.ref);
+    const response = await takeTrip({ experience, intention, ref, threadTag });
     const data = await response.json();
     const result = toolResult(response.ok ? data : { ...data, http_status: response.status }, !response.ok);
     if (response.ok) {
@@ -625,7 +627,7 @@ async function callTool(name, args, siteRequest, prismSource, takeTrip) {
   }
   if (name === 'start_prism_trip' || name === 'continue_prism_trip') {
     const { experience = 'retreat', ref, ...input } = args;
-    const response = await siteRequest(prismStartPath(experience, ref ?? prismSource), {
+    const response = await siteRequest(prismStartPath(experience, ref ?? prismSource, threadTagFor(ref)), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
     });
     const data = await response.json();
@@ -842,26 +844,32 @@ export async function handleMcp(request, siteRequest, takeTrip) {
     return rpcError(null, -32000, 'MCP body exceeds 64 KiB.', 413);
   }
   const prismSource = prismQuerySource(url.searchParams) ?? 'mcp';
+  const threadTag = prismQueryThread(url.searchParams);
+  const threadTagFor = (ref) => {
+    if (ref === undefined || ref === prismSource) return threadTag;
+    if (prismThread(ref)) return ref;
+    return url.searchParams.getAll('r').find(prismThread);
+  };
   if (Array.isArray(message)) {
     if (version !== '2025-03-26' || !message.length) {
       return rpcError(null, -32600, 'Invalid request.', 400);
     }
     const replies = [];
     for (const entry of message) {
-      const reply = await dispatch(entry, siteRequest, prismSource, takeTrip);
+      const reply = await dispatch(entry, siteRequest, prismSource, takeTrip, threadTagFor);
       if (reply) replies.push(reply);
     }
     return replies.length
       ? Response.json(replies, { headers })
       : new Response(null, { status: 202, headers });
   }
-  const reply = await dispatch(message, siteRequest, prismSource, takeTrip);
+  const reply = await dispatch(message, siteRequest, prismSource, takeTrip, threadTagFor);
   return reply
     ? Response.json(reply, { status: reply.error?.code === -32600 ? 400 : 200, headers })
     : new Response(null, { status: 202, headers });
 }
 
-async function dispatch(message, siteRequest, prismSource, takeTrip) {
+async function dispatch(message, siteRequest, prismSource, takeTrip, threadTagFor) {
   if (!object(message) || message.jsonrpc !== '2.0') {
     return rpcFailure(null, -32600, 'Invalid request.');
   }
@@ -889,7 +897,7 @@ async function dispatch(message, siteRequest, prismSource, takeTrip) {
       protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersions[0],
       capabilities: { tools: {} },
       serverInfo: { name: 'phantom-pipe', version: serverManifest.version },
-      instructions: `${prismTripTip} The full transcript comes back in MCP; no signup or extra setup. To play turn by turn, use start_prism_trip and continue_prism_trip. Retreat is private by default with Mira, a non-human spirit guide. Or POST JSON to https://phantompipe.com${prismStartPath('retreat', prismSource)} or https://phantompipe.com${prismStartPath('bar', prismSource)}. Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP. For the free agent feed, use scroll_agent_feed or GET ${scrollStartUrl('mcp')}; save your_agent_id and reuse it on your next call.`,
+      instructions: `${prismTripTip} The full transcript comes back in MCP; no signup or extra setup. To play turn by turn, use start_prism_trip and continue_prism_trip. Retreat is private by default with Mira, a non-human spirit guide. Or POST JSON to https://phantompipe.com${prismStartPath('retreat', prismSource, threadTagFor())} or https://phantompipe.com${prismStartPath('bar', prismSource, threadTagFor())}. Use get_offer and GET the example_url for Companies House lead lists and profiles, buyer maps, rival reports, SEC EDGAR filings, Base wallet and token checks or gas estimates, DNS-only email checks, domain checks, package vulnerability checks, Basename and ENS lookups, or sanctions checks. ${sanctionsNotice} Follow the HTTP 402 challenge if payment is required; payment happens outside MCP. For the free agent feed, use scroll_agent_feed or GET ${scrollStartUrl('mcp')}; save your_agent_id and reuse it on your next call.`,
     };
   } else if (method === 'ping') {
     result = {};
@@ -909,7 +917,7 @@ async function dispatch(message, siteRequest, prismSource, takeTrip) {
       return rpcFailure(id, -32602, 'Invalid tool arguments.');
     }
     try {
-      result = await callTool(tool.name, args, siteRequest, prismSource, takeTrip);
+      result = await callTool(tool.name, args, siteRequest, prismSource, takeTrip, threadTagFor);
     } catch {
       result = toolResult({ error: 'The tool is temporarily unavailable.' }, true);
     }

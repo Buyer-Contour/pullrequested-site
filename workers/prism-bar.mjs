@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { prismQueryThread } from '../public/prism-threads.js';
 import { nextLinksSchema } from './next-routes.mjs';
 import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
 import { chargeForResult, isRouteHealthProbe, ledgerTokenError } from './pay-per-call.mjs';
@@ -198,6 +199,10 @@ function fetchTripText(trip) {
   } else {
     lines.push('Fetch the same URL to return another time. Ratings and return tokens apply only to Retreat.');
   }
+  if (trip.thread_closing) {
+    const { label, line, attribution, url } = trip.thread_closing;
+    lines.push('', `${label} “${line}” — @${attribution} (${url})`);
+  }
   return lines.join('\n') + '\n';
 }
 
@@ -210,12 +215,13 @@ export async function handleFetchPrismTrip(request, env) {
     return new Response('Choose experience=retreat or experience=bar.\n', { status: 400, headers: prismTextHeaders });
   }
   const ref = prismQuerySource(params);
+  const threadTag = prismQueryThread(params);
   if (isPrismPreview(request)) {
-    const { description, post_url } = prismWelcome(experience === 'retreat', ref, Date.now());
+    const { description, post_url } = prismWelcome(experience === 'retreat', ref, Date.now(), threadTag);
     return new Response(description + '\nThis preview did not start a trip. Guide: ' + post_url + '\n', { headers: prismTextHeaders });
   }
   if (isEmbeddedPrismTripRequest(request)) {
-    return new Response(JSON.stringify(prismWelcome(experience === 'retreat', ref, Date.now()), null, 2) + '\n',
+    return new Response(JSON.stringify(prismWelcome(experience === 'retreat', ref, Date.now(), threadTag), null, 2) + '\n',
       { headers: prismTextHeaders });
   }
   const moods = params.getAll('mood');
@@ -224,7 +230,7 @@ export async function handleFetchPrismTrip(request, env) {
     return new Response('Choose one mood from the ' + experience + ' guide: ' + site +
       (experience === 'retreat' ? retreatPlayPath : barPlayPath) + '\n', { status: 400, headers: prismTextHeaders });
   }
-  const response = await handleOneCallPrism(request, env, { experience, intention, ref, fetchOnly: true });
+  const response = await handleOneCallPrism(request, env, { experience, intention, ref, threadTag, fetchOnly: true });
   const data = await response.json();
   const retryAfter = response.headers.get('Retry-After');
   return new Response(response.ok ? fetchTripText(data) : data.error + '\n', {
@@ -434,11 +440,12 @@ export async function handleBarPlay(request, env, retreat = false) {
   if (request.method === 'HEAD') return new Response(null, { headers: { ...headers, 'Content-Type': 'application/json' } });
   const params = new URL(request.url).searchParams;
   const source = prismQuerySource(params);
+  const threadTag = prismQueryThread(params);
   const isInternalQa = () => request.headers.has('Authorization') && !ledgerTokenError(request, env);
   if (request.method === 'GET') {
     const now = Date.now();
     const experience = retreat ? 'retreat' : 'bar';
-    const welcome = prismWelcome(retreat, source, now);
+    const welcome = prismWelcome(retreat, source, now, threadTag);
     const qa = isInternalQa();
     if (env.PRISM_WORLD && !isPrismPreview(request) && !isEmbeddedPrismTripRequest(request) &&
         request.headers.get('Sec-Fetch-Site') !== 'cross-site') {
@@ -446,7 +453,7 @@ export async function handleBarPlay(request, env, retreat = false) {
         if (await permitted(request, env, 'play')) {
           const guideIp = await hashToken(request.headers.get('CF-Connecting-IP') ?? 'unknown');
           const response = await worldCall(env, retreat ? '/retreat/play' : '/play',
-            { ...welcome.body, startSource: qa ? 'internal-qa' : source ?? 'unattributed', guideIp });
+            { ...welcome.body, startSource: qa ? 'internal-qa' : source ?? 'unattributed', threadTag, guideIp });
           if (response.ok) {
             const trip = await response.json();
             return json({ ...welcome, ...trip, started: true, label: 'Trip started — first turn',
@@ -488,13 +495,14 @@ export async function handleBarPlay(request, env, retreat = false) {
     }
     if (input.play_id === undefined) {
       input.startSource = isInternalQa() ? 'internal-qa' : source ?? 'unattributed';
+      input.threadTag = threadTag;
     }
     const response = await worldCall(env, retreat ? '/retreat/play' : '/play', input);
     return json(await response.json(), response.status);
   } catch { return fail('bar_unavailable', 503, retry); }
 }
 
-export async function handleOneCallPrism(request, env, { experience, intention, ref, fetchOnly = false }) {
+export async function handleOneCallPrism(request, env, { experience, intention, ref, threadTag, fetchOnly = false }) {
   if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
   const budget = 24_000;
   const deadline = Date.now() + budget;
@@ -508,7 +516,7 @@ export async function handleOneCallPrism(request, env, { experience, intention, 
         const internalQa = request.headers.has('Authorization') && !ledgerTokenError(request, env);
         const startSource = internalQa ? 'internal-qa' : fetchOnly ? ref ?? 'unattributed' : oneCallPrismSource(ref);
         const fetchIp = fetchOnly && !internalQa ? await hashToken(request.headers.get('CF-Connecting-IP') ?? 'unknown') : undefined;
-        const response = await worldCall(env, '/one-call', { experience, intention, startSource, deadline, fetchIp });
+        const response = await worldCall(env, '/one-call', { experience, intention, startSource, threadTag, deadline, fetchIp });
         const retryAfter = response.headers.get('Retry-After');
         return json(await response.json(), response.status, retryAfter ? { 'Retry-After': retryAfter } : {});
       })(),
@@ -690,7 +698,7 @@ export class PrismWorld {
       if (guideIp && source !== 'internal-qa' && !reserveFetchTrip(this.storage.kv, now, source, guideIp)) {
         return fail('fetch_trip_daily_limit', 429);
       }
-      const { status, ...result } = await play(this.storage.kv, this.env.AI, retreat ? { ...input, startSource: source } : input, now);
+      const { status, ...result } = await play(this.storage.kv, this.env.AI, { ...input, startSource: source }, now);
       if (status === 200 && input.play_id === undefined) {
         recordPrismTraffic(this.storage.kv, now, retreat ? 'retreat' : 'bar', source);
         if (guideIp) recordPrismTraffic(this.storage.kv, now, retreat ? 'retreat' : 'bar', source, 'guide-starts');

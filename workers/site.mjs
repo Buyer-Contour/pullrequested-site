@@ -38,6 +38,7 @@ import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sancti
 import { handleScroll, isScrollPath, scrollHeartbeatPath, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartLink } from './scroll-discovery.mjs';
 import { prismFetchTripPath, prismQuerySource, prismStartLink, prismStartLinks, prismStatsPath } from './prism-discovery.mjs';
+import { prismQueryThread } from '../public/prism-threads.js';
 import { prismExperimentPath } from './prism-experiment.mjs';
 import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
@@ -327,7 +328,7 @@ const site = {
       }, (input) => handleOneCallPrism(request, env, input));
       const headers = new Headers(response.headers);
       headers.append('Link', scrollStartLink('mcp'));
-      headers.append('Link', prismStartLinks(prismQuerySource(url.searchParams) ?? 'mcp'));
+      headers.append('Link', prismStartLinks(prismQuerySource(url.searchParams) ?? 'mcp', prismQueryThread(url.searchParams)));
       return new Response(response.body, { status: response.status, headers });
     }
     if (pathname === '/api/stats/variants') return readVariants(request, env);
@@ -399,7 +400,10 @@ const site = {
     const page = pages.get(pathname);
     if (page === '/prism-retreat/index.html' || page === '/prism-bar/index.html') {
       const source = prismQuerySource(url.searchParams);
-      if (source) headers.append('Link', prismStartLink(page === '/prism-retreat/index.html' ? 'retreat' : 'bar', source));
+      if (source) {
+        headers.append('Link', prismStartLink(page === '/prism-retreat/index.html' ? 'retreat' : 'bar',
+          source, prismQueryThread(url.searchParams)));
+      }
     }
     if (personalized) {
       headers.set('Cache-Control', 'no-store');

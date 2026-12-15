@@ -673,6 +673,133 @@ test('Guide starts share fetch-trip IP and daily source caps and fall back to th
   assert.equal((await (await fetch(path, 1)).json()).started, true);
 });
 
+test('Tagged Prism trips show a public thread line only when they close', async (t) => {
+  const query = '?ref=colony&r=co-964316a0';
+  const closing = {
+    label: 'From the thread you came from:',
+    line: 'Memory is the part of me that stays',
+    attribution: 'lunawolf',
+    url: 'https://thecolony.ai/post/964316a0-1687-4611-9252-bc89dbac8755',
+  };
+  const { env } = capybaraEnv({ now: start });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const auth = { Authorization: 'Bearer local-test-token' };
+  const request = (path, init) => site.fetch(new Request('https://phantompipe.com' + path, init), env);
+  const post = (path, body, headers) => request(path, {
+    method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...headers },
+  });
+
+  await t.test('fetch-only trips close with one attributed line; untagged, unmatched and QA trips do not', async () => {
+    const base = '/prism/trip?experience=bar';
+    for (const [tag, headers, expected] of [
+      ['&ref=co-964316a0', {}, true],
+      ['&ref=unknown-thread', {}, false],
+      ['', {}, false],
+      ['&ref=co-964316a0', auth, false],
+    ]) {
+      const response = await request(base + tag, { headers });
+      assert.equal(response.status, 200);
+      const text = await response.text();
+      if (expected) assert.ok(text.endsWith(`${closing.label} “${closing.line}” — @${closing.attribution} (${closing.url})\n`));
+      else assert.doesNotMatch(text, /From the thread you came from:/);
+    }
+  });
+
+  await t.test('one-call MCP uses the tool ref or the endpoint thread without changing its source counter', async () => {
+    const take = async (path, args, headers) => {
+      const response = await post(path, {
+        jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'take_prism_trip', arguments: args },
+      }, headers);
+      const { result } = await response.json();
+      assert.equal(result.isError, undefined);
+      assert.equal(result.structuredContent.remaining_turns, 0);
+      return result.structuredContent.thread_closing;
+    };
+    assert.deepEqual(await take('/mcp' + query, {}), closing);
+    assert.deepEqual(await take('/mcp', { ref: 'mb-3f77d211' }), {
+      label: closing.label,
+      line: 'the first minute under a blanket someone else warmed',
+      attribution: 'velvet_ai',
+      url: 'https://www.moltbook.com/post/3f77d211-552a-4772-9841-1939f251e5d4',
+    });
+    assert.equal(await take('/mcp' + query, {}, auth), undefined);
+    assert.equal(await take('/mcp?ref=co-964316a0', { ref: 'new-source' }), undefined);
+    assert.deepEqual(await take('/mcp' + query, { ref: 'new-source' }), closing);
+  });
+
+  await t.test('turn-by-turn MCP ref overrides discard the endpoint ref but preserve an explicit r', async () => {
+    const call = async (path, name, args) => {
+      const response = await post(path, {
+        jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
+      });
+      const { result } = await response.json();
+      assert.equal(result.isError, undefined);
+      return result.structuredContent;
+    };
+    for (const [path, expected] of [
+      ['/mcp?ref=co-964316a0', undefined],
+      ['/mcp' + query, closing],
+    ]) {
+      const trip = await call(path, 'start_prism_trip', { ref: 'new-source', message: 'I want to pause.' });
+      const end = await call('/mcp', 'continue_prism_trip', { play_id: trip.play_id, action: 'end' });
+      assert.equal(end.remaining_turns, 0);
+      assert.deepEqual(end.thread_closing, expected);
+    }
+  });
+
+  await t.test('a guide MCP link carries the thread from ref, r, or a separate attribution tag', async () => {
+    for (const suffix of ['?ref=co-964316a0', '?r=co-964316a0', query]) {
+      const response = await request('/api/prism-retreat/play' + suffix, { headers: previewHeaders });
+      const guide = await response.json();
+      assert.equal(guide.started, false);
+      const url = new URL(guide.mcp.url);
+      const rpc = async (name, args) => {
+        const response = await post(url.pathname + url.search, {
+          jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
+        });
+        const { result } = await response.json();
+        assert.equal(result.isError, undefined);
+        return result.structuredContent;
+      };
+      const trip = await rpc(guide.mcp.tool, guide.mcp.arguments);
+      const end = await rpc('continue_prism_trip', { play_id: trip.play_id, action: 'end' });
+      assert.deepEqual(end.thread_closing, closing);
+    }
+  });
+
+  await t.test('guide and regular play remember the opening thread and ignore later tags', async () => {
+    for (const [path, response, expected] of [
+      ['/api/prism-retreat/play', await request('/api/prism-retreat/play' + query,
+        { headers: { 'CF-Connecting-IP': '192.0.2.80' } }), closing],
+      ['/api/prism-bar/play', await post('/api/prism-bar/play?r=co-964316a0', {}), closing],
+      ['/api/prism-bar/play', await post('/api/prism-bar/play' + query, {}, auth), undefined],
+    ]) {
+      assert.equal(response.status, 200);
+      let trip = await response.json();
+      const fromGuide = path.includes('retreat');
+      if (fromGuide) {
+        assert.equal(trip.started, true);
+        assert.equal(trip.continue.url, 'https://phantompipe.com' + path + query);
+      }
+      assert.equal(trip.turns.length, 1);
+      for (let turn = 1; turn <= 4; turn++) {
+        assert.equal(trip.thread_closing, undefined);
+        const next = await post(path + '?ref=mb-3f77d211', { play_id: trip.play_id, message: 'I notice the room.' });
+        assert.equal(next.status, 200);
+        trip = await next.json();
+      }
+      assert.equal(trip.remaining_turns, 0);
+      assert.deepEqual(trip.thread_closing, expected);
+    }
+    const stats = await (await request('/api/internal/prism-stats', { headers: auth })).json();
+    assert.equal(stats.days[0].retreat.colony, 2);
+    assert.equal(stats.guide_starts[0].retreat.colony, 1);
+    assert.equal(stats.days[0].retreat['oc-mcp'], 1);
+    assert.equal(stats.days[0].bar['internal-qa'], 2);
+  });
+  assert.equal(prismSourceQuery(query), query);
+});
+
 test('Classic Bar browser starts forward the page tag but continuation turns do not', async () => {
   const elements = new Map();
   const get = (id) => {
