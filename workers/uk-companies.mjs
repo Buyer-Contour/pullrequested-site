@@ -109,8 +109,20 @@ export async function handleUkCompanies(request, env) {
     },
   });
   if (!response.ok) return response;
+  const completed = secret ? await ensureNextSince(response, secret, scope, tagsFor) : response;
   return wantsHtml && request.headers.has('Payment-Signature')
-    ? renderCompanyResults(response) : response;
+    ? renderCompanyResults(completed) : completed;
+}
+
+async function ensureNextSince(response, secret, scope, tagsFor) {
+  if (!response.headers.get('Content-Type')?.includes('application/json')) return response;
+  const body = await response.clone().json();
+  if ('next_since' in body || !Array.isArray(body.companies)) return response;
+  const headers = new Headers(response.headers);
+  headers.delete('Content-Length');
+  return new Response(JSON.stringify({ ...body, next_since: nextSince(secret, scope, tagsFor(body.companies)) }), {
+    status: response.status, headers,
+  });
 }
 
 async function lookup(env, query, scope, now) {
