@@ -603,6 +603,9 @@ test('Bounded crawler UA tokens receive previews without starting a guide or ful
     'x402lens-indexer/1.0 (+https://x402lens.com/methodology)',
     'agents-trust-probe/1',
     'Catalog_CRAWLER/2.0',
+    'ccrawl/1.0',
+    'WebCrawl/1.0',
+    'SiteCrawler/2.0',
     'Discovery (Spider)',
     'Indexer',
   ]) {
@@ -633,7 +636,10 @@ test('Ordinary fetch and guest agent UAs still start guide and full trips', asyn
     { 'User-Agent': 'python-requests/2.32.3' },
     { 'User-Agent': 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; Claude-User/1.0; +https://www.anthropic.com/' },
     { 'User-Agent': 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot' },
+    { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },
+    { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0' },
     { 'User-Agent': 'ProbeClient/1.0 (Spiderling, IndexerClient, CrawlerClient)' },
+    { 'User-Agent': 'WebCrawlClient/1.0 (NoCrawlerClient)' },
   ];
   for (const headers of clients) {
     await t.test(headers['User-Agent'], async () => {
