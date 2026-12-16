@@ -58,7 +58,13 @@ function storage() {
 function client({ limit = async () => ({ success: true }), failReceiptWrite = () => false, baseRail,
   baseEnabled = () => !!baseRail } = {}) {
   const results = new Map();
-  const payment = paymentState(storage());
+  const rawPayment = paymentState(storage());
+  const payment = {
+    read: async (key) => rawPayment.read(key),
+    write: async (key, value) => rawPayment.write(key, value),
+    remove: async (key) => rawPayment.remove(key),
+    compareAndSet: async (key, expectedVersion, value, remove) => rawPayment.compareAndSet(key, expectedVersion, value, remove),
+  };
   const env = {
     MPP_NETWORK: 'tempo',
     MPP_PAY_TO: recipient,
@@ -993,22 +999,32 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
 
   t.mock.timers.enable({ apis: ['Date'], now: new Date(startedAt + 121_000) });
   newCompanies = 1;
-  assert.equal((await call(since)).status, 402);
-  const incremental = await call(since, await authHeader('a', 2, 3000n));
+  const incrementalQuote = await call(since);
+  assert.equal(incrementalQuote.status, 402);
+  assert.equal(JSON.parse(Buffer.from(incrementalQuote.headers.get('Payment-Required'), 'base64')).accepts[0].amount, '1500');
+  assert.equal(Challenge.fromResponse(incrementalQuote).request.amount, '1500');
+  const incrementalChallenge = await incrementalQuote.json();
+  assert.equal(incrementalChallenge.amount_usd, '0.0015');
+  assert.equal(incrementalChallenge.change_check.delta_only, true);
+  assert.equal((await call(since, await authHeader('9', 2, 3000n))).status, 400);
+  const incremental = await call(since, await authHeader('a', 2, 1500n));
   assert.equal(incremental.status, 200);
   assert.ok(incremental.headers.has('Payment-Response'));
   const incrementalBody = await incremental.json();
   assert.equal(incrementalBody.snapshot_date, bodies[0].snapshot_date);
-  assert.deepEqual(incrementalBody.companies.map((row) => row.company_number), ['01234567', '01234568']);
+  assert.deepEqual(incrementalBody.companies.map((row) => row.company_number), ['01234568']);
   assert.notEqual(incrementalBody.next_since, bodies[0].next_since);
-  const incrementalRetry = await call(since, await authHeader('b', 2, 3000n));
+  const incrementalRetry = await call(since, await authHeader('b', 2, 1500n));
   assert.deepEqual(await incrementalRetry.json(), incrementalBody);
   assert.equal(settles, 2);
   const pendingCursor = filter + '&since=' + incrementalBody.next_since;
+  const afterIncremental = await call(pendingCursor);
+  assert.equal(afterIncremental.status, 200);
+  assert.equal((await afterIncremental.json()).changed, false);
   t.mock.timers.tick(121_000);
   newCompanies = 2;
   delayedNonce = '0x' + 'c'.repeat(64);
-  const pendingProof = await authHeader('c', 2, 4500n);
+  const pendingProof = await authHeader('c', 2, 1500n);
   const pendingRefresh = await call(pendingCursor, pendingProof);
   assert.equal(pendingRefresh.status, 503);
   assert.equal((await pendingRefresh.json()).error, 'company_receipt_pending');
@@ -1019,12 +1035,12 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   assert.equal(recoveredRefresh.status, 200);
   assert.ok(recoveredRefresh.headers.has('Payment-Response'));
   const recoveredBody = await recoveredRefresh.json();
-  assert.equal(recoveredBody.companies.length, 3);
-  const alreadyPaid = await call(since, await authHeader('a', 2, 3000n));
+  assert.deepEqual(recoveredBody.companies.map((row) => row.company_number), ['01234569']);
+  const alreadyPaid = await call(since, await authHeader('a', 2, 1500n));
   assert.equal(alreadyPaid.status, 200);
   assert.equal(alreadyPaid.headers.get('Payment-Response'), incremental.headers.get('Payment-Response'));
   assert.deepEqual(await alreadyPaid.json(), incrementalBody);
-  const unchangedProof = await call(filter + '&since=' + recoveredBody.next_since, await authHeader('d', 2, 4500n));
+  const unchangedProof = await call(filter + '&since=' + recoveredBody.next_since, await authHeader('d', 2, 1500n));
   assert.equal(unchangedProof.status, 200);
   assert.equal(unchangedProof.headers.get('Payment-Response'), null);
   assert.equal((await unchangedProof.json()).changed, false);
@@ -1085,11 +1101,19 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const maxQuote = await call(maxPoll);
   assert.equal(maxQuote.status, 402);
   const maxOffer = JSON.parse(Buffer.from(maxQuote.headers.get('Payment-Required'), 'base64'));
-  const maxPayment = await authHeader('bc', 2, 750000n, maxOffer);
+  assert.equal(maxOffer.accepts[0].amount, '1500');
+  assert.equal(Challenge.fromResponse(maxQuote).request.amount, '1500');
+  const maxPayment = await authHeader('bc', 2, 1500n, maxOffer);
   assert.ok(maxPayment.headers['Payment-Signature'].length < 16 * 1024);
   const refreshed = await call(maxPoll, maxPayment);
   assert.equal(refreshed.status, 200);
   assert.ok(refreshed.headers.has('Payment-Response'));
+  const refreshedBody = await refreshed.json();
+  assert.deepEqual(refreshedBody.companies.map((row) => row.company_number), ['01234566']);
+  assert.equal(refreshedBody.next_since.length, 5043);
+  const afterMaxPoll = await call(maxDaily + '&since=' + refreshedBody.next_since);
+  assert.equal(afterMaxPoll.status, 200);
+  assert.equal((await afterMaxPoll.json()).changed, false);
 });
 
 test('a payment for a pre-x402 Tempo challenge seeds dedupe after x402 is enabled', async (t) => {
@@ -1135,4 +1159,101 @@ test('a payment for a pre-x402 Tempo challenge seeds dedupe after x402 is enable
   assert.equal(repeat.status, 200);
   assert.equal(repeat.headers.get('Payment-Receipt'), paid.headers.get('Payment-Receipt'));
   assert.deepEqual(await repeat.json(), await paid.json());
+});
+
+test('Tempo MPP repeat pulls with since charge and return only newly added companies', async (t) => {
+  const account = privateKeyToAccount(`0x${'3'.repeat(64)}`);
+  const startedAt = Date.parse('2026-12-16T10:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: startedAt });
+  const day = new Date(startedAt).toISOString().slice(0, 10);
+  const call = client({ baseEnabled: () => true });
+  let companyNumbers = ['01234567', '01234568'];
+  let nonce = 0;
+  let settledAmount;
+  let lastChallenge;
+  let lastTxHash = tx;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const request = new Request(input, options);
+    if (new URL(request.url).hostname === 'api.company-information.service.gov.uk') {
+      return Response.json({
+        hits: companyNumbers.length,
+        items: companyNumbers.map((company_number) => ({
+          company_number, company_name: 'COMPANY ' + company_number,
+          date_of_creation: day, company_status: 'active', sic_codes: ['62012'],
+          registered_office_address: { locality: 'London' },
+        })),
+      });
+    }
+    const { id, method } = await request.json();
+    const receipt = {
+      from: account.address, to: tempoOusd, status: '0x1', transactionHash: lastTxHash, blockHash: lastTxHash, blockNumber: '0x1',
+      logs: [{
+        address: tempoOusd,
+        topics: encodeEventTopics({
+          abi: transfer, eventName: 'TransferWithMemo',
+          args: { from: account.address, to: recipient, memo: Attribution.encode({ challengeId: lastChallenge.id, serverId: lastChallenge.realm }) },
+        }),
+        data: encodeAbiParameters([{ type: 'uint256' }], [settledAmount]),
+      }],
+    };
+    const result = method === 'eth_sendRawTransactionSync' || method === 'eth_getTransactionReceipt' ? receipt
+      : method === 'eth_sendRawTransaction' ? lastTxHash
+      : method === 'eth_getBlockByHash' ? { hash: lastTxHash, timestampMillis: '0x' + Date.now().toString(16) } : null;
+    return Response.json({ jsonrpc: '2.0', id, result });
+  });
+
+  const payTempo = async (url, challenge) => {
+    lastChallenge = challenge;
+    settledAmount = BigInt(challenge.request.amount);
+    const signature = await account.signTransaction({
+      type: 'tempo', chainId: 4217, nonce: nonce++, validBefore: Math.floor(Date.now() / 1000) + 60, gas: 60_000n,
+      maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+      calls: [{ to: tempoOusd, data: encodeFunctionData({
+        abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+        args: [recipient, settledAmount, Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm })],
+      }) }],
+    }, { serializer: Transaction.serialize });
+    lastTxHash = keccak256(signature);
+    return call(url, { headers: { Authorization: Credential.serialize({ challenge, payload: { type: 'transaction', signature } }) } });
+  };
+
+  const filter = '?sic=62012&town=London';
+  const initialQuote = await call(filter);
+  assert.equal(initialQuote.status, 402);
+  const initialChallenge = Challenge.fromResponse(initialQuote);
+  assert.equal(initialChallenge.request.amount, '3000');
+  const initialPaid = await payTempo(filter, initialChallenge);
+  assert.equal(initialPaid.status, 200);
+  assert.ok(initialPaid.headers.has('Payment-Receipt'));
+  const initialBody = await initialPaid.json();
+  assert.deepEqual(initialBody.companies.map((row) => row.company_number), ['01234567', '01234568']);
+  assert.ok(initialBody.next_since);
+
+  const unchanged = await call(filter + '&since=' + initialBody.next_since);
+  assert.equal(unchanged.status, 200);
+  assert.equal((await unchanged.json()).changed, false);
+
+  t.mock.timers.tick(121_000);
+  companyNumbers = ['01234567', '01234568', '01234569', '01234570'];
+  const repeatUrl = filter + '&since=' + initialBody.next_since;
+  const repeatQuote = await call(repeatUrl);
+  assert.equal(repeatQuote.status, 402);
+  const repeatChallenge = Challenge.fromResponse(repeatQuote);
+  assert.equal(repeatChallenge.request.amount, '3000');
+  assert.equal(JSON.parse(Buffer.from(repeatQuote.headers.get('Payment-Required'), 'base64')).accepts[0].amount, '3000');
+  const repeatBody402 = await repeatQuote.json();
+  assert.equal(repeatBody402.amount_usd, '0.003');
+  assert.equal(repeatBody402.change_check.delta_only, true);
+  assert.match(repeatBody402.change_check.instructions, /only the newly added companies/);
+
+  const repeatPaid = await payTempo(repeatUrl, repeatChallenge);
+  assert.equal(repeatPaid.status, 200);
+  assert.ok(repeatPaid.headers.has('Payment-Receipt'));
+  const repeatBody = await repeatPaid.json();
+  assert.deepEqual(repeatBody.companies.map((row) => row.company_number), ['01234569', '01234570']);
+  assert.notEqual(repeatBody.next_since, initialBody.next_since);
+
+  const afterRepeat = await call(filter + '&since=' + repeatBody.next_since);
+  assert.equal(afterRepeat.status, 200);
+  assert.equal((await afterRepeat.json()).changed, false);
 });

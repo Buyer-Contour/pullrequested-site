@@ -157,7 +157,7 @@ export const companiesOutputSchema = {
   required: ['companies', 'data_source', 'source_retrieved_at', 'attribution', 'licence_url', 'filter', 'snapshot_date'],
   properties: {
     companies: { type: 'array', maxItems: maxCompanyLimit, items: companyRowSchema },
-    next_since: { type: 'string', description: 'Opaque cursor for a free no-change check with the same filter.' },
+    next_since: { type: 'string', description: 'Opaque cursor for repeat pulls with the same filter: pass as since=<next_since> to get a free changed=false when nothing is new, or pay only for newly added companies.' },
     next: nextLinksSchema,
     data_source: { type: 'string', const: companiesSource },
     source_retrieved_at: { type: 'string', format: 'date-time' },
@@ -207,7 +207,7 @@ export const companiesDiscovery = {
       days: { type: 'string', pattern: '^(?:[1-9]|[1-8][0-9]|90)$', description: 'UTC calendar days to search, default 30' },
       date: { type: 'string', format: 'date', description: 'Search one UTC date instead of using days' },
       limit: { type: 'string', pattern: limitPattern.source, description: `Maximum companies to return (1–${maxCompanyLimit}, default ${defaultCompanyLimit})` },
-      since: { type: 'string', maxLength: maxCompanySinceLength, description: 'Copy next_since from your last result for the same filter. No new companies returns 200 with changed=false at no charge.' },
+      since: { type: 'string', maxLength: maxCompanySinceLength, description: 'Copy next_since from your last result for the same filter. No new companies returns 200 with changed=false at no charge; new companies return and charge only for the newly added rows.' },
     },
   },
   outputExample: companiesOutputExample,
