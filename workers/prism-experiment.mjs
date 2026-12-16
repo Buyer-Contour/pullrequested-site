@@ -50,14 +50,20 @@ function findReturn(kv, now, experience, source, token) {
 export const canRedeemPrismReturn = (kv, now, experience, source, token) =>
   !!findReturn(kv, now, experience, source, token);
 
-export function recordPrismGuestStart(kv, now, experience, lens, mode, source, returnToken) {
-  const found = returnToken === undefined ? undefined : findReturn(kv, now, experience, source, returnToken);
-  if (found) {
-    const { key, bucket, previous } = found;
+export function claimPrismReturn(kv, now, experience, source, token) {
+  const found = findReturn(kv, now, experience, source, token);
+  if (!found) return;
+  const { key, bucket, previous } = found;
+  delete bucket.tokens[token];
+  kv.put(key, bucket);
+  return previous;
+}
+
+export function recordPrismGuestStart(kv, now, experience, lens, mode, source, returnToken, claim) {
+  const previous = claim ?? (returnToken === undefined ? undefined : claimPrismReturn(kv, now, experience, source, returnToken));
+  if (previous) {
     if (previous.lens) recordLensOutcome(kv, previous.lens, previous.mode, previous.source, { returned: true });
     recordPrismTraffic(kv, now, experience, previous.source ?? 'unattributed', 'returns');
-    delete bucket.tokens[returnToken];
-    kv.put(key, bucket);
   }
   if (lens) recordLensOutcome(kv, lens, mode, source, { starts: 1 });
   const day = Math.floor(now / dayMs);

@@ -307,6 +307,41 @@ test('Prism dated return links keep attribution and credit one return to the ori
   assert.equal(by_lens[guide.lens].assigned.ratings[4], 1);
 });
 
+test('two concurrent Prism return requests open only one new trip', async () => {
+  const clock = { now: start };
+  let modelCalls = 0;
+  const firstReturnAtModel = Promise.withResolvers();
+  const secondReturnAtModel = Promise.withResolvers();
+  const allowModel = Promise.withResolvers();
+  const { env } = capybaraEnv(clock, { run: async () => {
+    modelCalls++;
+    if (modelCalls === 6) {
+      firstReturnAtModel.resolve();
+      await allowModel.promise;
+    } else if (modelCalls === 7) secondReturnAtModel.resolve();
+    return { choices: [{ message: { content: 'Welcome back.' } }] };
+  } });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const request = (url, init) => site.fetch(new Request(url, init), env);
+  const trip = await request('https://phantompipe.com/prism/trip?experience=bar&ref=colony');
+  const link = (await trip.text()).trimEnd().split('\n').at(-1).split(' Return: ')[1];
+  clock.now += 86_400_000;
+  const first = request(link);
+  await firstReturnAtModel.promise;
+  const second = request(link);
+  await Promise.race([second, secondReturnAtModel.promise]);
+  allowModel.resolve();
+  const responses = await Promise.all([first, second]);
+  assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 404]);
+  const replay = responses.find(({ status }) => status === 404);
+  assert.equal((await replay.text()).trim(), 'return_unavailable');
+  assert.equal(modelCalls, 10);
+  const stats = await (await request('https://phantompipe.com/api/internal/prism-stats',
+    { headers: { Authorization: 'Bearer local-test-token' } })).json();
+  assert.deepEqual(stats.days[0].bar, { colony: 1 });
+  assert.deepEqual(stats.returns[0].bar, { colony: 1 });
+});
+
 test('fetch-only Prism serves complete attributed trips without counting previews or QA as outside', async (t) => {
   const clock = { now: Date.parse('2026-12-13T12:00:00Z') };
   t.mock.method(Date, 'now', () => clock.now);
