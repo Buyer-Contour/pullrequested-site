@@ -73,7 +73,7 @@ export async function handleUkCompanies(request, env) {
   const tagsFor = (companies) => companyTags(secret, scope, companies, tagLength);
   const previous = since === null ? null : secret && readSince(secret, scope, since, limit, tagLength);
   if (since !== null && !previous) return fail('invalid_since', 400);
-  const paymentScope = previous ? scope + ':since:' + since.split('.', 1)[0] : scope;
+  const paymentScope = previous ? scope + ':since-delta:' + since.split('.', 1)[0] : scope;
   const wantsHtml = acceptsBrowserHtml(request);
   const response = await chargeForResult(request, env, {
     amount: companiesPrice,
