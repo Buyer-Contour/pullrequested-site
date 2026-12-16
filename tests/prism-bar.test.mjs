@@ -594,6 +594,72 @@ test('Eligible guide GETs start one real turn and preserve attribution without c
   assert.deepEqual(stats.visits[0], { day: '2026-12-07', retreat: {}, bar: { 'co-bar': 5 } });
 });
 
+test('Opening continuations offer quiet by POST or a guarded, one-turn GET without a new start', async (t) => {
+  for (const [experience, method, qa] of [['retreat', 'GET', false], ['bar', 'POST', false], ['retreat', 'POST', true]]) {
+    await t.test(`${experience} ${method}${qa ? ' as QA' : ''}`, async () => {
+      const { env, values } = capybaraEnv({ now: start }, { run: () => ({
+        choices: [{ message: { content: 'The cup stays between us.' } }],
+      }) });
+      env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+      const auth = { Authorization: 'Bearer local-test-token' };
+      const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+      const stats = async () => (await request('/api/internal/prism-stats', { headers: auth })).json();
+      const startPath = '/api/prism-' + experience + '/play?ref=colony&r=co-964316a0';
+      const response = await request(startPath, {
+        method,
+        headers: { 'Content-Type': 'application/json', ...(qa && auth) },
+        ...(method === 'POST' && { body: JSON.stringify({ message: 'I could use a pause.' }) }),
+      });
+      assert.equal(response.status, 200);
+      const trip = await response.json();
+      assert.equal(trip.turns.length, 1);
+      assert.equal(trip.opening_cue, trip.resident + ' turns an empty cup over between you and waits.');
+      assert.equal(trip.openingToken, undefined);
+      const choice = trip.continue;
+      assert.equal(choice.label, 'Stay quiet');
+      assert.equal(choice.method, 'POST');
+      assert.deepEqual(choice.body, { play_id: trip.play_id, message: 'I stay quiet.' });
+      assert.equal(choice.curl, `curl '${choice.url}' -H 'Content-Type: application/json' --data '${JSON.stringify(choice.body)}'`);
+      const url = new URL(choice.get_url);
+      assert.equal(url.pathname, '/prism/trip');
+      assert.equal(url.searchParams.get('ref'), 'colony');
+      assert.equal(url.searchParams.get('r'), 'co-964316a0');
+      assert.ok(!choice.get_url.includes(trip.play_id));
+      const before = await stats();
+      assert.deepEqual(before.days[0][experience], { [qa ? 'internal-qa' : 'colony']: 1 });
+      const cap = structuredClone(values.get('prism-fetch-limit'));
+      const play = () => values.get('prism-play:' + trip.play_id);
+      for (const headers of [
+        { 'User-Agent': 'ccrawl/1.0' },
+        { 'Sec-Purpose': 'prefetch' },
+        { 'Sec-Fetch-Dest': 'iframe' },
+        { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate' },
+        { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'cors' },
+      ]) {
+        const preview = await request(url, { headers });
+        assert.equal(preview.status, 200);
+        assert.match(await preview.text(), /did not continue a trip/);
+      }
+      const head = await request(url, { method: 'HEAD' });
+      assert.equal(head.status, 200);
+      assert.equal(await head.text(), '');
+      assert.equal(play().turns.length, 1);
+      const continued = await request(url);
+      assert.equal(continued.status, 200);
+      assert.equal(continued.headers.get('Cache-Control'), 'no-store');
+      assert.equal(continued.headers.get('Referrer-Policy'), 'no-referrer');
+      assert.match(await continued.text(), /^Turn 2 · /);
+      assert.equal(play().turns.length, 2);
+      assert.equal(play().turns[1].visitor, choice.body.message);
+      assert.equal(play().threadTag, qa ? undefined : 'co-964316a0');
+      assert.equal((await request(url)).status, 409);
+      assert.equal(play().turns.length, 2);
+      assert.deepEqual(values.get('prism-fetch-limit'), cap);
+      assert.deepEqual(await stats(), before);
+    });
+  }
+});
+
 test('Bounded crawler UA tokens receive previews without starting a guide or full trip', async () => {
   let modelCalls = 0;
   const { env, values } = capybaraEnv({ now: start }, { run: () => { modelCalls++; } });

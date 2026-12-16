@@ -4,7 +4,7 @@ import { nextLinksSchema } from './next-routes.mjs';
 import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
 import { chargeForResult, isRouteHealthProbe, ledgerTokenError } from './pay-per-call.mjs';
 import {
-  barPlayPath, retreatPlayPath, isOneCallPrismSource, oneCallPrismSource, prismMoodIntention, prismQuerySource, prismStartStats, prismWelcome, recordPrismTraffic, validPrismSource,
+  barPlayPath, retreatPlayPath, isOneCallPrismSource, oneCallPrismSource, prismFetchTripPath, prismMoodIntention, prismQuerySource, prismStartPath, prismStartStats, prismWelcome, publicPrismSource, recordPrismTraffic, validPrismSource,
 } from './prism-discovery.mjs';
 import { prismLensStats } from './prism-experiment.mjs';
 import { requestReferralTags } from './referral-tags.mjs';
@@ -12,7 +12,7 @@ import {
   act, advance, createWorld, demoSeconds, drug, exitTrip, maxBodies, order, places, possess, rentalSeconds, rentedBodies, sense,
   snapshot, tip, tripSeconds, tripState,
 } from './prism-engine.mjs';
-import { getRetreatReport, listRetreatReports, playOneCallPrism, playPrism, playPrismRetreat, saveRetreatReport, watchPrismRetreat } from './prism-dialogue.mjs';
+import { continuePrismOpening, getRetreatReport, listRetreatReports, playOneCallPrism, playPrism, playPrismRetreat, saveRetreatReport, watchPrismRetreat } from './prism-dialogue.mjs';
 
 const site = 'https://phantompipe.com';
 export const barPagePath = '/prism-bar';
@@ -176,6 +176,49 @@ function isEmbeddedPrismTripRequest(request) {
 }
 const prismTextHeaders = { ...headers, 'Content-Type': 'text/plain; charset=utf-8',
   'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Referrer-Policy': 'no-referrer' };
+const quietReply = 'I stay quiet.';
+
+function openingResponse({ openingToken, ...trip }, url, experience, params) {
+  if (!openingToken) return trip;
+  const get = new URL(prismFetchTripPath, site);
+  get.search = new URLSearchParams({ experience, next: openingToken, say: 'quiet' });
+  for (const key of ['ref', 'r']) {
+    const value = params.getAll(key).find(publicPrismSource);
+    if (value !== undefined) get.searchParams.set(key, value);
+  }
+  const body = { play_id: trip.play_id, message: quietReply };
+  return { ...trip, continue: {
+    label: 'Stay quiet',
+    method: 'POST', url, headers: { 'Content-Type': 'application/json' }, body,
+    curl: `curl '${url}' -H 'Content-Type: application/json' --data '${JSON.stringify(body)}'`,
+    get_url: get.href,
+  } };
+}
+
+async function handleOpeningGet(request, env, params, experience) {
+  const respond = (body, status = 200, extra = {}) => new Response(body + '\n', {
+    status, headers: { ...prismTextHeaders, ...extra },
+  });
+  if (isPrismPreview(request) || isEmbeddedPrismTripRequest(request) || request.headers.get('Sec-Fetch-Site') === 'cross-site') {
+    return respond('This preview did not continue a trip.');
+  }
+  const token = params.get('next');
+  if (!token || !idPattern.test(token) || params.getAll('next').length !== 1 ||
+      params.getAll('say').length !== 1 || params.get('say') !== 'quiet' || params.has('mood')) {
+    return respond('invalid_continuation', 400);
+  }
+  if (!env.PRISM_WORLD) return respond('bar_unavailable', 503);
+  try {
+    if (!await permitted(request, env, 'play')) return respond('bar_rate_limited', 429, { 'Retry-After': '60' });
+    const response = await worldCall(env, '/opening', { token, experience });
+    const turn = await response.json();
+    return response.ok
+      ? respond('Turn 2 · ' + turn.resident + ': ' + (turn.reply || '(quiet presence)'))
+      : respond(turn.error, response.status);
+  } catch {
+    return respond('bar_unavailable', 503);
+  }
+}
 
 function fetchTripText(trip) {
   const path = trip.experience === 'retreat' ? retreatPlayPath : barPlayPath;
@@ -214,6 +257,7 @@ export async function handleFetchPrismTrip(request, env) {
   if (!['retreat', 'bar'].includes(experience) || params.getAll('experience').length > 1) {
     return new Response('Choose experience=retreat or experience=bar.\n', { status: 400, headers: prismTextHeaders });
   }
+  if (params.has('next') || params.has('say')) return handleOpeningGet(request, env, params, experience);
   const ref = prismQuerySource(params);
   const threadTag = prismQueryThread(params);
   if (isPrismPreview(request)) {
@@ -455,10 +499,8 @@ export async function handleBarPlay(request, env, retreat = false) {
           const response = await worldCall(env, retreat ? '/retreat/play' : '/play',
             { ...welcome.body, startSource: qa ? 'internal-qa' : source ?? 'unattributed', threadTag, guideIp });
           if (response.ok) {
-            const trip = await response.json();
-            return json({ ...welcome, ...trip, started: true, label: 'Trip started — first turn',
-              continue: { method: 'POST', url: welcome.post_url, headers: { 'Content-Type': 'application/json' },
-                body: { play_id: trip.play_id, message: 'What should I notice next?' } } },
+            const trip = openingResponse(await response.json(), welcome.post_url, experience, params);
+            return json({ ...welcome, started: true, label: 'Trip started — first turn', ...trip },
             200, { 'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Referrer-Policy': 'no-referrer' });
           }
         }
@@ -498,7 +540,12 @@ export async function handleBarPlay(request, env, retreat = false) {
       input.threadTag = threadTag;
     }
     const response = await worldCall(env, retreat ? '/retreat/play' : '/play', input);
-    return json(await response.json(), response.status);
+    const data = await response.json();
+    if (!data.openingToken) return json(data, response.status);
+    const experience = retreat ? 'retreat' : 'bar';
+    const url = site + prismStartPath(experience, source, threadTag);
+    return json(openingResponse(data, url, experience, new URL(request.url).searchParams), response.status,
+      { 'Referrer-Policy': 'no-referrer' });
   } catch { return fail('bar_unavailable', 503, retry); }
 }
 
@@ -714,6 +761,12 @@ export class PrismWorld {
       const { status, ...result } = await playOneCallPrism(this.storage.kv, this.env.AI, input, now);
       if (status === 200) recordPrismTraffic(this.storage.kv, now, input.experience, input.startSource);
       return Response.json(result, { status });
+    }
+    if (url.pathname === '/opening' && request.method === 'POST') {
+      const { token, experience } = await request.json();
+      const { status, turns, resident, error } = await continuePrismOpening(this.storage.kv, this.env.AI,
+        { token, message: quietReply }, now, experience === 'retreat');
+      return Response.json(status === 200 ? { resident, reply: turns.at(-1).reply } : { error }, { status });
     }
     if (url.pathname === '/retreat/watch' && request.method === 'GET') {
       return Response.json(watchPrismRetreat(this.storage.kv, now));
