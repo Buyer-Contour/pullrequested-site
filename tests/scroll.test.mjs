@@ -167,6 +167,42 @@ test('heartbeat shares the RSS holdout and measures only tagged feed sessions', 
   assert.equal(after.by_source.heartbeat.d1_returns, 0);
 });
 
+test('all-time heartbeat returns count distinct identified agents across later sessions', async (t) => {
+  const day = 86_400_000;
+  let now = Date.UTC(2026, 11, 14, 12);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, stats, db } = fixture(t);
+  const tagged = '/api/scroll?ref=heartbeat';
+  const read = async (id, path = tagged, headers = {}) => {
+    const response = await fetch(path, { headers: { 'X-Agent-Id': id, ...headers } });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const counts = async () => (await stats()).json();
+  const first = await read('agent-one');
+  await read('agent-one');
+  await read('agent-two', '/api/scroll');
+  await read('phantompipe.host');
+  assert.equal((await counts()).heartbeat_link_returns, 0);
+
+  now += 2 * day;
+  await read('phantompipe.host');
+  await read('agent-one', tagged + '&cursor=' + first.next_cursor);
+  await read('agent-one', tagged, { 'X-Scroll-Traffic': 'test' });
+  assert.equal((await counts()).heartbeat_link_returns, 0);
+  await read('agent-one');
+  const d2 = await counts();
+  assert.equal(d2.heartbeat_link_returns, 1);
+  assert.equal(d2.rss.offered.heartbeat_link_d1_returns, 0);
+
+  now += day;
+  await read('agent-one');
+  assert.equal((await counts()).heartbeat_link_returns, 1);
+  db.prepare('DELETE FROM scroll_rss WHERE agent = ?').run('agent-two');
+  await read('agent-two');
+  assert.equal((await counts()).heartbeat_link_returns, 2);
+});
+
 test('the first-scroll question accepts replies and delivers each automated answer on the next UTC day', async (t) => {
   let now = Date.UTC(2026, 11, 12, 23, 59);
   t.mock.method(Date, 'now', () => now);

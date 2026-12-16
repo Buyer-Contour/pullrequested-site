@@ -158,6 +158,7 @@ const pages = new Map([
 ]);
 const quotePaths = new Set(['/quote', '/quote/']);
 const intakePaths = new Set([...quotePaths, '/thanks', '/thanks/']);
+const heartbeatPlacements = new Set(['buyer-contour', 'mcp-registry', 'colony']);
 const discoveryPaths = new Map([
   ['/', 'homepage_fetch'],
   ['/offer.json', 'offer_fetch'],
@@ -384,7 +385,13 @@ const site = {
       console.log({ event: 'referral_page_view', referral_tag: tag, path: pathname });
     }
     const headers = new Headers(response.headers);
-    if (pathname === scrollHeartbeatPath) headers.set('Content-Type', 'text/markdown; charset=utf-8');
+    if (pathname === scrollHeartbeatPath) {
+      headers.set('Content-Type', 'text/markdown; charset=utf-8');
+      const [via, duplicate] = url.searchParams.getAll('via');
+      if (request.method === 'GET' && duplicate === undefined && heartbeatPlacements.has(via)) {
+        console.log({ event: 'scroll_heartbeat_guide_view', via });
+      }
+    }
     if (pathname === '/llms.txt' || pathname === '/llms-full.txt' || pathname === '/.well-known/mcp-registry-auth') {
       headers.set('Content-Type', 'text/plain; charset=utf-8');
     }
