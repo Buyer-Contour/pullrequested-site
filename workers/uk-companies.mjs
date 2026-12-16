@@ -6,7 +6,7 @@ import { CompaniesHouseThrottle, companiesDiscovery, companiesPath, companiesPri
 import { usdUnits } from './pay-per-call-x402.mjs';
 
 const fail = (error, status, sourceAt, headers) => failure(error, status, sourceAt, headers, companiesSource);
-const description = 'Poll UK incorporations for free daily: save next_since, then GET the same filter with since=<cursor>. changed:false is free; a paid result costs 0.0015 per company returned.';
+const description = 'Poll UK incorporations for free daily: save next_since, then GET the same filter with since=<cursor>. changed:false is free. Paid results cost 0.0015 USDC per returned row on Base or 0.0015 OUSD per returned row on Tempo.';
 const changeCheck = {
   query_parameter: 'since',
   response_field: 'next_since',
