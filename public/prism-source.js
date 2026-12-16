@@ -15,10 +15,16 @@ function sourceEntry(params) {
 export const prismQuerySource = (params) => sourceEntry(params)?.[1];
 
 export function prismReferralTags(params) {
-  return Object.fromEntries(['ref', 'r'].flatMap((key) => {
+  const tags = Object.fromEntries(['ref', 'r'].flatMap((key) => {
     const value = params.getAll(key).find(publicPrismSource);
     return value === undefined ? [] : [[key, value]];
   }));
+  const thread = prismQueryThread(params);
+  if (thread && thread !== tags.ref && thread !== tags.r) {
+    if (!tags.ref && tags.r) tags.ref = tags.r;
+    tags.r = thread;
+  }
+  return tags;
 }
 
 export function prismSourceQuery(search) {

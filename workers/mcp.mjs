@@ -852,7 +852,7 @@ export async function handleMcp(request, siteRequest, takeTrip) {
   const referralFor = (ref) => {
     if (ref === undefined || ref === prismSource) return { threadTag,
       returnTags: Object.keys(endpointTags).length ? endpointTags : { ref: prismSource } };
-    const r = url.searchParams.getAll('r').find(prismThread) ?? endpointTags.r;
+    const r = url.searchParams.getAll('r').find(prismThread) ?? url.searchParams.getAll('r').find(publicPrismSource);
     return { threadTag: prismThread(ref) ? ref : prismThread(r) ? r : undefined, returnTags: { ref, ...(r && { r }) } };
   };
   if (Array.isArray(message)) {

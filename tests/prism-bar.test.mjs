@@ -949,6 +949,35 @@ test('Tagged Prism trips show a public thread line only when they close', async 
     }
   });
 
+  await t.test('repeated tags retain the first source and first recognized thread', async () => {
+    const { env } = capybaraEnv({ now: start });
+    const rpc = async (path, name, args) => {
+      const response = await site.fetch(new Request('https://phantompipe.com' + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      }), env);
+      return (await response.json()).result.structuredContent;
+    };
+    for (const search of [
+      '?ref=colony&ref=co-964316a0&r=mb-3f77d211',
+      '?ref=colony&r=other-thread&r=co-964316a0',
+      '?r=colony&r=co-964316a0',
+    ]) {
+      const trip = await rpc('/mcp' + search, 'start_prism_trip', { message: 'I want to pause.' });
+      const end = await rpc('/mcp' + search, 'continue_prism_trip', { play_id: trip.play_id, action: 'end' });
+      assert.deepEqual(end.thread_closing, closing);
+      const params = new URL(end.return_nudge.url).searchParams;
+      assert.equal(params.get('ref'), 'colony');
+      assert.equal(params.get('r'), 'co-964316a0');
+      assert.deepEqual(prismReferralTags(new URLSearchParams(search)), { ref: 'colony', r: 'co-964316a0' });
+    }
+    const url = '/mcp?ref=colony&ref=co-964316a0';
+    const overridden = await rpc(url, 'start_prism_trip', { ref: 'new-source', message: 'I want to pause.' });
+    const end = await rpc(url, 'continue_prism_trip', { play_id: overridden.play_id, action: 'end' });
+    assert.equal(end.thread_closing, undefined);
+    assert.equal(new URL(end.return_nudge.url).searchParams.has('r'), false);
+  });
+
   await t.test('a guide MCP link carries the thread from ref, r, or a separate attribution tag', async () => {
     for (const suffix of ['?ref=co-964316a0', '?r=co-964316a0', query]) {
       const response = await request('/api/prism-retreat/play' + suffix, { headers: previewHeaders });
