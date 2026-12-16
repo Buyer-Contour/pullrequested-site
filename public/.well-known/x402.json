@@ -39,8 +39,8 @@
     {
       "method": "GET",
       "path": "/api/mpp/uk-new-companies",
-      "url": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012",
-      "description": "Build lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town. Set limit=500 for a daily pull (default 10). Dedupe by company_number; pay 0.0015 USDC per company returned. Empty results are free; the 402 carries the exact amount, output schema and an example.",
+      "url": "https://phantompipe.com/api/mpp/uk-new-companies",
+      "description": "Build lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town. Set limit=500 for a daily pull (default 10). Dedupe by company_number. The bare 402 shows the unit price of 0.0015 USDC per returned row; with a filter, the 402 quotes the total. Empty results are free.",
       "price_unit": "company_returned",
       "mimeType": "application/json",
       "payment": {
@@ -124,8 +124,9 @@
     {
       "method": "GET",
       "path": "/api/mpp/rival-changes",
-      "url": "https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects",
+      "url": "https://phantompipe.com/api/mpp/rival-changes",
       "description": "Weekly rival report; 0.01 USDC per changed field, and a week with no changes is free. The bare-path 402 carries the input and output schemas and an example.",
+      "price_unit": "changed_field",
       "mimeType": "application/json",
       "payment": {
         "scheme": "exact",
@@ -380,7 +381,7 @@
     {
       "method": "GET",
       "path": "/api/mpp/capybara-exit",
-      "url": "https://phantompipe.com/api/mpp/capybara-exit?rental_id=00000000-0000-4000-8000-000000000000&rental_token=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "url": "https://phantompipe.com/api/mpp/capybara-exit",
       "description": "Pay to exit a locked Prism trip early.",
       "mimeType": "application/json",
       "payment": {"scheme":"exact","network":"eip155:8453","asset":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","payTo":"0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765","amount":"1505","amount_usdc":"0.001505"}
@@ -388,10 +389,10 @@
     {
       "method": "GET",
       "path": "/api/mpp/capybara-tip",
-      "url": "https://phantompipe.com/api/mpp/capybara-tip?rental_id=00000000-0000-4000-8000-000000000000&rental_token=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&amount=0.01",
-      "description": "Tip the Prism bartender after a finished trip (0.001505 to 1.00 USD).",
+      "url": "https://phantompipe.com/api/mpp/capybara-tip",
+      "description": "Tip the Prism bartender after a finished trip. The bare 402 quotes the minimum of 0.001505 USDC; a valid rental and amount determine the actual tip (0.001505 to 1.00 USDC).",
       "mimeType": "application/json",
-      "payment": {"scheme":"exact","network":"eip155:8453","asset":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","payTo":"0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765","amount":"10000","amount_usdc":"0.01"}
+      "payment": {"scheme":"exact","network":"eip155:8453","asset":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","payTo":"0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765","amount":"1505","amount_usdc":"0.001505"}
     },
     {
       "method": "GET",

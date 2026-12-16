@@ -30,7 +30,7 @@ import { capPath, handlePrepaid, readWeeklyCapQuote } from './prepaid.mjs';
 import { handleRouteRequest, internalRouteRequestsPath, routeRequestPath } from './route-requests.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { referralTag, requestReferralTags } from './referral-tags.mjs';
-import { createRivalChanges, rivalsExample } from './rival-changes.mjs';
+import { createRivalChanges } from './rival-changes.mjs';
 import { readRouteAcceptance, routeAcceptancePath } from './route-acceptance.mjs';
 import { handleRouteHealthProbe, readRouteHealth, routeHealthPath, routeHealthProbePath, routeHealthRunPath, saveRouteHealth, startRouteHealth } from './route-health.mjs';
 import { rivalsPath } from './rival-sources.mjs';
@@ -56,7 +56,7 @@ import { handleWebRead, webReadExample, webReadPath } from './web-read.mjs';
 import { handleNameLookup, nameLookupExample, nameLookupPath } from './name-lookup.mjs';
 import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 import {
-  createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, capybaraBodyPath, capybaraExampleRental, capybaraExampleToken, capybaraExitPath, capybaraTipPath,
+  createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, capybaraBodyPath, capybaraExitPath, capybaraTipPath,
   barBodiesPath, barDemoPath, barPlayPath, barWorldPath, handleBarPlay, handleFetchPrismTrip, handleOneCallPrism,
   retreatPlayPath, retreatReportsPath, retreatWatchPath, handlePrismStats, handleRetreatReports, handleRetreatWatch,
 } from './prism-bar.mjs';
@@ -73,15 +73,14 @@ export { ForecastCup } from './forecast-cup.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult, isReadOnly: isRouteHealthProbe });
 const capybaras = createCapybaraRoutes({ charge: chargeForResult, isProbe: isRouteHealthProbe });
-const capybaraTrip = new URLSearchParams({ rental_id: capybaraExampleRental, rental_token: capybaraExampleToken });
 
 function x402Discovery(request, url) {
   const body = JSON.stringify({ version: 1, resources: [
-    url.origin + companiesPath + '?sic=62012',
+    url.origin + companiesPath,
     url.origin + ukCompanyPath + '?number=' + ukCompanyExample,
     url.origin + usBusinessesPath,
     url.origin + secFilingsPath + '?ticker=' + secFilingsExample,
-    url.origin + rivalsPath + '?' + new URLSearchParams(rivalsExample),
+    url.origin + rivalsPath,
     url.origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
     url.origin + ipLookupPath + '?ip=' + ipLookupExample,
     url.origin + weatherPath + '?' + new URLSearchParams(weatherDiscovery.queryParams),
@@ -102,8 +101,8 @@ function x402Discovery(request, url) {
     url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
     url.origin + protectionPath + new URL(protectionExampleUrl).search,
     url.origin + capybaraBodyPath + '?agent=example-agent',
-    url.origin + capybaraExitPath + '?' + capybaraTrip,
-    url.origin + capybaraTipPath + '?' + capybaraTrip + '&amount=0.01',
+    url.origin + capybaraExitPath,
+    url.origin + capybaraTipPath,
   ], docs_examples: [...docsExampleRoutes.values()].map((example) => {
     const { pathname, search } = new URL(example);
     return new URL(pathname + search, url.origin).href;
