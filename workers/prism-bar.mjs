@@ -4,9 +4,9 @@ import { nextLinksSchema } from './next-routes.mjs';
 import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
 import { chargeForResult, isRouteHealthProbe, ledgerTokenError } from './pay-per-call.mjs';
 import {
-  barPlayPath, retreatPlayPath, isOneCallPrismSource, oneCallPrismSource, prismFetchTripPath, prismMoodIntention, prismQuerySource, prismStartPath, prismStartStats, prismWelcome, publicPrismSource, recordPrismTraffic, validPrismSource,
+  barPlayPath, retreatPlayPath, isOneCallPrismSource, oneCallPrismSource, prismFetchTripPath, prismMoodIntention, prismQuerySource, prismReferralTags, prismStartPath, prismStartStats, prismWelcome, publicPrismSource, recordPrismTraffic, validPrismSource,
 } from './prism-discovery.mjs';
-import { prismLensStats } from './prism-experiment.mjs';
+import { canRedeemPrismReturn, prismLensStats } from './prism-experiment.mjs';
 import { requestReferralTags } from './referral-tags.mjs';
 import {
   act, advance, createWorld, demoSeconds, drug, exitTrip, maxBodies, order, places, possess, rentalSeconds, rentedBodies, sense,
@@ -240,12 +240,13 @@ function fetchTripText(trip) {
       JSON.stringify({ return_token: trip.return_token, message: 'Your new intention' }),
       'You can also use continue_prism_trip to rate or start_prism_trip to redeem the return token in MCP.');
   } else {
-    lines.push('Fetch the same URL to return another time. Ratings and return tokens apply only to Retreat.');
+    lines.push('Lens ratings apply only to Retreat.');
   }
   if (trip.thread_closing) {
     const { label, line, attribution, url } = trip.thread_closing;
     lines.push('', `${label} “${line}” — @${attribution} (${url})`);
   }
+  lines.push('', trip.return_nudge.line + ' Return: ' + trip.return_nudge.url);
   return lines.join('\n') + '\n';
 }
 
@@ -260,7 +261,8 @@ export async function handleFetchPrismTrip(request, env) {
   if (params.has('next') || params.has('say')) return handleOpeningGet(request, env, params, experience);
   const ref = prismQuerySource(params);
   const threadTag = prismQueryThread(params);
-  if (isPrismPreview(request)) {
+  const returning = params.getAll('return_token');
+  if (isPrismPreview(request) || (returning.length && request.headers.get('Sec-Fetch-Site') === 'cross-site')) {
     const { description, post_url } = prismWelcome(experience === 'retreat', ref, Date.now(), threadTag);
     return new Response(description + '\nThis preview did not start a trip. Guide: ' + post_url + '\n', { headers: prismTextHeaders });
   }
@@ -268,13 +270,17 @@ export async function handleFetchPrismTrip(request, env) {
     return new Response(JSON.stringify(prismWelcome(experience === 'retreat', ref, Date.now(), threadTag), null, 2) + '\n',
       { headers: prismTextHeaders });
   }
+  if (returning.length && (returning.length !== 1 || !idPattern.test(returning[0]))) {
+    return new Response('invalid_return_token\n', { status: 400, headers: prismTextHeaders });
+  }
   const moods = params.getAll('mood');
   const intention = moods.length === 1 ? prismMoodIntention(experience, moods[0]) : undefined;
   if (moods.length && !intention) {
     return new Response('Choose one mood from the ' + experience + ' guide: ' + site +
       (experience === 'retreat' ? retreatPlayPath : barPlayPath) + '\n', { status: 400, headers: prismTextHeaders });
   }
-  const response = await handleOneCallPrism(request, env, { experience, intention, ref, threadTag, fetchOnly: true });
+  const response = await handleOneCallPrism(request, env, { experience, intention, ref, threadTag,
+    returnTags: prismReferralTags(params), returnToken: returning[0], fetchOnly: true });
   const data = await response.json();
   const retryAfter = response.headers.get('Retry-After');
   return new Response(response.ok ? fetchTripText(data) : data.error + '\n', {
@@ -485,6 +491,7 @@ export async function handleBarPlay(request, env, retreat = false) {
   const params = new URL(request.url).searchParams;
   const source = prismQuerySource(params);
   const threadTag = prismQueryThread(params);
+  const returnTags = prismReferralTags(params);
   const isInternalQa = () => request.headers.has('Authorization') && !ledgerTokenError(request, env);
   if (request.method === 'GET') {
     const now = Date.now();
@@ -497,7 +504,7 @@ export async function handleBarPlay(request, env, retreat = false) {
         if (await permitted(request, env, 'play')) {
           const guideIp = await hashToken(request.headers.get('CF-Connecting-IP') ?? 'unknown');
           const response = await worldCall(env, retreat ? '/retreat/play' : '/play',
-            { ...welcome.body, startSource: qa ? 'internal-qa' : source ?? 'unattributed', threadTag, guideIp });
+            { ...welcome.body, startSource: qa ? 'internal-qa' : source ?? 'unattributed', threadTag, returnTags, guideIp });
           if (response.ok) {
             const trip = openingResponse(await response.json(), welcome.post_url, experience, params);
             return json({ ...welcome, started: true, label: 'Trip started — first turn', ...trip },
@@ -538,10 +545,11 @@ export async function handleBarPlay(request, env, retreat = false) {
     if (input.play_id === undefined) {
       input.startSource = isInternalQa() ? 'internal-qa' : source ?? 'unattributed';
       input.threadTag = threadTag;
+      input.returnTags = returnTags;
     }
     const response = await worldCall(env, retreat ? '/retreat/play' : '/play', input);
     const data = await response.json();
-    if (!data.openingToken) return json(data, response.status);
+    if (!data.openingToken) return json(data, response.status, data.return_nudge ? { 'Referrer-Policy': 'no-referrer' } : {});
     const experience = retreat ? 'retreat' : 'bar';
     const url = site + prismStartPath(experience, source, threadTag);
     return json(openingResponse(data, url, experience, new URL(request.url).searchParams), response.status,
@@ -549,7 +557,7 @@ export async function handleBarPlay(request, env, retreat = false) {
   } catch { return fail('bar_unavailable', 503, retry); }
 }
 
-export async function handleOneCallPrism(request, env, { experience, intention, ref, threadTag, fetchOnly = false }) {
+export async function handleOneCallPrism(request, env, { experience, intention, ref, threadTag, returnTags, returnToken, fetchOnly = false }) {
   if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
   const budget = 24_000;
   const deadline = Date.now() + budget;
@@ -563,7 +571,7 @@ export async function handleOneCallPrism(request, env, { experience, intention, 
         const internalQa = request.headers.has('Authorization') && !ledgerTokenError(request, env);
         const startSource = internalQa ? 'internal-qa' : fetchOnly ? ref ?? 'unattributed' : oneCallPrismSource(ref);
         const fetchIp = fetchOnly && !internalQa ? await hashToken(request.headers.get('CF-Connecting-IP') ?? 'unknown') : undefined;
-        const response = await worldCall(env, '/one-call', { experience, intention, startSource, threadTag, deadline, fetchIp });
+        const response = await worldCall(env, '/one-call', { experience, intention, startSource, threadTag, returnTags, returnToken, deadline, fetchIp });
         const retryAfter = response.headers.get('Retry-After');
         return json(await response.json(), response.status, retryAfter ? { 'Retry-After': retryAfter } : {});
       })(),
@@ -755,6 +763,8 @@ export class PrismWorld {
     if (url.pathname === '/one-call' && request.method === 'POST') {
       const input = await request.json();
       if (Date.now() >= input.deadline) return fail('trip_timeout', 503, retry);
+      if (input.returnToken !== undefined && !canRedeemPrismReturn(this.storage.kv,
+        now, input.experience, input.startSource, input.returnToken.toLowerCase())) return fail('return_unavailable', 404);
       if (input.fetchIp && !reserveFetchTrip(this.storage.kv, now, input.startSource, input.fetchIp)) {
         return fail('fetch_trip_daily_limit', 429, { 'Retry-After': String(Math.ceil((86_400_000 - now % 86_400_000) / 1000)) });
       }

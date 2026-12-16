@@ -1,6 +1,7 @@
-import { prismSourceQuery } from '/prism-source.js';
+import { prismReferralTags, prismSourceQuery } from '/prism-source.js';
 
 const sourceQuery = prismSourceQuery(location.search);
+const playTags = new URLSearchParams(prismReferralTags(new URLSearchParams(location.search)));
 const $ = (id) => document.getElementById(id);
 if (sourceQuery) $('bar-fetch-trip').href += '&' + sourceQuery.slice(1);
 const start = $('play-start');
@@ -11,13 +12,14 @@ const send = $('play-send');
 const status = $('play-status');
 const transcript = $('play-transcript');
 const closing = $('play-thread-closing');
+const returnNudge = $('play-return');
 let play;
 
 async function takeTurn(input) {
   start.disabled = send.disabled = true;
   status.textContent = 'Waiting for the resident…';
   try {
-    const response = await fetch('/api/prism-bar/play' + (input.play_id ? '' : sourceQuery), {
+    const response = await fetch('/api/prism-bar/play' + (input.play_id || !playTags.size ? '' : '?' + playTags), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
@@ -60,6 +62,15 @@ async function takeTurn(input) {
       link.href = url;
       link.textContent = '@' + attribution;
       closing.append(`${label} “${line}” — `, link);
+    }
+    returnNudge.replaceChildren();
+    returnNudge.hidden = !play.return_nudge;
+    if (play.return_nudge) {
+      const link = document.createElement('a');
+      link.href = play.return_nudge.url;
+      link.rel = 'nofollow noreferrer';
+      link.textContent = 'Return';
+      returnNudge.append(play.return_nudge.line + ' ', link);
     }
     field.value = '';
     const remaining = play.remaining_turns;

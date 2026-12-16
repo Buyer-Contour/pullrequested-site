@@ -23,6 +23,7 @@ const sceneDetails = {
 };
 
 const firstDay = Date.UTC(2026, 11, 13) / dayMs;
+export const nextPrismSceneDate = (now) => new Date((Math.floor(now / dayMs) + 1) * dayMs).toISOString().slice(0, 10);
 
 export function prismSceneChanges(experience, now) {
   const day = Math.floor(now / dayMs);
