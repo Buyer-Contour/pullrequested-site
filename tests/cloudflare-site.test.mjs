@@ -769,6 +769,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(docsHtml, /id="uk-company"/);
   const lookup = spec.paths[new URL(companies.url).pathname].get;
   assert.match(lookup.summary, /^Poll UK incorporations for free daily:.*next_since.*same filter.*since=<cursor>/);
+  assert.match(lookup.summary, /0\.0015 USDC per returned row on Base/);
   assert.match(lookup.description, /changed:false is free; pay only when new companies appear/);
   assert.match(lookup.description, /lead lists of recent UK incorporations from Companies House.*SIC codes.*1–90 day incorporation window.*registered-office towns/);
   assert.match(lookup.description, /company name, company number, incorporation date, SIC codes, registered-office town when available, and a link to the Companies House record/);
@@ -1024,6 +1025,18 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   const { resources } = await discoveryDocument.json();
   const ukLookup = resources.find(({ path }) => path === '/api/mpp/uk-new-companies');
   assert.match(ukLookup.description, /lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town/);
+  assert.match(ukLookup.description, /0\.0015 USDC per returned row/);
+  for (const [path, amount, unit] of [
+    ['/api/mpp/uk-new-companies', '1500', 'company_returned'],
+    ['/api/mpp/rival-changes', '10000', 'changed_field'],
+    ['/api/mpp/capybara-exit', '1505'],
+    ['/api/mpp/capybara-tip', '1505'],
+  ]) {
+    const entry = resources.find((resource) => resource.path === path);
+    assert.equal(entry.url, origin + path);
+    assert.equal(entry.payment.amount, amount);
+    assert.equal(entry.price_unit, unit);
+  }
   const usLookup = resources.find(({ path }) => path === '/api/mpp/us-new-businesses');
   assert.equal(usLookup.url, origin + '/api/mpp/us-new-businesses');
   assert.deepEqual(usLookup.payment, ukLookup.payment);
@@ -1035,8 +1048,8 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.deepEqual(docs_examples, offer.pay_per_call.map(({ docs_example_url }) => docs_example_url));
   assert.match(paid_answer, /Paid answers include next:/);
   assert.deepEqual(resourcesResponse, { version: 1, resources: [
-    origin + '/api/mpp/uk-new-companies?sic=62012', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,
-    origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes?rivals=milo%2Cbotto%2Cinfinite-objects',
+    origin + '/api/mpp/uk-new-companies', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,
+    origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes',
     origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
     origin + ipLookupPath + '?' + new URLSearchParams(ipLookupDiscovery.queryParams),
     origin + weatherPath + '?' + new URLSearchParams(weatherDiscovery.queryParams),

@@ -478,7 +478,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.deepEqual(payerCheck.payment, { ...paid.payment, amount: usdUnits(payerCheckPrice), amount_usdc: payerCheckPrice });
   const map = manifest.resources.find(({ path }) => path === buyerMapPath);
   const free = manifest.resources.filter(({ path }) => path === '/offer.json' || path === '/quote/');
-  assert.equal(paid.url, offer.url.replace(/\/$/, '') + companiesPath + '?sic=62012');
+  assert.equal(paid.url, offer.url.replace(/\/$/, '') + companiesPath);
   assert.deepEqual(paid.payment, { scheme: 'exact', network: baseNetwork, asset: baseUsdc, payTo: basePayTo,
     amount: usdUnits(companiesPrice), amount_usdc: companiesPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === ukCompanyPath).payment,
@@ -574,7 +574,8 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.ok(free.every((resource) => !('payment' in resource)));
   for (const product of offer.pay_per_call) {
     const resource = manifest.resources.find(({ path }) => path === new URL(product.url).pathname);
-    assert.equal(resource.url, product.example_url);
+    const bareDiscovery = [companiesPath, '/api/mpp/rival-changes', '/api/mpp/capybara-exit', '/api/mpp/capybara-tip'];
+    assert.equal(resource.url, bareDiscovery.includes(resource.path) ? product.url : product.example_url);
   }
 });
 
