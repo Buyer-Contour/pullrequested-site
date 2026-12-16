@@ -36,7 +36,7 @@ async function takeTurn(input) {
       return;
     }
     play = result;
-    transcript.replaceChildren(...play.turns.map(({ phase, visitor, reply }) => {
+    transcript.replaceChildren(...play.turns.map(({ phase, visitor, reply }, index) => {
       const turn = document.createElement('li');
       const label = document.createElement('strong');
       label.textContent = phase.replaceAll('_', ' ');
@@ -45,6 +45,11 @@ async function takeTurn(input) {
       const resident = document.createElement('p');
       resident.textContent = `${play.resident}: ${reply}`;
       turn.append(label, you, resident);
+      if (index === 0 && play.opening_cue) {
+        const cue = document.createElement('p');
+        cue.textContent = play.opening_cue;
+        turn.append(cue);
+      }
       return turn;
     }));
     closing.replaceChildren();

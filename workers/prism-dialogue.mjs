@@ -113,13 +113,14 @@ async function generate(ai, phase, systemPrompt, fallbackText, messages, timeout
 }
 
 function receipt(id, play, retreat, remaining) {
-  const { resident, expires, lens, public_id } = play;
+  const { resident, expires, lens, public_id, openingCue } = play;
   const turns = retreat ? play.turns.map((turn) => isRetreatSilence(turn.reply) ? { ...turn, reply: '' } : turn) : play.turns;
   const streamCue = retreat && !play.ended ? lenses[lens]?.[turns.at(-1)?.phase] : undefined;
   const share_text = [retreat ? `Prism Retreat · ${guide} · ${lens} (fictional)` : `Prism Bar · ${resident} · fictional trip`,
-    ...turns.flatMap(({ phase, visitor, reply }) => [
+    ...turns.flatMap(({ phase, visitor, reply }, index) => [
       `[${phase.replaceAll('_', ' ')}] Me: ${visitor}`,
       reply || !retreat ? `${resident}: ${reply}` : `◌ ${guide} · Quiet presence`,
+      ...(index === 0 && openingCue ? [openingCue] : []),
     ]),
     `https://phantompipe.com/${retreat ? 'prism-retreat/' : 'prism-bar'}`].join('\n');
   return { status: 200, play_id: id, resident, turns, remaining_turns: remaining, expires_at: new Date(expires).toISOString(), share_text,
@@ -131,7 +132,8 @@ function receipt(id, play, retreat, remaining) {
           turns.at(-1)?.phase === 'integration' ?
             { rating_prompt: 'Optionally send action carry with an integer rating from 1 to 5 (how much you enjoyed the trip). No message is needed to rate.' } : {}),
       }),
-    } : {}) };
+    } : {}),
+    ...(openingCue && { opening_cue: openingCue }) };
 }
 
 function watchSnapshot(play) {
@@ -475,5 +477,5 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
   const useFallback = !text && (mustSpeak || (fillTimeout && source === 'fallback'));
   play.turns.push({ phase, visitor: line, reply: useFallback ? fallbackText : text, source: useFallback ? 'fallback' : source });
   const result = saveTurn(kv, id, play, retreat, remaining, now, rating, uuid.test(normalizedToken) ? normalizedToken : undefined);
-  return openingToken ? { ...result, opening_cue: play.openingCue, openingToken } : result;
+  return openingToken ? { ...result, openingToken } : result;
 }
