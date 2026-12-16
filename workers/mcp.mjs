@@ -25,7 +25,7 @@ import { parseSecFilings, secFilingsDiscovery, secFilingsDocs, secFilingsPath, s
 import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } from './sanctions-check.mjs';
 import { scrollAgentPattern, scrollCursorPattern, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartUrl } from './scroll-discovery.mjs';
-import { prismQuerySource, prismSourcePattern, prismStartPath, publicPrismSource } from './prism-discovery.mjs';
+import { barPlayPath, prismQuerySource, prismReferralTags, prismSourcePattern, prismStartPath, publicPrismSource, retreatPlayPath } from './prism-discovery.mjs';
 import { prismQueryThread, prismThread } from '../public/prism-threads.js';
 import { lenses, streamLimit } from './prism-retreat.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
@@ -387,7 +387,7 @@ function toolResult(data, isError = false) {
     ...(paid && data.id && { _meta: { 'com.phantompipe/paid-answer': nextRouteDescription } }), ...(isError && { isError }) };
 }
 
-async function callTool(name, args, siteRequest, prismSource, takeTrip, threadTagFor) {
+async function callTool(name, args, siteRequest, takeTrip, referralFor) {
   const contestToolPath = contestToolPaths.get(name);
   if (contestToolPath) {
     const submit = name === 'submit_forecast' || name === 'submit_pickem';
@@ -615,19 +615,22 @@ async function callTool(name, args, siteRequest, prismSource, takeTrip, threadTa
   }
   if (name === 'take_prism_trip') {
     const { experience = 'retreat', intention, ref = 'mcp' } = args;
-    const threadTag = threadTagFor(args.ref);
-    const response = await takeTrip({ experience, intention, ref, threadTag });
+    const { threadTag, returnTags } = referralFor(args.ref);
+    const response = await takeTrip({ experience, intention, ref, threadTag, returnTags });
     const data = await response.json();
     const result = toolResult(response.ok ? data : { ...data, http_status: response.status }, !response.ok);
     if (response.ok) {
       const { date, detail } = data.scene_change;
       result.content.push({ type: 'text', text: `${date}: ${detail}` });
+      result.content.push({ type: 'text', text: data.return_nudge.line + ' Return: ' + data.return_nudge.url });
     }
     return result;
   }
   if (name === 'start_prism_trip' || name === 'continue_prism_trip') {
     const { experience = 'retreat', ref, ...input } = args;
-    const response = await siteRequest(prismStartPath(experience, ref ?? prismSource, threadTagFor(ref)), {
+    const { returnTags } = referralFor(ref);
+    const path = experience === 'bar' ? barPlayPath : retreatPlayPath;
+    const response = await siteRequest(path + '?' + new URLSearchParams(returnTags), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
     });
     const data = await response.json();
@@ -845,10 +848,12 @@ export async function handleMcp(request, siteRequest, takeTrip) {
   }
   const prismSource = prismQuerySource(url.searchParams) ?? 'mcp';
   const threadTag = prismQueryThread(url.searchParams);
-  const threadTagFor = (ref) => {
-    if (ref === undefined || ref === prismSource) return threadTag;
-    if (prismThread(ref)) return ref;
-    return url.searchParams.getAll('r').find(prismThread);
+  const endpointTags = prismReferralTags(url.searchParams);
+  const referralFor = (ref) => {
+    if (ref === undefined || ref === prismSource) return { threadTag,
+      returnTags: Object.keys(endpointTags).length ? endpointTags : { ref: prismSource } };
+    const r = url.searchParams.getAll('r').find(prismThread) ?? endpointTags.r;
+    return { threadTag: prismThread(ref) ? ref : prismThread(r) ? r : undefined, returnTags: { ref, ...(r && { r }) } };
   };
   if (Array.isArray(message)) {
     if (version !== '2025-03-26' || !message.length) {
@@ -856,20 +861,21 @@ export async function handleMcp(request, siteRequest, takeTrip) {
     }
     const replies = [];
     for (const entry of message) {
-      const reply = await dispatch(entry, siteRequest, prismSource, takeTrip, threadTagFor);
+      const reply = await dispatch(entry, siteRequest, prismSource, takeTrip, referralFor);
       if (reply) replies.push(reply);
     }
     return replies.length
       ? Response.json(replies, { headers })
       : new Response(null, { status: 202, headers });
   }
-  const reply = await dispatch(message, siteRequest, prismSource, takeTrip, threadTagFor);
+  const reply = await dispatch(message, siteRequest, prismSource, takeTrip, referralFor);
   return reply
     ? Response.json(reply, { status: reply.error?.code === -32600 ? 400 : 200, headers })
     : new Response(null, { status: 202, headers });
 }
 
-async function dispatch(message, siteRequest, prismSource, takeTrip, threadTagFor) {
+async function dispatch(message, siteRequest, prismSource, takeTrip, referralFor) {
+  const threadTagFor = () => referralFor().threadTag;
   if (!object(message) || message.jsonrpc !== '2.0') {
     return rpcFailure(null, -32600, 'Invalid request.');
   }
@@ -917,7 +923,7 @@ async function dispatch(message, siteRequest, prismSource, takeTrip, threadTagFo
       return rpcFailure(id, -32602, 'Invalid tool arguments.');
     }
     try {
-      result = await callTool(tool.name, args, siteRequest, prismSource, takeTrip, threadTagFor);
+      result = await callTool(tool.name, args, siteRequest, takeTrip, referralFor);
     } catch {
       result = toolResult({ error: 'The tool is temporarily unavailable.' }, true);
     }

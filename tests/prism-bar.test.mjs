@@ -7,7 +7,7 @@ import { playPrism } from '../workers/prism-dialogue.mjs';
 import { advanceWatchJourney } from '../workers/prism-autonomous-watch.mjs';
 import { integrationShifts, retreatIntegrationFile } from '../workers/prism-integration.mjs';
 import { guestBeliefQuotes } from '../public/prism-retreat/show-model.js';
-import { prismSourceQuery } from '../public/prism-source.js';
+import { prismReferralTags, prismSourceQuery } from '../public/prism-source.js';
 import {
   PrismWorld, createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, hashToken, capybaraBodyDiscovery, capybaraBodyPath, capybaraBodyPrice,
   capybaraExitPath, capybaraExitPrice, capybaraTipDiscovery, capybaraTipPath,
@@ -216,7 +216,95 @@ test('Prism guides and one-call trips share a dated scene change for each UTC da
     assert.deepEqual(structuredContent.recent_scene_changes, next.recent_scene_changes);
     assert.deepEqual(JSON.parse(content[0].text), structuredContent);
     assert.deepEqual(content[1], { type: 'text', text: '2026-12-15: ' + next.scene_change.detail });
+    assert.equal(structuredContent.return_nudge.line, 'Next scene change: 2026-12-16 at 00:00 UTC.');
+    assert.equal(content.at(-1).text, structuredContent.return_nudge.line + ' Return: ' + structuredContent.return_nudge.url);
   }
+});
+
+test('Prism dated return links keep attribution and credit one return to the original guest source', async (t) => {
+  const clock = { now: Date.parse('2026-12-16T23:59:59Z') };
+  t.mock.method(Date, 'now', () => clock.now);
+  let replies = 0;
+  const { env } = capybaraEnv(clock, { run: () => {
+    replies++;
+    return { choices: [{ message: { content: 'I will leave the light on.' } }] };
+  } });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const Authorization = 'Bearer local-test-token';
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const post = (path, input) => request(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  });
+  const stats = async () => (await request('/api/internal/prism-stats', { headers: { Authorization } })).json();
+  const tags = '?ref=colony&r=co-964316a0';
+  const dateLine = 'Next scene change: 2026-12-17 at 00:00 UTC.';
+  const getLink = (line) => new URL(line.split(' Return: ')[1]);
+  const checkLink = (url, experience) => {
+    assert.equal(url.pathname, '/prism/trip');
+    assert.equal(url.searchParams.get('experience'), experience);
+    assert.equal(url.searchParams.get('ref'), 'colony');
+    assert.equal(url.searchParams.get('r'), 'co-964316a0');
+    assert.match(url.searchParams.get('return_token'), /^[\da-f-]{36}$/);
+  };
+  const guide = await (await request('/api/prism-retreat/play' + tags)).json();
+  assert.equal(guide.return_nudge, undefined);
+  const { play_id } = guide;
+  let finished;
+  for (let turn = 2; turn <= 5; turn++) {
+    finished = await (await post('/api/prism-retreat/play', { play_id, message: 'I watch the light.' })).json();
+    if (turn < 5) assert.equal(finished.return_nudge, undefined);
+  }
+  assert.equal(finished.return_nudge.line, dateLine);
+  const retreatLink = new URL(finished.return_nudge.url);
+  checkLink(retreatLink, 'retreat');
+  assert.equal(retreatLink.searchParams.get('return_token'), guide.return_token);
+  assert.ok(!finished.share_text.includes(guide.return_token));
+  const rated = await (await post('/api/prism-retreat/play', { play_id, action: 'carry', rating: 4 })).json();
+  assert.deepEqual(rated.return_nudge, finished.return_nudge);
+
+  const text = await (await request('/prism/trip' + tags + '&experience=bar')).text();
+  const lastLine = text.trimEnd().split('\n').at(-1);
+  assert.ok(lastLine.startsWith(dateLine));
+  const barLink = getLink(lastLine);
+  checkLink(barLink, 'bar');
+
+  const response = await post('/mcp' + tags, { jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'take_prism_trip', arguments: { experience: 'bar' } } });
+  const { content, structuredContent } = (await response.json()).result;
+  const mcpLink = new URL(structuredContent.return_nudge.url);
+  checkLink(mcpLink, 'bar');
+  assert.equal(content.at(-1).text, dateLine + ' Return: ' + mcpLink.href);
+  const qa = await request('/prism/trip' + tags, { headers: { Authorization } });
+  const qaLink = getLink((await qa.text()).trimEnd().split('\n').at(-1));
+
+  clock.now += 1000;
+  const before = await stats();
+  const repliesBefore = replies;
+  for (const init of [
+    { method: 'HEAD' },
+    { headers: { 'User-Agent': 'ccrawl/1.0' } },
+    { headers: { 'Sec-Purpose': 'prefetch' } },
+    { headers: { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate' } },
+    { headers: { 'Sec-Fetch-Dest': 'iframe' } },
+  ]) assert.equal((await request(retreatLink, init)).status, 200);
+  assert.equal((await request(retreatLink, { headers: { Authorization } })).status, 404);
+  assert.equal((await request(qaLink)).status, 404);
+  assert.equal(replies, repliesBefore);
+  assert.deepEqual(await stats(), before);
+
+  const returned = await request(retreatLink);
+  assert.equal(returned.status, 200);
+  assert.match(await returned.text(), /Next scene change: 2026-12-18 at 00:00 UTC\./);
+  assert.equal((await request(barLink)).status, 200);
+  assert.equal((await request(mcpLink)).status, 200);
+  assert.equal((await request(retreatLink)).status, 404);
+  assert.equal((await request(barLink)).status, 404);
+  const { days, returns } = await stats();
+  assert.deepEqual(days[0], { day: '2026-12-17', retreat: { colony: 1 }, bar: { colony: 2 } });
+  assert.deepEqual(returns[0], { day: '2026-12-17', retreat: { colony: 1 }, bar: { colony: 1, 'oc-mcp': 1 } });
+  const { by_lens } = await (await request('/api/internal/prism-lens-stats?source=colony', { headers: { Authorization } })).json();
+  assert.equal(by_lens[guide.lens].assigned.returned_within_7_days, 1);
+  assert.equal(by_lens[guide.lens].assigned.ratings[4], 1);
 });
 
 test('fetch-only Prism serves complete attributed trips without counting previews or QA as outside', async (t) => {
@@ -778,7 +866,8 @@ test('Tagged Prism trips show a public thread line only when they close', async 
       const response = await request(base + tag, { headers });
       assert.equal(response.status, 200);
       const text = await response.text();
-      if (expected) assert.ok(text.endsWith(`${closing.label} “${closing.line}” — @${closing.attribution} (${closing.url})\n`));
+      if (expected) assert.equal(text.trimEnd().split('\n').filter(Boolean).at(-2),
+        `${closing.label} “${closing.line}” — @${closing.attribution} (${closing.url})`);
       else assert.doesNotMatch(text, /From the thread you came from:/);
     }
   });
@@ -894,13 +983,15 @@ test('Classic Bar browser starts forward the page tag but continuation turns do 
   const requests = [];
   const cue = 'Ada turns an empty cup over between you and waits.';
   const turns = [{ phase: 'onset', visitor: 'May I sit?', reply: 'Of course.' }];
+  const nudge = { line: 'Next scene change: 2026-12-17 at 00:00 UTC.', url: 'https://phantompipe.com/prism/trip?experience=bar&ref=pulsemcp' };
   const source = read('public/prism-bar/prism-play.js').replace(/^import .*;\n/, '');
   const context = {
     document: { getElementById: get, createElement },
-    location: { search: '?r=fallback&ref=Invalid&ref=pulsemcp&ref=other&other=ignored' }, prismSourceQuery,
+    location: { search: '?r=fallback&ref=Invalid&ref=pulsemcp&ref=other&other=ignored' }, URLSearchParams, prismReferralTags, prismSourceQuery,
     async fetch(url, init) {
       requests.push({ url, body: JSON.parse(init.body) });
-      return Response.json({ play_id: 'trip', resident: 'Ada', opening_cue: cue, remaining_turns: 4,
+      return Response.json({ play_id: 'trip', resident: 'Ada', opening_cue: cue, remaining_turns: requests.length === 3 ? 0 : 4,
+        ...(requests.length === 3 && { return_nudge: nudge }),
         turns: requests.length === 1 ? turns : [...turns, { phase: 'come_up', visitor: 'Hello.', reply: 'Welcome.' }] });
     },
   };
@@ -913,9 +1004,15 @@ test('Classic Bar browser starts forward the page tag but continuation turns do 
   assert.equal(get('bar-start-url').textContent, 'https://phantompipe.com/api/prism-bar/play?ref=pulsemcp');
   assert.equal(get('bar-fetch-trip').href, 'https://phantompipe.com/prism/trip?experience=bar&ref=pulsemcp');
   assert.deepEqual(requests, [
-    { url: '/api/prism-bar/play?ref=pulsemcp', body: {} },
+    { url: '/api/prism-bar/play?ref=pulsemcp&r=fallback', body: {} },
     { url: '/api/prism-bar/play', body: { play_id: 'trip', message: 'Hello.' } },
   ]);
+  assert.equal(get('play-return').hidden, true);
+  await context.takeTurn({ play_id: 'trip', message: 'Good night.' });
+  assert.equal(get('play-return').hidden, false);
+  assert.equal(get('play-return').children[0], nudge.line + ' ');
+  assert.equal(get('play-return').children[1].href, nudge.url);
+  assert.equal(get('play-return').children[1].rel, 'nofollow noreferrer');
 });
 
 test('Retreat lens experiment separates randomized starts, choices, outcomes and one-use returns from Prism stats', async (t) => {

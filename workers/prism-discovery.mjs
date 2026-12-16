@@ -9,7 +9,13 @@ export const prismStatsPath = '/api/internal/prism-stats';
 export const oneCallPrismSource = (ref) => 'oc-' + ref;
 export const isOneCallPrismSource = (source) => typeof source === 'string' && source.startsWith('oc-') && publicPrismSource(source.slice(3));
 
-export { prismQuerySource, prismSourcePattern, publicPrismSource, validPrismSource } from '../public/prism-source.js';
+export { prismQuerySource, prismReferralTags, prismSourcePattern, publicPrismSource, validPrismSource } from '../public/prism-source.js';
+
+export function prismReturnLink(experience, tags, token) {
+  return 'https://phantompipe.com' + prismFetchTripPath + '?' +
+    new URLSearchParams({ experience, ...tags, ...(token && { return_token: token }) });
+}
+
 const referralParams = (source, threadTag) => ({
   ...(source && { ref: source }), ...(threadTag && threadTag !== source && { r: threadTag }),
 });
@@ -105,5 +111,5 @@ export function prismStartStats(kv, now) {
     const day = dayOf(now - i * dayMs);
     return { day, ...(kv.get(statsKey(day, metric)) ?? { retreat: {}, bar: {} }) };
   });
-  return { days: byDay('starts'), visits: byDay('visits'), guide_starts: byDay('guide-starts') };
+  return { days: byDay('starts'), visits: byDay('visits'), guide_starts: byDay('guide-starts'), returns: byDay('returns') };
 }

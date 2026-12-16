@@ -14,6 +14,13 @@ function sourceEntry(params) {
 
 export const prismQuerySource = (params) => sourceEntry(params)?.[1];
 
+export function prismReferralTags(params) {
+  return Object.fromEntries(['ref', 'r'].flatMap((key) => {
+    const value = params.getAll(key).find(publicPrismSource);
+    return value === undefined ? [] : [[key, value]];
+  }));
+}
+
 export function prismSourceQuery(search) {
   const params = new URLSearchParams(search);
   const entry = sourceEntry(params);
