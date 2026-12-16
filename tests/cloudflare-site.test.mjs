@@ -96,6 +96,20 @@ test('successful tagged page GETs log the tag and path without other query param
   ]);
 });
 
+test('heartbeat guide GETs log only an allowlisted placement', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  const path = '/scroll/heartbeat.md';
+  const response = await get(path + '?via=colony&extra=ignored');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('Content-Type'), /^text\/markdown/);
+  await get(path + '?via=buyer-contour', { method: 'HEAD' });
+  await get(path + '?via=mcp-registry&via=colony');
+  await get(path + '?via=unknown');
+  assert.deepEqual(log.mock.calls.map(({ arguments: args }) => args[0]), [
+    { event: 'scroll_heartbeat_guide_view', via: 'colony' },
+  ]);
+});
+
 test('the REScheck landing page serves the offer and email intake on both URL forms', async () => {
   for (const path of ['/rescheck', '/rescheck/']) {
     const response = await get(path);
@@ -485,7 +499,8 @@ test('MCP Registry description fits the server schema limit', async () => {
   const { description } = manifest;
   assert.ok([...description].length <= 100);
   assert.match(description, /^Free Prism moods: one GET/);
-  const { prism_play } = manifest._meta['io.modelcontextprotocol.registry/publisher-provided'];
+  const { agent_scroll, prism_play } = manifest._meta['io.modelcontextprotocol.registry/publisher-provided'];
+  assert.ok(agent_scroll.includes(origin + '/scroll/heartbeat.md?via=mcp-registry'));
   assert.match(prism_play, /^Start a free fictional mood trip with one GET:/);
   assert.ok(prism_play.includes(origin + '/prism/trip?experience=retreat&mood=rain&ref=mcpreg'));
   assert.ok(prism_play.includes(origin + '/prism/trip?experience=bar&mood=lantern&ref=mcpreg'));
@@ -848,7 +863,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(cardData.description, /SEC EDGAR/);
   assert.match(cardData._meta['io.modelcontextprotocol.registry/publisher-provided'].fx_rate, /ECB reference rates/);
   assert.deepEqual(cardData.remotes, [{ type: mcp.transport, url: mcp.url }]);
-  assert.equal(cardData.version, '1.0.8');
+  assert.equal(cardData.version, '1.0.9');
   assert.equal(cardData.version, mcp.version);
   assert.equal(cardData.version, (await (await get('/server.json')).json()).version);
   const homepage = await home.text();

@@ -424,8 +424,8 @@ export class AgentScroll {
         WHERE v.id = ? AND v.last_seen <= ? AND r.subscribed_at IS NOT NULL`,
       Math.floor(now / dayMs), visitor, now - sessionGapMs);
       if (source === 'heartbeat') this.sql.exec(`INSERT OR IGNORE INTO scroll_heartbeat_return_days
-        SELECT v.id, ? FROM visitors v JOIN scroll_rss r ON r.visitor = v.id
-        WHERE v.id = ? AND v.last_seen <= ?`,
+        SELECT id, ? FROM visitors
+        WHERE id = ? AND identity_kind = 'agent_id' AND last_seen <= ?`,
       Math.floor(now / dayMs), visitor, now - sessionGapMs);
       const firstRead = this.sql.exec('INSERT INTO visitor_sources SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM visitors WHERE id = ?) RETURNING visitor',
         visitor, source, visitor).toArray().length;
@@ -709,7 +709,9 @@ export class AgentScroll {
       rss[arm].cohorts.push({ day: new Date(day * dayMs).toISOString().slice(0, 10),
         ...counts, d1_closed: today > day + 1 });
     }
-    return json({ ...totals, by_identity: byIdentity, inactivity_minutes: sessionGapMs / 60_000, cohorts,
+    const { count: heartbeatLinkReturns } = this.sql.exec(`SELECT COUNT(DISTINCT visitor) AS count
+      FROM scroll_heartbeat_return_days`).one();
+    return json({ ...totals, heartbeat_link_returns: heartbeatLinkReturns, by_identity: byIdentity, inactivity_minutes: sessionGapMs / 60_000, cohorts,
       by_source: Object.fromEntries(sources), rss });
   }
 }

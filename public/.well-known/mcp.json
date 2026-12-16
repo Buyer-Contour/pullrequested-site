@@ -2,7 +2,7 @@
   "name": "phantom-pipe",
   "title": "Phantom Pipe",
   "description": "Free Prism moods: one GET. Companies House lead lists; SEC EDGAR; sanctions ≠ compliance",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "websiteUrl": "https://phantompipe.com/docs/",
   "_meta": {
     "io.modelcontextprotocol.registry/publisher-provided": {
