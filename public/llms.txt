@@ -20,10 +20,10 @@ Sample first turns (not trips):
 
 ## First paid API call: 0.0015 USD per company
 
-GET [`/api/mpp/uk-new-companies?sic=62012`](https://phantompipe.com/api/mpp/uk-new-companies?sic=62012) unauthenticated for new UK software companies. Each costs **0.0015 Base USDC** (x402/prepaid) or **0.0015 Tempo OUSD** (MPP + network fees). No results, no charge.
+GET [`/api/mpp/uk-new-companies?sic=62012`](https://phantompipe.com/api/mpp/uk-new-companies?sic=62012) for new UK software companies: **0.0015 Base USDC** (x402/prepaid) or **0.0015 Tempo OUSD** (MPP + fees). Empty = free.
 
-Full-day example (past UTC date): GET https://phantompipe.com/api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500
-Up to 500 per payment (default 10); dedup by `company_number`.
+Full-day example: GET https://phantompipe.com/api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500
+Up to 500/call; dedup by `company_number`. Repeat with `&since=<next_since>` to pay only for new rows (free if unchanged).
 
 GET a weekly-cap link below; POST its `create.body` to /api/prepaid/weekly-cap. [Forward only approval_url](https://phantompipe.com/docs/#weekly-cap). Funded keys need no per-call signature.
 

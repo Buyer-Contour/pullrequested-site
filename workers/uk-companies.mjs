@@ -6,15 +6,20 @@ import { CompaniesHouseThrottle, companiesDiscovery, companiesPath, companiesPri
 import { usdUnits } from './pay-per-call-x402.mjs';
 
 const fail = (error, status, sourceAt, headers) => failure(error, status, sourceAt, headers, companiesSource);
-const description = 'Poll UK incorporations for free daily: save next_since, then GET the same filter with since=<cursor>. changed:false is free. Paid results cost 0.0015 USDC per returned row on Base or 0.0015 OUSD per returned row on Tempo.';
+const description = 'Poll UK incorporations for free daily: save next_since, then GET the same filter with since=<cursor>. changed:false is free; repeat pulls return and charge only for newly added companies at 0.0015 USDC per returned row on Base or 0.0015 OUSD per returned row on Tempo.';
 const changeCheck = {
   query_parameter: 'since',
   response_field: 'next_since',
-  instructions: 'Send the last next_since as since with the same filter. HTTP 200 with changed=false means no new companies and no charge. If new companies appear, the usual payment flow applies.',
+  delta_only: true,
+  instructions: 'Save next_since from any result and send it as since=<next_since> with the same filter. HTTP 200 with changed=false means no new companies and no charge. When new companies appear, only the newly added companies are returned and charged (0.0015 per returned row on Base x402, Tempo MPP, or prepaid).',
 };
 
-function companyTags(secret, scope, result, tagLength) {
-  return result.companies.map(({ company_number }) => sign(secret, 'company', scope, company_number).slice(0, tagLength)).sort();
+function companyTag(secret, scope, companyNumber, tagLength) {
+  return sign(secret, 'company', scope, companyNumber).slice(0, tagLength);
+}
+
+function companyTags(secret, scope, companies, tagLength) {
+  return companies.map(({ company_number }) => companyTag(secret, scope, company_number, tagLength)).sort();
 }
 
 function sign(secret, purpose, scope, payload) {
@@ -64,18 +69,18 @@ export async function handleUkCompanies(request, env) {
   const secret = env.MPP_SECRET_KEY;
   const limit = query.limit ?? defaultCompanyLimit;
   const tagLength = limit <= defaultCompanyLimit ? 43 : largeCompanyTagLength;
-  const tagsFor = (result) => companyTags(secret, scope, result, tagLength);
+  const tagFor = (companyNumber) => companyTag(secret, scope, companyNumber, tagLength);
+  const tagsFor = (companies) => companyTags(secret, scope, companies, tagLength);
   const previous = since === null ? null : secret && readSince(secret, scope, since, limit, tagLength);
   if (since !== null && !previous) return fail('invalid_since', 400);
   const paymentScope = previous ? scope + ':since:' + since.split('.', 1)[0] : scope;
-  const unchanged = (tags) => previous && tags.every((tag) => previous.has(tag));
   const wantsHtml = acceptsBrowserHtml(request);
   const response = await chargeForResult(request, env, {
     amount: companiesPrice,
     amountForResult: ({ companies }) => formatUnits(BigInt(companies.length) * BigInt(usdUnits(companiesPrice)), 6),
     scope: paymentScope, description, challengeMetadata: { change_check: changeCheck },
     source: companiesSource, filter: query, sample, legacyTempoFallback: true, recoverX402: Boolean(previous),
-    free: (result) => result.companies.length === 0 || Boolean(previous && unchanged(tagsFor(result))),
+    free: (result) => result.changed === false || result.companies.length === 0,
     docsUrl: 'https://phantompipe.com/docs/#uk-new-companies', supportsSample: true, discovery: companiesDiscovery,
     browserPaywall: wantsHtml ? renderCompanyPaywall : (response) => response,
     checkLookup: async () => {
@@ -85,24 +90,27 @@ export async function handleUkCompanies(request, env) {
       }
     },
     result: async (now) => {
-      const result = await lookup(env, query, scope, now);
-      return sample && limit > defaultCompanyLimit && !(result instanceof Response)
-        ? { ...result, companies: result.companies.slice(0, defaultCompanyLimit) } : result;
+      const full = await lookup(env, query, scope, now);
+      if (full instanceof Response) return full;
+      if (!previous) {
+        const companies = sample && limit > defaultCompanyLimit ? full.companies.slice(0, defaultCompanyLimit) : full.companies;
+        return { ...full, companies, ...(secret && { next_since: nextSince(secret, scope, tagsFor(companies)) }) };
+      }
+      const added = full.companies.filter(({ company_number }) => !previous.has(tagFor(company_number)));
+      if (added.length === 0) {
+        const { data_source, source_retrieved_at } = full;
+        return { changed: false, next_since: since, data_source, source_retrieved_at };
+      }
+      const companies = sample && limit > defaultCompanyLimit ? added.slice(0, defaultCompanyLimit) : added;
+      const seen = sample && limit > defaultCompanyLimit
+        ? full.companies.filter(({ company_number }) => previous.has(tagFor(company_number)) || companies.some((row) => row.company_number === company_number))
+        : full.companies;
+      return { ...full, companies, next_since: nextSince(secret, scope, tagsFor(seen)) };
     },
   });
-  if (!response.ok || !secret) return response;
-  const result = await response.json();
-  const headers = new Headers(response.headers);
-  headers.delete('Content-Length');
-  const tags = tagsFor(result);
-  if (unchanged(tags) && !['Prepaid-Receipt', 'Payment-Receipt', 'Payment-Response', 'X-Payment-Response']
-    .some((header) => headers.has(header))) {
-    const { data_source, source_retrieved_at, filter, snapshot_date } = result;
-    return Response.json({ changed: false, next_since: since, data_source, source_retrieved_at, filter, snapshot_date }, { headers });
-  }
-  const withCursor = Response.json({ ...result, next_since: nextSince(secret, scope, tags) }, { headers });
+  if (!response.ok) return response;
   return wantsHtml && request.headers.has('Payment-Signature')
-    ? renderCompanyResults(withCursor) : withCursor;
+    ? renderCompanyResults(response) : response;
 }
 
 async function lookup(env, query, scope, now) {
