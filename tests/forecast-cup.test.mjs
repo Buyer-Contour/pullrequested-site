@@ -186,6 +186,38 @@ test('a transient Coinbase failure is logged and the next eligible read retries 
   assert.deepEqual([result.status, result.observed_close, result.outcome], ['resolved', 44974.36, 0]);
 });
 
+test('a Coinbase 400 retries with a wider window without substituting a different candle', async (t) => {
+  const { get, rounds, at } = fixture(t);
+  await get(forecastPath);
+  const { object } = rounds.get('round-1');
+  const requests = [];
+  object.fetchSource = (input) => {
+    const url = new URL(input);
+    const product = url.pathname.split('/')[2];
+    const start = url.searchParams.get('start');
+    const end = url.searchParams.get('end');
+    if (!['DOGE-USD', 'AVAX-USD', 'LINK-USD'].includes(product)) return Response.json([]);
+    requests.push({ product, start, end });
+    if (start === '2026-12-17T17:59:00.000Z') return new Response(null, { status: 400 });
+    assert.equal(start, '2026-12-17T17:58:00.000Z');
+    assert.equal(end, '2026-12-17T18:00:00.000Z');
+    return Response.json([
+      [1797530400, 0, 0, 0, 100, 1],
+      ...(product === 'LINK-USD' ? [] : [[1797530340, 0, 0, 0, product === 'DOGE-USD' ? 0.04757 : 6.041, 1]]),
+      [1797530280, 0, 0, 0, 100, 1],
+    ]);
+  };
+  for (const id of ['btc-usd', 'eth-usd', 'sol-usd']) {
+    rounds.get('round-1').db.prepare('INSERT INTO outcomes VALUES (?, ?, ?, ?)').run(id, 0, 1, '2026-12-15T18:00:00Z');
+  }
+  at('2026-12-17T18:00:00Z');
+  const round = await (await get(forecastPath)).json();
+  assert.equal(requests.length, 6);
+  assert.deepEqual(round.questions.slice(3).map(({ status, observed_close, outcome }) => [status, observed_close, outcome]), [
+    ['resolved', 0.04757, 0], ['resolved', 6.041, 1], ['awaiting_source', undefined, undefined],
+  ]);
+});
+
 test('candle resolution uses the exact interval, scores missing forecasts and splits the prize at six-decimal ties', async (t) => {
   const { get, post, rounds, at } = fixture(t);
   const full = { 'btc-usd': 0.8, 'eth-usd': 0.5, 'sol-usd': 0.5 };
