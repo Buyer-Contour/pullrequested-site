@@ -14,7 +14,7 @@ const hash = '0x' + '1'.repeat(64);
 const starterQuote = /After your first paid call, try the 0\.05 USDC starter credit pack: pass \?amount=0\.05/;
 
 test('a standing-order key shares one UTC cap across purchases and privately logs every refusal', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-17T23:59:59Z') });
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-16T23:59:59Z') });
   const values = new Map();
   const storage = {
     kv: {
@@ -43,24 +43,28 @@ test('a standing-order key shares one UTC cap across purchases and privately log
   const headers = { Authorization: 'Bearer ' + key };
   assert.equal((await post(cap, { cap_units: 2500 })).status, 401);
   assert.equal((await post(cap, { cap_units: 2.5 }, headers)).status, 400);
-  const approved = await post(cap, { cap_units: 2500 }, headers);
-  assert.equal(approved.status, 200, await approved.clone().text());
-  const midnight = '2026-12-18T00:00:00.000Z';
-  assert.deepEqual((await approved.json()).standing_order, { cap_units: 2500, spent_today_units: 0, resets_at: midnight });
-  assert.equal((await post(cap, { cap_units: 2500 }, headers)).status, 200);
-  assert.equal((await post(cap, { cap_units: 3000 }, headers)).status, 409);
   assert.equal((await post('/api/prepaid/top-up', { tx_hash: hash }, headers)).status, 200);
 
   const call = (scope, amount = '0.0015', result = {}, free, authorization = headers) => chargeForResult(
     new Request(origin + scope.split(':', 1)[0], { headers: authorization }), env,
     { scope, amount, description: 'Test call', result, free },
   );
-  const first = await call('/api/mpp/uk-company:company-a');
+  assert.equal((await call('/api/mpp/base-gas:block-yesterday', '0.001')).status, 200);
+  t.mock.timers.setTime(Date.parse('2026-12-17T23:59:59Z'));
+  const company = () => call('/api/mpp/uk-company:company-a', '0.0015', { snapshot_date: '2026-12-16' });
+  const first = await company();
   assert.equal(first.status, 200, await first.clone().text());
   const receipt = first.headers.get('Prepaid-Receipt');
   assert.ok(receipt);
+  assert.equal((await company()).headers.get('Prepaid-Receipt'), receipt);
+  const approved = await post(cap, { cap_units: 2500 }, headers);
+  assert.equal(approved.status, 200, await approved.clone().text());
+  const midnight = '2026-12-18T00:00:00.000Z';
+  assert.deepEqual((await approved.json()).standing_order, { cap_units: 2500, spent_today_units: 1500, resets_at: midnight });
+  assert.equal((await post(cap, { cap_units: 2500 }, headers)).status, 200);
+  assert.equal((await post(cap, { cap_units: 3000 }, headers)).status, 409);
   assert.equal((await call('/api/mpp/base-gas:block-a', '0.001')).status, 200);
-  assert.equal((await call('/api/mpp/uk-company:company-a')).headers.get('Prepaid-Receipt'), receipt);
+  assert.equal((await company()).headers.get('Prepaid-Receipt'), receipt);
   assert.equal((await call('/api/mpp/web-read:empty', '0.0015', {}, true)).status, 200);
   assert.equal((await call('/api/mpp/web-read:failed', '0.0015', new Response(null, { status: 503 }))).status, 503);
   const firstHit = await call('/api/mpp/email-check:private-query', '0.002');
@@ -75,7 +79,7 @@ test('a standing-order key shares one UTC cap across purchases and privately log
     assert.equal(detail.cap_hits, hits);
   }
   const spent = await (await request(balance, { headers })).json();
-  assert.equal(spent.balance, '0.047500');
+  assert.equal(spent.balance, '0.046500');
   assert.equal(spent.standing_order.spent_today_units, 2500);
   assert.equal((await request(hits)).status, 401);
   const { key: otherKey } = await (await post('/api/prepaid/keys')).json();
@@ -104,6 +108,31 @@ test('a standing-order key shares one UTC cap across purchases and privately log
   assert.deepEqual(reset.standing_order, { cap_units: 2500, spent_today_units: 0, resets_at: '2026-12-19T00:00:00.000Z' });
   assert.equal((await call('/api/mpp/email-check:private-query')).status, 200);
   assert.deepEqual(await (await request(hits + '?cursor=' + page.next_cursor, { headers })).json(), older);
+});
+
+test('a legacy prepaid key waits for a fully tracked UTC day before cap approval', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-17T23:59:59Z') });
+  const values = new Map([
+    ['prepaid:key:legacy-key', 'legacy'],
+    ['prepaid:account:legacy', { id: 'legacy', balanceUnits: '25000' }],
+  ]);
+  const storage = {
+    kv: { get: (key) => values.get(key), put: (key, value) => values.set(key, value) },
+    transactionSync: (callback) => callback(),
+  };
+  const approve = () => handlePrepaidLedger(storage, '/prepaid/cap', { keyHash: 'legacy-key', capUnits: 1500 });
+  const pending = await approve();
+  assert.equal(pending.status, 409);
+  const midnight = '2026-12-18T00:00:00.000Z';
+  const { error, resets_at } = await pending.json();
+  assert.equal(error, 'daily_cap_spend_tracking_pending');
+  assert.equal(resets_at, midnight);
+  t.mock.timers.setTime(Date.parse(midnight));
+  const approved = await approve();
+  assert.equal(approved.status, 200);
+  assert.deepEqual((await approved.json()).standing_order, {
+    cap_units: 1500, spent_today_units: 0, resets_at: '2026-12-19T00:00:00.000Z',
+  });
 });
 
 test('standing-order discovery links the ledger paths and buyer guide', () => {

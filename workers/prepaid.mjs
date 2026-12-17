@@ -106,6 +106,7 @@ export const prepaidRecovery = {
   prepaid_weekly_cap_exceeded: 'Stop paid calls until Monday 00:00 UTC. Adding funds does not increase your cap.',
   prepaid_weekly_cap_route_mismatch: 'This capped key can only spend on the route shown in its operator approval.',
   daily_cap_reached: 'Wait until resets_at before retrying. Read GET /api/prepaid/cap-hits with the same Bearer key.',
+  daily_cap_spend_tracking_pending: 'Earlier spend on this key may be untracked. Retry at resets_at or create a new key.',
 };
 
 const json = (body, status = 200, headers) => Response.json(body, {
@@ -380,11 +381,19 @@ function capStatus(cap, windows = capWindows(cap)) {
   };
 }
 
-function standingOrderStatus(order, day = utcDayStart(Date.now())) {
+function nextUtcDay(day) {
+  return new Date(day.getTime() + 86_400_000).toISOString();
+}
+
+function spentOnDay(account, day) {
+  return account.dailySpend?.dayStart === day.toISOString() ? account.dailySpend.units : 0;
+}
+
+function standingOrderStatus(account, day = utcDayStart(Date.now())) {
   return {
-    cap_units: order.capUnits,
-    spent_today_units: order.dayStart === day.toISOString() ? order.spentUnits : 0,
-    resets_at: new Date(day.getTime() + 86_400_000).toISOString(),
+    cap_units: account.standingOrder.capUnits,
+    spent_today_units: spentOnDay(account, day),
+    resets_at: nextUtcDay(day),
   };
 }
 
@@ -392,7 +401,7 @@ function balance(account) {
   return {
     buyer_id: account.id, currency: 'USDC', balance: usdc(account.balanceUnits),
     ...(account.cap && { weekly_cap: capStatus(account.cap) }),
-    ...(account.standingOrder && { standing_order: standingOrderStatus(account.standingOrder) }),
+    ...(account.standingOrder && { standing_order: standingOrderStatus(account) }),
   };
 }
 
@@ -401,6 +410,14 @@ const capHitPrefix = (id) => 'prepaid:cap-hit:' + id + ':';
 const capHitRetention = 100;
 const capHitPageSize = 50;
 const capHitKey = (id, sequence) => capHitPrefix(id) + String(sequence).padStart(16, '0');
+const spendTrackingStartKey = 'prepaid:spend-tracking-start';
+function spendTrackingStart(kv, day) {
+  const start = kv.get(spendTrackingStartKey);
+  if (start) return start;
+  const today = day.toISOString();
+  kv.put(spendTrackingStartKey, today);
+  return today;
+}
 const purchaseRetryKey = (id, retryId) => 'prepaid:purchase-retry:' + id + ':' + retryId;
 const walletSampleKey = (address) => 'prepaid:sample-wallet:' + address;
 const topUpPrefix = 'prepaid:top-up:';
@@ -544,7 +561,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     return storage.transactionSync(() => {
       const id = key ? crypto.randomUUID() : kv.get('prepaid:key:' + keyHash);
       const accountKey = 'prepaid:account:' + id;
-      const account = key ? { id, balanceUnits: '0', funderBalances: {} } : id && kv.get(accountKey);
+      const account = key ? { id, balanceUnits: '0', funderBalances: {}, spendTrackedFromCreation: true } : id && kv.get(accountKey);
       if (!account) return error('invalid_prepaid_key', 401);
       if (account.cap && !account.cap.approvalTx) return error('prepaid_weekly_cap_pending', 403);
       const now = Math.floor(Date.now() / 1000);
@@ -562,7 +579,10 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
           kv.put('prepaid:approval:' + approvalHash, id);
         }
         kv.put(accountKey, account);
-        if (key) kv.put('prepaid:key:' + keyHash, id);
+        if (key) {
+          spendTrackingStart(kv, utcDayStart(now * 1000));
+          kv.put('prepaid:key:' + keyHash, id);
+        }
       }
       const details = { ...balance(account), ...(approval
         ? { approval_url: weeklyCapOffer.operator_page + '#' + approval }
@@ -588,6 +608,11 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       if (current.cap) return error('weekly_cap_key', 409);
       if (current.standingOrder) {
         return current.standingOrder.capUnits === input.capUnits ? json(balance(current)) : error('daily_cap_already_set', 409);
+      }
+      const day = utcDayStart(Date.now());
+      if (!current.spendTrackedFromCreation && day.toISOString() === spendTrackingStart(kv, day)) {
+        const code = 'daily_cap_spend_tracking_pending';
+        return json({ error: code, next_step: prepaidRecovery[code], resets_at: nextUtcDay(day) }, 409);
       }
       current.standingOrder = { capUnits: input.capUnits };
       kv.put(accountKey, current);
@@ -759,11 +784,11 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       if (refusal) return json({ error: refusal, quoted_usdc: usdc(units), weekly_cap: status }, 403);
       account.cap = { ...cap, ...windows, dailySpent: windows.dailySpent + debit, weeklySpent: windows.weeklySpent + debit };
     }
+    const now = Date.now();
+    const day = utcDayStart(now);
     const order = account.standingOrder;
     if (order && !sample) {
-      const now = Date.now();
-      const day = utcDayStart(now);
-      const status = standingOrderStatus(order, day);
+      const status = standingOrderStatus(account, day);
       const priceUnits = Number(units);
       if (priceUnits > status.cap_units - status.spent_today_units) {
         order.hitCount = (order.hitCount ?? 0) + 1;
@@ -775,8 +800,6 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
         return json({ error: 'daily_cap_reached', price_units: priceUnits, ...status,
           cap_hits: standingOrderOffer.cap_hits }, 402);
       }
-      order.dayStart = day.toISOString();
-      order.spentUnits = status.spent_today_units + priceUnits;
     }
     if (!sample && BigInt(account.balanceUnits) < BigInt(units)) return error('insufficient_prepaid_balance', 402);
     let debitWallets;
@@ -784,6 +807,8 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       debitWallets = account.funderBalances ? debitFunding(account.funderBalances, account.balanceUnits, units) : [];
       if (!debitWallets.length && hasVerifiedFundingHistory(kv, account)) debitWallets = undefined;
       account.balanceUnits = String(BigInt(account.balanceUnits) - BigInt(units));
+      if (!account.dailySpend && !account.spendTrackedFromCreation) spendTrackingStart(kv, day);
+      account.dailySpend = { dayStart: day.toISOString(), units: spentOnDay(account, day) + Number(units) };
       kv.put(accountKey, account);
     }
     const receipt = crypto.randomUUID();

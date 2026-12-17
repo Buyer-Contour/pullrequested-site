@@ -23,6 +23,7 @@
     <section class="notes-section notes-prose" aria-labelledby="approve">
       <h2 id="approve">1. Create a key, approve the cap, then fund it.</h2>
       <p>Run this in a private shell. The approval takes a positive whole number of USDC base units (1 USDC = 1,000,000 units). This example approves 0.0015 USDC per UTC day. Repeat the same approval safely; to choose a different cap, create a new key. A weekly-cap key cannot be converted.</p>
+      <p>Charges already made on the key today count toward the cap. During rollout, older keys with potentially untracked spend return <code>409 daily_cap_spend_tracking_pending</code>; retry at the returned <code>resets_at</code> or use a new key.</p>
       <pre><code>BASE='https://phantompipe.com'
 reply=$(curl -fsS -X POST "$BASE/api/prepaid/keys?amount=0.05")
 PREPAID_KEY=$(printf '%s\n' "$reply" | jq -er .key)

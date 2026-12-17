@@ -723,7 +723,7 @@
           },
           "400": { "description": "Invalid cap." },
           "401": { "description": "Invalid or missing prepaid key." },
-          "409": { "description": "A different daily cap is already set, or this is a weekly-cap key." },
+          "409": { "description": "A different daily cap is already set, this is a weekly-cap key, or the key must wait until resets_at for a full day of tracked spend." },
           "503": { "description": "Prepaid ledger unavailable." }
         }
       }
