@@ -4049,6 +4049,30 @@ test('Tempo prepaid top-up recovers a matching transfer mined after quote expiry
   assert.deepEqual(rpcCalls, ['eth_getTransactionReceipt', 'eth_getBlockByHash']);
 });
 
+test('Tempo prepaid top-up stops asking for retries when an expired signed transaction did not land', async (t) => {
+  const expires = Math.floor(Date.now() / 1000) + 60;
+  const { retry, balance } = await prepaidTempoAttempt(fixture(), () => expires);
+  let now = (expires + 5) * 1000;
+  t.mock.method(Date, 'now', () => now);
+  const lookup = t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method } = await new Request(input, init).json();
+    assert.equal(method, 'eth_getTransactionReceipt');
+    return Response.json({ jsonrpc: '2.0', id, result: null });
+  });
+  const pending = await retry();
+  assert.equal(pending.status, 503);
+  assert.equal((await pending.json()).error, 'prepaid_mpp_receipt_pending');
+  now = (expires + 30) * 1000;
+  const expired = await retry();
+  assert.equal(expired.status, 409);
+  assert.equal(expired.headers.has('Payment-Receipt'), false);
+  const body = await expired.json();
+  assert.equal(body.error, 'top_up_expired');
+  assert.match(body.next_step, /request a new challenge/i);
+  assert.equal(lookup.mock.callCount(), 2);
+  assert.equal(await balance(), '0.000000');
+});
+
 test('a repriced Tempo report honors only an old challenge with a confirmed transfer', async (t) => {
   const { env } = fixture();
   const url = origin + '/api/mpp/rival-changes';

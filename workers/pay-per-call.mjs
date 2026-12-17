@@ -858,9 +858,12 @@ export class PayPerCallLedger {
       const recover = () => confirmedTempoPaymentDetails(credential, hash, config, { allowLateSettlement: true });
       const confirmed = await recover();
       if (confirmed) return respond(credit({ ...confirmed, units }));
-      if (Date.parse(challenge.expires) <= Date.now()) return pending();
       const proof = await tempoPull(credential, config);
-      if (!proof || proof.validBefore <= Math.floor(Date.now() / 1000)) return pending();
+      const now = Date.now();
+      if (proof && proof.validBefore + 30 <= Math.floor(now / 1000)) {
+        return json({ error: 'top_up_expired', next_step: 'Request a new challenge with the same Bearer key and no Payment-Authorization header.' }, 409);
+      }
+      if (!proof || proof.validBefore * 1000 <= now || Date.parse(challenge.expires) <= now) return pending();
       const retry = new Request('https://phantompipe.com' + prepaidMppTopUpPath, {
         method: 'POST', headers: { 'Payment-Authorization': authorization },
       });
