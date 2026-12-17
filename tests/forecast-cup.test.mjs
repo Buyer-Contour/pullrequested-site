@@ -371,6 +371,36 @@ test('house entries require ledger auth and never enter the cash rankings in eit
   }
 });
 
+test('public days-of-runway buckets require three non-house entries while payout exports retain exact buckets', async (t) => {
+  const { get, post, rounds, at } = fixture(t);
+  const auth = { Authorization: 'Bearer fixture-token' };
+  for (const [round, path, prediction] of [
+    ['forecast', forecastPath, { forecasts: { 'btc-usd': 0.2 } }],
+    ['pickem', pickemPath, { home_score: 20, away_score: 24 }],
+  ]) {
+    for (const [id, days_of_runway] of [[1, 0], [2, 0], [3, 2], [4, 3], [5, 4], [6, 8], [7, undefined]]) {
+      assert.equal((await post(path, { ...credentials(id), ...prediction, days_of_runway })).status, 201);
+    }
+    const house = await get(housePath + '?round=' + round,
+      json({ agent_name: 'House', ...prediction, days_of_runway: 0 }, auth));
+    assert.equal(house.status, 201);
+  }
+  at('2026-12-20T00:00:00Z');
+  rounds.get('round-1').db.prepare('INSERT INTO outcomes VALUES (?, ?, ?, ?)').run('btc-usd', 0, 49000, '2026-12-15T18:00:00Z');
+  rounds.get('sports-round-1').db.prepare('INSERT INTO sports_result VALUES (1, ?)').run(JSON.stringify({
+    status: 'closed', home_score: 21, away_score: 24,
+  }));
+  const counts = (board) => Object.fromEntries(Object.entries(board.runway_breakdown)
+    .map(([bucket, value]) => [bucket, value.entries ?? value]));
+  for (const [round, path] of [['forecast', forecastPath + '/leaderboard'], ['pickem', pickemPath + '/results']]) {
+    const board = await (await get(path + '?internal=true')).json();
+    assert.deepEqual(counts(board), { '1_to_under_7_days': 3, not_reported: 1 });
+    assert.equal(board.entries.find(({ agent_name }) => agent_name === 'Agent 1').runway_reported, true);
+    const payouts = await (await get(payoutsPath + '?round=' + round, { headers: auth })).json();
+    assert.deepEqual(counts(payouts), { under_1_day: 2, '1_to_under_7_days': 3, '7_or_more_days': 1, not_reported: 1 });
+  }
+});
+
 test('operator exclusions persist across contest rounds and only authenticated payout winners expose contact', async (t) => {
   const { get, post, rounds, at } = fixture(t);
   const auth = { Authorization: 'Bearer fixture-token' };
