@@ -3994,6 +3994,61 @@ test('Tempo MPP credits only the quoted prepaid key once and refunds the Tempo p
   assert.equal((await (await call(suffix, credential)).json()).balance, '0.000000');
 });
 
+async function prepaidTempoAttempt({ request }, validBefore) {
+  const { key } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const path = '/api/prepaid/top-up/mpp?amount=0.005001';
+  const authorization = { Authorization: 'Bearer ' + key };
+  const call = (credential) => request(path, { method: 'POST', headers: {
+    ...authorization, ...(credential && { 'Payment-Authorization': credential }),
+  } });
+  const challenge = Challenge.fromResponse(await call());
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const memo = Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm });
+  const signature = await payer.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: validBefore(challenge),
+    gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({
+      abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+      args: [tempoRecipient, 5001n, memo],
+    }) }],
+  }, { serializer: Transaction.serialize });
+  return {
+    challenge, payer: payer.address.toLowerCase(), memo,
+    hash: keccak256(await Transaction.serialize(Transaction.deserialize(signature))),
+    retry: () => call(Credential.serialize({ challenge, payload: { type: 'transaction', signature } })),
+    balance: async () => (await (await request('/api/prepaid/balance', { headers: authorization })).json()).balance,
+  };
+}
+
+test('Tempo prepaid top-up recovers a matching transfer mined after quote expiry', async (t) => {
+  const { challenge, payer, memo, hash, retry, balance } = await prepaidTempoAttempt(fixture(),
+    (quote) => Math.floor(Date.parse(quote.expires) / 1000) + 60);
+  const timestamp = Date.parse(challenge.expires) + 1000;
+  t.mock.method(Date, 'now', () => timestamp + 1000);
+  const transfer = parseAbi(['event TransferWithMemo(address indexed from, address indexed to, uint256 amount, bytes32 indexed memo)']);
+  const receipt = {
+    from: payer, to: tempoOusd, status: '0x1', transactionHash: hash, blockHash, blockNumber: '0x1',
+    logs: [{ address: tempoOusd, topics: encodeEventTopics({ abi: transfer, eventName: 'TransferWithMemo',
+      args: { from: payer, to: tempoRecipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [5001n]) }],
+  };
+  const rpcCalls = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method } = await new Request(input, init).json();
+    rpcCalls.push(method);
+    assert.ok(['eth_getTransactionReceipt', 'eth_getBlockByHash'].includes(method), method);
+    const result = method === 'eth_getTransactionReceipt' ? receipt : { hash: blockHash, timestampMillis: numberToHex(timestamp) };
+    return Response.json({ jsonrpc: '2.0', id, result });
+  });
+  for (let i = 0; i < 2; i++) {
+    const paid = await retry();
+    assert.equal(paid.status, 200, await paid.clone().text());
+    assert.equal(Receipt.fromResponse(paid).reference, hash);
+    assert.equal((await paid.json()).credited_usdc, '0.005001');
+  }
+  assert.equal(await balance(), '0.005001');
+  assert.deepEqual(rpcCalls, ['eth_getTransactionReceipt', 'eth_getBlockByHash']);
+});
+
 test('a repriced Tempo report honors only an old challenge with a confirmed transfer', async (t) => {
   const { env } = fixture();
   const url = origin + '/api/mpp/rival-changes';

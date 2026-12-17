@@ -855,7 +855,8 @@ export class PayPerCallLedger {
       };
       const prior = credit();
       if (prior.conflict || prior.result) return respond(prior);
-      const confirmed = await confirmedTempoPaymentDetails(credential, hash, config);
+      const recover = () => confirmedTempoPaymentDetails(credential, hash, config, { allowLateSettlement: true });
+      const confirmed = await recover();
       if (confirmed) return respond(credit({ ...confirmed, units }));
       if (Date.parse(challenge.expires) <= Date.now()) return pending();
       const proof = await tempoPull(credential, config);
@@ -865,7 +866,7 @@ export class PayPerCallLedger {
       });
       const paid = await payment.charge(terms)(retry);
       if (paid.status === 402) {
-        const confirmedAfterBroadcast = await confirmedTempoPaymentDetails(credential, hash, config);
+        const confirmedAfterBroadcast = await recover();
         return confirmedAfterBroadcast ? respond(credit({ ...confirmedAfterBroadcast, units })) : pending();
       }
       const receipt = (await paid.withReceipt(json(null))).headers.get('Payment-Receipt');
