@@ -71,6 +71,19 @@ export async function confirmedTempoPayment({ challenge, source }, hash, { recip
   return (await confirmedTempoPaymentDetails({ challenge, source }, hash, { recipient, testnet }))?.receipt ?? null;
 }
 
+export async function tempoReceiptAbsentAfter(hash, cutoffMs, { testnet }) {
+  const client = createPublicClient({ chain: testnet ? tempoModerato : tempo, transport: http() });
+  const tip = await client.getBlock({ blockTag: 'latest' });
+  if (tip.timestampMillis == null || BigInt(tip.timestampMillis) < BigInt(cutoffMs)) return false;
+  try {
+    await client.getTransactionReceipt({ hash });
+    return false;
+  } catch (error) {
+    if (error instanceof TransactionReceiptNotFoundError) return true;
+    throw error;
+  }
+}
+
 export async function confirmedTempoPaymentDetails({ challenge, source }, hash, { recipient, testnet }, { allowLateSettlement = false } = {}) {
   if (typeof hash !== 'string' || !hashPattern.test(hash)) return null;
   const deadline = Date.parse(challenge.expires);

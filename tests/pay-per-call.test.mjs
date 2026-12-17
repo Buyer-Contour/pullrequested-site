@@ -4051,25 +4051,39 @@ test('Tempo prepaid top-up recovers a matching transfer mined after quote expiry
 
 test('Tempo prepaid top-up stops asking for retries when an expired signed transaction did not land', async (t) => {
   const expires = Math.floor(Date.now() / 1000) + 60;
-  const { retry, balance } = await prepaidTempoAttempt(fixture(), () => expires);
+  const { challenge, hash, retry, balance } = await prepaidTempoAttempt(fixture(), () => expires);
   let now = (expires + 5) * 1000;
+  const cutoff = Date.parse(challenge.expires) + 10 * 60_000;
+  let tip = cutoff - 1;
   t.mock.method(Date, 'now', () => now);
-  const lookup = t.mock.method(globalThis, 'fetch', async (input, init) => {
-    const { id, method } = await new Request(input, init).json();
+  const rpcCalls = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method, params } = await new Request(input, init).json();
+    rpcCalls.push(method);
+    if (method === 'eth_getBlockByNumber') {
+      assert.equal(params[0], 'latest');
+      return Response.json({ jsonrpc: '2.0', id, result: { hash: blockHash, timestampMillis: numberToHex(tip) } });
+    }
     assert.equal(method, 'eth_getTransactionReceipt');
+    assert.equal(params[0], hash);
     return Response.json({ jsonrpc: '2.0', id, result: null });
   });
   const pending = await retry();
   assert.equal(pending.status, 503);
   assert.equal((await pending.json()).error, 'prepaid_mpp_receipt_pending');
-  now = (expires + 30) * 1000;
+  assert.deepEqual(rpcCalls.splice(0), ['eth_getTransactionReceipt']);
+  now = cutoff;
+  assert.equal((await retry()).status, 503);
+  assert.deepEqual(rpcCalls.splice(0), ['eth_getTransactionReceipt', 'eth_getBlockByNumber']);
+  tip = cutoff;
   const expired = await retry();
   assert.equal(expired.status, 409);
   assert.equal(expired.headers.has('Payment-Receipt'), false);
   const body = await expired.json();
   assert.equal(body.error, 'top_up_expired');
   assert.match(body.next_step, /request a new challenge/i);
-  assert.equal(lookup.mock.callCount(), 2);
+  assert.match(body.next_step, /retrying the same credential still credits/i);
+  assert.deepEqual(rpcCalls, ['eth_getTransactionReceipt', 'eth_getBlockByNumber', 'eth_getTransactionReceipt']);
   assert.equal(await balance(), '0.000000');
 });
 

@@ -14,12 +14,13 @@ import { operatorQuote } from './operator-quotes.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
 import { scrollStartLink, scrollStartUrl } from './scroll-discovery.mjs';
-import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails } from './pay-per-call-tempo.mjs';
+import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails, tempoReceiptAbsentAfter } from './pay-per-call-tempo.mjs';
 import { cdpFacilitator } from './pay-per-call-cdp.mjs';
 import { baseReader, baseSettlement, cdpSettlementInput, parseX402, usdUnits, x402Offer, x402Response } from './pay-per-call-x402.mjs';
 import { saveWalletCheckReport, walletCheckReportIdPath, walletCheckReportPath, walletCheckReportResponse, walletCheckReportUrl } from './wallet-check-report.mjs';
 
 const challengeMs = 5 * 60_000;
+const prepaidTopUpExpiryGraceMs = 10 * 60_000;
 const snapshotMs = 15 * 60_000;
 const upstreamRequestsPerMinute = 80;
 export const ledgerExportPath = '/api/internal/ledger-export';
@@ -860,10 +861,14 @@ export class PayPerCallLedger {
       if (confirmed) return respond(credit({ ...confirmed, units }));
       const proof = await tempoPull(credential, config);
       const now = Date.now();
-      if (proof && proof.validBefore + 30 <= Math.floor(now / 1000)) {
-        return json({ error: 'top_up_expired', next_step: 'Request a new challenge with the same Bearer key and no Payment-Authorization header.' }, 409);
+      const quoteExpiry = Date.parse(challenge.expires);
+      const expiredAfter = Math.max(quoteExpiry + prepaidTopUpExpiryGraceMs, (proof?.validBefore ?? Infinity) * 1000);
+      if (now >= expiredAfter && await tempoReceiptAbsentAfter(hash, expiredAfter, config)) {
+        return json({ error: 'top_up_expired',
+          next_step: 'Request a new challenge with the same Bearer key and no Payment-Authorization header. Retrying the same credential still credits a matching transfer if it appears later.',
+        }, 409);
       }
-      if (!proof || proof.validBefore * 1000 <= now || Date.parse(challenge.expires) <= now) return pending();
+      if (!proof || proof.validBefore * 1000 <= now || quoteExpiry <= now) return pending();
       const retry = new Request('https://phantompipe.com' + prepaidMppTopUpPath, {
         method: 'POST', headers: { 'Payment-Authorization': authorization },
       });
