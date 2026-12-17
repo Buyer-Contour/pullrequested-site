@@ -138,10 +138,18 @@ async function digest(token) {
 }
 
 async function coinbaseClose(question, fetchSource) {
-  const response = await fetchSource(question.source_url, { signal: AbortSignal.timeout(5000) });
+  const end = Date.parse(question.resolve_at);
+  const request = (url) => fetchSource(url, { signal: AbortSignal.timeout(5000) });
+  let response = await request(question.source_url);
+  if (response.status === 400) {
+    const retryUrl = new URL(question.source_url);
+    retryUrl.searchParams.set('start', new Date(end - 2 * minute).toISOString());
+    retryUrl.searchParams.set('end', new Date(end).toISOString());
+    response = await request(retryUrl.href);
+  }
   if (!response.ok) throw new Error(`source_http_${response.status}`);
   const rows = await response.json();
-  const start = (Date.parse(question.resolve_at) - minute) / 1000;
+  const start = (end - minute) / 1000;
   if (Array.isArray(rows)) {
     const close = rows.find((row) => Array.isArray(row) && row[0] === start)?.[4];
     if (Number.isFinite(close) && close > 0) return close;
