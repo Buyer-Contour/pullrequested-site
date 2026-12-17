@@ -4087,6 +4087,24 @@ test('Tempo prepaid top-up stops asking for retries when an expired signed trans
   assert.equal(await balance(), '0.000000');
 });
 
+test('Tempo prepaid top-up reports a reverted transaction as failed without credit or rebroadcast', async (t) => {
+  const { hash, retry, balance } = await prepaidTempoAttempt(fixture(), () => Math.floor(Date.now() / 1000) + 60);
+  const lookup = t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method, params } = await new Request(input, init).json();
+    assert.equal(method, 'eth_getTransactionReceipt');
+    assert.equal(params[0], hash);
+    return Response.json({ jsonrpc: '2.0', id, result: { transactionHash: hash, status: '0x0', logs: [] } });
+  });
+  const failed = await retry();
+  assert.equal(failed.status, 409);
+  assert.equal(failed.headers.has('Payment-Receipt'), false);
+  const body = await failed.json();
+  assert.equal(body.error, 'top_up_failed');
+  assert.match(body.next_step, /request a new challenge/i);
+  assert.equal(await balance(), '0.000000');
+  assert.equal(lookup.mock.callCount(), 1);
+});
+
 test('a repriced Tempo report honors only an old challenge with a confirmed transfer', async (t) => {
   const { env } = fixture();
   const url = origin + '/api/mpp/rival-changes';

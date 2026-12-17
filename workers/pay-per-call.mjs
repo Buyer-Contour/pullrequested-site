@@ -14,7 +14,7 @@ import { operatorQuote } from './operator-quotes.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
 import { scrollStartLink, scrollStartUrl } from './scroll-discovery.mjs';
-import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails, tempoReceiptAbsentAfter } from './pay-per-call-tempo.mjs';
+import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails, tempoReceiptStatusAfter } from './pay-per-call-tempo.mjs';
 import { cdpFacilitator } from './pay-per-call-cdp.mjs';
 import { baseReader, baseSettlement, cdpSettlementInput, parseX402, usdUnits, x402Offer, x402Response } from './pay-per-call-x402.mjs';
 import { saveWalletCheckReport, walletCheckReportIdPath, walletCheckReportPath, walletCheckReportResponse, walletCheckReportUrl } from './wallet-check-report.mjs';
@@ -829,6 +829,8 @@ export class PayPerCallLedger {
   async settlePrepaidMppTopUp({ keyHash, units, authorization }) {
     const pending = () => json({ error: 'prepaid_mpp_receipt_pending',
       next_step: 'Retry the same signed credential; do not send another payment.' }, 503, { 'Retry-After': '5' });
+    const failed = () => json({ error: 'top_up_failed',
+      next_step: 'The Tempo transaction reverted. Request a new challenge with the same Bearer key and no Payment-Authorization header.' }, 409);
     try {
       const { config, payment } = createPayment(this.env, true, false, true);
       const terms = prepaidMppTerms(keyHash, units, config.secretKey);
@@ -856,15 +858,18 @@ export class PayPerCallLedger {
       };
       const prior = credit();
       if (prior.conflict || prior.result) return respond(prior);
-      const recover = () => confirmedTempoPaymentDetails(credential, hash, config, { allowLateSettlement: true });
+      const recover = () => confirmedTempoPaymentDetails(credential, hash, config, { allowLateSettlement: true, reportRevert: true });
       const confirmed = await recover();
+      if (confirmed?.reverted) return failed();
       if (confirmed) return respond(credit({ ...confirmed, units }));
       const proof = await tempoPull(credential, config);
       const now = Date.now();
       const quoteExpiry = Date.parse(challenge.expires);
       const expiredAfter = Math.max(quoteExpiry + prepaidTopUpExpiryGraceMs, (proof?.validBefore ?? Infinity) * 1000);
-      if (now >= expiredAfter && await tempoReceiptAbsentAfter(hash, expiredAfter, config)) {
-        return json({ error: 'top_up_expired',
+      if (now >= expiredAfter) {
+        const status = await tempoReceiptStatusAfter(hash, expiredAfter, config);
+        if (status === 'reverted') return failed();
+        if (status === 'absent') return json({ error: 'top_up_expired',
           next_step: 'Request a new challenge with the same Bearer key and no Payment-Authorization header. Retrying the same credential still credits a matching transfer if it appears later.',
         }, 409);
       }
@@ -875,6 +880,7 @@ export class PayPerCallLedger {
       const paid = await payment.charge(terms)(retry);
       if (paid.status === 402) {
         const confirmedAfterBroadcast = await recover();
+        if (confirmedAfterBroadcast?.reverted) return failed();
         return confirmedAfterBroadcast ? respond(credit({ ...confirmedAfterBroadcast, units })) : pending();
       }
       const receipt = (await paid.withReceipt(json(null))).headers.get('Payment-Receipt');

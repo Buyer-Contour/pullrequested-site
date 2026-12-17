@@ -71,20 +71,21 @@ export async function confirmedTempoPayment({ challenge, source }, hash, { recip
   return (await confirmedTempoPaymentDetails({ challenge, source }, hash, { recipient, testnet }))?.receipt ?? null;
 }
 
-export async function tempoReceiptAbsentAfter(hash, cutoffMs, { testnet }) {
+export async function tempoReceiptStatusAfter(hash, cutoffMs, { testnet }) {
   const client = createPublicClient({ chain: testnet ? tempoModerato : tempo, transport: http() });
   const tip = await client.getBlock({ blockTag: 'latest' });
-  if (tip.timestampMillis == null || BigInt(tip.timestampMillis) < BigInt(cutoffMs)) return false;
+  if (tip.timestampMillis == null || BigInt(tip.timestampMillis) < BigInt(cutoffMs)) return null;
   try {
-    await client.getTransactionReceipt({ hash });
-    return false;
+    const receipt = await client.getTransactionReceipt({ hash });
+    return receipt.transactionHash.toLowerCase() === hash.toLowerCase() ? receipt.status : null;
   } catch (error) {
-    if (error instanceof TransactionReceiptNotFoundError) return true;
+    if (error instanceof TransactionReceiptNotFoundError) return 'absent';
     throw error;
   }
 }
 
-export async function confirmedTempoPaymentDetails({ challenge, source }, hash, { recipient, testnet }, { allowLateSettlement = false } = {}) {
+export async function confirmedTempoPaymentDetails({ challenge, source }, hash, { recipient, testnet },
+  { allowLateSettlement = false, reportRevert = false } = {}) {
   if (typeof hash !== 'string' || !hashPattern.test(hash)) return null;
   const deadline = Date.parse(challenge.expires);
   if (!Number.isFinite(deadline)) return null;
@@ -97,7 +98,9 @@ export async function confirmedTempoPaymentDetails({ challenge, source }, hash, 
     if (error instanceof TransactionReceiptNotFoundError) return null;
     throw error;
   }
-  if (receipt.status !== 'success' || receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) return null;
+  if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) return null;
+  if (reportRevert && receipt.status === 'reverted') return { reverted: true };
+  if (receipt.status !== 'success') return null;
   const payer = source ? Proof.parsePkhSource(source) : { address: receipt.from, chainId: chain.id };
   const sender = payer?.address.toLowerCase();
   if (payer?.chainId !== chain.id || sender.startsWith(zonePortalPrefix) || legacyZonePortals.includes(sender)

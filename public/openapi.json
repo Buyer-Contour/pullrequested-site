@@ -748,7 +748,7 @@
             "headers": { "WWW-Authenticate": { "schema": { "type": "string" } } }
           },
           "403": { "description": "Weekly-cap key has not received operator approval." },
-          "409": { "description": "Payment identity has already been used, or top_up_expired: the signed transaction expired without a matching settlement. Request a new challenge." },
+          "409": { "description": "Payment identity has already been used; top_up_expired: the signed transaction expired without a matching settlement; or top_up_failed: the transaction reverted. For an expired or failed top-up, request a new challenge." },
           "503": { "description": "Settlement pending or top-up unavailable." }
         }
       }
