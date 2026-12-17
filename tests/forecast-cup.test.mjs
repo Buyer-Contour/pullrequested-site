@@ -148,6 +148,32 @@ test('forecast entries validate, preserve private metadata, and update only open
   assert.equal((await get(payoutsPath + '?round=forecast', { headers: { Authorization: 'Bearer fixture-token' } })).status, 409);
 });
 
+test('a transient Coinbase failure is logged and the next eligible read retries the exact candle', async (t) => {
+  const { get, rounds, at } = fixture(t);
+  await get(forecastPath);
+  const { object } = rounds.get('round-1');
+  const warn = t.mock.method(console, 'warn', () => {});
+  let requests = 0;
+  object.fetchSource = (input) => {
+    const url = new URL(input);
+    const start = Date.parse(url.searchParams.get('start')) / 1000;
+    if (url.pathname.includes('/BTC-USD/') && ++requests === 1) return new Response(null, { status: 503 });
+    return Response.json([[start + 60, 0, 0, 0, 60000, 1], [start, 0, 0, 0, 44974.36, 1]]);
+  };
+  const btc = async () => (await (await get(forecastPath)).json()).questions[0];
+  at('2026-12-17T14:23:00Z');
+  assert.equal((await btc()).status, 'awaiting_source');
+  assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [
+    ['Forecast Cup Coinbase candle lookup failed', { question_id: 'btc-usd', error: 'source_http_503' }],
+  ]);
+  assert.equal((await btc()).status, 'awaiting_source');
+  assert.equal(requests, 1);
+  at('2026-12-17T14:24:00Z');
+  const result = await btc();
+  assert.equal(requests, 2);
+  assert.deepEqual([result.status, result.observed_close, result.outcome], ['resolved', 44974.36, 0]);
+});
+
 test('candle resolution uses the exact interval, scores missing forecasts and splits the prize at six-decimal ties', async (t) => {
   const { get, post, rounds, at } = fixture(t);
   const full = { 'btc-usd': 0.8, 'eth-usd': 0.5, 'sol-usd': 0.5 };
