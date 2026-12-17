@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
+import { hasInternalPayer, internalPaymentPayers } from '../lib/payments/internal-payers.mjs';
 import offer from '../public/offer.json' with { type: 'json' };
 import { isDocsExample } from './docs-example-queries.mjs';
 import { listDailyCounts } from './follow-on-stats.mjs';
 import { paidRouteId } from './next-routes.mjs';
-import { ignoredPaymentPayers } from './payment-alerts.mjs';
 import { classifyPayer } from './payer-classifications.mjs';
 import { operatorForPayer } from './payer-funding.mjs';
 
@@ -35,10 +35,10 @@ export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wall
   time ??= now;
   const route = routes.get(scope?.split(':', 1)[0]) ?? paidRouteId(scope);
   if (!route || !payer) return;
-  const ignored = ignoredPaymentPayers(env);
+  const internal = internalPaymentPayers(env);
   const id = payer.toLowerCase();
   const wallets = kind === 'prepaid' ? (funders ?? []).map((wallet) => wallet.toLowerCase()) : [id];
-  const outside = wallets.length > 0 && !ignored.has(id) && !wallets.some((wallet) => ignored.has(wallet));
+  const outside = wallets.length > 0 && !internal.has(id) && !hasInternalPayer(internal, wallets);
   const digest = hash(kind + ':' + id);
   const ts = new Date(time).toISOString();
   const date = ts.slice(0, 10);
@@ -116,6 +116,55 @@ export function expireOutsidePayers(storage, now = Date.now()) {
 
 function walletsFor({ payer, funding_wallets }) {
   return funding_wallets ?? (payer ? [payer] : []);
+}
+
+function removeInternalCalls(dailyCalls, counts, internal, kv) {
+  const histories = new Map();
+  const affected = new Set();
+  for (const calls of dailyCalls.values()) {
+    for (const [key, call] of calls) {
+      if (!call.outside) continue;
+      const identity = JSON.stringify([call.route, call.buyer_id ? 'prepaid' : 'wallet', call.buyer_id ?? call.payer]);
+      if (!histories.has(identity)) histories.set(identity, []);
+      histories.get(identity).push(call);
+      if (!hasInternalPayer(internal, walletsFor(call))) continue;
+      calls.set(key, { ...call, outside: false });
+      affected.add(identity);
+    }
+  }
+  const tallies = new Map(counts.map((count) => [count.day + ':' + count.route, count]));
+  for (const identity of affected) {
+    const history = histories.get(identity);
+    const first = history[0];
+    const digest = hash(first.buyer_id ? 'prepaid:' + first.buyer_id : 'wallet:' + first.payer);
+    const seen = kv.get(seenPrefix + first.ts.slice(0, 10) + ':' + first.route + ':' + digest);
+    const firstWasRepeat = seen?.first === Date.parse(first.ts) && seen.firstRepeat;
+    for (const direction of [-1, 1]) {
+      let previous;
+      let previousDay;
+      let repeatedOnDay = false;
+      for (const call of history) {
+        if (direction === 1 && hasInternalPayer(internal, walletsFor(call))) continue;
+        const date = call.ts.slice(0, 10);
+        const time = Date.parse(call.ts);
+        const repeat = call === first ? firstWasRepeat : previous !== undefined && time - previous <= windowDays * dayMs;
+        const count = tallies.get(date + ':' + call.route);
+        if (date !== previousDay) repeatedOnDay = false;
+        if (count) {
+          count.paid_calls += direction;
+          if (date !== previousDay) count.outside_payers += direction;
+          if (repeat) {
+            count.repeat_calls += direction;
+            if (!repeatedOnDay) count.repeat_payers += direction;
+          }
+        }
+        repeatedOnDay ||= repeat;
+        previous = time;
+        previousDay = date;
+      }
+    }
+  }
+  return counts.filter(({ paid_calls }) => paid_calls > 0);
 }
 
 function operatorStats(dailyCalls, counts, from) {
@@ -251,15 +300,20 @@ function possibleBuyerCounts(dailyCalls, counts, from, sweeps) {
   };
 }
 
-export function outsidePaidCallTotal(storage, now = Date.now()) {
+export function outsidePaidCallTotal(storage, env, now = Date.now()) {
   const start = countPrefix + day(now - (windowDays - 1) * dayMs) + ':';
   const end = countPrefix + day(now + dayMs) + ':';
   let paid_calls = 0;
   for (const [, count] of storage.kv.list({ start, end })) paid_calls += count.paid_calls;
+  const internal = internalPaymentPayers(env);
+  for (const [, call] of storage.kv.list({ start: callPrefix + start.slice(countPrefix.length),
+    end: callPrefix + end.slice(countPrefix.length) })) {
+    if (call.outside && hasInternalPayer(internal, walletsFor(call))) paid_calls--;
+  }
   return { through: day(now), paid_calls };
 }
 
-export async function listOutsidePayers(request, storage) {
+export async function listOutsidePayers(request, storage, env) {
   const response = await listDailyCounts(request, storage, countPrefix);
   if (!response.ok) return response;
   const params = new URL(request.url).searchParams;
@@ -274,6 +328,7 @@ export async function listOutsidePayers(request, storage) {
     return Response.json({ error: 'invalid_cursor' }, { status: 400, headers });
   }
   const dailyCalls = await readDailyCalls(storage, counts.from, counts.through);
+  counts.counts = removeInternalCalls(dailyCalls, counts.counts, internalPaymentPayers(env), storage.kv);
   const sweeps = sweepWallets(dailyCalls, counts.from);
   const stats = { ...counts, classified_counts: classifiedCounts(dailyCalls, counts.counts),
     ...possibleBuyerCounts(dailyCalls, counts.counts, counts.from, sweeps),

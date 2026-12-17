@@ -2,12 +2,12 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { createPublicClient, formatUnits, http, parseAbiItem } from 'viem';
 import { base, tempo } from 'viem/chains';
+import { internalPaymentPayers } from '../lib/payments/internal-payers.mjs';
 import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { basePayTo, baseUsdc } from '../workers/pay-per-call-x402.mjs';
 
 const transfer = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
 const blockTime = (block) => BigInt(block.timestampMillis ?? block.timestamp * 1000n);
-const internalPayer = '0x96103e7569707f4792f0b76a37f27835b0855842';
 const firstInternalTest = '2026-12-03T17:29:31.000Z';
 const tempoPayTo = '0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765';
 const networks = [
@@ -41,6 +41,7 @@ async function firstBlockAtOrAfter(getBlock, timestamp, head) {
 }
 
 export async function scanTransfers(client, { address, currency, recipients, chunkSize }, since, includeInternal = false) {
+  const internalPayers = internalPaymentPayers(process.env);
   const head = await client.getBlock({ blockTag: 'latest' });
   const blocks = new Map([[head.number, head]]);
   async function getBlock(number) {
@@ -56,7 +57,7 @@ export async function scanTransfers(client, { address, currency, recipients, chu
       address, event: transfer, args: { to: recipients }, fromBlock, toBlock, strict: true,
     });
     for (const { args: { from, to, value }, blockNumber, transactionHash, logIndex } of logs) {
-      const internal = from.toLowerCase() === internalPayer;
+      const internal = internalPayers.has(from.toLowerCase());
       if (!includeInternal && internal) continue;
       transfers.push({
         payer: from, recipient: to, amount: formatUnits(value, 6),

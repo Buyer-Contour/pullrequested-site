@@ -52,6 +52,16 @@ test('propagates an incomplete scan instead of returning an empty payment result
   await assert.rejects(scanTransfers(client, network, 100003), /rate limited/);
 });
 
+test('recognizes the Tempo test payer and shared receiving wallet when they send funds', async () => {
+  const { client } = fixture();
+  const tempoPayer = '0x367284b955116534e95b00354964B5A4700Ae5D0';
+  client.getLogs = async () => [tempoPayer, recipient].map((from, index) => ({
+    args: { from, to: recipient, value: 1n }, blockNumber: 5n, transactionHash: transaction, logIndex: index,
+  }));
+  assert.deepEqual((await scanTransfers(client, network, 100005)).transfers, []);
+  assert.deepEqual((await scanTransfers(client, network, 100005, true)).transfers.map(({ internal }) => internal), [true, true]);
+});
+
 test('finds a recent window without reading pruned historical blocks', async () => {
   const { client, queries } = fixture();
   client.getBlock = async ({ blockNumber: number = 1000n }) => {

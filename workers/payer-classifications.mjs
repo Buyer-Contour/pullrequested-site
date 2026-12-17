@@ -1,3 +1,5 @@
+import { baseTestPayer, internalPaymentPayers } from '../lib/payments/internal-payers.mjs';
+
 const tx = (hash) => 'https://basescan.org/tx/' + hash;
 const wallet = (address) => 'https://basescan.org/address/' + address;
 const probeSource = 'https://github.com/sarmadahsan/x402-audit/blob/main/src/probe/identities.ts';
@@ -31,8 +33,7 @@ const wallets = new Map([
   ['0xeadfa5e67a946798b31dc279f5c75fa736d19a91', ama('AMA Hub cluster poller and funder', '0x39205151953cc13f2f4e1396ee0fd0f11d646bc0a535f10d07b32f56ee0cf001')],
   ['0xc4fa13abd72e205b5dcaa606eac2d59d6ebe6a3c', entry('self_traffic', 'Pocket self-funded traffic funder', 'Pocket Network (linked)', 'medium', [
     wallet('0xc4fa13abd72e205b5dcaa606eac2d59d6ebe6a3c'), 'https://agent.pocket.network/'])],
-  ['0x96103e7569707f4792f0b76a37f27835b0855842', entry('self_traffic', 'Phantom Pipe test payer', 'Phantom Pipe', 'high', [
-    wallet('0x96103e7569707f4792f0b76a37f27835b0855842')])],
+  [baseTestPayer, entry('self_traffic', 'Phantom Pipe test payer', 'Phantom Pipe', 'high', [wallet(baseTestPayer)])],
 ]);
 
 const userAgents = new Map([
@@ -44,7 +45,9 @@ const userAgents = new Map([
 ]);
 
 export function classifyPayer(address) {
-  return wallets.get(address?.toLowerCase()) ?? null;
+  address = address?.toLowerCase();
+  return wallets.get(address) ?? (internalPaymentPayers().has(address)
+    ? entry('self_traffic', 'Phantom Pipe internal wallet', 'Phantom Pipe', 'high', [wallet(address)]) : null);
 }
 
 export function classifyPayerUserAgent(normalizedUa) {

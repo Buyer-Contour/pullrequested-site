@@ -76,6 +76,7 @@ const tx = '0x' + '1'.repeat(64);
 const blockHash = '0x' + '2'.repeat(64);
 const from = '0x0000000000000000000000000000000000000043';
 const internalPayer = '0x96103e7569707f4792f0b76a37f27835b0855842';
+const tempoInternalPayer = '0x367284b955116534e95b00354964b5a4700ae5d0';
 const alertUrl = 'https://api.agentmail.to/v0/inboxes/dane%40phantompipe.com/messages/send';
 const transfer = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)']);
 const authorizationUsed = parseAbi(['event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)']);
@@ -2440,8 +2441,9 @@ test('public ledger reports only the seven UTC days of aggregate paid calls and 
   const ledger = await (await request('/ledger.json')).json();
   assert.equal(ledger.outside_paid_calls_7d, 5);
   assert.equal((await (await request('/ledger.json')).json()).outside_paid_calls_7d, 5);
-  assert.equal(list.mock.callCount(), 1);
+  assert.equal(list.mock.callCount(), 2);
   assert.deepEqual(list.mock.calls[0].arguments, [{ start: 'outside-payers:count:2026-12-06:', end: 'outside-payers:count:2026-12-13:' }]);
+  assert.deepEqual(list.mock.calls[1].arguments, [{ start: 'outside-payers:call:2026-12-06:', end: 'outside-payers:call:2026-12-13:' }]);
   env.ASSETS = { fetch: async () => new Response(null, { status: 404 }) };
   assert.equal((await request('/outside-paid-call-total')).status, 404);
 });
@@ -2799,6 +2801,82 @@ test('ledger export paginates only the requested purchase or top-up prefix witho
   assert.equal((await ledger.fetch('https://results.internal' + route, { method: 'POST' })).status, 405);
   assert.deepEqual(db.values, snapshot);
   assert.equal(dbs.size, 1);
+});
+
+test('ledger export tags recorded internal Base and Tempo credits without relabeling outside deposits', async () => {
+  const { env, dbs, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const headers = { Authorization: 'Bearer test-export-token' };
+  env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const { kv } = dbs.get('company-payment-ledger');
+  for (const [key, value] of [
+    ['prepaid:top-up:base:tx', { credited_usdc: '0.005001', log_indices: [1] }],
+    ['prepaid:top-up-funders:base:tx', [internalPayer.toUpperCase()]],
+    ['prepaid:top-up:legacy:tx', { credited_usdc: '0.005001' }],
+    ['prepaid:top-up-funders:legacy:tx', true],
+    ['prepaid:account:legacy', { fundingWallets: [from, internalPayer.toUpperCase()] }],
+    ['prepaid:top-up:legacy-external:tx', { credited_usdc: '0.005001', log_indices: [1] }],
+    ['prepaid:top-up-funders:legacy-external:tx', true],
+    ['prepaid:account:legacy-external', { fundingWallets: [from] }],
+    ['prepaid:top-up:legacy-external:unverified', { credited_usdc: '0.005001', log_indices: [1] }],
+    ['prepaid:top-up:tempo:eip155:4217:tx', { credited_usdc: '0.005001', funding_wallet: tempoInternalPayer.toUpperCase() }],
+    ['prepaid:top-up:outside:tx', { credited_usdc: '0.005001' }],
+    ['prepaid:top-up-funders:outside:tx', [from]],
+    ['prepaid:purchase:tempo:day:scope', { receipt: 'prepaid', funding_wallets: [tempoInternalPayer] }],
+    ['prepaid:purchase:legacy:day:scope', { receipt: 'legacy' }],
+    ['purchase:' + tempoInternalPayer + ':day:scope', { paid: true }],
+    ['purchase:order::scope', { paid: true, payer: from }],
+  ]) kv.put(key, value);
+  const flags = async (prefix) => {
+    const response = await request('/api/internal/ledger-export?prefix=' + prefix, { headers });
+    assert.equal(response.status, 200);
+    return Object.fromEntries((await response.json()).entries.map(({ key, value }) => [key, value.outside]));
+  };
+  assert.deepEqual(await flags('prepaid:top-up:'), {
+    'prepaid:top-up:base:tx': false, 'prepaid:top-up:legacy:tx': undefined,
+    'prepaid:top-up:tempo:eip155:4217:tx': false, 'prepaid:top-up:outside:tx': true,
+    'prepaid:top-up:legacy-external:tx': true, 'prepaid:top-up:legacy-external:unverified': undefined,
+  });
+  assert.deepEqual(await flags('prepaid:purchase:'), {
+    'prepaid:purchase:tempo:day:scope': false, 'prepaid:purchase:legacy:day:scope': undefined,
+  });
+  assert.deepEqual(await flags('purchase:'), {
+    ['purchase:' + tempoInternalPayer + ':day:scope']: false, 'purchase:order::scope': true,
+  });
+  assert.equal(kv.get('prepaid:top-up:base:tx').outside, undefined);
+});
+
+test('outside payer stats remove historical internal calls and still count genuine buyers', async (t) => {
+  const { env, dbs, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const date = '2026-12-17';
+  t.mock.method(Date, 'now', () => Date.parse(date + 'T16:00:00Z'));
+  const ledger = env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const { kv } = dbs.get('company-payment-ledger');
+  const oldCall = 'outside-payers:call:' + date + ':15:29:35.536Z:test';
+  const counter = 'outside-payers:count:' + date + ':base-gas';
+  kv.put(oldCall, { route: 'base-gas', payer: tempoInternalPayer.toUpperCase(), buyer_id: 'prepaid-test',
+    funding_wallets: [tempoInternalPayer.toUpperCase()], ts: date + 'T15:29:35.536Z', outside: true });
+  const first = Date.parse(date + 'T15:29:35.536Z');
+  const digest = createHash('sha256').update('prepaid:prepaid-test').digest('hex');
+  kv.put('outside-payers:seen:' + date + ':base-gas:' + digest, { first, last: first, firstRepeat: true, repeat: true });
+  kv.put(counter, { day: date, route: 'base-gas', paid_calls: 1, outside_payers: 1, repeat_payers: 1, repeat_calls: 1 });
+  for (const payer of [tempoInternalPayer, from]) {
+    assert.equal((await ledger.fetch('https://results.internal' + legacyFollowOnPath, {
+      method: 'POST', body: JSON.stringify({ scope: '/api/mpp/base-gas:query', payer, receipt: crypto.randomUUID() }),
+    })).status, 204);
+  }
+  const response = await request(outsidePayerStatsPath + '?include=calls', { headers: { Authorization: 'Bearer test-export-token' } });
+  const stats = await response.json();
+  assert.equal(stats.calls.length, 3);
+  assert.equal(stats.calls.filter(({ outside }) => outside).length, 1);
+  assert.equal(stats.calls[0].payer_classifications[0].category, 'self_traffic');
+  assert.equal(stats.counts[0].paid_calls, 1);
+  assert.equal(stats.counts[0].outside_payers, 1);
+  assert.equal(stats.counts[0].repeat_calls, 0);
+  assert.equal(stats.counts[0].repeat_payers, 0);
+  const total = await ledger.fetch('https://results.internal/outside-paid-call-total');
+  assert.deepEqual(await total.json(), { through: date, paid_calls: 1 });
 });
 
 test('bare buyer-map probes advertise the rails and input schema without enabling settlement', async (t) => {
@@ -4021,8 +4099,11 @@ async function prepaidTempoAttempt({ request }, validBefore) {
 }
 
 test('Tempo prepaid top-up recovers a matching transfer mined after quote expiry', async (t) => {
-  const { challenge, payer, memo, hash, retry, balance } = await prepaidTempoAttempt(fixture(),
+  const f = fixture();
+  const { challenge, payer, memo, hash, retry, balance } = await prepaidTempoAttempt(f,
     (quote) => Math.floor(Date.parse(quote.expires) / 1000) + 60);
+  f.env.AGENTMAIL_API_KEY = 'test-only';
+  f.env.PAYMENT_ALERT_IGNORE_PAYERS = payer.toUpperCase();
   const timestamp = Date.parse(challenge.expires) + 1000;
   t.mock.method(Date, 'now', () => timestamp + 1000);
   const transfer = parseAbi(['event TransferWithMemo(address indexed from, address indexed to, uint256 amount, bytes32 indexed memo)']);
@@ -4046,6 +4127,7 @@ test('Tempo prepaid top-up recovers a matching transfer mined after quote expiry
     assert.equal((await paid.json()).credited_usdc, '0.005001');
   }
   assert.equal(await balance(), '0.005001');
+  await Promise.all(f.alertJobs);
   assert.deepEqual(rpcCalls, ['eth_getTransactionReceipt', 'eth_getBlockByHash']);
 });
 

@@ -1,5 +1,6 @@
 import { createPublicClient, isAddressEqual, parseAbi, parseEventLogs, TransactionReceiptNotFoundError, zeroAddress } from 'viem';
 import { base } from 'viem/chains';
+import { hasInternalPayer } from '../lib/payments/internal-payers.mjs';
 import { baseNetwork, basePayTo, baseRpcTransport, baseUsdc, usdUnits } from './pay-per-call-x402.mjs';
 import { companiesPath, companiesPrice } from './uk-company-query.mjs';
 import { minimumOperatorCap, operatorQuote, operatorQuoteLine } from './operator-quotes.mjs';
@@ -458,7 +459,19 @@ function saveFundingWallets(kv, account, hash, logs) {
   const wallets = [...new Set(logs.map(({ from }) => from))];
   account.fundingWallets = [...new Set([...(account.fundingWallets ?? []), ...wallets])];
   if (kv.get(buyerSampleKey(account.id))) recordSampleWallets(kv, account.id, wallets);
-  kv.put(topUpFundersKey(account.id, hash), true);
+  kv.put(topUpFundersKey(account.id, hash), wallets);
+}
+
+export function prepaidLedgerFunders(kv, key, value, internal) {
+  const [, kind, id, ...suffix] = key.split(':');
+  if (kind === 'purchase') return value.funding_wallets;
+  if (value.funding_wallet) return [value.funding_wallet];
+  const funders = kv.get(topUpFundersKey(id, suffix.join(':')));
+  if (Array.isArray(funders)) return funders;
+  if (funders === true) {
+    const wallets = kv.get('prepaid:account:' + id)?.fundingWallets;
+    if (wallets?.length && !hasInternalPayer(internal, wallets)) return wallets;
+  }
 }
 
 function addFunding(balances, logs) {
@@ -876,7 +889,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     }
     const receipt = crypto.randomUUID();
     if (sample) recordSampleWallets(kv, id, account.fundingWallets);
-    kv.put(key, { scope, result, receipt });
+    kv.put(key, { scope, result, receipt, ...(!sample && account.fundingWallets && { funding_wallets: account.fundingWallets }) });
     if (retryId) kv.put(purchaseRetryKey(id, retryId), key);
     if (orderKey) kv.put(orderKey, { paid: true, result, prepaidReceipt: receipt });
     if (!sample) event = {
