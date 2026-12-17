@@ -20,6 +20,7 @@ test('a standing-order key shares one UTC cap across purchases and privately log
     kv: {
       get: (key) => structuredClone(values.get(key)),
       put: (key, value) => values.set(key, structuredClone(value)),
+      delete: (key) => values.delete(key),
       list: ({ prefix, end, reverse, limit }) => {
         const keys = [...values.keys()].filter((key) => key.startsWith(prefix) && (!end || key < end)).sort();
         return new Map((reverse ? keys.reverse() : keys).slice(0, limit).map((key) => [key, values.get(key)]));
@@ -50,8 +51,8 @@ test('a standing-order key shares one UTC cap across purchases and privately log
   assert.equal((await post(cap, { cap_units: 3000 }, headers)).status, 409);
   assert.equal((await post('/api/prepaid/top-up', { tx_hash: hash }, headers)).status, 200);
 
-  const call = (scope, amount = '0.0015', result = {}, free) => chargeForResult(
-    new Request(origin + scope.split(':', 1)[0], { headers }), env,
+  const call = (scope, amount = '0.0015', result = {}, free, authorization = headers) => chargeForResult(
+    new Request(origin + scope.split(':', 1)[0], { headers: authorization }), env,
     { scope, amount, description: 'Test call', result, free },
   );
   const first = await call('/api/mpp/uk-company:company-a');
@@ -83,17 +84,19 @@ test('a standing-order key shares one UTC cap across purchases and privately log
   assert.deepEqual(await (await request(hits, { headers: other })).json(), { hits: [], next_cursor: null });
 
   const page = await (await request(hits, { headers })).json();
-  assert.equal(page.hits.length, 100);
+  assert.equal(page.hits.length, 50);
   assert.match(page.next_cursor, /^\d{16}$/);
-  assert.equal(page.hits[0].price_units, 1500);
   const older = await (await request(hits + '?cursor=' + page.next_cursor, { headers })).json();
-  assert.deepEqual(older, {
-    hits: [{
-      timestamp: '2026-12-17T23:59:59.000Z', route: '/api/mpp/email-check', price_units: 2000,
-      cap_units: 2500, spent_today_units: 2500, resets_at: midnight,
-    }],
-    next_cursor: null,
+  assert.equal(older.hits.length, 50);
+  assert.equal(older.next_cursor, null);
+  for (const hit of [...page.hits, ...older.hits]) assert.deepEqual(hit, {
+    timestamp: '2026-12-17T23:59:59.000Z', route: '/api/mpp/email-check', price_units: 1500,
+    cap_units: 2500, spent_today_units: 2500, resets_at: midnight,
   });
+  const deniedUnfunded = await call('/api/mpp/email-check:private-query', '0.002', {}, false, other);
+  assert.equal(deniedUnfunded.status, 402);
+  assert.equal((await deniedUnfunded.json()).error, 'daily_cap_reached');
+  assert.equal((await (await request(hits, { headers: other })).json()).hits.length, 1);
 
   t.mock.timers.setTime(Date.parse(midnight));
   const reset = await (await request(balance, { headers })).json();

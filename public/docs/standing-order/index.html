@@ -45,7 +45,7 @@ curl -fsS "$BASE/api/prepaid/balance" \
       <p>If the next charge would exceed the cap, the request returns <code>402 daily_cap_reached</code> without debiting credit or asking for a new payment signature. The log records the UTC timestamp, route path (no query data), price, spend so far, and cap, all amounts in USDC base units.</p>
       <pre><code>curl -fsS "$BASE/api/prepaid/cap-hits" \
   -H "Authorization: Bearer $PREPAID_KEY"</code></pre>
-      <p>Results are newest first, up to 100 per page. Pass <code>?cursor=&lt;next_cursor&gt;</code> to read older hits. Only this key can read its log, and the daily reset does not clear it.</p>
+      <p>Your key retains its 100 most recent hits, newest first, up to 50 per page. Pass <code>?cursor=&lt;next_cursor&gt;</code> to read older retained hits. New hits replace the oldest once the log is full. Only this key can read its log, and the daily reset does not clear it.</p>
     </section>
   </main>
   <footer class="site-footer wrap">

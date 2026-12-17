@@ -398,7 +398,9 @@ function balance(account) {
 
 const buyerSampleKey = (id) => 'prepaid:sample:' + id;
 const capHitPrefix = (id) => 'prepaid:cap-hit:' + id + ':';
-const capHitPageSize = 100;
+const capHitRetention = 100;
+const capHitPageSize = 50;
+const capHitKey = (id, sequence) => capHitPrefix(id) + String(sequence).padStart(16, '0');
 const purchaseRetryKey = (id, retryId) => 'prepaid:purchase-retry:' + id + ':' + retryId;
 const walletSampleKey = (address) => 'prepaid:sample-wallet:' + address;
 const topUpPrefix = 'prepaid:top-up:';
@@ -765,9 +767,10 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       const priceUnits = Number(units);
       if (priceUnits > status.cap_units - status.spent_today_units) {
         order.hitCount = (order.hitCount ?? 0) + 1;
-        kv.put(capHitPrefix(id) + String(order.hitCount).padStart(16, '0'), {
+        kv.put(capHitKey(id, order.hitCount), {
           timestamp: new Date(now).toISOString(), route: scope.split(':', 1)[0], price_units: priceUnits, ...status,
         });
+        if (order.hitCount > capHitRetention) kv.delete(capHitKey(id, order.hitCount - capHitRetention));
         kv.put(accountKey, account);
         return json({ error: 'daily_cap_reached', price_units: priceUnits, ...status,
           cap_hits: standingOrderOffer.cap_hits }, 402);
