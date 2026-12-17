@@ -1,5 +1,6 @@
 import { createPublicClient, isAddressEqual, parseAbi, parseEventLogs, TransactionReceiptNotFoundError, zeroAddress } from 'viem';
 import { base } from 'viem/chains';
+import { hasInternalPayer } from '../lib/payments/internal-payers.mjs';
 import { baseNetwork, basePayTo, baseRpcTransport, baseUsdc, usdUnits } from './pay-per-call-x402.mjs';
 import { companiesPath, companiesPrice } from './uk-company-query.mjs';
 import { minimumOperatorCap, operatorQuote, operatorQuoteLine } from './operator-quotes.mjs';
@@ -461,12 +462,16 @@ function saveFundingWallets(kv, account, hash, logs) {
   kv.put(topUpFundersKey(account.id, hash), wallets);
 }
 
-export function prepaidLedgerFunders(kv, key, value) {
+export function prepaidLedgerFunders(kv, key, value, internal) {
   const [, kind, id, ...suffix] = key.split(':');
   if (kind === 'purchase') return value.funding_wallets;
   if (value.funding_wallet) return [value.funding_wallet];
   const funders = kv.get(topUpFundersKey(id, suffix.join(':')));
-  return Array.isArray(funders) ? funders : undefined;
+  if (Array.isArray(funders)) return funders;
+  if (funders === true) {
+    const wallets = kv.get('prepaid:account:' + id)?.fundingWallets;
+    if (wallets?.length && !hasInternalPayer(internal, wallets)) return wallets;
+  }
 }
 
 function addFunding(balances, logs) {

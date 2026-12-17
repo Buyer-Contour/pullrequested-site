@@ -126,7 +126,7 @@ function exportRecord(key, value, prefix, kv, internal) {
     value = { ...value, result };
   }
   if (prefix === 'prepaid:top-up:' || prefix === 'prepaid:purchase:') {
-    const funders = prepaidLedgerFunders(kv, key, value);
+    const funders = prepaidLedgerFunders(kv, key, value, internal);
     if (funders?.length) value = { ...value, outside: !hasInternalPayer(internal, funders) };
   }
   if (prefix !== 'purchase:') return { key, value };

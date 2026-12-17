@@ -2815,6 +2815,10 @@ test('ledger export tags recorded internal Base and Tempo credits without relabe
     ['prepaid:top-up:legacy:tx', { credited_usdc: '0.005001' }],
     ['prepaid:top-up-funders:legacy:tx', true],
     ['prepaid:account:legacy', { fundingWallets: [from, internalPayer.toUpperCase()] }],
+    ['prepaid:top-up:legacy-external:tx', { credited_usdc: '0.005001', log_indices: [1] }],
+    ['prepaid:top-up-funders:legacy-external:tx', true],
+    ['prepaid:account:legacy-external', { fundingWallets: [from] }],
+    ['prepaid:top-up:legacy-external:unverified', { credited_usdc: '0.005001', log_indices: [1] }],
     ['prepaid:top-up:tempo:eip155:4217:tx', { credited_usdc: '0.005001', funding_wallet: tempoInternalPayer.toUpperCase() }],
     ['prepaid:top-up:outside:tx', { credited_usdc: '0.005001' }],
     ['prepaid:top-up-funders:outside:tx', [from]],
@@ -2831,6 +2835,7 @@ test('ledger export tags recorded internal Base and Tempo credits without relabe
   assert.deepEqual(await flags('prepaid:top-up:'), {
     'prepaid:top-up:base:tx': false, 'prepaid:top-up:legacy:tx': undefined,
     'prepaid:top-up:tempo:eip155:4217:tx': false, 'prepaid:top-up:outside:tx': true,
+    'prepaid:top-up:legacy-external:tx': true, 'prepaid:top-up:legacy-external:unverified': undefined,
   });
   assert.deepEqual(await flags('prepaid:purchase:'), {
     'prepaid:purchase:tempo:day:scope': false, 'prepaid:purchase:legacy:day:scope': undefined,
