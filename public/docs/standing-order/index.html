@@ -31,7 +31,15 @@ printf '%s\n' "$reply" | jq .deposit
 curl -fsS "$BASE/api/prepaid/cap" \
   -H "Authorization: Bearer $PREPAID_KEY" \
   -H 'Content-Type: application/json' -d '{"cap_units":1500}'</code></pre>
-      <p>Send the exact quoted Base USDC transfer before it expires, then <a href="/docs/#first-call">claim the finalized deposit</a> using the same key. Never send the key to a wallet or paste it into MCP. Unused credit is refundable; adding credit does not change the daily cap.</p>
+      <p>Fund the key with Tempo MPP below, or send the exact quoted Base USDC transfer before it expires and <a href="/docs/#first-call">claim the finalized deposit</a> using the same key. Never send the key to a wallet or paste it into MCP. Unused credit is refundable; adding credit does not change the daily cap.</p>
+      <h3 id="tempo-mpp">Fund with Tempo MPP</h3>
+      <p>Use a Tempo MPP client with OUSD. This POST returns a <code>402</code> Tempo pull challenge. Have the client sign the challenge and retry the same POST with both headers: keep your Bearer key in <code>Authorization</code> and pass the signed <code>Payment</code> credential in <code>Payment-Authorization</code>. There is no separate transfer or deposit claim.</p>
+      <pre><code>URL="$BASE/api/prepaid/top-up/mpp?amount=0.005001"
+curl -i -X POST "$URL" -H "Authorization: Bearer $PREPAID_KEY"
+# After signing the challenge with your MPP client:
+curl -i -X POST "$URL" -H "Authorization: Bearer $PREPAID_KEY" \
+  -H "Payment-Authorization: $PAYMENT_CREDENTIAL"</code></pre>
+      <p>Request 0.005001–5.000000 OUSD with up to six decimal places; the default is 0.05 OUSD. On <code>200</code>, the response has a <code>Payment-Receipt</code> and the credited amount and balance (1 OUSD = 1 USDC for prepaid accounting). If settlement is pending, retry with the same credential; replays do not add credit. To refund unused Tempo credit, request it with the original payer’s address and <code>"network":"eip155:4217"</code> in <code>POST /api/prepaid/refund</code>.</p>
     </section>
     <section class="notes-section notes-prose" aria-labelledby="call">
       <h2 id="call">2. Use the key and check what's left.</h2>

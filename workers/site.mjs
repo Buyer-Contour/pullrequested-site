@@ -25,8 +25,8 @@ import { nextRouteDescription } from './next-routes.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
 import { handlePayerCheck, payerCheckDescription, payerCheckPath } from './payer-check.mjs';
 import { payerCheckExample } from './payer-classifications.mjs';
-import { chargeForResult, copyPaidRequestContext, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
-import { capPath, handlePrepaid, readWeeklyCapQuote } from './prepaid.mjs';
+import { chargeForResult, copyPaidRequestContext, handlePrepaidMppTopUp, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
+import { capPath, handlePrepaid, prepaidMppTopUpPath, readWeeklyCapQuote } from './prepaid.mjs';
 import { handleRouteRequest, internalRouteRequestsPath, routeRequestPath } from './route-requests.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { referralTag, requestReferralTags } from './referral-tags.mjs';
@@ -307,6 +307,7 @@ const site = {
     if (pathname === retreatWatchPath || pathname.startsWith(retreatWatchPath + '/')) return handleRetreatWatch(request, env);
     if (pathname === retreatReportsPath || pathname.startsWith(retreatReportsPath + '/')) return handleRetreatReports(request, env);
     if (pathname.startsWith(barBodiesPath + '/')) return handleBarBody(request, env, pathname.slice(barBodiesPath.length + 1));
+    if (pathname === prepaidMppTopUpPath) return handlePrepaidMppTopUp(request, env);
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);
       if (prepaid) return prepaid;

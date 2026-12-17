@@ -17,7 +17,7 @@ import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from '@x40
 import { Challenge, Credential, Receipt } from 'mppx';
 import { Attribution } from 'mppx/tempo';
 import {
-  decodeFunctionData, encodeAbiParameters, encodeEventTopics, encodeFunctionData, encodeFunctionResult, namehash, numberToHex, parseAbi, stringToHex, toHex,
+  decodeFunctionData, encodeAbiParameters, encodeEventTopics, encodeFunctionData, encodeFunctionResult, keccak256, namehash, numberToHex, parseAbi, stringToHex, toHex,
   zeroAddress,
 } from 'viem';
 import { packetToBytes } from 'viem/ens';
@@ -3910,6 +3910,88 @@ test('shared charge accepts a sibling scope, variable price, exact Base proof an
     rail: 'x402', payer: payer.address.toLowerCase(), transaction: tx, receipt: null,
     amount: '0.3', currency: 'USDC', endpoint: '/api/mpp/rival-changes', scope: terms.scope, query: null,
   }]);
+});
+
+test('Tempo MPP credits only the quoted prepaid key once and refunds the Tempo payer', async (t) => {
+  const { request } = fixture();
+  const create = async () => (await (await request('/api/prepaid/keys', { method: 'POST' })).json()).key;
+  const key = await create();
+  const otherKey = await create();
+  const path = '/api/prepaid/top-up/mpp';
+  const call = (suffix = '', credential, buyer = key) => request(path + suffix, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + buyer, ...(credential && { 'Payment-Authorization': credential }) },
+  });
+  const account = (path, body) => request('/api/prepaid/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + key, ...(body && { 'Content-Type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  });
+  assert.equal((await request(path, { method: 'POST' })).status, 401);
+  assert.equal((await call('', undefined, 'pp_' + '0'.repeat(64))).status, 401);
+  for (const suffix of ['?amount=0.005', '?amount=5.000001', '?amount=0.05&amount=0.05']) {
+    assert.equal((await call(suffix)).status, 400);
+  }
+  assert.equal(Challenge.fromResponse(await call()).request.amount, '50000');
+  assert.equal(Challenge.fromResponse(await call('?amount=5')).request.amount, '5000000');
+  assert.equal((await account('cap', { cap_units: 1500 })).status, 200);
+  const suffix = '?amount=0.005001';
+  const quote = await call(suffix);
+  assert.equal(quote.status, 402);
+  const challenge = Challenge.fromResponse(quote);
+  assert.equal(challenge.header, 'Payment-Authorization');
+  assert.equal(challenge.request.amount, '5001');
+  assert.equal(challenge.request.currency, tempoOusd);
+  assert.equal(challenge.request.recipient.toLowerCase(), tempoRecipient.toLowerCase());
+  assert.deepEqual(challenge.request.methodDetails.supportedModes, ['pull']);
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const memo = Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm });
+  const signature = await payer.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: Math.floor(Date.now() / 1000) + 60,
+    gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({
+      abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+      args: [tempoRecipient, 5001n, memo],
+    }) }],
+  }, { serializer: Transaction.serialize });
+  const hash = keccak256(await Transaction.serialize(Transaction.deserialize(signature)));
+  const credential = Credential.serialize({ challenge, payload: { type: 'transaction', signature } });
+  const transfer = parseAbi(['event TransferWithMemo(address indexed from, address indexed to, uint256 amount, bytes32 indexed memo)']);
+  const receipt = {
+    from: payer.address, to: tempoOusd, status: '0x1', transactionHash: hash, blockHash, blockNumber: '0x1',
+    gasUsed: '0x1', cumulativeGasUsed: '0x1', effectiveGasPrice: '0x1',
+    logs: [{ address: tempoOusd, logIndex: '0x0', topics: encodeEventTopics({ abi: transfer, eventName: 'TransferWithMemo',
+      args: { from: payer.address, to: tempoRecipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [5001n]) }],
+  };
+  const rpcCalls = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method } = await new Request(input, init).json();
+    rpcCalls.push(method);
+    const result = { eth_getTransactionReceipt: null, eth_call: '0x', eth_sendRawTransactionSync: receipt };
+    assert.ok(Object.hasOwn(result, method), method);
+    return Response.json({ jsonrpc: '2.0', id, result: result[method] });
+  });
+  assert.equal((await call(suffix, credential, otherKey)).status, 400);
+  assert.equal((await call('?amount=0.005002', credential)).status, 400);
+  assert.deepEqual(rpcCalls, []);
+  const paid = await call(suffix, credential);
+  assert.equal(paid.status, 200, await paid.clone().text() + ' ' + rpcCalls.join(','));
+  assert.equal(Receipt.fromResponse(paid).reference, hash);
+  const result = await paid.json();
+  assert.equal(result.credited_usdc, '0.005001');
+  assert.equal(result.balance, '0.005001');
+  assert.equal(result.standing_order.cap_units, 1500);
+  assert.equal(result.standing_order.spent_today_units, 0);
+  assert.equal(result.funding_wallet, payer.address.toLowerCase());
+  const replay = await call(suffix, credential);
+  assert.equal(replay.headers.get('Payment-Receipt'), paid.headers.get('Payment-Receipt'));
+  assert.deepEqual(await replay.json(), result);
+  assert.equal(rpcCalls.filter((method) => method === 'eth_sendRawTransactionSync').length, 1);
+  assert.equal((await account('refund', { refund_address: payer.address })).status, 400);
+  const refund = await account('refund', { refund_address: payer.address, network: 'eip155:4217' });
+  assert.equal(refund.status, 202);
+  assert.equal((await refund.json()).amount_ousd, '0.005001');
+  assert.equal((await (await account('balance')).json()).balance, '0.000000');
+  assert.equal((await (await call(suffix, credential)).json()).balance, '0.000000');
 });
 
 test('a repriced Tempo report honors only an old challenge with a confirmed transfer', async (t) => {

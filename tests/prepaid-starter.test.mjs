@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { Challenge } from 'mppx';
 import { operatorQuote } from '../workers/operator-quotes.mjs';
 import { chargeForResult } from '../workers/pay-per-call.mjs';
-import { handlePrepaid, handlePrepaidLedger, payPerCallLedgerName, standingOrderOffer, weeklyCapOffer } from '../workers/prepaid.mjs';
+import { handlePrepaid, handlePrepaidLedger, payPerCallLedgerName, prepaidMppTopUpOffer, standingOrderOffer, weeklyCapOffer } from '../workers/prepaid.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site from '../workers/site.mjs';
 
@@ -141,6 +141,10 @@ test('standing-order discovery links the ledger paths and buyer guide', () => {
   const openapi = JSON.parse(read('public/openapi.json'));
   const doc = read('public/docs/standing-order/index.html');
   for (const [key, value] of Object.entries(standingOrderOffer)) assert.equal(offer[key], value);
+  assert.deepEqual(offer.mpp_top_up, prepaidMppTopUpOffer);
+  const mppPath = new URL(offer.mpp_top_up.url).pathname;
+  assert.deepEqual(openapi.paths[mppPath].post.security, [{ PrepaidKey: [] }]);
+  assert.ok(doc.includes(mppPath));
   for (const [path, method] of [[offer.set_cap, 'post'], [offer.cap_hits, 'get'], [offer.balance, 'get']]) {
     assert.deepEqual(openapi.paths[path][method].security, [{ PrepaidKey: [] }]);
     assert.ok(doc.includes(path));

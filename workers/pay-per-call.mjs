@@ -1,5 +1,5 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
-import { Challenge, Credential, Receipt, Store } from 'mppx';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { Challenge, Credential, PaymentRequest, Receipt, Store } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
 import { formatUnits } from 'viem';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
@@ -9,7 +9,7 @@ import { paidNext, paidRouteId } from './next-routes.mjs';
 import { expireOutsidePayers, listOutsidePayers, outsidePaidCallTotal, outsidePaidCallTotalPath, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
+import { creditPrepaidMppTopUp, depositAmountUnits, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
 import { operatorQuote } from './operator-quotes.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
@@ -203,17 +203,20 @@ async function paymentError(response, sourceAt, advertise = false, x402, source,
   });
 }
 
-function createPayment(env, pullOnly = false, discoveryOnly = false) {
+function createPayment(env, pullOnly = false, discoveryOnly = false, prepaidTopUp = false) {
   const config = mppConfig(env);
   if (!config) throw new Error('Missing pay-per-call configuration');
   // Discovery rejects credentials and never stores a payable snapshot.
   const store = discoveryOnly ? Store.memory()
-    : paymentStores(env.PAYMENTS_STATE.getByName(config.testnet ? 'companies-mpp-moderato' : 'companies-mpp-tempo')).mpp;
+    : paymentStores(env.PAYMENTS_STATE.getByName((prepaidTopUp ? 'prepaid-mpp-' : 'companies-mpp-') +
+      (config.testnet ? 'moderato' : 'tempo'))).mpp;
+  if (prepaidTopUp) config.secretKey = createHmac('sha256', config.secretKey).update(prepaidMppTopUpPath).digest('hex');
   return {
     config,
     payment: Mppx.create({
       realm: 'phantompipe.com',
       secretKey: config.secretKey,
+      ...(prepaidTopUp && { requiresAuth: true }),
       methods: [tempo.charge({
         recipient: config.recipient, testnet: config.testnet, currencies: [tempoOusd],
         ...(pullOnly && { supportedModes: ['pull'] }),
@@ -221,6 +224,41 @@ function createPayment(env, pullOnly = false, discoveryOnly = false) {
       })],
     }),
   };
+}
+
+function prepaidMppTerms(keyHash, units, secretKey) {
+  return {
+    amount: formatUnits(BigInt(units), 6),
+    description: 'Phantom Pipe prepaid top-up',
+    scope: prepaidMppTopUpPath + ':' + createHmac('sha256', secretKey).update(keyHash).digest('hex'),
+  };
+}
+
+export async function handlePrepaidMppTopUp(request, env) {
+  if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, { Allow: 'POST' });
+  try {
+    const keyHash = await prepaidKeyHash(request.headers.get('Authorization'));
+    if (!keyHash) return json({ error: 'invalid_prepaid_key' }, 401);
+    const amounts = new URL(request.url).searchParams.getAll('amount');
+    const units = amounts.length <= 1 && depositAmountUnits(amounts[0] ?? prepaidMppTopUpOffer.default_amount);
+    if (!units) return json({ error: 'invalid_deposit_amount', next_step: prepaidRecovery.invalid_deposit_amount }, 400);
+    const eligible = await prepaidRequest(env, '/prepaid/mpp-eligible', { keyHash });
+    if (!eligible.ok) return eligible;
+    const authorization = request.headers.get('Payment-Authorization');
+    if (authorization !== null) {
+      return await prepaidRequest(env, '/prepaid/mpp-top-up', { keyHash, units, authorization });
+    }
+    const { config, payment } = createPayment(env, true, false, true);
+    const quote = await payment.charge({
+      ...prepaidMppTerms(keyHash, units, config.secretKey), expires: new Date(Date.now() + challengeMs),
+    })(request);
+    return json({ error: 'payment_required', amount_ousd: formatUnits(BigInt(units), 6),
+      network: config.testnet ? prepaidMppTestNetwork : prepaidMppNetwork, currency: 'OUSD',
+      next_step: 'Retry this POST with the same Bearer key and the signed Payment credential in Payment-Authorization.',
+    }, 402, { 'WWW-Authenticate': quote.challenge.headers.get('WWW-Authenticate') });
+  } catch {
+    return json({ error: 'prepaid_unavailable' }, 503);
+  }
 }
 
 function withFilter(result, filter) {
@@ -694,6 +732,7 @@ export class PayPerCallLedger {
     }
     if (request.method === 'POST' && path.startsWith('/prepaid/')) {
       const input = await request.json();
+      if (path === '/prepaid/mpp-top-up') return this.settlePrepaidMppTopUp(input);
       const purchase = (key) => handlePrepaidLedger(this.storage, path, input, (...args) => verifyBaseDeposit(this.env, ...args),
         (event) => notifyPayment(this.ctx, this.env, () => event), key,
         (payer, funders, debitWallets) => this.recordPaidCall({ scope: input.scope, payer, funders, debitWallets, kind: 'prepaid', result: input.result,
@@ -784,6 +823,57 @@ export class PayPerCallLedger {
       return new Response(null, { status: 204 });
     }
     return json(snapshot);
+  }
+
+  async settlePrepaidMppTopUp({ keyHash, units, authorization }) {
+    const pending = () => json({ error: 'prepaid_mpp_receipt_pending',
+      next_step: 'Retry the same signed credential; do not send another payment.' }, 503, { 'Retry-After': '5' });
+    try {
+      const { config, payment } = createPayment(this.env, true, false, true);
+      const terms = prepaidMppTerms(keyHash, units, config.secretKey);
+      const network = config.testnet ? prepaidMppTestNetwork : prepaidMppNetwork;
+      let credential;
+      try {
+        credential = Credential.deserialize(authorization);
+        const { challenge } = credential;
+        if (!Challenge.verify(challenge, { secretKey: config.secretKey }) ||
+            PaymentRequest.deserialize(challenge.opaque)._mppx_scope !== terms.scope || challenge.request.amount !== String(units) ||
+            challenge.request.methodDetails?.chainId !== Number(network.split(':')[1])) throw new Error();
+      } catch {
+        return json({ error: 'invalid_payment_credential' }, 400);
+      }
+      const { challenge } = credential;
+      const hash = (await tempoPaymentHash(credential, config))?.toLowerCase();
+      if (!hash) return json({ error: 'invalid_payment_credential' }, 400);
+      const credit = (confirmed) => this.storage.transactionSync(() =>
+        creditPrepaidMppTopUp(this.storage.kv, keyHash, hash, network, challenge.id, confirmed));
+      const respond = (outcome) => {
+        if (outcome.conflict) return json({ error: 'payment_replayed' }, 409);
+        if (!outcome.result) return pending();
+        if (outcome.event) notifyPayment(this.ctx, this.env, () => outcome.event);
+        return json(outcome.result, 200, { 'Payment-Receipt': outcome.receipt });
+      };
+      const prior = credit();
+      if (prior.conflict || prior.result) return respond(prior);
+      const confirmed = await confirmedTempoPaymentDetails(credential, hash, config);
+      if (confirmed) return respond(credit({ ...confirmed, units }));
+      if (Date.parse(challenge.expires) <= Date.now()) return pending();
+      const proof = await tempoPull(credential, config);
+      if (!proof || proof.validBefore <= Math.floor(Date.now() / 1000)) return pending();
+      const retry = new Request('https://phantompipe.com' + prepaidMppTopUpPath, {
+        method: 'POST', headers: { 'Payment-Authorization': authorization },
+      });
+      const paid = await payment.charge(terms)(retry);
+      if (paid.status === 402) {
+        const confirmedAfterBroadcast = await confirmedTempoPaymentDetails(credential, hash, config);
+        return confirmedAfterBroadcast ? respond(credit({ ...confirmedAfterBroadcast, units })) : pending();
+      }
+      const receipt = (await paid.withReceipt(json(null))).headers.get('Payment-Receipt');
+      if (Receipt.deserialize(receipt).reference.toLowerCase() !== hash) return pending();
+      return respond(credit({ payer: proof.payer, units, receipt }));
+    } catch {
+      return pending();
+    }
   }
 
   async confirmBaseAttempt(rail, key, saved, recovering = false) {

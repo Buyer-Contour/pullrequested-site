@@ -197,8 +197,21 @@
   "standing_order": {
     "id": "standing-order",
     "name": "Daily-capped prepaid key",
-    "description": "Fund a Base USDC prepaid key and approve one immutable daily cap across routes that accept prepaid. The cap resets at 00:00 UTC; the balance does not. Read a private log of calls refused by the cap.",
+    "description": "Fund a prepaid key with Tempo MPP or a direct Base USDC transfer and approve one immutable daily cap across routes that accept prepaid. The cap resets at 00:00 UTC; the balance does not. Read a private log of calls refused by the cap.",
     "create_key": "/api/prepaid/keys",
+    "mpp_top_up": {
+      "url": "https://phantompipe.com/api/prepaid/top-up/mpp",
+      "method": "POST",
+      "network": "eip155:4217",
+      "currency": "OUSD",
+      "key_header": "Authorization",
+      "credential_header": "Payment-Authorization",
+      "min_amount": "0.005001",
+      "max_amount": "5.000000",
+      "default_amount": "0.05",
+      "docs_url": "https://phantompipe.com/docs/standing-order/#tempo-mpp",
+      "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=prepaid-mpp-top-up"
+    },
     "set_cap": "/api/prepaid/cap",
     "example_json_body": { "cap_units": 1500 },
     "balance": "/api/prepaid/balance",
