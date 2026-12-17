@@ -115,6 +115,8 @@ The site ledger reserves the unused balance and records a request ID as soon as 
 
 For Tempo requests (`network: eip155:4217`, `currency: OUSD`), verify `refund_address` and `amount_ousd` against the ledger and the Tempo funding receipts and pay in OUSD on Tempo, not USDC on Base. Separate requests cover the same wallet's shares on different networks.
 
+Outside-payment alerts, outside-payer statistics and ledger exports exclude the built-in agency and test wallets from outside activity. Add other own payer addresses as a comma-separated list in the site Worker's `PAYMENT_ALERT_IGNORE_PAYERS` variable (also read by `scripts/check-outside-payments.mjs`). Internal credits and debits still work and refund notices still go out. For revenue reconciliation, only count attributed entries marked `outside: true`; do not count unattributed records or count a prepaid deposit and the drawdown of the same credit as two payments.
+
 ### Pitch variant counts
 
 Give each pitch a short, non-personal variant ID using lowercase letters, digits, and hyphens (1–40 characters). Example links for `media-1`:

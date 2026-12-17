@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Challenge, Credential, PaymentRequest, Receipt, Store } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
 import { formatUnits } from 'viem';
+import { hasInternalPayer, internalPaymentPayers } from '../lib/payments/internal-payers.mjs';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
 import { followOnStatsPath, legacyFollowOnPath, listFollowOns, recordFollowOn } from './follow-on-stats.mjs';
 import { docsExampleRequests, exampleDiscovery } from './docs-example-queries.mjs';
@@ -9,7 +10,7 @@ import { paidNext, paidRouteId } from './next-routes.mjs';
 import { expireOutsidePayers, listOutsidePayers, outsidePaidCallTotal, outsidePaidCallTotalPath, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { creditPrepaidMppTopUp, depositAmountUnits, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
+import { creditPrepaidMppTopUp, depositAmountUnits, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
 import { operatorQuote } from './operator-quotes.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
@@ -119,17 +120,26 @@ export async function readInternalRouteRequests(request, env) {
   }
 }
 
-function exportRecord(key, value) {
+function exportRecord(key, value, prefix, kv, internal) {
   if (value?.result?.watch_token || value?.result?.rental_token) {
     const { watch_token, rental_token, ...result } = value.result;
     value = { ...value, result };
   }
-  if (!key.startsWith('purchase:') || (!value?.serializedTransaction && !value?.proof)) return { key, value };
+  if (prefix === 'prepaid:top-up:' || prefix === 'prepaid:purchase:') {
+    const funders = prepaidLedgerFunders(kv, key, value);
+    if (funders?.length) value = { ...value, outside: !hasInternalPayer(internal, funders) };
+  }
+  if (prefix !== 'purchase:') return { key, value };
+  const payer = value?.payer ?? /^purchase:(0x[0-9a-f]{40}):/i.exec(key)?.[1];
+  if (value?.paid && (payer || value.prepaidReceipt)) {
+    value = { ...value, outside: !!payer && !hasInternalPayer(internal, [payer]) };
+  }
+  if (!value?.serializedTransaction && !value?.proof) return { key, value };
   const { serializedTransaction, proof, ...metadata } = value;
   return { key, value: { ...metadata, ...(proof && { proof: { payer: proof.payer, units: proof.units } }) } };
 }
 
-async function exportLedgerPage(request, storage) {
+async function exportLedgerPage(request, storage, env) {
   if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, { Allow: 'GET' });
   const prefix = new URL(request.url).searchParams.get('prefix') ?? 'purchase:';
   if (!ledgerExportPrefixes.has(prefix)) return json({ error: 'invalid_prefix' }, 400);
@@ -140,7 +150,8 @@ async function exportLedgerPage(request, storage) {
     return json({ error: 'invalid_cursor' }, 400);
   }
   const page = [...await storage.list({ prefix, startAfter, limit: ledgerExportPageSize + 1 })];
-  const entries = page.slice(0, ledgerExportPageSize).map(([key, value]) => exportRecord(key, value));
+  const internal = internalPaymentPayers(env);
+  const entries = page.slice(0, ledgerExportPageSize).map(([key, value]) => exportRecord(key, value, prefix, storage.kv, internal));
   const next_cursor = page.length > ledgerExportPageSize ? Buffer.from(entries.at(-1).key).toString('base64url') : null;
   return json({ prefix, entries, next_cursor });
 }
@@ -696,10 +707,10 @@ export class PayPerCallLedger {
       }
       return new Response(null, { status: 405 });
     }
-    if (path === ledgerExportPath) return exportLedgerPage(request, this.storage);
+    if (path === ledgerExportPath) return exportLedgerPage(request, this.storage, this.env);
     if (path === followOnStatsPath) return listFollowOns(request, this.storage);
-    if (path === outsidePayerStatsPath) return listOutsidePayers(request, this.storage);
-    if (path === outsidePaidCallTotalPath) return json(outsidePaidCallTotal(this.storage));
+    if (path === outsidePayerStatsPath) return listOutsidePayers(request, this.storage, this.env);
+    if (path === outsidePaidCallTotalPath) return json(outsidePaidCallTotal(this.storage, this.env));
     if (path === internalRouteRequestsPath) return handleRouteRequestsStorage(request, this.storage);
     if (request.method === 'GET' && (path === walletCheckReportIdPath || path.startsWith(walletCheckReportPath))) {
       return walletCheckReportResponse(this.storage, url);

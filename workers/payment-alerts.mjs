@@ -1,4 +1,5 @@
 import { formatUnits } from 'viem';
+import { hasInternalPayer, internalPaymentPayers } from '../lib/payments/internal-payers.mjs';
 import { rivals, rivalsPath } from './rival-sources.mjs';
 import { companiesPath, maxSicCodes, normalTown } from './uk-company-query.mjs';
 
@@ -6,13 +7,8 @@ const endpoints = new Set([companiesPath, rivalsPath, '/api/prepaid/top-up', '/a
 const rivalIds = new Set(rivals.map(({ id }) => id));
 const paymentRails = new Set(['x402', 'mpp', 'prepaid_top_up', 'prepaid_debit', 'prepaid_refund']);
 const daneInbox = 'dane@phantompipe.com';
-const testPayer = '0x96103e7569707f4792f0b76a37f27835b0855842';
 const weekPattern = /^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])(?![\s\S])/;
 const sicPattern = /^\d{5}(?![\s\S])/;
-
-export function ignoredPaymentPayers(env) {
-  return new Set([testPayer, ...(env.PAYMENT_ALERT_IGNORE_PAYERS ?? '').toLowerCase().split(/[\s,]+/).filter(Boolean)]);
-}
 
 function allowedItems(items, limit, allowed) {
   return Array.isArray(items) ? items.filter((item) => typeof item === 'string' && allowed(item)).slice(0, limit) : [];
@@ -61,11 +57,11 @@ export function notifyPayment(ctx, env, getEvent) {
       const endpoint = scope.split(':', 1)[0];
       if (!endpoints.has(endpoint) || !paymentRails.has(rail)) return;
       const refund = rail === 'prepaid_refund';
-      const ignored = ignoredPaymentPayers(env);
+      const ignored = internalPaymentPayers(env);
       const outsideDeposits = deposits?.filter(({ from }) => !ignored.has(from.toLowerCase()));
       const payers = [...new Set((outsideDeposits?.map(({ from }) => from) ?? funders ?? [])
         .map((payer) => payer.toLowerCase()))];
-      if (!payers.length || (!refund && payers.some((payer) => ignored.has(payer)))) return;
+      if (!payers.length || (!refund && hasInternalPayer(ignored, payers))) return;
       const amount = outsideDeposits?.reduce((total, deposit) => total + BigInt(deposit.units), 0n) ?? BigInt(units);
       const event = {
         rail, payer: payers.length === 1 ? payers[0] : null, ...(payers.length > 1 && { payers }),
