@@ -118,7 +118,7 @@ function walletsFor({ payer, funding_wallets }) {
   return funding_wallets ?? (payer ? [payer] : []);
 }
 
-function removeInternalCalls(dailyCalls, counts, internal) {
+function removeInternalCalls(dailyCalls, counts, internal, kv) {
   const histories = new Map();
   const affected = new Set();
   for (const calls of dailyCalls.values()) {
@@ -135,6 +135,10 @@ function removeInternalCalls(dailyCalls, counts, internal) {
   const tallies = new Map(counts.map((count) => [count.day + ':' + count.route, count]));
   for (const identity of affected) {
     const history = histories.get(identity);
+    const first = history[0];
+    const digest = hash(first.buyer_id ? 'prepaid:' + first.buyer_id : 'wallet:' + first.payer);
+    const seen = kv.get(seenPrefix + first.ts.slice(0, 10) + ':' + first.route + ':' + digest);
+    const firstWasRepeat = seen?.first === Date.parse(first.ts) && seen.firstRepeat;
     for (const direction of [-1, 1]) {
       let previous;
       let previousDay;
@@ -143,7 +147,7 @@ function removeInternalCalls(dailyCalls, counts, internal) {
         if (direction === 1 && hasInternalPayer(internal, walletsFor(call))) continue;
         const date = call.ts.slice(0, 10);
         const time = Date.parse(call.ts);
-        const repeat = previous !== undefined && time - previous <= windowDays * dayMs;
+        const repeat = call === first ? firstWasRepeat : previous !== undefined && time - previous <= windowDays * dayMs;
         const count = tallies.get(date + ':' + call.route);
         if (date !== previousDay) repeatedOnDay = false;
         if (count) {
@@ -324,7 +328,7 @@ export async function listOutsidePayers(request, storage, env) {
     return Response.json({ error: 'invalid_cursor' }, { status: 400, headers });
   }
   const dailyCalls = await readDailyCalls(storage, counts.from, counts.through);
-  counts.counts = removeInternalCalls(dailyCalls, counts.counts, internalPaymentPayers(env));
+  counts.counts = removeInternalCalls(dailyCalls, counts.counts, internalPaymentPayers(env), storage.kv);
   const sweeps = sweepWallets(dailyCalls, counts.from);
   const stats = { ...counts, classified_counts: classifiedCounts(dailyCalls, counts.counts),
     ...possibleBuyerCounts(dailyCalls, counts.counts, counts.from, sweeps),

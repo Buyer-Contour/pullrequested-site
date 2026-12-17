@@ -2852,7 +2852,10 @@ test('outside payer stats remove historical internal calls and still count genui
   const counter = 'outside-payers:count:' + date + ':base-gas';
   kv.put(oldCall, { route: 'base-gas', payer: tempoInternalPayer.toUpperCase(), buyer_id: 'prepaid-test',
     funding_wallets: [tempoInternalPayer.toUpperCase()], ts: date + 'T15:29:35.536Z', outside: true });
-  kv.put(counter, { day: date, route: 'base-gas', paid_calls: 1, outside_payers: 1, repeat_payers: 0, repeat_calls: 0 });
+  const first = Date.parse(date + 'T15:29:35.536Z');
+  const digest = createHash('sha256').update('prepaid:prepaid-test').digest('hex');
+  kv.put('outside-payers:seen:' + date + ':base-gas:' + digest, { first, last: first, firstRepeat: true, repeat: true });
+  kv.put(counter, { day: date, route: 'base-gas', paid_calls: 1, outside_payers: 1, repeat_payers: 1, repeat_calls: 1 });
   for (const payer of [tempoInternalPayer, from]) {
     assert.equal((await ledger.fetch('https://results.internal' + legacyFollowOnPath, {
       method: 'POST', body: JSON.stringify({ scope: '/api/mpp/base-gas:query', payer, receipt: crypto.randomUUID() }),
@@ -2865,6 +2868,8 @@ test('outside payer stats remove historical internal calls and still count genui
   assert.equal(stats.calls[0].payer_classifications[0].category, 'self_traffic');
   assert.equal(stats.counts[0].paid_calls, 1);
   assert.equal(stats.counts[0].outside_payers, 1);
+  assert.equal(stats.counts[0].repeat_calls, 0);
+  assert.equal(stats.counts[0].repeat_payers, 0);
   const total = await ledger.fetch('https://results.internal/outside-paid-call-total');
   assert.deepEqual(await total.json(), { through: date, paid_calls: 1 });
 });
