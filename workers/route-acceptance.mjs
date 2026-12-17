@@ -231,6 +231,7 @@ const fixedOffers = offer.fixed_price_services.services;
 const listingOffer = fixedOffers.find(({ id }) => id === 'x402-listing');
 const listAuditOffer = fixedOffers.find(({ id }) => id === 'list-audit');
 const tempoOffer = fixedOffers.find(({ id }) => id === 'agent-bill-audit');
+const prepaidTopUp = offer.standing_order.mpp_top_up;
 const requestId = '00000000-0000-4000-8000-000000000000';
 
 export const additionalAcceptanceRoutes = [
@@ -240,10 +241,28 @@ export const additionalAcceptanceRoutes = [
     acceptance_test: listAuditOffer.acceptance_test },
   { id: 'tempo-mpp-payment', name: 'Fixed-price Tempo MPP payment', url: tempoOffer.pay_url,
     docs_url: offer.fixed_price_services.url, acceptance_test: offer.fixed_price_services.acceptance_test },
+  { id: 'prepaid-mpp-top-up', name: 'Tempo MPP prepaid top-up', url: prepaidTopUp.url,
+    docs_url: prepaidTopUp.docs_url, acceptance_test: prepaidTopUp.acceptance_test },
   routeRequestOffer,
 ];
 
 function additionalAcceptance(route) {
+  if (route.id === 'prepaid-mpp-top-up') {
+    const request = { method: 'POST', url: route.url + '?amount=' + prepaidTopUp.min_amount,
+      headers: { Authorization: 'Bearer <prepaid key>' } };
+    return {
+      id: route.id, request,
+      prerequisites: ['Create a prepaid key first. Keep its Bearer authorization and add the signed Tempo credential in Payment-Authorization on the paid retry.'],
+      challenge: challenge(request, object({ error: literal('payment_required'), amount_ousd: literal(prepaidTopUp.min_amount),
+        network: literal(prepaidTopUp.network), currency: literal(prepaidTopUp.currency) }),
+        { content_type: 'application/json', request }),
+      paid: { ...delivery(object({ balance: decimal, credited_usdc: literal(prepaidTopUp.min_amount), tx_hash: text,
+        network: literal(prepaidTopUp.network), currency_paid: literal(prepaidTopUp.currency), funding_wallet: address }),
+        { balance: prepaidTopUp.min_amount, credited_usdc: prepaidTopUp.min_amount, tx_hash: '0x' + '1'.repeat(64),
+          network: prepaidTopUp.network, currency_paid: prepaidTopUp.currency, funding_wallet: '0x' + '2'.repeat(40) }),
+        headers: { 'Payment-Receipt': { contentEncoding: 'base64' } } },
+    };
+  }
   if (route.id === listAuditOffer.id) {
     const request = { method: 'GET', url: route.url };
     const receipt = { service_slug: route.id, offer_url: route.docs_url, brief: listAuditBrief, status: 'paid', channel: 'x402' };

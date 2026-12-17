@@ -700,6 +700,63 @@
         }
       }
     },
+    "/api/prepaid/top-up/mpp": {
+      "post": {
+        "operationId": "topUpPrepaidWithTempoMpp",
+        "summary": "Fund an existing prepaid or standing-order key with Tempo OUSD",
+        "description": "Keep the Bearer key in Authorization. Sign the Tempo MPP pull challenge and retry the same POST with the signed credential in Payment-Authorization. Credit is applied exactly once at 1 USDC per OUSD; no deposit claim is needed. If settlement is pending, retry the same credential without paying again.",
+        "security": [{ "PrepaidKey": [] }],
+        "parameters": [
+          {
+            "name": "amount",
+            "in": "query",
+            "description": "OUSD amount from 0.005001 to 5.000000, with up to six fractional digits.",
+            "schema": { "type": "string", "default": "0.05" }
+          },
+          {
+            "name": "Payment-Authorization",
+            "in": "header",
+            "description": "Signed Payment credential from the initial challenge. Omit on the initial request.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Credited previously or on this request.",
+            "headers": { "Payment-Receipt": { "schema": { "type": "string" } } },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/PrepaidBalance" },
+                    {
+                      "type": "object",
+                      "required": ["tx_hash", "network", "currency_paid", "credited_usdc", "funding_wallet"],
+                      "properties": {
+                        "tx_hash": { "type": "string" },
+                        "network": { "const": "eip155:4217" },
+                        "currency_paid": { "const": "OUSD" },
+                        "credited_usdc": { "type": "string", "example": "0.005001" },
+                        "funding_wallet": { "$ref": "#/components/schemas/WalletAddress" }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid amount or payment credential." },
+          "401": { "description": "Missing or invalid prepaid key." },
+          "402": {
+            "description": "Tempo MPP pull challenge.",
+            "headers": { "WWW-Authenticate": { "schema": { "type": "string" } } }
+          },
+          "403": { "description": "Weekly-cap key has not received operator approval." },
+          "409": { "description": "Payment identity has already been used; top_up_expired: the signed transaction expired without a matching settlement; or top_up_failed: the transaction reverted. For an expired or failed top-up, request a new challenge." },
+          "503": { "description": "Settlement pending or top-up unavailable." }
+        }
+      }
+    },
     "/api/prepaid/cap": {
       "post": {
         "operationId": "approveDailyPrepaidCap",
@@ -4198,8 +4255,8 @@
     },
     "/api/prepaid/refund": {
       "post": {
-        "summary": "Request a refund of unused prepaid Base USDC",
-        "description": "Reserve the selected funding wallet’s tracked unspent share for manual payout. For older keys without full tracking, reserve all remaining balance for DANE to verify eligible amounts and wallets. Unused balance never expires and is refundable on request.",
+        "summary": "Request a refund of unused prepaid funding",
+        "description": "Reserve the selected funding wallet’s tracked unspent share on the selected network for manual payout. Older Base balances without full tracking require review. Unused balance never expires and is refundable on request.",
         "security": [
           {
             "PrepaidKey": []
@@ -4217,6 +4274,10 @@
                 "properties": {
                   "refund_address": {
                     "$ref": "#/components/schemas/WalletAddress"
+                  },
+                  "network": {
+                    "enum": ["eip155:8453", "eip155:4217"],
+                    "default": "eip155:8453"
                   }
                 }
               }
@@ -14968,10 +15029,10 @@
             "format": "uuid"
           },
           "network": {
-            "const": "eip155:8453"
+            "enum": ["eip155:8453", "eip155:4217"]
           },
           "currency": {
-            "const": "USDC"
+            "enum": ["USDC", "OUSD"]
           },
           "refund_address": {
             "$ref": "#/components/schemas/WalletAddress"
@@ -14979,7 +15040,11 @@
           "amount_usdc": {
             "type": "string",
             "example": "0.098500",
-            "description": "Reserved amount, not an approved payout when manual_review_required is true."
+            "description": "Reserved credit in USDC accounting units, not an approved payout when manual_review_required is true."
+          },
+          "amount_ousd": {
+            "type": "string",
+            "description": "Reserved Tempo OUSD payout amount; present only for Tempo refunds."
           },
           "manual_review_required": {
             "type": "boolean",

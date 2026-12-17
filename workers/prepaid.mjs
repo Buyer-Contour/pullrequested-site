@@ -52,6 +52,17 @@ const claimGrace = 60 * 60;
 
 export const payPerCallLedgerName = 'company-payment-ledger';
 export const prepaidRefundPrefix = 'prepaid:refund:';
+export const prepaidMppTopUpPath = '/api/prepaid/top-up/mpp';
+export const prepaidMppNetwork = 'eip155:4217';
+export const prepaidMppTestNetwork = 'eip155:42431';
+export const prepaidMppTopUpOffer = {
+  url: 'https://phantompipe.com' + prepaidMppTopUpPath,
+  method: 'POST', network: prepaidMppNetwork, currency: 'OUSD',
+  key_header: 'Authorization', credential_header: 'Payment-Authorization',
+  min_amount: usdc(firstDepositUnits), max_amount: usdc(lastDepositUnits), default_amount: '0.05',
+  docs_url: 'https://phantompipe.com/docs/standing-order/#tempo-mpp',
+  acceptance_test: 'https://phantompipe.com/api/health/acceptance?route=prepaid-mpp-top-up',
+};
 export const prepaidOffer = {
   recommended: true,
   scheme: 'Bearer',
@@ -73,6 +84,7 @@ export const prepaidOffer = {
 
 export const prepaidSteps = {
   ...prepaidOffer,
+  mpp_top_up: prepaidMppTopUpOffer,
   request_header: 'Authorization: Bearer <key>',
   receipt_header: 'Prepaid-Receipt',
   steps: [
@@ -88,7 +100,7 @@ export const prepaidRecovery = {
   invalid_deposit_amount: 'Pass one amount query parameter as a decimal in USDC from 0.005001 to 5.000000, with at most six fractional digits.',
   invalid_top_up: 'POST JSON {"tx_hash":"0x…"} with the Bearer key and the 32-byte Base transaction hash.',
   invalid_refund_address: 'POST JSON {"refund_address":"0x…"} with a wallet that funded the Bearer key.',
-  refund_address_not_funder: 'Use the Base address of a wallet that funded this key.',
+  refund_address_not_funder: 'Use the address and network of a wallet that funded this key.',
   prepaid_quote_requires_empty_body: 'Request a quote with ?amount and no body. To claim a transfer, remove the amount query parameter and send JSON {"tx_hash":"0x…"}.',
   deposit_not_finalized: 'Wait for Base finalization and retry the same claim with the same hash and key. Do not send another transfer.',
   deposit_claim_window_expired: 'POST /api/prepaid/keys?amount=0.10 (replace 0.10 with the amount you want) with the same Bearer key for fresh deposit instructions.',
@@ -128,7 +140,7 @@ function positiveUnits(amount) {
   return units > 0 ? units : null;
 }
 
-function depositAmountUnits(amount) {
+export function depositAmountUnits(amount) {
   const units = positiveUnits(amount);
   return units >= firstDepositUnits ? units : null;
 }
@@ -287,11 +299,16 @@ export async function handlePrepaid(request, env) {
         if (ids.length !== 1 || !refundIdPattern.test(ids[0])) return error('invalid_refund_request_id', 400);
         return await prepaidRequest(env, '/prepaid/refund-status', { keyHash, requestId: ids[0] });
       }
-      const refundAddress = (await smallJson(request))?.refund_address;
+      const terms = await smallJson(request);
+      const refundAddress = terms?.refund_address;
       if (typeof refundAddress !== 'string' || refundAddress.length !== 42 || !addressPattern.test(refundAddress)) {
         return error('invalid_refund_address', 400);
       }
-      return await prepaidRequest(env, path, { keyHash, refundAddress: refundAddress.toLowerCase() });
+      const network = terms.network ?? baseNetwork;
+      if (![baseNetwork, env.MPP_NETWORK === 'moderato' ? prepaidMppTestNetwork : prepaidMppNetwork].includes(network)) {
+        return error('invalid_refund_network', 400);
+      }
+      return await prepaidRequest(env, path, { keyHash, refundAddress: refundAddress.toLowerCase(), network });
     }
     if (path === '/prepaid/top-up') {
       hash = (await smallJson(request))?.tx_hash;
@@ -426,6 +443,10 @@ const creditKey = (hash, index) => 'prepaid:credit:' + baseNetwork + ':' + hash 
 const fundingBackfillKey = 'prepaid:funding-backfill';
 const fundingBackfills = new WeakMap();
 
+function funderKey(network, wallet) {
+  return network === baseNetwork ? wallet : network + ':' + wallet;
+}
+
 function recordSampleWallets(kv, id, wallets) {
   for (const wallet of wallets) {
     const key = walletSampleKey(wallet);
@@ -454,11 +475,42 @@ function debitFunding(balances, balanceUnits, units) {
     const amount = BigInt(balance);
     const used = amount < remaining ? amount : remaining;
     balances[wallet] = String(amount - used);
-    if (used > 0n) wallets.push(wallet);
+    if (used > 0n) wallets.push(wallet.split(':').at(-1));
     remaining -= used;
     if (!remaining) break;
   }
   return untrackedUnits === 0n ? wallets : [];
+}
+
+export function creditPrepaidMppTopUp(kv, keyHash, hash, network, challengeId, payment) {
+  const id = kv.get('prepaid:key:' + keyHash);
+  const accountKey = 'prepaid:account:' + id;
+  const account = id && kv.get(accountKey);
+  if (!account || (account.cap && !account.cap.approvalTx)) return {};
+  const receiptKey = topUpPrefix + id + ':' + network + ':' + hash;
+  const identityKey = 'prepaid:mpp-credit:' + network + ':' + hash;
+  const identity = kv.get(identityKey);
+  if (identity && (identity.id !== id || identity.challengeId !== challengeId)) return { conflict: true };
+  const prior = kv.get(receiptKey);
+  if (prior) return { result: { ...prior, ...balance(account) }, receipt: identity.receipt };
+  if (!payment) return {};
+  const { payer, units, receipt } = payment;
+  if (!account.funderBalances) {
+    account.funderBalances = {};
+    account.legacyRefundReview = true;
+  }
+  const deposits = [{ from: payer, units }];
+  saveFundingWallets(kv, account, network + ':' + hash, deposits);
+  addFunding(account.funderBalances, [{ from: funderKey(network, payer), units }]);
+  account.balanceUnits = String(BigInt(account.balanceUnits) + BigInt(units));
+  const topUp = { tx_hash: hash, credited_usdc: usdc(units), network, currency_paid: 'OUSD', funding_wallet: payer };
+  kv.put(accountKey, account);
+  kv.put(receiptKey, topUp);
+  kv.put(identityKey, { id, challengeId, receipt });
+  return {
+    result: { ...topUp, ...balance(account) }, receipt,
+    event: { rail: 'prepaid_top_up', scope: prepaidMppTopUpPath, transaction: hash, deposits, network, currency: 'OUSD' },
+  };
 }
 
 function hasVerifiedFundingHistory(kv, { id, fundingWallets }) {
@@ -480,7 +532,8 @@ async function backfillFundingWallets(storage, verifyDeposit) {
   const limit = 8;
   const receipts = [...kv.list({ prefix: topUpPrefix, startAfter, limit })];
   const verified = await Promise.all(receipts.map(async ([key, receipt]) => {
-    const [id, hash] = key.slice(topUpPrefix.length).split(':');
+    const [id, ...reference] = key.slice(topUpPrefix.length).split(':');
+    const hash = reference.join(':');
     if (kv.get(topUpFundersKey(id, hash))) return null;
     const { logs } = await verifyDeposit(hash, undefined, receipt.log_indices);
     if (!logs?.length || logs.length !== receipt.log_indices.length ||
@@ -602,6 +655,9 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       ...(!account.cap.approvalTx && { deposit: depositInstructions(account.deposit) }) });
   }
   if (path === '/prepaid/balance') return json(balance(account));
+  if (path === '/prepaid/mpp-eligible') {
+    return account.cap && !account.cap.approvalTx ? error('prepaid_weekly_cap_pending', 403) : new Response(null, { status: 204 });
+  }
   if (path === '/prepaid/cap') {
     return storage.transactionSync(() => {
       const current = kv.get(accountKey);
@@ -643,34 +699,41 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     return refund?.buyer_id === id ? json(refund) : error('refund_request_not_found', 404);
   }
   if (path === '/prepaid/refund') {
-    const { refundAddress } = input;
+    const { refundAddress, network = baseNetwork } = input;
+    const bucket = funderKey(network, refundAddress);
     let event;
     const response = storage.transactionSync(() => {
       const current = kv.get(accountKey);
-      const manualReview = !current.funderBalances || current.legacyRefundReview === true;
+      const manualReview = network === baseNetwork && (!current.funderBalances || current.legacyRefundReview === true);
       const balanceUnits = BigInt(current.balanceUnits);
-      const units = manualReview ? balanceUnits : BigInt(current.funderBalances[refundAddress] ?? 0);
+      const otherRailBalances = manualReview ? Object.entries(current.funderBalances ?? {})
+        .filter(([key]) => key.includes(':')) : [];
+      const units = manualReview
+        ? balanceUnits - otherRailBalances.reduce((sum, [, amount]) => sum + BigInt(amount), 0n)
+        : BigInt(current.funderBalances?.[bucket] ?? 0);
       if (units === 0n) {
-        const lastId = current.latestRefunds?.[refundAddress];
+        const lastId = current.latestRefunds?.[bucket];
         if (lastId) return json(kv.get(prepaidRefundPrefix + lastId), 202);
-        if (balanceUnits > 0n && !Object.hasOwn(current.funderBalances, refundAddress)) {
+        if (balanceUnits > 0n && !manualReview && !Object.hasOwn(current.funderBalances ?? {}, bucket)) {
           return error('refund_address_not_funder', 400);
         }
         return error('no_refundable_balance', 409);
       }
       const requestId = crypto.randomUUID();
       const refund = {
-        request_id: requestId, status: 'queued', buyer_id: id, network: baseNetwork, currency: 'USDC',
+        request_id: requestId, status: 'queued', buyer_id: id, network, currency: network === baseNetwork ? 'USDC' : 'OUSD',
         refund_address: refundAddress, amount_usdc: usdc(units), requested_at: new Date().toISOString(),
+        ...(network !== baseNetwork && { amount_ousd: usdc(units) }),
         ...(manualReview && { manual_review_required: true }),
       };
       kv.put(prepaidRefundPrefix + requestId, refund);
-      if (!manualReview) current.funderBalances[refundAddress] = '0';
-      else if (current.funderBalances) current.funderBalances = {};
+      if (!manualReview) current.funderBalances[bucket] = '0';
+      else if (current.funderBalances) current.funderBalances = Object.fromEntries(otherRailBalances);
       current.balanceUnits = String(balanceUnits - units);
-      current.latestRefunds = { ...current.latestRefunds, [refundAddress]: requestId };
+      current.latestRefunds = { ...current.latestRefunds, [bucket]: requestId };
       kv.put(accountKey, current);
-      event = { rail: 'prepaid_refund', scope: '/api/prepaid/refund', receipt: requestId, units, funders: [refundAddress], manualReview };
+      event = { rail: 'prepaid_refund', scope: '/api/prepaid/refund', receipt: requestId, units, funders: [refundAddress],
+        manualReview, ...(network !== baseNetwork && { network, currency: 'OUSD' }) };
       return json(refund, 202);
     });
     if (event) notify?.(event);

@@ -158,7 +158,7 @@ test('RFC 9727 catalog advertises every paid route and free intake with resolvab
   const contracts = new Map([...metered, ...additional_routes].map((contract) => [contract.id, contract]));
   assert.equal(contracts.size, routes.length);
   const offerLinks = new Set([...offer.pay_per_call, intake, offer.fixed_price_services,
-    ...offer.fixed_price_services.services, offer.quote_payment.agent_mpp]
+    ...offer.fixed_price_services.services, offer.quote_payment.agent_mpp, offer.standing_order.mpp_top_up]
     .map(({ acceptance_test }) => acceptance_test).filter(Boolean));
   await Promise.all(routes.map(async (route) => {
     const [{ href: acceptanceLink }] = route.describedby;

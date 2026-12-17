@@ -113,6 +113,8 @@ After a first paid call, request the 0.05 USDC starter credit pack with `POST /a
 
 The site ledger reserves the unused balance and records a request ID as soon as a buyer queues a refund. AgentMail alerts (when configured) include that ID. To review the durable records, use the existing authenticated `GET /api/internal/ledger-export?prefix=prepaid:refund:` endpoint with the site Worker's `LEDGER_EXPORT_TOKEN`; paginate using the returned `next_cursor` as `Ledger-Export-Cursor`. Verify the request ID, Base payout address and USDC amount against the ledger before paying. Record the request ID and payout transaction together in the operator's payout records and check there before sending, so an already paid request is never sent twice. The buyer-facing status is the queue acknowledgment, not an on-chain payout confirmation. For records with `manual_review_required: true`, `amount_usdc` is the amount reserved, not an approved payout, and `refund_address` is an unverified buyer-supplied address. Use the `prepaid:top-up:` and `prepaid:purchase:` exports and Base transaction receipts to reconcile the eligible unspent share and original wallet of each funder before paying. Never refund a settled pay-per-call charge as a prepaid deposit.
 
+For Tempo requests (`network: eip155:4217`, `currency: OUSD`), verify `refund_address` and `amount_ousd` against the ledger and the Tempo funding receipts and pay in OUSD on Tempo, not USDC on Base. Separate requests cover the same wallet's shares on different networks.
+
 ### Pitch variant counts
 
 Give each pitch a short, non-personal variant ID using lowercase letters, digits, and hyphens (1–40 characters). Example links for `media-1`:

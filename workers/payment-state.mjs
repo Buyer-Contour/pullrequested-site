@@ -25,7 +25,7 @@ export function paymentStores(state) {
     mpp: {
       get,
       put: (key, value) => state.write(key, value),
-      delete: (key) => state.remove(key),
+      delete: async (key) => state.remove(key),
       async update(key, fn) {
         for (let attempt = 0; attempt < 8; attempt++) {
           const entry = await state.read(key);
