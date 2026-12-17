@@ -463,11 +463,10 @@ function saveFundingWallets(kv, account, hash, logs) {
 
 export function prepaidLedgerFunders(kv, key, value) {
   const [, kind, id, ...suffix] = key.split(':');
-  const accountFunders = () => kv.get('prepaid:account:' + id)?.fundingWallets;
-  if (kind === 'purchase') return value.funding_wallets ?? accountFunders();
+  if (kind === 'purchase') return value.funding_wallets;
   if (value.funding_wallet) return [value.funding_wallet];
   const funders = kv.get(topUpFundersKey(id, suffix.join(':')));
-  return Array.isArray(funders) ? funders : funders ? accountFunders() : undefined;
+  return Array.isArray(funders) ? funders : undefined;
 }
 
 function addFunding(balances, logs) {

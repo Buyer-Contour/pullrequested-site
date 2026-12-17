@@ -2811,12 +2811,15 @@ test('ledger export tags recorded internal Base and Tempo credits without relabe
   const { kv } = dbs.get('company-payment-ledger');
   for (const [key, value] of [
     ['prepaid:top-up:base:tx', { credited_usdc: '0.005001', log_indices: [1] }],
-    ['prepaid:top-up-funders:base:tx', true],
-    ['prepaid:account:base', { fundingWallets: [internalPayer.toUpperCase()] }],
+    ['prepaid:top-up-funders:base:tx', [internalPayer.toUpperCase()]],
+    ['prepaid:top-up:legacy:tx', { credited_usdc: '0.005001' }],
+    ['prepaid:top-up-funders:legacy:tx', true],
+    ['prepaid:account:legacy', { fundingWallets: [from, internalPayer.toUpperCase()] }],
     ['prepaid:top-up:tempo:eip155:4217:tx', { credited_usdc: '0.005001', funding_wallet: tempoInternalPayer.toUpperCase() }],
     ['prepaid:top-up:outside:tx', { credited_usdc: '0.005001' }],
     ['prepaid:top-up-funders:outside:tx', [from]],
     ['prepaid:purchase:tempo:day:scope', { receipt: 'prepaid', funding_wallets: [tempoInternalPayer] }],
+    ['prepaid:purchase:legacy:day:scope', { receipt: 'legacy' }],
     ['purchase:' + tempoInternalPayer + ':day:scope', { paid: true }],
     ['purchase:order::scope', { paid: true, payer: from }],
   ]) kv.put(key, value);
@@ -2826,9 +2829,12 @@ test('ledger export tags recorded internal Base and Tempo credits without relabe
     return Object.fromEntries((await response.json()).entries.map(({ key, value }) => [key, value.outside]));
   };
   assert.deepEqual(await flags('prepaid:top-up:'), {
-    'prepaid:top-up:base:tx': false, 'prepaid:top-up:tempo:eip155:4217:tx': false, 'prepaid:top-up:outside:tx': true,
+    'prepaid:top-up:base:tx': false, 'prepaid:top-up:legacy:tx': undefined,
+    'prepaid:top-up:tempo:eip155:4217:tx': false, 'prepaid:top-up:outside:tx': true,
   });
-  assert.deepEqual(await flags('prepaid:purchase:'), { 'prepaid:purchase:tempo:day:scope': false });
+  assert.deepEqual(await flags('prepaid:purchase:'), {
+    'prepaid:purchase:tempo:day:scope': false, 'prepaid:purchase:legacy:day:scope': undefined,
+  });
   assert.deepEqual(await flags('purchase:'), {
     ['purchase:' + tempoInternalPayer + ':day:scope']: false, 'purchase:order::scope': true,
   });
