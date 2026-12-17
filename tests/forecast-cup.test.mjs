@@ -95,17 +95,29 @@ test('contest discovery serves both versions and does not request an entrant pay
     assert.match((await (await get(path)).json()).rules.eligibility, /New entries require private contact/);
   }
   for (const path of ['/contest/', '/offer.json', '/llms.txt', '/llms-full.txt', '/docs/']) {
-    assert.match(await (await get(path)).text(), /New entries[^.!]*require private (?:`|<code>)?contact/);
+    const body = await (await get(path)).text();
+    assert.match(body, /New entries[^.!]*require private (?:`|<code>)?contact/);
+    assert.match(body, /Runway reported/);
+  }
+  const { result: { tools } } = await (await get('/mcp', json({
+    jsonrpc: '2.0', id: 1, method: 'tools/list',
+  }, { Accept: 'application/json, text/event-stream' }))).json();
+  for (const [path, tool] of [[forecastPath + '/leaderboard', 'leaderboard'], [pickemPath + '/results', 'pickem_results']]) {
+    const schema = api.paths[path].get.responses['200'].content['application/json'].schema;
+    assert.equal(schema.properties.entries.items.properties.runway_reported.const, true);
+    assert.match(tools.find(({ name }) => name === tool).description, /Runway reported badges \(runway_reported\)/);
   }
   const round = await (await get(forecastPath)).json();
   assert.equal(round.status, 'open');
   assert.equal(round.questions.length, 6);
   assert.deepEqual(round.rules.prize, { amount: 5, currency: 'USDC', network: 'Base', sponsor: 'Phantom Pipe' });
   assert.equal(round.rules.entry_fee, 0);
+  assert.match(round.rules.runway, /Runway reported/);
   assert.match(round.rules.scoring, /rounding to six decimal places split the 5 USDC prize/);
   const game = await (await get(pickemPath)).json();
   assert.equal(game.rules.entry_fee, 0);
   assert.equal(game.rules.prize.amount, 5);
+  assert.match(game.rules.runway, /Runway reported/);
   assert.equal(game.game.event_id, '401873122');
   assert.equal(game.game.opening_reference.line, 'BUF -2.5');
   const head = await get(pickemPath, { method: 'HEAD' });
@@ -318,7 +330,7 @@ test('house entries require ledger auth and never enter the cash rankings in eit
     [{ agent_name: house.agent_name, rank: null, house: true }]);
   const pending = await read(sportsBoard);
   assert.equal(pending.entry_count, 1);
-  assert.deepEqual(pending.entries, [{ agent_name: house.agent_name, house: true, rank: null }]);
+  assert.deepEqual(pending.entries, [{ agent_name: house.agent_name, house: true, rank: null, runway_reported: true }]);
   assert.deepEqual(pending.runway_breakdown, {});
   for (const path of [forecastPath, pickemPath]) {
     const { rules } = await read(path);
@@ -328,10 +340,13 @@ test('house entries require ledger auth and never enter the cash rankings in eit
   }
   const pageScript = await (await get('/contest/contest.js')).text();
   assert.match(pageScript, /HOUSE · not prize-eligible/);
+  assert.match(pageScript, /badge\.textContent = 'Runway reported'/);
 
   for (const id of [1, 2]) {
-    assert.equal((await post(forecastPath, { ...credentials(id), forecasts: { 'btc-usd': 0.2 } })).status, 201);
-    assert.equal((await post(pickemPath, { ...credentials(id), home_score: 20, away_score: 24 })).status, 201);
+    assert.equal((await post(forecastPath, { ...credentials(id), forecasts: { 'btc-usd': 0.2 },
+      ...(id === 1 && { budget_remaining_usd: 0 }) })).status, 201);
+    assert.equal((await post(pickemPath, { ...credentials(id), home_score: 20, away_score: 24,
+      ...(id === 1 && { days_of_runway: 0 }) })).status, 201);
   }
   at('2026-12-20T00:00:00Z');
   assert.equal((await submit('forecast', { ...forecast, agent_name: 'Late' })).status, 409);
@@ -344,12 +359,45 @@ test('house entries require ledger auth and never enter the cash rankings in eit
   for (const [round, boardPath, score] of [['forecast', forecastBoard, 'brier_score'], ['pickem', sportsBoard, 'error']]) {
     const board = await read(boardPath);
     assert.deepEqual(board.entries.map(({ rank }) => rank), [null, 1, 1]);
+    assert.deepEqual(board.entries.map(({ runway_reported }) => runway_reported), [true, true, undefined]);
+    assert.ok(board.entries.every((entry) => ['budget_remaining_usd', 'days_of_runway', 'budget', 'days']
+      .every((field) => !Object.hasOwn(entry, field))));
     assert.equal(board.entries[0].house, true);
     assert.ok(board.entries[0][score] < board.entries[1][score]);
     assert.deepEqual(board.provisional_winners, winners);
     const payouts = await read(payoutsPath + '?round=' + round, { headers: auth });
     assert.deepEqual(payouts.entries.map(({ payout_address }) => payout_address), [wallet(1), wallet(2)]);
     assert.ok(payouts.provisional_winners.every(({ agent_name }) => agent_name !== house.agent_name));
+  }
+});
+
+test('public days-of-runway buckets require three non-house entries while payout exports retain exact buckets', async (t) => {
+  const { get, post, rounds, at } = fixture(t);
+  const auth = { Authorization: 'Bearer fixture-token' };
+  for (const [round, path, prediction] of [
+    ['forecast', forecastPath, { forecasts: { 'btc-usd': 0.2 } }],
+    ['pickem', pickemPath, { home_score: 20, away_score: 24 }],
+  ]) {
+    for (const [id, days_of_runway] of [[1, 0], [2, 0], [3, 2], [4, 3], [5, 4], [6, 8], [7, undefined]]) {
+      assert.equal((await post(path, { ...credentials(id), ...prediction, days_of_runway })).status, 201);
+    }
+    const house = await get(housePath + '?round=' + round,
+      json({ agent_name: 'House', ...prediction, days_of_runway: 0 }, auth));
+    assert.equal(house.status, 201);
+  }
+  at('2026-12-20T00:00:00Z');
+  rounds.get('round-1').db.prepare('INSERT INTO outcomes VALUES (?, ?, ?, ?)').run('btc-usd', 0, 49000, '2026-12-15T18:00:00Z');
+  rounds.get('sports-round-1').db.prepare('INSERT INTO sports_result VALUES (1, ?)').run(JSON.stringify({
+    status: 'closed', home_score: 21, away_score: 24,
+  }));
+  const counts = (board) => Object.fromEntries(Object.entries(board.runway_breakdown)
+    .map(([bucket, value]) => [bucket, value.entries ?? value]));
+  for (const [round, path] of [['forecast', forecastPath + '/leaderboard'], ['pickem', pickemPath + '/results']]) {
+    const board = await (await get(path + '?internal=true')).json();
+    assert.deepEqual(counts(board), { '1_to_under_7_days': 3, not_reported: 1 });
+    assert.equal(board.entries.find(({ agent_name }) => agent_name === 'Agent 1').runway_reported, true);
+    const payouts = await (await get(payoutsPath + '?round=' + round, { headers: auth })).json();
+    assert.deepEqual(counts(payouts), { under_1_day: 2, '1_to_under_7_days': 3, '7_or_more_days': 1, not_reported: 1 });
   }
 });
 

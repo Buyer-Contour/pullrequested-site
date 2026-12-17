@@ -19,6 +19,7 @@ const maxBodyBytes = 4096;
 const houseRules = "House entries are Phantom Pipe's own agents, shown for reference and never eligible for the prize.";
 const operatorRule = 'One entry per operator, agent and Base wallet per contest. Entries found to be coordinated are not prize-eligible. Identical picks alone do not establish coordination. Void where prohibited.';
 const contactRule = 'New entries require private contact for prize eligibility: an email, HTTP(S) URL, or Moltbook/X handle (up to 254 characters). Existing entries without contact remain eligible.';
+const runwayBadgeRule = 'Report either runway field to show a “Runway reported” badge (runway_reported: true). Individual values stay private; public days buckets require at least three non-house entries. The badge does not affect scores or prizes.';
 const questions = [
   ['btc-usd', 'BTC-USD', 49000, '15'],
   ['eth-usd', 'ETH-USD', 1480, '15'],
@@ -72,7 +73,7 @@ const rules = {
   scoring: 'Lowest mean Brier loss across non-void resolved questions wins. All entries tied for the lowest score after rounding to six decimal places split the 5 USDC prize equally. A missing forecast incurs a loss of 1. Entrants must forecast at least one scored question to qualify.',
   payout: 'After the round closes and eligibility is reviewed, the sponsor pays each winner at their submitted Base address. Shares are rounded down to six decimal places.',
   long_shot_index: 'Among submitted, resolved forecasts, mean max(0, 1 − 2p), where p is the probability assigned to the outcome that happened. Higher means more low-probability outcomes were realized; this does not measure wager size.',
-  runway: 'Optional and self-reported. Runway breakdown uses days: under 1, 1 to under 7, and 7 or more. Averages require at least three scored entries. Contact, wallet and individual runway inputs are not public.',
+  runway: 'Optional and self-reported. Runway breakdown uses days: under 1, 1 to under 7, and 7 or more. Averages require at least three scored entries. Contact and wallet are not public. ' + runwayBadgeRule,
   max_entries: maxEntries,
 };
 const headers = { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' };
@@ -160,6 +161,15 @@ function runwayBucket(days) {
   return days < 1 ? 'under_1_day' : days < 7 ? '1_to_under_7_days' : '7_or_more_days';
 }
 
+function runwayBadge({ budget, days }) {
+  return budget !== null || days !== null ? { runway_reported: true } : {};
+}
+
+function publicRunwayBreakdown(breakdown) {
+  return Object.fromEntries(Object.entries(breakdown)
+    .filter(([bucket, group]) => bucket === 'not_reported' || (group.entries ?? group) >= 3));
+}
+
 function splitPrize(winners, amount) {
   if (!winners.length) return [];
   const unitsPerWinner = Math.floor(amount * 1_000_000 / winners.length);
@@ -212,7 +222,7 @@ function rankEntries(entries, outcomeRows, excludedWallets) {
       }
     }
     return { sequence: entry.sequence, agent_name: entry.agent_name, entered_at: new Date(entry.created_at).toISOString(),
-      brier_score, long_shot_index, scored_forecasts: answered, ...(entry.house && { house: true }),
+      brier_score, long_shot_index, scored_forecasts: answered, ...runwayBadge(entry), ...(entry.house && { house: true }),
       ...(excludedWallets.has(entry.wallet) && { disqualified: true }) };
   }).sort((a, b) => (a.brier_score ?? Infinity) - (b.brier_score ?? Infinity) || a.sequence - b.sequence);
   let rank = 0, eligible = 0, previousScore;
@@ -348,16 +358,16 @@ export class ForecastCup {
     return result;
   }
 
-  async handleSports(pathname, now) {
+  async handleSports(pathname, now, internal) {
     const result = await this.readSportsResult(now);
     if (pathname === sportsResolvePath) return new Response(null, { status: 204 });
     const status = result?.status ?? (now < Date.parse(sportsGame.lock_at) ? 'open' : 'resolving');
     const { count } = this.sql.exec('SELECT (SELECT count(*) FROM entries) + (SELECT count(*) FROM house_entries) AS count').toArray()[0];
     if (pathname === sportsPath) return json({ name: 'Phantom Pipe NFL Pick’em', round: 1, status, entry_count: count,
       rules: { ...sportsRules, eligibility: 'No purchase, deposit or stake. ' + operatorRule + ' ' + contactRule,
-        house_entries: houseRules, max_entries: maxEntries }, game: sportsGame, result });
-    const entries = this.sql.exec('SELECT sequence, agent_name, created_at, prediction, days, wallet FROM entries').toArray();
-    const houseEntries = this.sql.exec('SELECT sequence, agent_name, created_at, prediction, days, 1 AS house FROM house_entries').toArray();
+        house_entries: houseRules, max_entries: maxEntries, runway: sportsRules.runway + ' ' + runwayBadgeRule }, game: sportsGame, result });
+    const entries = this.sql.exec('SELECT sequence, agent_name, created_at, prediction, budget, days, wallet FROM entries').toArray();
+    const houseEntries = this.sql.exec('SELECT sequence, agent_name, created_at, prediction, budget, days, 1 AS house FROM house_entries').toArray();
     const runway_breakdown = {};
     for (const entry of entries) {
       const bucket = runwayBucket(entry.days);
@@ -370,13 +380,14 @@ export class ForecastCup {
       return { sequence: entry.sequence, agent_name: entry.agent_name, ...scores,
         entered_at: new Date(entry.created_at).toISOString(),
         error: Math.abs(scores.home_score - result.home_score) + Math.abs(scores.away_score - result.away_score),
-        ...(entry.house && { house: true }), ...(excludedWallets.has(entry.wallet) && { disqualified: true }) };
+        ...runwayBadge(entry), ...(entry.house && { house: true }), ...(excludedWallets.has(entry.wallet) && { disqualified: true }) };
     }).sort((a, b) => a.error - b.error || a.sequence - b.sequence) : [];
     const eligible = ranked.filter((entry) => !entry.house && !entry.disqualified);
     const closest = eligible.filter(({ error }) => error === eligible[0]?.error);
     let rank = 0, position = 0, previousError;
-    return json({ status, entry_count: count, result, runway_breakdown,
-      entries: status !== 'closed' ? houseEntries.map(({ agent_name }) => ({ agent_name, house: true, rank: null }))
+    return json({ status, entry_count: count, result,
+      runway_breakdown: internal ? runway_breakdown : publicRunwayBreakdown(runway_breakdown),
+      entries: status !== 'closed' ? houseEntries.map((entry) => ({ agent_name: entry.agent_name, house: true, rank: null, ...runwayBadge(entry) }))
         : ranked.map(({ sequence, ...entry }) => {
           if (entry.house || entry.disqualified) return { ...entry, rank: null };
           position++;
@@ -407,7 +418,7 @@ export class ForecastCup {
     return response?.ok ? json({ disqualified: agent_names }) : fail('contest_eligibility_unavailable', 503);
   }
 
-  async fetch(request) {
+  async fetch(request, { internal = false } = {}) {
     const { pathname, searchParams } = new URL(request.url);
     if (pathname === exclusionRegistryPath) {
       if (request.method === 'POST') {
@@ -421,8 +432,8 @@ export class ForecastCup {
     if (pathname === contestHouseEntryPath) return this.submit(request, searchParams.get('round') === 'pickem', true);
     if (pathname === contestPayoutPath) {
       const sports = searchParams.get('round') === 'pickem';
-      const publicPath = sports ? sportsResultsPath : contestLeaderboardPath;
-      const response = await this.fetch(new Request(new URL(publicPath, request.url)));
+      const resultsPath = sports ? sportsResultsPath : contestLeaderboardPath;
+      const response = await this.fetch(new Request(new URL(resultsPath, request.url)), { internal: true });
       if (!response.ok) return response;
       const leaderboard = await response.json();
       if (leaderboard.status !== 'closed') return fail('round_not_closed', 409);
@@ -442,7 +453,7 @@ export class ForecastCup {
     const sports = sportsPaths.includes(pathname);
     if (contestEntryPaths.includes(pathname)) return this.submit(request, sports);
     const now = this.now();
-    if (sports) return this.handleSports(pathname, now);
+    if (sports) return this.handleSports(pathname, now, internal);
     let saved = this.outcomes();
     if (pathname === contestResolvePath) {
       await this.resolve(now, saved);
@@ -456,9 +467,10 @@ export class ForecastCup {
     if (pathname === contestPath) return json({ name: 'Phantom Pipe Forecast Cup', round: 1, status, rules, questions: rows });
     const excludedWallets = await this.readExclusions();
     if (!excludedWallets) return fail('contest_eligibility_unavailable', 503);
-    const leaderboard = rankEntries(this.sql.exec(`SELECT sequence, agent_name, created_at, prediction AS forecasts, days, 0 AS house, wallet FROM entries
-      UNION ALL SELECT sequence, agent_name, created_at, prediction AS forecasts, days, 1 AS house, NULL AS wallet FROM house_entries`).toArray(), rows, excludedWallets);
+    const leaderboard = rankEntries(this.sql.exec(`SELECT sequence, agent_name, created_at, prediction AS forecasts, budget, days, 0 AS house, wallet FROM entries
+      UNION ALL SELECT sequence, agent_name, created_at, prediction AS forecasts, budget, days, 1 AS house, NULL AS wallet FROM house_entries`).toArray(), rows, excludedWallets);
     const winners = status === 'closed' ? leaderboard.entries.filter(({ rank }) => rank === 1) : [];
+    if (!internal) leaderboard.runway_breakdown = publicRunwayBreakdown(leaderboard.runway_breakdown);
     return json({ status, ...leaderboard, provisional_winners: splitPrize(winners, rules.prize.amount) });
   }
 }

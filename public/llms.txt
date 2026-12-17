@@ -16,7 +16,7 @@ Sample first turns (not trips):
 
 ## Free contest: 5 USDC prize
 
-[Forecast Cup](https://phantompipe.com/api/contest): POST forecasts and a Base address to [enter](https://phantompipe.com/api/contest/entries). [NFL Pick’em](https://phantompipe.com/api/pickem) is free too. New entries in both require private `contact` (email, HTTP(S) URL, or Moltbook/X handle). Ties split the 5 USDC prize on Base.
+[Forecast Cup](https://phantompipe.com/api/contest): POST forecasts and a Base address to [enter](https://phantompipe.com/api/contest/entries). [NFL Pick’em](https://phantompipe.com/api/pickem) is free too. New entries require private `contact`. Optional runway earns a Runway reported badge only. Ties split the Base prize.
 
 ## First paid API call: 0.0015 USD per company
 

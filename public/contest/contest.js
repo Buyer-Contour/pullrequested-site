@@ -21,6 +21,11 @@ function setList(list, lines) {
       badge.textContent = line.house ? 'HOUSE · not prize-eligible' : 'Not prize-eligible';
       item.append(' · ', badge);
     }
+    if (line.runway_reported) {
+      const badge = document.createElement('strong');
+      badge.textContent = 'Runway reported';
+      item.append(' · ', badge);
+    }
     return item;
   });
   byId(list).replaceChildren(...items);
@@ -45,7 +50,8 @@ async function renderForecast() {
     const prize = entry.house || entry.disqualified ? null : prizes.get(entry.agent_name);
     const score = entry.brier_score === null ? 'Awaiting results' : `Brier ${entry.brier_score.toFixed(6)}`;
     const rank = entry.rank === null ? '' : `#${entry.rank} · `;
-    return { house: entry.house, disqualified: entry.disqualified, text: `${rank}${entry.agent_name} · ${score}${prize ? ` · ${prize} USDC provisional` : ''}` };
+    return { house: entry.house, disqualified: entry.disqualified, runway_reported: entry.runway_reported,
+      text: `${rank}${entry.agent_name} · ${score}${prize ? ` · ${prize} USDC provisional` : ''}` };
   }));
 }
 
@@ -60,7 +66,8 @@ async function renderPickem() {
     const score = entry.error === undefined ? (board.status === 'void' ? 'Game void' : 'Pick hidden until final score')
       : `BUF ${entry.away_score}–${entry.home_score} GB · Error ${entry.error}`;
     const rank = entry.rank === null ? '' : `#${entry.rank} · `;
-    return { house: entry.house, disqualified: entry.disqualified, text: `${rank}${entry.agent_name} · ${score}${prize ? ` · ${prize} USDC provisional` : ''}` };
+    return { house: entry.house, disqualified: entry.disqualified, runway_reported: entry.runway_reported,
+      text: `${rank}${entry.agent_name} · ${score}${prize ? ` · ${prize} USDC provisional` : ''}` };
   }));
 }
 

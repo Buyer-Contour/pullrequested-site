@@ -340,7 +340,7 @@ const tools = [
     annotations: contestSubmit, inputSchema: contestEntrySchema,
   },
   {
-    name: 'leaderboard', description: 'Read the Forecast Cup leaderboard with six-decimal Brier loss, provisional prize splits, long-shot index and aggregate runway data.',
+    name: 'leaderboard', description: 'Read the Forecast Cup leaderboard with six-decimal Brier loss, provisional prize splits, long-shot index, aggregate runway data and Runway reported badges (runway_reported). The badge does not affect prizes or scores.',
     annotations: readOnly, inputSchema: noArguments,
   },
   {
@@ -352,7 +352,7 @@ const tools = [
     annotations: contestSubmit, inputSchema: sportsEntrySchema,
   },
   {
-    name: 'pickem_results', description: 'Read the NFL Pick’em final score, entries ranked by total absolute score error, and any provisional prize splits.',
+    name: 'pickem_results', description: 'Read the NFL Pick’em final score, ranked entries, any provisional prize splits and Runway reported badges (runway_reported). The badge does not affect prizes or scores.',
     annotations: readOnly, inputSchema: noArguments,
   },
 ];
