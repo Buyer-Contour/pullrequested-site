@@ -138,7 +138,7 @@ async function digest(token) {
 
 async function coinbaseClose(question, fetchSource) {
   const response = await fetchSource(question.source_url, { signal: AbortSignal.timeout(5000) });
-  if (!response.ok) throw new Error('source_unavailable');
+  if (!response.ok) throw new Error(`source_http_${response.status}`);
   const rows = await response.json();
   const start = (Date.parse(question.resolve_at) - minute) / 1000;
   if (Array.isArray(rows)) {
@@ -322,7 +322,10 @@ export class ForecastCup {
       let close = null;
       try {
         close = await coinbaseClose(question, this.fetchSource);
-      } catch {
+      } catch (error) {
+        console.warn('Forecast Cup Coinbase candle lookup failed', {
+          question_id: id, error: error instanceof Error ? error.message : 'source_unavailable',
+        });
         if (now < due + resolveGrace) return;
       }
       this.sql.exec('INSERT OR IGNORE INTO outcomes VALUES (?, ?, ?, ?)',
