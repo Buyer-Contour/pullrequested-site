@@ -696,6 +696,69 @@
         }
       }
     },
+    "/api/prepaid/cap": {
+      "post": {
+        "operationId": "approveDailyPrepaidCap",
+        "summary": "Approve a one-time daily cap for a prepaid key",
+        "description": "Applies across paid routes that accept prepaid. The cap resets at 00:00 UTC; unused credit carries over. Repeat the same amount safely; a different amount requires a new key. See https://phantompipe.com/docs/standing-order/.",
+        "security": [{ "PrepaidKey": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["cap_units"],
+                "properties": {
+                  "cap_units": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "USDC base units (one million per USDC).", "example": 1500 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current balance and daily cap.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PrepaidBalance" } } }
+          },
+          "400": { "description": "Invalid cap." },
+          "401": { "description": "Invalid or missing prepaid key." },
+          "409": { "description": "A different daily cap is already set, this is a weekly-cap key, or the key must wait until resets_at for a full day of tracked spend." },
+          "503": { "description": "Prepaid ledger unavailable." }
+        }
+      }
+    },
+    "/api/prepaid/cap-hits": {
+      "get": {
+        "operationId": "listDailyPrepaidCapHits",
+        "summary": "Read the authenticated key's private daily cap-hit log",
+        "description": "The log retains the 100 most recent purchases refused with HTTP 402 daily_cap_reached, without charging credit. Entries are newest first, up to 50 per page. The daily reset does not clear the log.",
+        "security": [{ "PrepaidKey": [] }],
+        "parameters": [
+          { "name": "cursor", "in": "query", "description": "The previous page's next_cursor.", "schema": { "type": "string", "pattern": "^[0-9]{16}$" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cap hits and a cursor for older hits, or null at the end of the log.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["hits", "next_cursor"],
+                  "properties": {
+                    "hits": { "type": "array", "maxItems": 50, "items": { "$ref": "#/components/schemas/PrepaidCapHit" } },
+                    "next_cursor": { "type": ["string", "null"] }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid cursor." },
+          "401": { "description": "Invalid or missing prepaid key." },
+          "503": { "description": "Prepaid ledger unavailable." }
+        }
+      }
+    },
     "/api/prepaid/balance": {
       "get": {
         "summary": "Check the prepaid buyer account's USDC balance",
@@ -14969,6 +15032,29 @@
           }
         ]
       },
+      "StandingOrderStatus": {
+        "type": "object",
+        "required": ["cap_units", "spent_today_units", "resets_at"],
+        "properties": {
+          "cap_units": { "type": "integer", "minimum": 1, "description": "Daily cap in USDC base units." },
+          "spent_today_units": { "type": "integer", "minimum": 0, "description": "Today's spend in USDC base units." },
+          "resets_at": { "type": "string", "format": "date-time", "description": "Next 00:00 UTC." }
+        }
+      },
+      "PrepaidCapHit": {
+        "allOf": [
+          { "$ref": "#/components/schemas/StandingOrderStatus" },
+          {
+            "type": "object",
+            "required": ["timestamp", "route", "price_units"],
+            "properties": {
+              "timestamp": { "type": "string", "format": "date-time" },
+              "route": { "type": "string", "description": "Route path without query parameters." },
+              "price_units": { "type": "integer", "minimum": 1, "description": "Refused price in USDC base units." }
+            }
+          }
+        ]
+      },
       "PrepaidBalance": {
         "type": "object",
         "required": [
@@ -14988,7 +15074,8 @@
             "type": "string",
             "example": "0.003501"
           },
-          "weekly_cap": { "$ref": "#/components/schemas/PrepaidCapStatus" }
+          "weekly_cap": { "$ref": "#/components/schemas/PrepaidCapStatus" },
+          "standing_order": { "$ref": "#/components/schemas/StandingOrderStatus" }
         }
       },
       "UKCompanyNumber": {

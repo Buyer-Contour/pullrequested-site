@@ -503,7 +503,8 @@ async function charge(request, env, {
       const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample, oncePerOrder, perBlock,
         requiresCap: !allowPrepaid, retryId: prepaidRetry?.id, docsExample: terms.docsExample, ...attribution });
       if (response.ok) return response;
-      const { error, weekly_cap, quoted_usdc } = await response.json();
+      const { error, weekly_cap, quoted_usdc, ...details } = await response.json();
+      if (error === 'daily_cap_reached') return fail({ message: error, details }, response.status);
       if (weekly_cap) return fail({ message: error, details: { weekly_cap, quoted_usdc } }, response.status);
       if (error === 'sample_requires_top_up') {
         return fail({ message: error, details: { prepaid: prepaidOffer, docs_url: docsUrl } }, response.status);

@@ -25,7 +25,7 @@ GET [`/api/mpp/uk-new-companies?sic=62012`](https://phantompipe.com/api/mpp/uk-n
 Full-day example: GET https://phantompipe.com/api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500
 Up to 500/call; dedup by `company_number`. Repeat with `&since=<next_since>` to pay only for new rows (free if unchanged).
 
-GET a weekly-cap link below; POST its `create.body` to /api/prepaid/weekly-cap. [Forward only approval_url](https://phantompipe.com/docs/#weekly-cap). Funded keys need no per-call signature.
+[Daily cap](https://phantompipe.com/docs/standing-order/). POST weekly `create.body` to /api/prepaid/weekly-cap; [forward only approval_url](https://phantompipe.com/docs/#weekly-cap).
 
 ## HTTP 402 → sign → retry
 

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { Challenge } from 'mppx';
 import { operatorQuote } from '../workers/operator-quotes.mjs';
 import { chargeForResult } from '../workers/pay-per-call.mjs';
-import { handlePrepaid, handlePrepaidLedger, payPerCallLedgerName, weeklyCapOffer } from '../workers/prepaid.mjs';
+import { handlePrepaid, handlePrepaidLedger, payPerCallLedgerName, standingOrderOffer, weeklyCapOffer } from '../workers/prepaid.mjs';
 import { basePayTo } from '../workers/pay-per-call-x402.mjs';
 import site from '../workers/site.mjs';
 
@@ -12,6 +12,144 @@ const origin = 'https://phantompipe.com';
 const from = '0x' + 'a'.repeat(40);
 const hash = '0x' + '1'.repeat(64);
 const starterQuote = /After your first paid call, try the 0\.05 USDC starter credit pack: pass \?amount=0\.05/;
+
+test('a standing-order key shares one UTC cap across purchases and privately logs every refusal', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-16T23:59:59Z') });
+  const values = new Map();
+  const storage = {
+    kv: {
+      get: (key) => structuredClone(values.get(key)),
+      put: (key, value) => values.set(key, structuredClone(value)),
+      delete: (key) => values.delete(key),
+      list: ({ prefix, end, reverse, limit }) => {
+        const keys = [...values.keys()].filter((key) => key.startsWith(prefix) && (!end || key < end)).sort();
+        return new Map((reverse ? keys.reverse() : keys).slice(0, limit).map((key) => [key, values.get(key)]));
+      },
+    },
+    transactionSync: (callback) => callback(),
+  };
+  const env = {
+    UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
+    PAY_PER_CALL_STATE: { getByName: () => ({
+      fetch: (url, init) => handlePrepaidLedger(storage, new URL(url).pathname, JSON.parse(init.body), async (_, reservation) => ({
+        logs: [{ from, index: 0, units: 50_000, start: reservation(50_000).start }],
+      })),
+    }) },
+  };
+  const request = (path, init) => site.fetch(new Request(origin + path, init), env);
+  const post = (path, body, headers) => request(path, { method: 'POST', headers, body: JSON.stringify(body) });
+  const { set_cap: cap, cap_hits: hits, balance } = standingOrderOffer;
+  const { key } = await (await post('/api/prepaid/keys?amount=0.05')).json();
+  const headers = { Authorization: 'Bearer ' + key };
+  assert.equal((await post(cap, { cap_units: 2500 })).status, 401);
+  assert.equal((await post(cap, { cap_units: 2.5 }, headers)).status, 400);
+  assert.equal((await post('/api/prepaid/top-up', { tx_hash: hash }, headers)).status, 200);
+
+  const call = (scope, amount = '0.0015', result = {}, free, authorization = headers) => chargeForResult(
+    new Request(origin + scope.split(':', 1)[0], { headers: authorization }), env,
+    { scope, amount, description: 'Test call', result, free },
+  );
+  assert.equal((await call('/api/mpp/base-gas:block-yesterday', '0.001')).status, 200);
+  t.mock.timers.setTime(Date.parse('2026-12-17T23:59:59Z'));
+  const company = () => call('/api/mpp/uk-company:company-a', '0.0015', { snapshot_date: '2026-12-16' });
+  const first = await company();
+  assert.equal(first.status, 200, await first.clone().text());
+  const receipt = first.headers.get('Prepaid-Receipt');
+  assert.ok(receipt);
+  assert.equal((await company()).headers.get('Prepaid-Receipt'), receipt);
+  const approved = await post(cap, { cap_units: 2500 }, headers);
+  assert.equal(approved.status, 200, await approved.clone().text());
+  const midnight = '2026-12-18T00:00:00.000Z';
+  assert.deepEqual((await approved.json()).standing_order, { cap_units: 2500, spent_today_units: 1500, resets_at: midnight });
+  assert.equal((await post(cap, { cap_units: 2500 }, headers)).status, 200);
+  assert.equal((await post(cap, { cap_units: 3000 }, headers)).status, 409);
+  assert.equal((await call('/api/mpp/base-gas:block-a', '0.001')).status, 200);
+  assert.equal((await company()).headers.get('Prepaid-Receipt'), receipt);
+  assert.equal((await call('/api/mpp/web-read:empty', '0.0015', {}, true)).status, 200);
+  assert.equal((await call('/api/mpp/web-read:failed', '0.0015', new Response(null, { status: 503 }))).status, 503);
+  const firstHit = await call('/api/mpp/email-check:private-query', '0.002');
+  const blocked = [firstHit, ...await Promise.all(Array.from({ length: 100 }, () => call('/api/mpp/email-check:private-query')))];
+  for (const response of blocked) {
+    assert.equal(response.status, 402);
+    for (const header of ['Prepaid-Receipt', 'Payment-Required', 'WWW-Authenticate']) assert.equal(response.headers.has(header), false);
+    const detail = await response.json();
+    assert.equal(detail.error, 'daily_cap_reached');
+    assert.equal(detail.spent_today_units, 2500);
+    assert.equal(detail.resets_at, midnight);
+    assert.equal(detail.cap_hits, hits);
+  }
+  const spent = await (await request(balance, { headers })).json();
+  assert.equal(spent.balance, '0.046500');
+  assert.equal(spent.standing_order.spent_today_units, 2500);
+  assert.equal((await request(hits)).status, 401);
+  const { key: otherKey } = await (await post('/api/prepaid/keys')).json();
+  const other = { Authorization: 'Bearer ' + otherKey };
+  assert.equal((await post(cap, { cap_units: 1500 }, other)).status, 200);
+  assert.deepEqual(await (await request(hits, { headers: other })).json(), { hits: [], next_cursor: null });
+
+  const page = await (await request(hits, { headers })).json();
+  assert.equal(page.hits.length, 50);
+  assert.match(page.next_cursor, /^\d{16}$/);
+  const older = await (await request(hits + '?cursor=' + page.next_cursor, { headers })).json();
+  assert.equal(older.hits.length, 50);
+  assert.equal(older.next_cursor, null);
+  for (const hit of [...page.hits, ...older.hits]) assert.deepEqual(hit, {
+    timestamp: '2026-12-17T23:59:59.000Z', route: '/api/mpp/email-check', price_units: 1500,
+    cap_units: 2500, spent_today_units: 2500, resets_at: midnight,
+  });
+  const deniedUnfunded = await call('/api/mpp/email-check:private-query', '0.002', {}, false, other);
+  assert.equal(deniedUnfunded.status, 402);
+  assert.equal((await deniedUnfunded.json()).error, 'daily_cap_reached');
+  assert.equal((await (await request(hits, { headers: other })).json()).hits.length, 1);
+
+  t.mock.timers.setTime(Date.parse(midnight));
+  const reset = await (await request(balance, { headers })).json();
+  assert.equal(reset.balance, spent.balance);
+  assert.deepEqual(reset.standing_order, { cap_units: 2500, spent_today_units: 0, resets_at: '2026-12-19T00:00:00.000Z' });
+  assert.equal((await call('/api/mpp/email-check:private-query')).status, 200);
+  assert.deepEqual(await (await request(hits + '?cursor=' + page.next_cursor, { headers })).json(), older);
+});
+
+test('a legacy prepaid key waits for a fully tracked UTC day before cap approval', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-17T23:59:59Z') });
+  const values = new Map([
+    ['prepaid:key:legacy-key', 'legacy'],
+    ['prepaid:account:legacy', { id: 'legacy', balanceUnits: '25000' }],
+  ]);
+  const storage = {
+    kv: { get: (key) => values.get(key), put: (key, value) => values.set(key, value) },
+    transactionSync: (callback) => callback(),
+  };
+  const approve = () => handlePrepaidLedger(storage, '/prepaid/cap', { keyHash: 'legacy-key', capUnits: 1500 });
+  const pending = await approve();
+  assert.equal(pending.status, 409);
+  const midnight = '2026-12-18T00:00:00.000Z';
+  const { error, resets_at } = await pending.json();
+  assert.equal(error, 'daily_cap_spend_tracking_pending');
+  assert.equal(resets_at, midnight);
+  t.mock.timers.setTime(Date.parse(midnight));
+  const approved = await approve();
+  assert.equal(approved.status, 200);
+  assert.deepEqual((await approved.json()).standing_order, {
+    cap_units: 1500, spent_today_units: 0, resets_at: '2026-12-19T00:00:00.000Z',
+  });
+});
+
+test('standing-order discovery links the ledger paths and buyer guide', () => {
+  const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  const offer = JSON.parse(read('public/offer.json')).standing_order;
+  const openapi = JSON.parse(read('public/openapi.json'));
+  const doc = read('public/docs/standing-order/index.html');
+  for (const [key, value] of Object.entries(standingOrderOffer)) assert.equal(offer[key], value);
+  for (const [path, method] of [[offer.set_cap, 'post'], [offer.cap_hits, 'get'], [offer.balance, 'get']]) {
+    assert.deepEqual(openapi.paths[path][method].security, [{ PrepaidKey: [] }]);
+    assert.ok(doc.includes(path));
+  }
+  for (const path of ['public/llms.txt', 'public/llms-full.txt', 'public/.well-known/mcp.json', 'server.json']) {
+    assert.ok(read(path).includes(offer.docs_url), path);
+  }
+  assert.ok(read('public/docs/index.html').includes(new URL(offer.docs_url).pathname));
+});
 
 test('starter quotes fund only the exact paid amount, and unused credit can be reserved for refund', async () => {
   const values = new Map();

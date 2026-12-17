@@ -54,6 +54,8 @@ curl -i "$URL" -H "Authorization: Bearer $PREPAID_KEY"
 # Optional: one free non-empty UK sample after a credited top-up.
 curl -i "$BASE/api/mpp/uk-new-companies?sic=62012&amp;sample=true" \
   -H "Authorization: Bearer $PREPAID_KEY"</code></pre>
+        <h3 id="standing-order">Approve one daily cap across paid routes.</h3>
+        <p><a href="/docs/standing-order/">Set up a standing-order key</a> to spend prepaid credit at existing route prices up to a shared cap that resets at 00:00 UTC. Use the same key to read the private log of calls refused by the cap.</p>
         <h3 id="weekly-cap">Get operator approval for a weekly spend cap.</h3>
         <p>Start from the route's <a href="#operator-quotes">operator quote</a>. Its weekly-cap link gives you a preset request for a route-bound key. Keep <code>key</code> private and forward only <code>approval_url</code>. The operator funds and confirms one finalized Base USDC transfer on that page; the key can't pay until then. Limits are decimal USDC strings from the route's minimum charge to 5, with up to six fractional digits. The daily limit cannot exceed the weekly limit. Omit <code>route</code> to create a UK new-companies key as in this example.</p>
         <p>For custom limits, add both <code>weekly</code> and <code>daily</code> to the route’s preset URL, for example <a href="/cap/uk-new-companies?weekly=2.00&amp;daily=0.30"><code>/cap/uk-new-companies?weekly=2.00&amp;daily=0.30</code></a>. Use the returned request to create the capped key and its approval link.</p>

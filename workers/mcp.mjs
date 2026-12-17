@@ -751,14 +751,17 @@ async function callTool(name, args, siteRequest, takeTrip, referralFor) {
 
   const { services, evidence_brief: evidence, fixed_price_services: fixed, per_row_pricing: perRow, quote_request: intake, pay_per_call: payPerCall, free_tools: freeTools = [] } = offer;
   const evidenceOffer = { id: 'evidence-brief', ...evidence };
+  const standingOrder = offer.standing_order;
   if (name === 'get_offer') {
-    const item = [...fixed.services, ...services, ...payPerCall, ...freeTools, evidenceOffer].find(({ id }) => id === args.id);
+    const item = [...fixed.services, ...services, ...payPerCall, ...freeTools, evidenceOffer, ...(standingOrder ? [standingOrder] : [])]
+      .find(({ id }) => id === args.id);
     return item ? toolResult(item) : toolResult({ error: 'Offer not found.' }, true);
   }
 
   return toolResult({
     offer_url: new URL('/offer.json', offer.url).href,
     paid_answer: nextRouteDescription,
+    standing_order: standingOrder,
     fixed_price_services: fixed.services,
     free_tools: freeTools,
     pay_per_call: payPerCall,

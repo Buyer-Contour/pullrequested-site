@@ -144,6 +144,8 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual(list.structuredContent.fixed_price_services, offer.fixed_price_services.services);
   assert.deepEqual(list.structuredContent.pay_per_call, offer.pay_per_call);
   assert.deepEqual(list.structuredContent.free_tools, offer.free_tools);
+  assert.deepEqual(list.structuredContent.standing_order, offer.standing_order);
+  assert.deepEqual((await call('get_offer', { id: 'standing-order' })).structuredContent, offer.standing_order);
   assert.deepEqual((await call('get_offer', { id: 'x402-check' })).structuredContent, offer.free_tools[0]);
   assert.deepEqual(list.structuredContent.evidence_brief.price, offer.evidence_brief.price);
   for (const id of ['agent-bill-audit', 'scraper-parser']) {

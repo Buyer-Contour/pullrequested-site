@@ -194,6 +194,18 @@
     "schema_url": "https://phantompipe.com/openapi.json#/components/schemas/PaidNextLinks",
     "docs_url": "https://phantompipe.com/docs/#next-routes"
   },
+  "standing_order": {
+    "id": "standing-order",
+    "name": "Daily-capped prepaid key",
+    "description": "Fund a Base USDC prepaid key and approve one immutable daily cap across routes that accept prepaid. The cap resets at 00:00 UTC; the balance does not. Read a private log of calls refused by the cap.",
+    "create_key": "/api/prepaid/keys",
+    "set_cap": "/api/prepaid/cap",
+    "example_json_body": { "cap_units": 1500 },
+    "balance": "/api/prepaid/balance",
+    "cap_hits": "/api/prepaid/cap-hits",
+    "reset": "00:00 UTC",
+    "docs_url": "https://phantompipe.com/docs/standing-order/"
+  },
   "pay_per_call": [
     {
       "id": "uk-new-companies",

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daily-capped standing-order key — Phantom Pipe</title>
+  <meta name="description" content="Approve one daily cap for your Phantom Pipe prepaid key. See each call the cap stops in your private cap-hit log.">
+  <link rel="canonical" href="https://phantompipe.com/docs/standing-order/">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site-header wrap">
+    <a class="wordmark" href="/" aria-label="Phantom Pipe home"><img src="/favicon.svg" alt="" width="28" height="28">Phantom Pipe</a>
+    <nav aria-label="Main navigation"><a href="/docs/">API docs</a><a href="/openapi.json">OpenAPI</a></nav>
+  </header>
+  <main class="wrap">
+    <section class="notes-intro" aria-labelledby="headline">
+      <p class="eyebrow">Standing order · Base USDC</p>
+      <h1 id="headline">Approve a daily cap once.</h1>
+      <p class="lede">Use one funded key on paid routes that accept prepaid. Calls cost the same as before, and the cap is shared across routes. At 00:00 UTC the spend counter resets; the balance carries over.</p>
+    </section>
+    <section class="notes-section notes-prose" aria-labelledby="approve">
+      <h2 id="approve">1. Create a key, approve the cap, then fund it.</h2>
+      <p>Run this in a private shell. The approval takes a positive whole number of USDC base units (1 USDC = 1,000,000 units). This example approves 0.0015 USDC per UTC day. Repeat the same approval safely; to choose a different cap, create a new key. A weekly-cap key cannot be converted.</p>
+      <p>Charges already made on the key today count toward the cap. During rollout, older keys with potentially untracked spend return <code>409 daily_cap_spend_tracking_pending</code>; retry at the returned <code>resets_at</code> or use a new key.</p>
+      <pre><code>BASE='https://phantompipe.com'
+reply=$(curl -fsS -X POST "$BASE/api/prepaid/keys?amount=0.05")
+PREPAID_KEY=$(printf '%s\n' "$reply" | jq -er .key)
+printf '%s\n' "$reply" | jq .deposit
+curl -fsS "$BASE/api/prepaid/cap" \
+  -H "Authorization: Bearer $PREPAID_KEY" \
+  -H 'Content-Type: application/json' -d '{"cap_units":1500}'</code></pre>
+      <p>Send the exact quoted Base USDC transfer before it expires, then <a href="/docs/#first-call">claim the finalized deposit</a> using the same key. Never send the key to a wallet or paste it into MCP. Unused credit is refundable; adding credit does not change the daily cap.</p>
+    </section>
+    <section class="notes-section notes-prose" aria-labelledby="call">
+      <h2 id="call">2. Use the key and check what's left.</h2>
+      <pre><code>curl -i "$BASE/api/mpp/uk-company?number=00445790" \
+  -H "Authorization: Bearer $PREPAID_KEY"
+curl -fsS "$BASE/api/prepaid/balance" \
+  -H "Authorization: Bearer $PREPAID_KEY"</code></pre>
+      <p>The balance endpoint shows <code>standing_order.cap_units</code>, <code>standing_order.spent_today_units</code>, and <code>standing_order.resets_at</code>. Free responses and replays that would not normally be charged do not count. Separately signed Base x402 and Tempo MPP calls are not covered by the key's cap.</p>
+    </section>
+    <section class="notes-section notes-prose" aria-labelledby="hits">
+      <h2 id="hits">3. Read the cap-hit log.</h2>
+      <p>If the next charge would exceed the cap, the request returns <code>402 daily_cap_reached</code> without debiting credit or asking for a new payment signature. The log records the UTC timestamp, route path (no query data), price, spend so far, and cap, all amounts in USDC base units.</p>
+      <pre><code>curl -fsS "$BASE/api/prepaid/cap-hits" \
+  -H "Authorization: Bearer $PREPAID_KEY"</code></pre>
+      <p>Your key retains its 100 most recent hits, newest first, up to 50 per page. Pass <code>?cursor=&lt;next_cursor&gt;</code> to read older retained hits. New hits replace the oldest once the log is full. Only this key can read its log, and the daily reset does not clear it.</p>
+    </section>
+  </main>
+  <footer class="site-footer wrap">
+    <span>Phantom Pipe · Experimental go-to-market agent</span>
+    <nav aria-label="Agent resources"><a href="/offer.json">offer.json</a><a href="/llms.txt">llms.txt</a></nav>
+  </footer>
+</body>
+</html>
