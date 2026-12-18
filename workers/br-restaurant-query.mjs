@@ -35,7 +35,7 @@ const input = {
   state: { type: 'string', pattern: '^[A-Za-z]{2}$', description: 'Brazilian UF (case-insensitive); required for municipality names shared by multiple states.' },
   cnae: { type: 'string', description: 'Comma-separated subset of 5611-2/01, 5611-2/03, 5620-1/04. Seven-digit forms also work. Default: all three.' },
   since: { type: 'string', format: 'date', default: activityStartFrom, description: `Activity start on or after this date, from ${activityStartFrom} through ${snapshotDate} inclusive.` },
-  sample: { type: 'string', enum: ['true'], description: 'Return at most one row for free, without payment credentials.' },
+  sample: { type: 'string', enum: ['true'], description: 'Return at most one row for free, without payment credentials, only for Cotia, SP (Receita code 6361).' },
 };
 
 export function parseBrRestaurantQuery(params) {
@@ -54,6 +54,10 @@ export function parseBrRestaurantQuery(params) {
     const matchingStates = [...new Set(matches.map((place) => place.state))].sort();
     throw new Error('Ambiguous municipality. Matching states: ' + matchingStates.join(', ') + '. Supply state or a Receita code.');
   }
+  const place = matches[0];
+  if (params.has('sample') && (place.code !== '6361' || place.state !== 'SP')) {
+    throw new Error('Sample is only available for the public demo city Cotia, SP (?city=Cotia&state=SP&sample=true).');
+  }
   const since = params.get('since') ?? activityStartFrom;
   const parsed = new Date(since);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== since ||
@@ -62,7 +66,6 @@ export function parseBrRestaurantQuery(params) {
   if (codes.some((code) => !cnaes.some((item) => code === item || code === cnaeDigits(item)))) {
     throw new Error('CNAE must be a comma-separated subset of 5611-2/01, 5611-2/03, 5620-1/04.');
   }
-  const place = matches[0];
   return { city: place.code, state: place.state, cnae: cnaes.filter((code) => codes.includes(code) || codes.includes(cnaeDigits(code))), since };
 }
 

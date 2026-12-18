@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from '@x402/extensions/bazaar';
 import site from '../workers/site.mjs';
-import { brRestaurantsPath } from '../workers/br-restaurant-query.mjs';
+import { brRestaurantsPath, parseBrRestaurantQuery } from '../workers/br-restaurant-query.mjs';
 import { isDocsExample, matchesDocsExample } from '../workers/docs-example-queries.mjs';
 import { handleRouteHealthProbe, routeHealthProbePath } from '../workers/route-health.mjs';
 
@@ -40,6 +40,7 @@ test('bare GET offers both rails for discovery without storing a payable challen
   assert.deepEqual(body.example_input, { city: 'Cotia', state: 'SP' });
   assert.doesNotMatch(JSON.stringify(body.input_schema), /\(\?[=!]/);
   assert.equal(body.payment_options.prepaid.sample.requires_credited_top_up, false);
+  assert.match(body.payment_options.prepaid.sample.next_step, /city=Cotia&state=SP&sample=true/);
   assert.equal((await request('', { headers: { Authorization: 'Payment invalid' } })).status, 400);
 });
 
@@ -57,7 +58,20 @@ test('Cotia public sample is a one-row response with no payment state or receipt
   assert.equal(result.count, 1);
   assert.deepEqual(result.next, []);
   assert.deepEqual(result.restaurants.map(({ cnpj }) => cnpj), ['70584444000105']);
+  const numeric = await request('?city=6361&state=sp&sample=true');
+  assert.equal(numeric.status, 200);
+  assert.deepEqual(await numeric.json(), result);
   assert.equal((await request(cotia + '&sample=true', { headers: { Authorization: 'Payment invalid' } })).status, 400);
+});
+
+test('public samples are rejected for every tested non-Cotia municipality', async () => {
+  for (const query of ['?city=Sao+Paulo&state=SP', '?city=7107', '?city=Bom+Jesus&state=PI', '?city=Arco-Iris']) {
+    const response = await request(query + '&sample=true');
+    assert.equal(response.status, 400, query);
+    const body = await response.json();
+    assert.match(body.error, /Sample is only available for the public demo city Cotia, SP/);
+    assert.equal(Object.hasOwn(body, 'restaurants'), false);
+  }
 });
 
 test('Cotia full prepaid lookup submits the fixed price and 16 rows under the canonical snapshot scope', async () => {
@@ -90,19 +104,16 @@ test('Cotia full prepaid lookup submits the fixed price and 16 rows under the ca
 });
 
 test('municipality names ignore case and accents; ambiguous names list matching UFs', async () => {
-  const lookup = async (city) => (await request('?' + new URLSearchParams({ city, sample: 'true' }))).json();
-  const accented = await lookup('SãO PaUlO');
-  assert.equal(accented.municipality_code, '7107');
-  assert.deepEqual(await lookup('SAO PAULO'), accented);
+  const lookup = (city) => parseBrRestaurantQuery(new URLSearchParams({ city }));
+  const accented = lookup('SãO PaUlO');
+  assert.equal(accented.city, '7107');
+  assert.deepEqual(lookup('SAO PAULO'), accented);
   const ambiguous = await request('?city=Bom+Jesus');
   assert.equal(ambiguous.status, 400);
   assert.match(JSON.stringify(await ambiguous.json()), /Matching states: PB, PI, RN, RS, SC/);
-  const selected = await request('?city=Bom+Jesus&state=pi&sample=true');
-  assert.equal(selected.status, 200);
-  assert.equal((await selected.json()).state, 'PI');
-  const numeric = await request('?city=6969&sample=true');
-  assert.equal(numeric.status, 200);
-  assert.equal((await numeric.json()).state, 'SP');
+  const selected = parseBrRestaurantQuery(new URLSearchParams('city=Bom+Jesus&state=pi'));
+  assert.equal(selected.state, 'PI');
+  assert.equal(lookup('6969').state, 'SP');
 });
 
 test('known city with no rows and a city with no rows after filtering both return free 200', async () => {

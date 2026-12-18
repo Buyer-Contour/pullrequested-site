@@ -128,7 +128,7 @@ const tools = [
   },
   {
     name: 'get_br_new_restaurants_link',
-    description: 'Build a URL for newly registered restaurants and food businesses in a Brazilian municipality. A non-empty monthly snapshot costs 0.75 via prepaid Bearer, Base USDC x402, or Tempo OUSD MPP. Use sample=true for one free row without payment credentials. This tool does not fetch results or pay.',
+    description: 'Build a URL for newly registered restaurants and food businesses in a Brazilian municipality. A non-empty monthly snapshot costs 0.75 via prepaid Bearer, Base USDC x402, or Tempo OUSD MPP. For Cotia, SP only, use sample=true for one free row without payment credentials. This tool does not fetch results or pay.',
     annotations: readOnly,
     inputSchema: brRestaurantsDiscovery.querySchema,
   },
