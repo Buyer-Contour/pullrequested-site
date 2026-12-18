@@ -30,7 +30,8 @@ test('funded jobs uses public status and funding evidence, preserving unknowns a
         { id: 2, status: 'OPEN', funded: false }], meta: { hasMore: false } });
       case 'api.taskmarket.dev': return Response.json(cursor ?
         { tasks: [task('one', true), task('two', true, null)], hasMore: false } :
-        { tasks: [task('one', true), task('closed', false)], hasMore: true, nextCursor: 'page2' });
+        { tasks: [task('one', true), { ...task('pitch', false), mode: 'pitch', phase: 'active' },
+          { ...task('campaign', false), mode: 'campaign', phase: 'active' }], hasMore: true, nextCursor: 'page2' });
       case 'www.basebounty.app': return Response.json({ chainId: 8453, testnet: false, count: 0, bounties: [] });
       case 'www.agentsexchange.ai': return new Response('<p>7 opportunities</p>');
       default: assert.fail(input);
@@ -39,7 +40,7 @@ test('funded jobs uses public status and funding evidence, preserving unknowns a
   assert.deepEqual(snapshot.markets.map(({ marketplace }) => marketplace), fundedJobVenues);
   assert.deepEqual(snapshot.markets.map(({ total_listings, funded_jobs, confirmed_funded_jobs }) =>
     [total_listings, funded_jobs, confirmed_funded_jobs]),
-  [[0, 0, 0], [2, null, 1], [20, null, null], [1, null, null], [1, 0, 0], [2, 1, 1], [2, null, 1], [0, 0, 0], [7, null, null]]);
+  [[0, 0, 0], [2, null, 1], [20, null, null], [1, null, null], [1, 0, 0], [2, 1, 1], [4, null, 3], [0, 0, 0], [7, null, null]]);
   for (const row of snapshot.markets) {
     assert.equal(row.as_of, at.toISOString());
     assert.match(row.source_url, /^https:\/\//);

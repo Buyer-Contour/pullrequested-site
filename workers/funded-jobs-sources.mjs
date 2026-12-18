@@ -144,11 +144,10 @@ const venues = [
     url: 'https://api.taskmarket.dev/api/tasks?status=open&limit=100',
     async collect(readPage, result) {
       await cursorPages(readPage, (row) => {
-        requireShape(row.status === 'open' && typeof row.submissionWindowOpen === 'boolean');
-        if (row.submissionWindowOpen) result.add(row.id, hash.test(row.escrowTxHash) &&
-          positive(row.reward) ? true : null);
+        requireShape(row.status === 'open');
+        result.add(row.id, hash.test(row.escrowTxHash) && positive(row.reward) ? true : null);
       }, 'tasks');
-      return 'Open submission windows with a positive reward and venue-reported escrow transaction. Receipts are not independently replayed.';
+      return 'Public open tasks with a positive reward and venue-reported escrow transaction. Receipts are not independently replayed.';
     },
   },
   {
