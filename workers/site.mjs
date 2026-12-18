@@ -47,6 +47,8 @@ import { handleUkCompany, ukCompanyExample, ukCompanyPath } from './uk-company-p
 import { companiesPath } from './uk-company-query.mjs';
 import { usBusinessesPath } from './us-business-query.mjs';
 import { handleUsBusinesses } from './us-businesses.mjs';
+import { brRestaurantsPath } from './br-restaurant-query.mjs';
+import { handleBrRestaurants } from './br-restaurants.mjs';
 import { readVariants, recordVariant } from './variant-stats.mjs';
 import { handleWalletCheck, walletCheckExample, walletCheckPath } from './wallet-check.mjs';
 import { handleWalletCheckReport, walletCheckReportPath } from './wallet-check-report.mjs';
@@ -79,6 +81,7 @@ function x402Discovery(request, url) {
     url.origin + companiesPath,
     url.origin + ukCompanyPath + '?number=' + ukCompanyExample,
     url.origin + usBusinessesPath,
+    url.origin + brRestaurantsPath,
     url.origin + secFilingsPath + '?ticker=' + secFilingsExample,
     url.origin + rivalsPath,
     url.origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
@@ -267,6 +270,7 @@ const site = {
     if (pathname === companiesPath) return handleUkCompanies(request, env);
     if (pathname === ukCompanyPath) return handleUkCompany(request, env);
     if (pathname === usBusinessesPath) return handleUsBusinesses(request, env);
+    if (pathname === brRestaurantsPath) return handleBrRestaurants(request, env);
     if (pathname === secFilingsPath) return handleSecFilings(request, env);
     if (pathname === fxRatePath) return handleFxRate(request, env);
     if (pathname === ipLookupPath) return handleIpLookup(request, env);

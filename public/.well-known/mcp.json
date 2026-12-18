@@ -14,6 +14,7 @@
       "counterparty_check": "Base counterparty check bundle (wallet-check + name-lookup + sanctions-check + summary) at 0.004. Informational list match with each list’s publication date, not a compliance determination or screening of record.",
       "fx_rate": "Get the latest rates against EUR without parameters, or use dated ECB reference rates for price conversion, invoicing and multi-currency pricing; the underlying rates are free from the ECB.",
       "ip_lookup": "Build a public IPv4 or IPv6 ASN and geolocation lookup URL; 0.0015 per call: https://phantompipe.com/docs/#ip-lookup",
+      "br_new_restaurants": "get_br_new_restaurants_link builds a Brazilian municipality snapshot URL; 0.75 per non-empty result, or sample=true for one free row over HTTP: https://phantompipe.com/docs/#br-new-restaurants",
       "paid_answer": "Paid answers include query-prefilled next links to related paid routes.",
       "weekly_cap": "For UK new companies, get_uk_new_companies_link includes the operator-approved Base USDC prepaid cap setup: https://phantompipe.com/docs/#weekly-cap",
       "standing_order": "Get offer standing-order for a daily-capped prepaid key with a private cap-hit log. Top up with Tempo MPP over HTTP, not MCP: https://phantompipe.com/docs/standing-order/#tempo-mpp",

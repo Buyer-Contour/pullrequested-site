@@ -1064,7 +1064,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.match(paid_answer, /Paid answers include next:/);
   assert.deepEqual(resourcesResponse, { version: 1, resources: [
     origin + '/api/mpp/uk-new-companies', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,
-    origin + '/api/mpp/us-new-businesses', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes',
+    origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/br-new-restaurants', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes',
     origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
     origin + ipLookupPath + '?' + new URLSearchParams(ipLookupDiscovery.queryParams),
     origin + weatherPath + '?' + new URLSearchParams(weatherDiscovery.queryParams),

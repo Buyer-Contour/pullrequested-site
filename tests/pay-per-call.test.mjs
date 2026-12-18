@@ -1894,7 +1894,9 @@ test('the site publishes a free acceptance contract for each exact offer example
   const { routes } = await response.json();
   assert.deepEqual(routes.map(({ id, request }) => [id, request]),
     offer.pay_per_call.map(({ id, method, example_url }) => [id, { method, url: example_url }]));
-  assert.ok(routes.every(({ paid }) => paid.http_status === 200 && paid.response_schema.required.includes('source_retrieved_at')));
+  assert.ok(routes.every(({ id, paid }) => paid.http_status === 200 &&
+    (id === 'br-new-restaurants' ? ['snapshot_date', 'snapshot_source', 'source_url'] : ['source_retrieved_at'])
+      .every((field) => paid.response_schema.required.includes(field))));
   const route = (id) => routes.find((contract) => contract.id === id);
   const fx = route('fx-rate');
   assert.ok(fx.paid.response_schema.required.includes('converted_amount'));
@@ -2324,6 +2326,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
       ['sanctions-check', 'name', 'Tesco'], ['uk-new-companies', 'sic', '47110'],
     ]],
     'us-new-businesses': [{ businesses: [{ name: 'Acme & Sons' }] }, [['sanctions-check', 'name', 'Acme & Sons']]],
+    'br-new-restaurants': [{ restaurants: [{ business_name: 'Example Pizza LTDA' }] }, [['sanctions-check', 'name', 'Example Pizza LTDA']]],
     'sec-filings': [{ name: 'Apple Inc.', website: 'https://www.apple.com/' }, [
       ['domain-check', 'domain', 'apple.com'], ['buyer-map', 'domain', 'www.apple.com'], ['sanctions-check', 'name', 'Apple Inc.'],
     ]],

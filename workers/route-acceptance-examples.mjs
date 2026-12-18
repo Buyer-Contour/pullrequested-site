@@ -1,5 +1,6 @@
 import { fxLatestDiscovery } from './fx-rate.mjs';
 import { protectionDiscovery } from './listing-protection.mjs';
+import { brRestaurantsDiscovery } from './br-restaurant-query.mjs';
 
 const date = '2026-12-08';
 export const retrievedAt = date + 'T12:00:00Z';
@@ -14,6 +15,7 @@ export const paidExamples = {
   'uk-company': { company: { company_number: '00445790', name: 'Example Company Ltd',
     register_url: 'https://find-and-update.company-information.service.gov.uk/company/00445790' } },
   'us-new-businesses': { businesses: [{ name: 'Example Studio LLC', filing_id: '20268000001', filed_on: date }] },
+  'br-new-restaurants': brRestaurantsDiscovery.outputExample,
   'rival-changes': { week: '2026-W50', changed_fields: 1, amount_usd: '0.01',
     rows: [{ source_url: 'https://milo.bot/', status: 'changed', value: 'Updated pricing' }] },
   'buyer-map': { account: { name: 'Cloudflare' }, buyer_roles: [{ evidence: 'Public engineering team page' }],

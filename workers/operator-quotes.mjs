@@ -4,6 +4,7 @@ const plans = {
   'uk-new-companies': ['about 110 for the measured two-SIC, three-town feed; varies by filter', 'company_number', 110, 7],
   'uk-company': ['0–1 company profiles', 'company_number', 1, 7],
   'us-new-businesses': ['0–10 filings per daily lookup', 'state + filing_id', 1, 7],
+  'br-new-restaurants': ['one city snapshot/month; rows vary', 'municipality_code + snapshot_date + cnpj', 1, 1],
   'rival-changes': ['no daily feed; one weekly report, budgeted for 10 changed fields', 'week + rival + field', 10, 1],
   'buyer-map': ['0–1 company research bundles', 'input domain', 1, 7],
   'sec-filings': ['0–20 filings per daily lookup', 'accession', 1, 7],

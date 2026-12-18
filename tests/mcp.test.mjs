@@ -121,7 +121,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
-    'get_us_new_businesses_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
+    'get_us_new_businesses_link', 'get_br_new_restaurants_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
     'get_payer_check_link', 'get_wallet_watch_link', 'get_listing_protection_link', 'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_domain_check_link', 'get_company_card_link', 'get_name_lookup_link', 'get_package_check_link', 'get_sec_filings_link', 'get_sanctions_check_link', 'get_counterparty_check_link', 'get_web_read_link',
     'get_weather_link',
     'get_fx_rate_link',
@@ -228,6 +228,14 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.match(sampleLink.sample_requirement, /prepaid Bearer key with a credited Base USDC top-up/);
   assert.equal((await call('get_us_new_businesses_link', { state: 'AK' })).isError, true);
   await assert.rejects(call('get_us_new_businesses_link', { sample: 'false' }), /Invalid tool arguments/);
+  const brLink = (await call('get_br_new_restaurants_link', { city: 'Cotia', state: 'sp' })).structuredContent;
+  assert.equal(new URL(brLink.url).pathname, '/api/mpp/br-new-restaurants');
+  assert.equal(new URL(brLink.url).searchParams.get('city'), '6361');
+  assert.equal(brLink.amount_usdc, '0.75');
+  const brSample = (await call('get_br_new_restaurants_link', { city: 'Cotia', sample: 'true' })).structuredContent;
+  assert.equal(new URL(brSample.url).searchParams.get('sample'), 'true');
+  assert.equal(brSample.payment, 'free');
+  assert.equal((await call('get_br_new_restaurants_link', { city: 'Bom Jesus' })).isError, true);
   const rivalLink = (await call('get_rival_changes_link', { week: '2026-W49', rivals: 'infinite-objects,botto' }))
     .structuredContent;
   assert.equal(rivalLink.url, 'https://phantompipe.com/api/mpp/rival-changes?week=2026-W49&rivals=botto%2Cinfinite-objects');

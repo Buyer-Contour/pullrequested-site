@@ -6,6 +6,7 @@ import { classifyPayer, payerConfidences } from './payer-classifications.mjs';
 import { latestFxExample, paidExamples, retrievedAt } from './route-acceptance-examples.mjs';
 import { routeRequestLink } from './route-requests.mjs';
 import { defaultCompanyLimit, maxCompanyLimit } from './uk-company-query.mjs';
+import { brRestaurantsDiscovery } from './br-restaurant-query.mjs';
 
 export const routeAcceptancePath = '/api/health/acceptance';
 const dialect = 'https://json-schema.org/draft/2020-12/schema';
@@ -86,6 +87,12 @@ const paid = {
   },
   'uk-company': (query) => answer({ company: object({ company_number: literal(query.get('number')), name: text, register_url: text }) }),
   'us-new-businesses': () => answer({ businesses: list(object({ name: text, filing_id: text, filed_on: date })) }),
+  'br-new-restaurants': () => where(field(brRestaurantsDiscovery.outputSchema, (value) =>
+    typeof value === 'object' && value !== null && value.snapshot_date === brRestaurantsDiscovery.outputExample.snapshot_date &&
+    text.accepts(value.city) && pattern(/^[A-Z]{2}$/).accepts(value.state) && pattern(/^[0-9]{4}$/).accepts(value.municipality_code) &&
+    positiveInteger.accepts(value.count) && list(object({ cnpj: pattern(/^[0-9]{14}$/), business_name: text,
+      primary_cnae: oneOf('5611-2/01', '5611-2/03', '5620-1/04'), activity_start_date: date })).accepts(value.restaurants)),
+  'count must equal the number of restaurants.', (value) => value.count === value.restaurants.length),
   'rival-changes': () => rivals(false),
   'buyer-map': () => answer({ account: object({ name: text }), buyer_roles: list(object({ evidence: text })),
     signals: list(object({ event_date: date })) }),
@@ -176,6 +183,7 @@ const tripRequirements = {
 const freeConditions = {
   'uk-new-companies': 'An empty Companies House result returns 200 without payment. A poll with no new companies also returns 200 without payment.',
   'us-new-businesses': 'An empty business filings result returns 200 without payment.',
+  'br-new-restaurants': 'An empty municipality or filter result returns 200 without payment.',
   'buyer-map': 'A result with no matching account returns 200 without payment.',
   'sec-filings': 'An empty SEC filings result returns 200 without payment.',
   'name-lookup': 'An unresolved name returns 200 without payment.',
@@ -183,6 +191,7 @@ const freeConditions = {
 };
 
 function paidExample(route) {
+  if (route.id === 'br-new-restaurants') return paidExamples[route.id];
   if (route.id !== 'payer-check') return { source_retrieved_at: retrievedAt, ...paidExamples[route.id] };
   const address = new URL(route.example_url).searchParams.get('address').toLowerCase();
   const match = classifyPayer(address);
@@ -205,6 +214,9 @@ function publicAcceptance(route) {
       : payPerCallChallenge(request, route.price_unit === 'company_returned' ? undefined : route.payment.amount, { allowPrepaid: !!route.prepaid,
         ...(freeConditions[route.id] && { condition: freeConditions[route.id] }) }),
     paid: delivery(paid, paidExample(route)),
+    ...(route.id === 'br-new-restaurants' && {
+      discovery: payPerCallChallenge(bareRequest, route.payment.amount, { discoveryOnly: true }),
+    }),
     ...(route.change_check && {
       change_check: {
         request: { ...requestWithJson(request), query: { since: '<next_since from the results>' } },
