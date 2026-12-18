@@ -363,6 +363,12 @@ test('all paid site routes publish the same operator quote and a preset cap requ
   for (const entry of [...offer.pay_per_call, { ...listing, url: listing.pay_url }]) {
     const route = new URL(entry.url).pathname;
     const quote = operatorQuote(route);
+    if (entry.weekly_cap === null) {
+      assert.equal(quote, undefined, route);
+      assert.equal(entry.operator_quote, undefined, route);
+      assert.equal((await site.fetch(new Request(origin + '/cap/' + entry.id), {})).status, 404);
+      continue;
+    }
     assert.ok(quote, route);
     assert.deepEqual(entry.operator_quote, quote, route);
     for (const method of entry.methods ?? [entry.method ?? 'GET']) {

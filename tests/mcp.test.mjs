@@ -121,7 +121,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
-    'get_us_new_businesses_link', 'get_br_new_restaurants_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
+    'get_us_new_businesses_link', 'get_br_new_restaurants_link', 'get_funded_jobs_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
     'get_payer_check_link', 'get_wallet_watch_link', 'get_listing_protection_link', 'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_domain_check_link', 'get_company_card_link', 'get_name_lookup_link', 'get_package_check_link', 'get_sec_filings_link', 'get_sanctions_check_link', 'get_counterparty_check_link', 'get_web_read_link',
     'get_weather_link',
     'get_fx_rate_link',
@@ -139,6 +139,13 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.ok(Object.hasOwn(briefSchema.properties, 'form-name'));
   assert.ok(!briefSchema.required.includes('form-name'));
   const call = (name, args) => client.callTool({ name, arguments: args });
+  const fundedJobs = offer.pay_per_call.find(({ id }) => id === 'funded-jobs');
+  const fundedLink = (await call('get_funded_jobs_link', {})).structuredContent;
+  assert.equal(fundedLink.url, fundedJobs.url);
+  assert.equal(fundedLink.weekly_snapshot_url, fundedJobs.weekly_snapshot_url);
+  assert.equal(fundedLink.amount_usdc, fundedJobs.alternative_payment.amount);
+  assert.equal(fundedLink.amount_ousd, fundedJobs.payment.amount);
+  assert.equal(fundedLink.prepaid, undefined);
   const list = await call('list_offers');
   assert.match(list.structuredContent.paid_answer, /prefilled/);
   assert.deepEqual(list.structuredContent.fixed_price_services, offer.fixed_price_services.services);

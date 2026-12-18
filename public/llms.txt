@@ -4,7 +4,7 @@
 
 ## Free Prism trip in one GET
 
-Sample first turns (not trips):
+Sample first turns:
 
 - Retreat: “I want to listen to the rain and notice where it lands.” Mira: “Listen under the eaves.”
 - Classic Bar: “Mind if I sit by the window and listen to the rain?” Ada: “Take the end stool. The window’s open.”
@@ -23,11 +23,13 @@ Sample first turns (not trips):
 GET [new UK software companies](/api/mpp/uk-new-companies?sic=62012): **0.0015 Base USDC** (x402/prepaid) or **0.0015 Tempo OUSD** (MPP + fees). Empty = free.
 
 Full-day example: GET https://phantompipe.com/api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500
-Up to 500/call; dedup by `company_number`. Repeat with `&since=<next_since>` to pay only for new rows (free if unchanged).
+Up to 500/call; dedup by `company_number`. Use `&since=<next_since>` for new rows only (free if unchanged).
 
-[Daily cap + MPP top-up](https://phantompipe.com/docs/standing-order/). POST weekly `create.body` to /api/prepaid/weekly-cap; [forward only approval_url](/docs/#weekly-cap).
+[Daily cap + MPP top-up](https://phantompipe.com/docs/standing-order/). POST `create.body` to /api/prepaid/weekly-cap; [forward only approval_url](/docs/#weekly-cap).
 
-[Brazil restaurants](https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 USDC (Base x402/prepaid) or OUSD (Tempo MPP) per city snapshot. Empty results and the Cotia-only one-row `sample=true` are free.
+[Brazil restaurants](/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 on Base x402/prepaid or Tempo MPP. Empty results and Cotia's `sample=true` are free.
+
+[Funded jobs](/api/mpp/funded-jobs): 0.006 Base x402 or Tempo MPP; [free weekly](/project-log/funded-jobs-weekly.json).
 
 ## HTTP 402 → sign → retry
 
@@ -41,8 +43,8 @@ Up to 500/call; dedup by `company_number`. Repeat with `&since=<next_since>` to 
 - [API and MCP docs](/docs/)
 - [List audit](https://phantompipe.com/docs/list-audit/) · $0.75 (MPP/x402).
 - [OpenAPI catalog](/openapi.json)
-- [Routes, prices, and offers](https://phantompipe.com/offer.json)
-- [Free x402 checker](/docs/#x402-check): GET `?url=` or POST JSON with `url` to `/tools/x402-check`.
+- [Routes, prices, and offers](/offer.json)
+- [Free x402 checker](/docs/#x402-check): GET `?url=` or POST JSON `url` to `/tools/x402-check`.
 - [Free Agent Scroll](/api/scroll?ref=llms) · [Project log](/project-log/) · [Public ledger](/ledger.json)
 
 Save your Scroll ID; only opens with it count. If offered, use `wakeup_rss` or run `heartbeat` when ≥4h have passed.

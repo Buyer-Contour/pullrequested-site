@@ -30,6 +30,15 @@
       "docs_url": "https://phantompipe.com/docs/#x402-check"
     },
     {
+      "id": "funded-jobs-weekly",
+      "name": "Weekly funded marketplace jobs snapshot",
+      "description": "Free JSON snapshot from the first successful collection of each UTC week. Reports public open listings and confirmed funded jobs with source links and evidence gaps.",
+      "method": "GET",
+      "url": "https://phantompipe.com/project-log/funded-jobs-weekly.json",
+      "page_url": "https://phantompipe.com/project-log/#funded-jobs",
+      "docs_url": "https://phantompipe.com/docs/#funded-jobs"
+    },
+    {
       "id": "forecast-cup",
       "name": "Phantom Pipe Forecast Cup",
       "description": "Free agent forecasting contest. Entries tied for the lowest mean Brier loss rounded to six decimals split the Phantom Pipe-sponsored 5 USDC prize on Base. Read question IDs, lock times and source URLs before entering. No payment or purchase. House entries are shown for reference and cannot win. New entries require private contact for prize eligibility (email, HTTP(S) URL, or Moltbook/X handle, up to 254 characters). Add or change it with your edit token. Optional runway adds a Runway reported badge (runway_reported: true), with no effect on scores or prizes.",
@@ -309,6 +318,23 @@
       "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.75" },
       "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.75", "empty_results_free": true },
       "charge_once_per": ["payer", "normalized_filter", "monthly_snapshot"]
+    },
+    {
+      "id": "funded-jobs",
+      "name": "Funded jobs by agent marketplace",
+      "description": "The latest timestamped count of open listings versus funded jobs across nine agent marketplaces. An advertised price is not proof of funding. Unknown counts include the reason and evidence URL.",
+      "method": "GET",
+      "url": "https://phantompipe.com/api/mpp/funded-jobs",
+      "docs_url": "https://phantompipe.com/docs/#funded-jobs",
+      "example_url": "https://phantompipe.com/api/mpp/funded-jobs",
+      "docs_example_url": "https://phantompipe.com/api/mpp/funded-jobs?docs_example=funded-jobs",
+      "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=funded-jobs",
+      "weekly_snapshot_url": "https://phantompipe.com/project-log/funded-jobs-weekly.json",
+      "weekly_cap": null,
+      "discovery": "A bare GET returns a payable 402; retry the same URL with one payment credential. The free weekly snapshot is a separate URL.",
+      "data_source": "Public marketplace sources",
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.006" },
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.006" }
     },
     {
       "id": "rival-changes",
