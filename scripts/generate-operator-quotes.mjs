@@ -2,7 +2,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import offer from '../public/offer.json' with { type: 'json' };
 import { operatorQuote } from '../workers/operator-quotes.mjs';
 
-const routes = [...offer.pay_per_call, { id: 'x402-listing', url: 'https://phantompipe.com/api/mpp/listing-order' }];
+const routes = [...offer.pay_per_call.filter(({ weekly_cap }) => weekly_cap !== null), {
+  id: 'x402-listing', url: 'https://phantompipe.com/api/mpp/listing-order',
+}];
 const byPath = new Map(routes.map(({ url }) => {
   const path = new URL(url).pathname;
   return [path, operatorQuote(path)];

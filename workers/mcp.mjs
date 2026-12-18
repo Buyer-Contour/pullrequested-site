@@ -10,6 +10,7 @@ import { nextRouteDescription, paidRouteId } from './next-routes.mjs';
 import { domainCheckDiscovery, domainCheckDocs, domainCheckPath, domainCheckPrice, normalizeDomainCheckInput } from './domain-check.mjs';
 import { packageCheckDiscovery, packageCheckDocs, packageCheckPath, packageCheckPrice, parsePackageCheck } from './package-check.mjs';
 import { fxRateDocs, fxRatePath, fxRatePrice, fxRateQuerySchema, parseFxRate } from './fx-rate.mjs';
+import { fundedJobsDocs, fundedJobsPath, fundedJobsPrice, fundedJobsWeeklyPath } from './funded-jobs.mjs';
 import { ipLookupChargeOncePer, ipLookupDiscovery, ipLookupDocs, ipLookupPath, ipLookupPrice } from './ip-lookup.mjs';
 import { parseProtection, protectionDiscovery, protectionDocs, protectionPath, protectionPrice } from './listing-protection.mjs';
 import { quoteServices } from './quote-intake.mjs';
@@ -131,6 +132,12 @@ const tools = [
     description: 'Build a URL for newly registered restaurants and food businesses in a Brazilian municipality. A non-empty monthly snapshot costs 0.75 via prepaid Bearer, Base USDC x402, or Tempo OUSD MPP. For Cotia, SP only, use sample=true for one free row without payment credentials. This tool does not fetch results or pay.',
     annotations: readOnly,
     inputSchema: brRestaurantsDiscovery.querySchema,
+  },
+  {
+    name: 'get_funded_jobs_link',
+    description: 'Get the HTTP links for timestamped counts of open listings and funded jobs across nine agent marketplaces. The latest data costs 0.006 via Base USDC x402 or Tempo OUSD MPP; the weekly project-log snapshot is free. This tool does not fetch the counts or pay.',
+    annotations: readOnly,
+    inputSchema: noArguments,
   },
   {
     name: 'get_rival_changes_link',
@@ -682,6 +689,12 @@ async function callTool(name, args, siteRequest, takeTrip, referralFor) {
     return toolResult({ url: url.href, method: 'GET', ...payment, docs_url: usBusinessesDocs, empty_results_free: true,
       prepaid: { ...prepaidOffer, sample_query: 'sample=true', sample_requires_top_up: true, sample_once_per: ['buyer_id', 'funding_wallet'] },
       charge_once_per: ['payer', 'normalized_filter', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_funded_jobs_link') {
+    const origin = 'https://phantompipe.com';
+    return toolResult({ url: origin + fundedJobsPath, method: 'GET', docs_url: fundedJobsDocs,
+      weekly_snapshot_url: origin + fundedJobsWeeklyPath,
+      alternative_payment: 'Base USDC x402', amount_usdc: fundedJobsPrice, payment: 'Tempo MPP', amount_ousd: fundedJobsPrice });
   }
   if (name === 'get_br_new_restaurants_link') {
     const params = new URLSearchParams(args);

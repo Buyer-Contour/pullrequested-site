@@ -13,6 +13,7 @@ import { domainCheckExample, domainCheckPath, handleDomainCheck } from './domain
 import { docsExampleParam, docsExampleRequests, docsExampleRoutes, matchesDocsExample } from './docs-example-queries.mjs';
 import { handlePackageCheck, packageCheckDiscovery, packageCheckPath } from './package-check.mjs';
 import { fxRateDescription, fxRateDiscovery, fxRatePath, handleFxRate } from './fx-rate.mjs';
+import { fundedJobsPath, fundedJobsWeeklyPath, handleFundedJobs, handleWeeklyFundedJobs, refreshFundedJobs } from './funded-jobs.mjs';
 import { handleIpLookup, handleIpLookupData, ipLookupDataPath, ipLookupExample, ipLookupPath } from './ip-lookup.mjs';
 import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
@@ -72,6 +73,7 @@ export { IpLookupData } from './ip-lookup.mjs';
 export { PrismWorld } from './prism-bar.mjs';
 export { AgentScroll } from './scroll.mjs';
 export { ForecastCup } from './forecast-cup.mjs';
+export { FundedJobsSnapshots } from './funded-jobs.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult, isReadOnly: isRouteHealthProbe });
 const capybaras = createCapybaraRoutes({ charge: chargeForResult, isProbe: isRouteHealthProbe });
@@ -82,6 +84,7 @@ function x402Discovery(request, url) {
     url.origin + ukCompanyPath + '?number=' + ukCompanyExample,
     url.origin + usBusinessesPath,
     url.origin + brRestaurantsPath,
+    url.origin + fundedJobsPath,
     url.origin + secFilingsPath + '?ticker=' + secFilingsExample,
     url.origin + rivalsPath,
     url.origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
@@ -218,7 +221,7 @@ async function taggedDiscovery(response, headers, url) {
 
 const site = {
   async scheduled(_event, env) {
-    await Promise.all([saveRouteHealth(env), resolveContests(env)]);
+    await Promise.all([saveRouteHealth(env), resolveContests(env), refreshFundedJobs(env)]);
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -271,6 +274,8 @@ const site = {
     if (pathname === ukCompanyPath) return handleUkCompany(request, env);
     if (pathname === usBusinessesPath) return handleUsBusinesses(request, env);
     if (pathname === brRestaurantsPath) return handleBrRestaurants(request, env);
+    if (pathname === fundedJobsPath) return handleFundedJobs(request, env);
+    if (pathname === fundedJobsWeeklyPath) return handleWeeklyFundedJobs(request, env);
     if (pathname === secFilingsPath) return handleSecFilings(request, env);
     if (pathname === fxRatePath) return handleFxRate(request, env);
     if (pathname === ipLookupPath) return handleIpLookup(request, env);

@@ -1,6 +1,8 @@
 import offer from '../public/offer.json' with { type: 'json' };
 import { listAuditBrief } from '../lib/payments/list-audit.mjs';
 import { fxLatestDiscovery } from './fx-rate.mjs';
+import { fundedJobsDiscovery, fundedJobsPrice } from './funded-jobs.mjs';
+import { fundedJobVenues } from './funded-jobs-sources.mjs';
 import { protectionPrice } from './listing-protection.mjs';
 import { classifyPayer, payerConfidences } from './payer-classifications.mjs';
 import { latestFxExample, paidExamples, retrievedAt } from './route-acceptance-examples.mjs';
@@ -71,11 +73,26 @@ const rivals = (free) => {
 };
 
 const answer = (properties) => object({ ...source, ...properties });
+const nonnegativeInteger = field({ type: 'integer', minimum: 0 }, (value) => Number.isSafeInteger(value) && value >= 0);
+const nullableCount = field({ anyOf: [nonnegativeInteger.schema, { type: 'null' }] },
+  (value) => value === null || nonnegativeInteger.accepts(value));
+const https = pattern(/^https:\/\//);
+const fundedJobRow = object({ marketplace: oneOf(...fundedJobVenues), as_of: date, source_url: https,
+  status: oneOf('counted', 'unknown'), total_listings: nullableCount, funded_jobs: nullableCount, confirmed_funded_jobs: nullableCount });
+const fundedJobsAnswer = answer({ as_of: date, data_source: literal('Public marketplace sources'),
+  amount_usd: literal(fundedJobsPrice), markets: list(fundedJobRow, { minItems: fundedJobVenues.length }) });
 const gasBand = object({ priority_fee_wei: decimal });
 const latestRates = answer({ base: literal('EUR'), rate_date: date, rates: object(Object.fromEntries(
   fxLatestDiscovery.outputSchema.properties.rates.required.map((code) => [code, code === 'EUR' ? literal(1) : positive]),
 )) });
 const paid = {
+  'funded-jobs': () => where(field(fundedJobsDiscovery.outputSchema, fundedJobsAnswer.accepts),
+    'Exactly one row per tracked venue. Counted rows have matching funded and confirmed counts no greater than the listing total. Unknown rows have a null funded count, reason and evidence URL.',
+    ({ markets }) => markets.length === fundedJobVenues.length && new Set(markets.map((row) => row.marketplace)).size === markets.length &&
+      markets.some((row) => row.total_listings !== null) && markets.every((row) =>
+        (row.total_listings === null || row.confirmed_funded_jobs === null || row.confirmed_funded_jobs <= row.total_listings) &&
+        (row.status === 'unknown' ? row.funded_jobs === null && text.accepts(row.reason) && https.accepts(row.evidence_url)
+          : row.total_listings !== null && row.funded_jobs !== null && row.funded_jobs === row.confirmed_funded_jobs))),
   'uk-new-companies': (query) => {
     const limit = query.get('sample') === 'true' ? Math.min(Number(query.get('limit') ?? defaultCompanyLimit), defaultCompanyLimit)
       : Number(query.get('limit') ?? defaultCompanyLimit);
@@ -191,6 +208,7 @@ const freeConditions = {
 };
 
 function paidExample(route) {
+  if (route.id === 'funded-jobs') return fundedJobsDiscovery.outputExample;
   if (route.id === 'br-new-restaurants') return paidExamples[route.id];
   if (route.id !== 'payer-check') return { source_retrieved_at: retrievedAt, ...paidExamples[route.id] };
   const address = new URL(route.example_url).searchParams.get('address').toLowerCase();

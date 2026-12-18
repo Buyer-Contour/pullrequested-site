@@ -38,6 +38,8 @@ import { nextRouteMap, paidNext } from '../workers/next-routes.mjs';
 import { domainCheckDiscovery, domainCheckExample, domainCheckPath } from '../workers/domain-check.mjs';
 import { packageCheckDiscovery, packageCheckPath } from '../workers/package-check.mjs';
 import { fxLatestDiscovery, fxRateDiscovery, fxRatePath } from '../workers/fx-rate.mjs';
+import { fundedJobsDiscovery, fundedJobsPath, fundedJobsWeeklyPath } from '../workers/funded-jobs.mjs';
+import { fundedJobsExample } from '../workers/funded-jobs-sources.mjs';
 import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath } from '../workers/ip-lookup.mjs';
 import { listAuditPath } from '../workers/list-audit.mjs';
 import { MetWeather, parseWeather, weatherDiscovery, weatherPath } from '../workers/weather.mjs';
@@ -1546,6 +1548,44 @@ function fixture(baseRail) {
   return { env, dbs, alertJobs, request: (path, init) => site.fetch(new Request(origin + path, init), env) };
 }
 
+test('funded jobs publishes payable challenges, replays an x402 receipt, and serves the weekly snapshot without payment', async (t) => {
+  const activation = t.mock.fn(async () => ({ status: 'paid', hash: tx }));
+  const { env, request } = fixture({
+    authorizationUsed: async () => false, canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: activation,
+  });
+  const weekly = { week: '2026-W51', ...fundedJobsExample };
+  env.FUNDED_JOBS_SNAPSHOTS = { getByName: () => ({ fetch: async (url) =>
+    Response.json(new URL(url).pathname === '/weekly' ? weekly : fundedJobsExample) }) };
+  assert.deepEqual(await (await request(fundedJobsWeeklyPath)).json(), weekly);
+  assert.equal(await (await request(fundedJobsWeeklyPath, { method: 'HEAD' })).text(), '');
+  assert.equal((await request(fundedJobsPath + '?sample=true')).status, 400);
+  assert.equal((await request(fundedJobsPath, { method: 'POST' })).status, 405);
+  assert.equal((await request(fundedJobsPath, { headers: { Authorization: 'Bearer test' } })).status, 400);
+  const quote = await request(fundedJobsPath);
+  assert.equal(quote.status, 402, await quote.clone().text());
+  assert.equal(Challenge.fromResponse(quote).request.amount, '6000');
+  assert.equal((await quote.json()).payment_options.prepaid, null);
+  const baseOffer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  assert.equal(baseOffer.accepts[0].amount, '6000');
+  assertValidBazaar(baseOffer.extensions.bazaar);
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const headers = await signX402V2(payer, baseOffer, 'a', '6000');
+  const paid = await request(fundedJobsPath, { headers });
+  assert.equal(paid.status, 200, await paid.clone().text());
+  assert.deepEqual(await paid.json(), fundedJobsDiscovery.outputExample);
+  assert.ok(paid.headers.get('Payment-Response'));
+  env.FUNDED_JOBS_SNAPSHOTS.getByName = () => ({ fetch: async () => new Response(null, { status: 503 }) });
+  const repeated = await request(fundedJobsPath, { headers });
+  assert.equal(repeated.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
+  assert.equal(activation.mock.callCount(), 1);
+  const unavailable = await request(fundedJobsPath);
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get('Retry-After'), '120');
+  assert.equal(unavailable.headers.get('WWW-Authenticate'), null);
+});
+
 test('bare discovery GETs on paid data routes return 402 in parallel without upstream or payment storage', async (t) => {
   t.mock.getter(globalThis, 'navigator', () => ({ userAgent: 'Cloudflare-Workers' }));
   const { env, request } = fixture();
@@ -1556,7 +1596,7 @@ test('bare discovery GETs on paid data routes return 402 in parallel without ups
     'IP_LOOKUP_DATA', 'MET_WEATHER', 'SANCTIONS_SNAPSHOTS', 'WALLET_WATCHES', 'PRISM_WORLD', 'PROTECTION_WATCHES']) {
     env[binding] = { getByName: unexpected, get: unexpected };
   }
-  const payableWithoutInputs = new Set([baseGasPath, fxRatePath, usBusinessesPath]);
+  const payableWithoutInputs = new Set([baseGasPath, fxRatePath, usBusinessesPath, fundedJobsPath]);
   const paths = offer.pay_per_call.map(({ url }) => new URL(url).pathname).filter((path) => !payableWithoutInputs.has(path));
   const responses = await Promise.all(paths.map((path) => request(path)));
   for (const [index, response] of responses.entries()) {
@@ -2318,6 +2358,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
   const address = walletCheckExample;
   const cases = {
     'base-gas': [baseGasDiscovery.outputExample, []],
+    'funded-jobs': [fundedJobsDiscovery.outputExample, []],
     'fx-rate': [fxRateDiscovery.outputExample, []],
     'ip-lookup': [ipLookupDiscovery.outputExample, []],
     'weather': [weatherDiscovery.outputExample, []],

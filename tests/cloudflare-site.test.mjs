@@ -1043,6 +1043,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.match(ukLookup.description, /0\.0015 USDC per returned row/);
   for (const [path, amount, unit] of [
     ['/api/mpp/uk-new-companies', '1500', 'company_returned'],
+    ['/api/mpp/funded-jobs', '6000'],
     ['/api/mpp/rival-changes', '10000', 'changed_field'],
     ['/api/mpp/capybara-exit', '1505'],
     ['/api/mpp/capybara-tip', '1505'],
@@ -1064,7 +1065,8 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.match(paid_answer, /Paid answers include next:/);
   assert.deepEqual(resourcesResponse, { version: 1, resources: [
     origin + '/api/mpp/uk-new-companies', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,
-    origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/br-new-restaurants', origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes',
+    origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/br-new-restaurants', origin + '/api/mpp/funded-jobs',
+    origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes',
     origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
     origin + ipLookupPath + '?' + new URLSearchParams(ipLookupDiscovery.queryParams),
     origin + weatherPath + '?' + new URLSearchParams(weatherDiscovery.queryParams),

@@ -33,7 +33,7 @@ const plans = {
 };
 
 const listing = offer.fixed_price_services.services.find(({ id }) => id === 'x402-listing');
-const paidRoutes = [...offer.pay_per_call, {
+const paidRoutes = [...offer.pay_per_call.filter(({ weekly_cap }) => weekly_cap !== null), {
   id: 'listing-order', url: listing.pay_url, payment: listing.alternative_payment,
 }];
 const decimal = (units) => (units / 1_000_000).toFixed(6).replace(/0+$/, '').replace(/\.$/, '');

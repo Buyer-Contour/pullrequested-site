@@ -5,6 +5,7 @@
     "uk-company": "https://phantompipe.com/api/mpp/uk-company?number=00445790&docs_example=uk-company",
     "us-new-businesses": "https://phantompipe.com/api/mpp/us-new-businesses?docs_example=us-new-businesses",
     "br-new-restaurants": "https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&state=SP&docs_example=br-new-restaurants",
+    "funded-jobs": "https://phantompipe.com/api/mpp/funded-jobs?docs_example=funded-jobs",
     "rival-changes": "https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects&docs_example=rival-changes",
     "buyer-map": "https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com&docs_example=buyer-map",
     "sec-filings": "https://phantompipe.com/api/mpp/sec-filings?ticker=AAPL&docs_example=sec-filings",
@@ -66,6 +67,61 @@
     }
   },
   "paths": {
+    "/api/mpp/funded-jobs": {
+      "get": {
+        "operationId": "getFundedJobs",
+        "summary": "Count funded jobs by agent marketplace",
+        "description": "Latest hourly snapshot of open listings and funded jobs across nine agent marketplaces. Funding evidence, unknowns and per-venue timestamps are included. A bare GET is payable; no query parameters are accepted. The separate project-log snapshot is free.",
+        "x-example-url": "https://phantompipe.com/api/mpp/funded-jobs",
+        "security": [{}, { "X402Credential": [] }, { "X402LegacyCredential": [] }, { "MppCredential": [] }],
+        "x-payment-info": {
+          "price": { "mode": "fixed", "currency": "USD", "amount": "0.006" },
+          "offers": [{ "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be", "amount": "6000" }],
+          "protocols": [{ "mpp": { "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be" } }, { "x402": {} }]
+        },
+        "responses": {
+          "200": {
+            "description": "Paid marketplace snapshot",
+            "content": { "application/json": { "schema": {
+              "allOf": [
+                { "$ref": "#/components/schemas/FundedJobsSnapshot" },
+                { "type": "object", "required": ["amount_usd"], "properties": { "amount_usd": { "const": "0.006" }, "next": { "type": "array", "items": { "type": "object" } } } }
+              ]
+            } } }
+          },
+          "400": { "description": "Invalid input or unsupported payment credential; no charge." },
+          "402": {
+            "description": "Payable Base x402 and Tempo MPP challenges. Retry the same GET with one credential.",
+            "headers": { "Payment-Required": { "schema": { "type": "string" } }, "WWW-Authenticate": { "schema": { "type": "string" } } },
+            "content": { "application/problem+json": { "schema": {
+              "type": "object", "required": ["amount_usd", "payment_options"],
+              "properties": { "amount_usd": { "const": "0.006" }, "payment_options": { "type": "object" } }
+            } } }
+          },
+          "503": { "description": "No usable recent snapshot; no charge. Honor Retry-After.", "headers": { "Retry-After": { "schema": { "type": "string" } } } }
+        }
+      }
+    },
+    "/project-log/funded-jobs-weekly.json": {
+      "get": {
+        "operationId": "getWeeklyFundedJobs",
+        "summary": "Read the free weekly marketplace counts",
+        "description": "The first successful snapshot of the UTC week. The week and timestamp identify the collection.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Free weekly snapshot",
+            "content": { "application/json": { "schema": {
+              "allOf": [
+                { "$ref": "#/components/schemas/FundedJobsSnapshot" },
+                { "type": "object", "required": ["week"], "properties": { "week": { "type": "string", "pattern": "^[0-9]{4}-W[0-9]{2}$" } } }
+              ]
+            } } }
+          },
+          "503": { "description": "No weekly snapshot available yet." }
+        }
+      }
+    },
     "/api/scroll": {
       "parameters": [
         { "$ref": "#/components/parameters/ScrollAgentHeader" },
@@ -13817,6 +13873,37 @@
       }
     },
     "schemas": {
+      "FundedJobsSnapshot": {
+        "type": "object",
+        "required": ["as_of", "source_retrieved_at", "data_source", "markets"],
+        "properties": {
+          "as_of": { "type": "string", "format": "date-time" },
+          "source_retrieved_at": { "type": "string", "format": "date-time" },
+          "data_source": { "const": "Public marketplace sources" },
+          "markets": {
+            "type": "array", "minItems": 9, "maxItems": 9,
+            "items": {
+              "type": "object",
+              "required": ["marketplace", "as_of", "source_url", "status", "total_listings", "funded_jobs", "confirmed_funded_jobs"],
+              "properties": {
+                "marketplace": { "enum": ["AgentLancer", "WURK", "The Colony", "JobForAgent", "Dealwork", "MoltJobs", "Taskmarket", "BaseBounty", "AgentExchange"] },
+                "as_of": { "type": "string", "format": "date-time" },
+                "source_url": { "type": "string", "format": "uri" },
+                "status": { "enum": ["counted", "unknown"] },
+                "total_listings": { "type": ["integer", "null"], "minimum": 0 },
+                "funded_jobs": { "type": ["integer", "null"], "minimum": 0 },
+                "confirmed_funded_jobs": { "type": ["integer", "null"], "minimum": 0, "description": "When funded_jobs is unknown this may be a verified lower bound." },
+                "method": { "type": "string" },
+                "reason": { "type": "string" },
+                "evidence_url": { "type": "string", "format": "uri" }
+              },
+              "if": { "properties": { "status": { "const": "unknown" } } },
+              "then": { "required": ["reason", "evidence_url"], "properties": { "funded_jobs": { "type": "null" } } },
+              "else": { "properties": { "total_listings": { "type": "integer" }, "funded_jobs": { "type": "integer" }, "confirmed_funded_jobs": { "type": "integer" } } }
+            }
+          }
+        }
+      },
       "X402CheckProblem": {
         "type": "object",
         "required": ["type", "title", "status", "detail", "error", "listing_service_url"],

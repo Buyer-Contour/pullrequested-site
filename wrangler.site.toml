@@ -138,6 +138,14 @@ new_sqlite_classes = ["ForecastCup"]
 tag = "listing-protection-v1"
 new_sqlite_classes = ["ListingProtection"]
 
+[[durable_objects.bindings]]
+name = "FUNDED_JOBS_SNAPSHOTS"
+class_name = "FundedJobsSnapshots"
+
+[[migrations]]
+tag = "funded-jobs-v1"
+new_sqlite_classes = ["FundedJobsSnapshots"]
+
 [[ratelimits]]
 name = "FORECAST_ENTRY_LIMIT"
 namespace_id = "1002"
