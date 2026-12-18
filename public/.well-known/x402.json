@@ -4,6 +4,7 @@
     "uk-new-companies": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012&docs_example=uk-new-companies",
     "uk-company": "https://phantompipe.com/api/mpp/uk-company?number=00445790&docs_example=uk-company",
     "us-new-businesses": "https://phantompipe.com/api/mpp/us-new-businesses?docs_example=us-new-businesses",
+    "br-new-restaurants": "https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&state=SP&docs_example=br-new-restaurants",
     "rival-changes": "https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects&docs_example=rival-changes",
     "buyer-map": "https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com&docs_example=buyer-map",
     "sec-filings": "https://phantompipe.com/api/mpp/sec-filings?ticker=AAPL&docs_example=sec-filings",
@@ -80,6 +81,21 @@
         "payTo": "0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765",
         "amount": "1500",
         "amount_usdc": "0.0015"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/mpp/br-new-restaurants",
+      "url": "https://phantompipe.com/api/mpp/br-new-restaurants",
+      "description": "Newly registered Brazilian restaurants and food businesses from the monthly CNPJ snapshot. Send a municipality for a payable challenge; empty results and a one-row sample are free.",
+      "mimeType": "application/json",
+      "payment": {
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "payTo": "0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765",
+        "amount": "750000",
+        "amount_usdc": "0.75"
       }
     },
     {

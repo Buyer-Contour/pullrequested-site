@@ -94,6 +94,7 @@ export const nextRouteMap = {
     sanctionsName(name(result.name)),
   ],
   'us-new-businesses': (result) => (result.businesses ?? []).slice(0, 3).map((business) => sanctionsName(name(business.name))),
+  'br-new-restaurants': (result) => (result.restaurants ?? []).slice(0, 3).map((business) => sanctionsName(name(business.business_name))),
   'buyer-map': (result) => [
     checkDomain(domainAnswer(result)), sanctionsName(name(result.account?.name)),
   ],

@@ -294,6 +294,23 @@
       "charge_once_per": ["payer", "normalized_filter", "utc_source_snapshot_date"]
     },
     {
+      "id": "br-new-restaurants",
+      "operator_quote": {"line":"Expected rows/day: one city snapshot/month; rows vary; dedup: municipality_code + snapshot_date + cnpj; weekly hard cap: 0.75 USDC; https://phantompipe.com/cap/br-new-restaurants","expected_rows_per_day":"one city snapshot/month; rows vary","dedup_key":"municipality_code + snapshot_date + cnpj","weekly_hard_cap_usdc":"0.75","daily_cap_usdc":"0.75","weekly_cap_url":"https://phantompipe.com/cap/br-new-restaurants"},
+      "name": "New Brazilian restaurants and food businesses",
+      "description": "Buy recent active, incorporated food-business registrations from the monthly Receita Federal CNPJ snapshot for one Brazilian municipality. A free one-row sample is available; empty results are free. Registration is not proof of an opening.",
+      "method": "GET",
+      "url": "https://phantompipe.com/api/mpp/br-new-restaurants",
+      "docs_url": "https://phantompipe.com/docs/#br-new-restaurants",
+      "example_url": "https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&state=SP",
+      "docs_example_url": "https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&state=SP&docs_example=br-new-restaurants",
+      "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=br-new-restaurants",
+      "sample_url": "https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&state=SP&sample=true",
+      "prepaid": {"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.75","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"After your first paid call, try the 0.05 USDC starter credit pack: pass ?amount=0.05 on POST /api/prepaid/keys, or on POST /api/prepaid/top-up with the Bearer key and no body. Credit equals the amount paid; unused credit is refundable. Failed lookups and empty results are not charged. For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>","instructions":"Use the same Bearer key and JSON {\"refund_address\":\"0x…\"} with a wallet that funded the key. For tracked balances, only that wallet’s unspent share is reserved and queued for manual payout in Base USDC. Purchases use funds in first-funder order. For older keys without full tracking, the remaining balance is reserved for DANE to verify eligible amounts and funding wallets."}},
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.75" },
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.75", "empty_results_free": true },
+      "charge_once_per": ["payer", "normalized_filter", "monthly_snapshot"]
+    },
+    {
       "id": "rival-changes",
       "operator_quote": {"line":"Expected rows/day: no daily feed; one weekly report, budgeted for 10 changed fields; dedup: week + rival + field; weekly hard cap: 0.1 USDC; https://phantompipe.com/cap/rival-changes","expected_rows_per_day":"no daily feed; one weekly report, budgeted for 10 changed fields","dedup_key":"week + rival + field","weekly_hard_cap_usdc":"0.1","daily_cap_usdc":"0.1","weekly_cap_url":"https://phantompipe.com/cap/rival-changes"},
       "name": "Weekly rival change tracking",

@@ -37,6 +37,7 @@ const sampleScopes = {
   'uk-new-companies': [json(parseCompanyQuery(new URLSearchParams('sic=62012')))],
   'uk-company': ['00445790'],
   'us-new-businesses': ['', 'state=CO'].map((query) => json(parseUsBusinessQuery(new URLSearchParams(query)))),
+  'br-new-restaurants': [],
   'buyer-map': ['cloudflare.com'],
   'sec-filings': ['0000320193:'],
   'web-read': [hash('https://example.com/')],

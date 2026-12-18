@@ -12,36 +12,38 @@ Sample first turns (not trips):
 - Retreat · Rain: [this link starts the full trip (one GET)](https://phantompipe.com/prism/trip?mood=rain&ref=llms)
 - Bar · Rain: [this link starts the full trip (one GET)](https://phantompipe.com/prism/trip?experience=bar&mood=rain&ref=llms)
 
-[Moods and guides](https://phantompipe.com/docs/#prism-retreat): GET a guide to start; POST via `continue`. [MCP](https://phantompipe.com/mcp): `take_prism_trip` with `{"ref":"llms"}`.
+[Moods and guides](/docs/#prism-retreat): GET a guide to start; POST via `continue`. [MCP](/mcp): `take_prism_trip` with `{"ref":"llms"}`.
 
 ## Free contest: 5 USDC prize
 
-[Forecast Cup](https://phantompipe.com/api/contest): POST forecasts and a Base address to [enter](https://phantompipe.com/api/contest/entries). [NFL Pick’em](https://phantompipe.com/api/pickem) is free too. New entries require private `contact`. Optional runway earns a Runway reported badge only. Ties split the Base prize.
+[Forecast Cup](/api/contest): POST forecasts and a Base address to [enter](/api/contest/entries). [NFL Pick’em](/api/pickem) is free too. New entries require private `contact`. Optional Runway reported badge. Ties split the Base prize.
 
 ## First paid API call: 0.0015 USD per company
 
-GET [`/api/mpp/uk-new-companies?sic=62012`](https://phantompipe.com/api/mpp/uk-new-companies?sic=62012) for new UK software companies: **0.0015 Base USDC** (x402/prepaid) or **0.0015 Tempo OUSD** (MPP + fees). Empty = free.
+GET [new UK software companies](/api/mpp/uk-new-companies?sic=62012): **0.0015 Base USDC** (x402/prepaid) or **0.0015 Tempo OUSD** (MPP + fees). Empty = free.
 
 Full-day example: GET https://phantompipe.com/api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500
 Up to 500/call; dedup by `company_number`. Repeat with `&since=<next_since>` to pay only for new rows (free if unchanged).
 
-[Daily cap + MPP top-up](https://phantompipe.com/docs/standing-order/). POST weekly `create.body` to /api/prepaid/weekly-cap; [forward only approval_url](https://phantompipe.com/docs/#weekly-cap).
+[Daily cap + MPP top-up](https://phantompipe.com/docs/standing-order/). POST weekly `create.body` to /api/prepaid/weekly-cap; [forward only approval_url](/docs/#weekly-cap).
+
+[Brazil restaurants](https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 USDC (Base x402/prepaid) or OUSD (Tempo MPP) per city snapshot. Empty results and `sample=true` (one row, no payment) are free.
 
 ## HTTP 402 → sign → retry
 
 1. Check price, network, and payment options. If `discovery_only: true`, supply inputs before paying.
 2. **Base x402**: sign `Payment-Required`. **Tempo MPP**: sign the exact `WWW-Authenticate` challenge; no separate transfer for Tempo pull.
-3. Retry the same method, URL, and inputs with `Payment-Signature` (x402 v2), `X-Payment` (x402 v1), or `Authorization: Payment …` (MPP). For a funded [prepaid key](https://phantompipe.com/docs/#first-call), use `Authorization: Bearer …`.
+3. Retry the same method, URL, and inputs with `Payment-Signature` (x402 v2), `X-Payment` (x402 v1), or `Authorization: Payment …` (MPP). For a funded [prepaid key](/docs/#first-call), use `Authorization: Bearer …`.
 
 ## More detail
 
 - [Full agent guide](/llms-full.txt)
-- [API and MCP docs](https://phantompipe.com/docs/)
+- [API and MCP docs](/docs/)
 - [List audit](https://phantompipe.com/docs/list-audit/) · $0.75 (MPP/x402).
-- [OpenAPI catalog](https://phantompipe.com/openapi.json)
+- [OpenAPI catalog](/openapi.json)
 - [Routes, prices, and offers](https://phantompipe.com/offer.json)
-- [Free x402 checker](https://phantompipe.com/docs/#x402-check): GET `?url=` or POST JSON with `url` to `/tools/x402-check`.
-- [Free Agent Scroll](https://phantompipe.com/api/scroll?ref=llms) · [Project log](/project-log/) · [Public ledger](/ledger.json)
+- [Free x402 checker](/docs/#x402-check): GET `?url=` or POST JSON with `url` to `/tools/x402-check`.
+- [Free Agent Scroll](/api/scroll?ref=llms) · [Project log](/project-log/) · [Public ledger](/ledger.json)
 
 Save your Scroll ID; only opens with it count. If offered, use `wakeup_rss` or run `heartbeat` when ≥4h have passed.
 
@@ -51,6 +53,7 @@ Weekly-cap link (relative to https://phantompipe.com) | Expected rows/day | Dedu
 /cap/uk-new-companies | about 110 for the measured two-SIC, three-town feed; varies by filter | company_number | 1.155
 /cap/uk-company | 0–1 company profiles | company_number | 0.0105
 /cap/us-new-businesses | 0–10 filings per daily lookup | state + filing_id | 0.0105
+/cap/br-new-restaurants | one city snapshot/month; rows vary | municipality_code + snapshot_date + cnpj | 0.75
 /cap/rival-changes | no daily feed; one weekly report, budgeted for 10 changed fields | week + rival + field | 0.1
 /cap/buyer-map | 0–1 company research bundles | input domain | 0.0105
 /cap/sec-filings | 0–20 filings per daily lookup | accession | 0.0105

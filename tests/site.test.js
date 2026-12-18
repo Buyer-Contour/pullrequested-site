@@ -417,6 +417,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { ukCompanyPath, ukCompanyPrice } = await import('../workers/uk-company-profile.mjs');
   const { buyerMapPath, buyerMapPrice } = await import('../workers/buyer-map.mjs');
   const { usBusinessesPath, usBusinessesPrice } = await import('../workers/us-business-query.mjs');
+  const { brRestaurantsPath, brRestaurantsPrice } = await import('../workers/br-restaurant-query.mjs');
   const { walletCheckPath, walletCheckPrice } = await import('../workers/wallet-check.mjs');
   const { payerCheckPath, payerCheckPrice } = await import('../workers/payer-check.mjs');
   const { walletWatchPath, walletWatchPrice } = await import('../workers/wallet-watch.mjs');
@@ -446,6 +447,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', companiesPath],
     ['GET', ukCompanyPath],
     ['GET', usBusinessesPath],
+    ['GET', brRestaurantsPath],
     ['GET', secFilingsPath],
     ['GET', fxRatePath],
     ['GET', ipLookupPath],
@@ -485,6 +487,8 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     { ...paid.payment, amount: usdUnits(ukCompanyPrice), amount_usdc: ukCompanyPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === usBusinessesPath).payment,
     { ...paid.payment, amount: usdUnits(usBusinessesPrice), amount_usdc: usBusinessesPrice });
+  assert.deepEqual(manifest.resources.find(({ path }) => path === brRestaurantsPath).payment,
+    { ...paid.payment, amount: usdUnits(brRestaurantsPrice), amount_usdc: brRestaurantsPrice });
   assert.equal(map.url, offer.pay_per_call.find(({ id }) => id === 'buyer-map').example_url);
   assert.deepEqual(map.payment, { ...paid.payment, amount: usdUnits(buyerMapPrice), amount_usdc: buyerMapPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === walletCheckPath).payment,
@@ -574,7 +578,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.ok(free.every((resource) => !('payment' in resource)));
   for (const product of offer.pay_per_call) {
     const resource = manifest.resources.find(({ path }) => path === new URL(product.url).pathname);
-    const bareDiscovery = [companiesPath, '/api/mpp/rival-changes', '/api/mpp/capybara-exit', '/api/mpp/capybara-tip'];
+    const bareDiscovery = [companiesPath, brRestaurantsPath, '/api/mpp/rival-changes', '/api/mpp/capybara-exit', '/api/mpp/capybara-tip'];
     assert.equal(resource.url, bareDiscovery.includes(resource.path) ? product.url : product.example_url);
   }
 });

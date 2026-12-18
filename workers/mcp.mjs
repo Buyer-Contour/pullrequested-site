@@ -16,6 +16,7 @@ import { quoteServices } from './quote-intake.mjs';
 import { normalizeCompanyNumber, ukCompanyDiscovery, ukCompanyDocs, ukCompanyPath, ukCompanyPrice } from './uk-company-profile.mjs';
 import { companiesPath, companiesPrice, defaultCompanyLimit, maxCompanyLimit, maxSicCodes, parseCompanyQuery } from './uk-company-query.mjs';
 import { usBusinessesDiscovery, usBusinessesDocs, usBusinessesPath, usBusinessesPrice, parseUsBusinessQuery } from './us-business-query.mjs';
+import { brRestaurantsDiscovery, brRestaurantsDocs, brRestaurantsPath, brRestaurantsPrice, parseBrRestaurantQuery } from './br-restaurant-query.mjs';
 import { prepaidOffer, weeklyCapOffer } from './prepaid.mjs';
 import { fieldPrice, rivals, rivalsPath } from './rival-sources.mjs';
 import { validRivalWeek } from './rival-changes.mjs';
@@ -124,6 +125,12 @@ const tools = [
     description: 'Build a URL for recent US business filings from Colorado and New York. Pay 0.0015 per non-empty call with a refundable prepaid Bearer key, Base USDC x402, or Tempo MPP over HTTP. This tool does not fetch results or pay. If the HTTP endpoint returns 503 source_unavailable, you were not charged; honor Retry-After.',
     annotations: readOnly,
     inputSchema: usBusinessesDiscovery.querySchema,
+  },
+  {
+    name: 'get_br_new_restaurants_link',
+    description: 'Build a URL for newly registered restaurants and food businesses in a Brazilian municipality. A non-empty monthly snapshot costs 0.75 via prepaid Bearer, Base USDC x402, or Tempo OUSD MPP. Use sample=true for one free row without payment credentials. This tool does not fetch results or pay.',
+    annotations: readOnly,
+    inputSchema: brRestaurantsDiscovery.querySchema,
   },
   {
     name: 'get_rival_changes_link',
@@ -675,6 +682,23 @@ async function callTool(name, args, siteRequest, takeTrip, referralFor) {
     return toolResult({ url: url.href, method: 'GET', ...payment, docs_url: usBusinessesDocs, empty_results_free: true,
       prepaid: { ...prepaidOffer, sample_query: 'sample=true', sample_requires_top_up: true, sample_once_per: ['buyer_id', 'funding_wallet'] },
       charge_once_per: ['payer', 'normalized_filter', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_br_new_restaurants_link') {
+    const params = new URLSearchParams(args);
+    let query;
+    try { query = parseBrRestaurantQuery(params); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    const url = new URL(brRestaurantsPath, 'https://phantompipe.com');
+    url.search = new URLSearchParams({ city: query.city, state: query.state,
+      ...(params.has('cnae') && { cnae: query.cnae.join(',') }), ...(params.has('since') && { since: query.since }) }).toString();
+    const sample = params.get('sample') === 'true';
+    if (sample) url.searchParams.set('sample', 'true');
+    const payment = sample ? { payment: 'free', max_rows: 1 } : {
+      payment: 'Tempo MPP', amount_ousd: brRestaurantsPrice, alternative_payment: 'Base USDC x402', amount_usdc: brRestaurantsPrice,
+      prepaid: { ...prepaidOffer, amount: brRestaurantsPrice },
+      charge_once_per: ['payer', 'normalized_filter', 'monthly_snapshot'],
+    };
+    return toolResult({ url: url.href, method: 'GET', ...payment, docs_url: brRestaurantsDocs, empty_results_free: true });
   }
   if (name === 'get_buyer_map_link') {
     let query;
