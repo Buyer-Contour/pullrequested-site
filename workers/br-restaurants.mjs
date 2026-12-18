@@ -27,7 +27,7 @@ export async function handleBrRestaurants(request, env) {
   const sample = params.get('sample') === 'true';
   const scope = brRestaurantsPath + ':' + JSON.stringify(query) + ':snapshot:' + snapshotDate;
   return chargeForResult(request, env, {
-    ...terms, scope, sample, free: (result) => result.restaurants.length === 0,
+    ...terms, scope, sample, recoverX402: true, free: (result) => result.restaurants.length === 0,
     result: () => searchBrRestaurants(query, sample),
   });
 }
