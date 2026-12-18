@@ -367,7 +367,7 @@ export async function chargeForResult(request, env, options) {
 
 async function charge(request, env, {
   amount, amountForResult, scope, description, result: suppliedResult, free, source, filter, docsUrl, browserPaywall, discovery,
-  sample = false, supportsSample = false, publicSample = false, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
+  sample = false, supportsSample = false, publicSampleHint, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
   oncePerOrder = false, perPayment = false,
   recoverX402 = false, replaySnapshot, perBlock = false, challengeMetadata,
   allowPrepaid = true, allowCappedPrepaid = false, x402Only = false, checkLookup, prepaidRetry,
@@ -407,7 +407,7 @@ async function charge(request, env, {
     const keyHash = bearer ? await prepaidKeyHash(authorization) : null;
     if (bearer && !allowPrepaid && (!allowCappedPrepaid || !keyHash)) return fail('unsupported_payment_rail', 400);
     if (bearer && !keyHash) return fail('invalid_prepaid_key', 401);
-    const freeSample = sample && publicSample;
+    const freeSample = sample && !!publicSampleHint;
     if (freeSample && (authorization !== null || baseProof)) return fail('sample_does_not_accept_payment', 400);
     if (sample && !freeSample && !keyHash) return fail('sample_requires_prepaid_key', 401);
     if (bearer && prepaidRetry?.originalId) {
@@ -599,8 +599,7 @@ async function charge(request, env, {
       if (!saved.ok) return fail('company_lookup_unavailable', 503, sourceAt);
     }
     const prepaid = { ...prepaidSteps, amount, ...(supportsSample && {
-      sample: publicSample ? { query: 'sample=true', requires_credited_top_up: false, max_rows: 1,
-        next_step: 'Add sample=true without payment credentials for a free one-row sample.' }
+      sample: publicSampleHint ? { query: 'sample=true', requires_credited_top_up: false, max_rows: 1, next_step: publicSampleHint }
         : { query: 'sample=true', requires_credited_top_up: true, once_per: ['buyer_id', 'funding_wallet'],
         next_step: 'After a credited top-up, add sample=true to the lookup URL for one free non-empty sample of up to 10 rows.' },
     }) };

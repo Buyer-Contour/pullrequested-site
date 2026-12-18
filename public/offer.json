@@ -297,7 +297,7 @@
       "id": "br-new-restaurants",
       "operator_quote": {"line":"Expected rows/day: one city snapshot/month; rows vary; dedup: municipality_code + snapshot_date + cnpj; weekly hard cap: 0.75 USDC; https://phantompipe.com/cap/br-new-restaurants","expected_rows_per_day":"one city snapshot/month; rows vary","dedup_key":"municipality_code + snapshot_date + cnpj","weekly_hard_cap_usdc":"0.75","daily_cap_usdc":"0.75","weekly_cap_url":"https://phantompipe.com/cap/br-new-restaurants"},
       "name": "New Brazilian restaurants and food businesses",
-      "description": "Buy recent active, incorporated food-business registrations from the monthly Receita Federal CNPJ snapshot for one Brazilian municipality. A free one-row sample is available; empty results are free. Registration is not proof of an opening.",
+      "description": "Buy recent active, incorporated food-business registrations from the monthly Receita Federal CNPJ snapshot for one Brazilian municipality. A free one-row sample is available only for Cotia, SP; empty results are free. Registration is not proof of an opening.",
       "method": "GET",
       "url": "https://phantompipe.com/api/mpp/br-new-restaurants",
       "docs_url": "https://phantompipe.com/docs/#br-new-restaurants",

@@ -6,7 +6,8 @@ import { chargeForResult, failure } from './pay-per-call.mjs';
 const fail = (error, status, headers) => failure(error, status, null, headers, brRestaurantsSource);
 const terms = {
   amount: brRestaurantsPrice, description: brRestaurantsDescription, source: brRestaurantsSource,
-  docsUrl: brRestaurantsDocs, supportsSample: true, publicSample: true, discovery: brRestaurantsDiscovery,
+  docsUrl: brRestaurantsDocs, supportsSample: true, discovery: brRestaurantsDiscovery,
+  publicSampleHint: 'Use ?city=Cotia&state=SP&sample=true without payment credentials for the free one-row Cotia sample.',
 };
 
 export async function handleBrRestaurants(request, env) {

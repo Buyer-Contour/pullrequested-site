@@ -235,6 +235,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const brSample = (await call('get_br_new_restaurants_link', { city: 'Cotia', sample: 'true' })).structuredContent;
   assert.equal(new URL(brSample.url).searchParams.get('sample'), 'true');
   assert.equal(brSample.payment, 'free');
+  assert.equal((await call('get_br_new_restaurants_link', { city: 'Sao Paulo', state: 'SP', sample: 'true' })).isError, true);
   assert.equal((await call('get_br_new_restaurants_link', { city: 'Bom Jesus' })).isError, true);
   const rivalLink = (await call('get_rival_changes_link', { week: '2026-W49', rivals: 'infinite-objects,botto' }))
     .structuredContent;

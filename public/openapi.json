@@ -4356,7 +4356,7 @@
         "x-operator-quote": {"line":"Expected rows/day: one city snapshot/month; rows vary; dedup: municipality_code + snapshot_date + cnpj; weekly hard cap: 0.75 USDC; https://phantompipe.com/cap/br-new-restaurants","expected_rows_per_day":"one city snapshot/month; rows vary","dedup_key":"municipality_code + snapshot_date + cnpj","weekly_hard_cap_usdc":"0.75","daily_cap_usdc":"0.75","weekly_cap_url":"https://phantompipe.com/cap/br-new-restaurants"},
         "operationId": "getBrNewRestaurants",
         "summary": "Find newly registered restaurants and food businesses in Brazil",
-        "description": "Returns recent active, incorporated food-business registrations in one municipality from the monthly Receita Federal CNPJ snapshot. Registration is not proof of a new opening. A non-empty result costs 0.75 Base USDC (x402 or prepaid) or 0.75 Tempo OUSD (MPP). Empty results and one-row samples are free. A bare GET is discovery only; supply a city before paying.",
+        "description": "Returns recent active, incorporated food-business registrations in one municipality from the monthly Receita Federal CNPJ snapshot. Registration is not proof of a new opening. A non-empty result costs 0.75 Base USDC (x402 or prepaid) or 0.75 Tempo OUSD (MPP). Empty results and the one-row Cotia, SP sample are free. A bare GET is discovery only; supply a city before paying.",
         "x-example-url": "https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&state=SP",
         "security": [
           {},
@@ -4468,7 +4468,7 @@
           {
             "name": "sample",
             "in": "query",
-            "description": "Return at most one row for free, without payment credentials.",
+            "description": "Return at most one row for free, without payment credentials, only for Cotia, SP (Receita code 6361). Other municipalities return HTTP 400 when sample=true.",
             "schema": {
               "type": "string",
               "enum": [
@@ -4479,7 +4479,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Purchased city snapshot, free one-row sample, or free empty result.",
+            "description": "Purchased city snapshot, free one-row Cotia sample, or free empty result.",
             "headers": {
               "Payment-Receipt": {
                 "description": "Tempo MPP receipt.",

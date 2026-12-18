@@ -27,7 +27,7 @@ Up to 500/call; dedup by `company_number`. Repeat with `&since=<next_since>` to 
 
 [Daily cap + MPP top-up](https://phantompipe.com/docs/standing-order/). POST weekly `create.body` to /api/prepaid/weekly-cap; [forward only approval_url](/docs/#weekly-cap).
 
-[Brazil restaurants](https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 USDC (Base x402/prepaid) or OUSD (Tempo MPP) per city snapshot. Empty results and `sample=true` (one row, no payment) are free.
+[Brazil restaurants](https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 USDC (Base x402/prepaid) or OUSD (Tempo MPP) per city snapshot. Empty results and the Cotia-only one-row `sample=true` are free.
 
 ## HTTP 402 → sign → retry
 
