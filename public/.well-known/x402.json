@@ -6,6 +6,7 @@
     "us-new-businesses": "https://phantompipe.com/api/mpp/us-new-businesses?docs_example=us-new-businesses",
     "br-new-restaurants": "https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&state=SP&docs_example=br-new-restaurants",
     "funded-jobs": "https://phantompipe.com/api/mpp/funded-jobs?docs_example=funded-jobs",
+    "business-reachability": "https://phantompipe.com/api/mpp/business-reachability?domain=futuresgrove.co.uk&docs_example=business-reachability",
     "rival-changes": "https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects&docs_example=rival-changes",
     "buyer-map": "https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com&docs_example=buyer-map",
     "sec-filings": "https://phantompipe.com/api/mpp/sec-filings?ticker=AAPL&docs_example=sec-filings",
@@ -97,6 +98,21 @@
         "payTo": "0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765",
         "amount": "750000",
         "amount_usdc": "0.75"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/mpp/business-reachability",
+      "url": "https://phantompipe.com/api/mpp/business-reachability?domain=futuresgrove.co.uk",
+      "description": "Check one business by domain or name and location for public trading evidence, live website, business email and phone. A bare path returns discovery-only 402.",
+      "mimeType": "application/json",
+      "payment": {
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "payTo": "0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765",
+        "amount": "17500",
+        "amount_usdc": "0.0175"
       }
     },
     {

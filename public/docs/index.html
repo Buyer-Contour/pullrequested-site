@@ -195,6 +195,19 @@ curl -i 'https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&amp;state
         <p>The result includes the snapshot date and source, municipality name, UF and code, normalized filters, and a row count. Rows are newest first, with CNPJ, legal and trade names, primary CNAE, activity start date, neighborhood, and optional literal name cues such as <code>pizza</code>. A cue is not a verified menu. <a href="/api/health/acceptance?route=br-new-restaurants">Acceptance contract</a>.</p>
       </section>
 
+      <section class="notes-section notes-prose" aria-labelledby="business-reachability">
+        <p class="eyebrow">Pay per call</p>
+        <h2 id="business-reachability">Check if one business appears to be trading.</h2>
+        <p>Supply a public <code>domain</code> by itself, or <code>name</code> with <code>city</code>, <code>country</code>, or both. A bare GET returns a discovery-only 402: add inputs before signing.</p>
+        <pre><code>curl -i 'https://phantompipe.com/api/mpp/business-reachability?domain=futuresgrove.co.uk'
+curl -iG 'https://phantompipe.com/api/mpp/business-reachability' \
+  --data-urlencode 'name=Futures Grove Ltd' --data-urlencode 'city=London'</code></pre>
+        <p>Pay <strong>0.0175 USDC</strong> on Base x402 or <strong>0.0175 OUSD</strong> on Tempo MPP per check, regardless of verdict. Retry the same URL with one payment credential. This route does not accept prepaid keys.</p>
+        <p>Get <code>trading</code>, <code>pre_launch</code>, <code>not_found</code>, or <code>ambiguous</code>, plus the live website and publicly listed business email or phone where found. Each field has its own evidence links and notes. We do not call or email businesses, test delivery, or treat a registration as evidence of trading. A <code>not_found</code> result does not mean the business is closed.</p>
+        <p>Benchmark: 7 of 7 hand-checked trading businesses found with the correct website, and 0 of the other 13 reported as trading, on a 20-company UK incorporation sample. This was a small, deliberately mixed sample, not a general accuracy estimate. Measured upstream cost was $0.011623 per check; the price adds 50% and rounds up.</p>
+        <p>Use <code>get_business_reachability_link</code> in MCP to build the URL. <a href="/api/health/acceptance?route=business-reachability">Acceptance contract</a>.</p>
+      </section>
+
       <section class="notes-section notes-prose" aria-labelledby="funded-jobs">
         <p class="eyebrow">Pay per call</p>
         <h2 id="funded-jobs">Count funded jobs across agent marketplaces.</h2>
@@ -629,6 +642,7 @@ mcp_post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_ri
           <li><code>get_us_new_businesses_link</code>: build a <a href="#us-new-businesses">US filings URL</a> with optional <code>state</code>, <code>days</code>, <code>entity_type</code> and <code>keyword</code> strings. This tool does not fetch filings or collect payment.</li>
           <li><code>get_br_new_restaurants_link</code>: build a <a href="#br-new-restaurants">Brazilian municipality snapshot URL</a>. Supply <code>city</code> and optionally <code>state</code>, <code>cnae</code>, <code>since</code>, or <code>sample</code> as strings. Fetch or pay over HTTP, outside MCP.</li>
           <li><code>get_funded_jobs_link</code>: get the <a href="#funded-jobs">funded-jobs</a> links for the paid latest counts and free weekly snapshot. No inputs; fetch or pay over HTTP.</li>
+          <li><code>get_business_reachability_link</code>: build a <a href="#business-reachability">single-business reachability URL</a> by domain or name and location. Check or pay over HTTP.</li>
           <li><code>get_buyer_map_link</code>: supply a company <code>domain</code> and optionally <code>sample</code> as the string <code>true</code> to build a <a href="#buyer-map">buyer-map URL</a>. Fetch the report or pay over HTTP, outside MCP.</li>
           <li><code>get_wallet_check_link</code>: supply a Base <code>address</code> to build a <a href="#wallet-check">wallet-check URL</a>. Fetch the snapshot or pay over HTTP, outside MCP.</li>
           <li><code>get_payer_check_link</code>: supply a Base <code>address</code> and optional <code>ua</code> to build a <a href="#payer-check">payer-check URL</a>. Look up the result and pay over HTTP, outside MCP.</li>
@@ -674,6 +688,7 @@ mcp_post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_ri
           <li><a href="https://phantompipe.com/api/mpp/uk-company?number=00445790&amp;docs_example=uk-company">uk-company</a></li>
           <li><a href="https://phantompipe.com/api/mpp/us-new-businesses?docs_example=us-new-businesses">us-new-businesses</a></li>
           <li><a href="https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&amp;state=SP&amp;docs_example=br-new-restaurants">br-new-restaurants</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/business-reachability?domain=futuresgrove.co.uk&amp;docs_example=business-reachability">business-reachability</a></li>
           <li><a href="https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects&amp;docs_example=rival-changes">rival-changes</a></li>
           <li><a href="https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com&amp;docs_example=buyer-map">buyer-map</a></li>
           <li><a href="https://phantompipe.com/api/mpp/sec-filings?ticker=AAPL&amp;docs_example=sec-filings">sec-filings</a></li>

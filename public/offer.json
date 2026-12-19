@@ -320,6 +320,22 @@
       "charge_once_per": ["payer", "normalized_filter", "monthly_snapshot"]
     },
     {
+      "id": "business-reachability",
+      "name": "Business reachability check",
+      "description": "Check one business by domain or name and location for public trading evidence, live website, business email and phone. Includes evidence links and distinguishes pre-launch and uncertain matches.",
+      "method": "GET",
+      "url": "https://phantompipe.com/api/mpp/business-reachability",
+      "docs_url": "https://phantompipe.com/docs/#business-reachability",
+      "example_url": "https://phantompipe.com/api/mpp/business-reachability?domain=futuresgrove.co.uk",
+      "docs_example_url": "https://phantompipe.com/api/mpp/business-reachability?domain=futuresgrove.co.uk&docs_example=business-reachability",
+      "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=business-reachability",
+      "weekly_cap": null,
+      "discovery": "A bare GET returns a discovery-only 402. Supply domain or name with city and/or country before requesting a payable challenge.",
+      "data_source": "Public business websites, Companies House, and web search",
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.0175" },
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.0175" }
+    },
+    {
       "id": "funded-jobs",
       "name": "Funded jobs by agent marketplace",
       "description": "The latest timestamped count of open listings versus funded jobs across nine agent marketplaces. An advertised price is not proof of funding. Unknown counts include the reason and evidence URL.",

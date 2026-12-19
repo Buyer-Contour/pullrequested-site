@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Challenge } from 'mppx';
+import { validateDiscoveryExtension } from '@x402/extensions/bazaar';
+import site from '../workers/site.mjs';
+import { businessReachabilityDiscovery, businessReachabilityPath, businessReachabilityPrice } from '../workers/business-reachability.mjs';
+import { checkBusinessReachability, parseReachability, reachabilityCost } from '../workers/business-reachability-sources.mjs';
+import { probePaidRoute } from '../workers/pay-per-call.mjs';
+
+const origin = 'https://phantompipe.com';
+const url = origin + businessReachabilityPath;
+const env = {
+  MPP_PAY_TO: '0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765', MPP_NETWORK: 'tempo',
+  MPP_SECRET_KEY: 'local-fixture-signing-secret-not-for-production', BASE_SETTLER_PRIVATE_KEY: 'local-presence-fixture',
+  PAYMENTS_STATE: { getByName: () => ({}) },
+};
+const registrySearch = 'https://find-and-update.company-information.service.gov.uk/search/companies';
+const registry = 'https://find-and-update.company-information.service.gov.uk/company/12345678';
+const home = 'https://exampleworkshop.com/';
+const html = (body, status = 200) => new Response(body, { status, headers: { 'Content-Type': 'text/html' } });
+const fixtureSite = '<title>Example Workshop</title><p>Book a consultation</p><a href="/contact">Contact</a>';
+
+test('reachability validates one query shape and rejects nonpublic domains', () => {
+  assert.equal(parseReachability(new URLSearchParams()), null);
+  assert.deepEqual(parseReachability({ domain: ' EXAMPLEWORKSHOP.COM ' }), { domain: 'exampleworkshop.com' });
+  assert.deepEqual(parseReachability({ country: 'GB', name: 'Example  Workshop' }), { name: 'Example Workshop', country: 'GB' });
+  for (const params of ['domain=127.1', 'domain=api.localhost', 'domain=user%40example.com', 'domain=a.com%2F',
+    'domain=a.com%3A443', 'domain=a.com&city=London', 'name=No+Place', 'city=London', 'domain=a.com&domain=b.com']) {
+    assert.throws(() => parseReachability(new URLSearchParams(params)), undefined, params);
+  }
+});
+
+test('name lookup corroborates registration and extracts first-party contacts without buying a search', async () => {
+  const { result, usage } = await checkBusinessReachability({ name: 'Example Workshop Ltd', city: 'London' }, {
+    fetcher: async (input) => {
+      if (input.startsWith(registrySearch)) return html('<li class="type-company"><h3><a href="/company/12345678">Example Workshop Ltd</a></h3><p>Incorporated today</p><p>1 Work Road, London, W1W 5PF</p></li>');
+      if (input === home) return html(fixtureSite);
+      if (input === home + 'contact') return html('Company No. 12345678 <a href="mailto:desk@exampleworkshop.com">Email</a> <a href="tel:+44 20 7000 0000">Call</a>');
+      assert.notEqual(input, 'https://api.anthropic.com/v1/messages');
+      return html('', 404);
+    },
+  });
+  assert.equal(result.verdict, 'trading');
+  assert.equal(result.website, home);
+  assert.equal(result.email, 'desk@exampleworkshop.com');
+  assert.equal(result.phone, '+442070000000');
+  assert.equal(result.evidence.email[0].url, home + 'contact');
+  assert.equal(result.evidence.phone[0].url, home + 'contact');
+  assert.ok(result.evidence.verdict.some(({ url }) => url === registry));
+  assert.equal(reachabilityCost(usage), 0);
+});
+
+test('pre-launch wins over commercial copy and parked or unsafe redirected sites are not matches', async () => {
+  const query = { domain: 'exampleworkshop.com' };
+  const answer = async (fetcher) => (await checkBusinessReachability(query, { fetcher })).result;
+  const preLaunch = await answer(async () => html('<title>Example Workshop</title><p>Launching soon</p><p>Book a consultation</p>'));
+  assert.equal(preLaunch.verdict, 'pre_launch');
+  assert.match(preLaunch.evidence.verdict[0].note, /Launching soon/);
+  assert.equal((await answer(async () => html('<title>Domain for sale</title><p>Buy this domain</p>'))).verdict, 'not_found');
+  let requests = 0;
+  const redirected = await answer(async (input) => {
+    requests++;
+    assert.equal(input, home);
+    return new Response(null, { status: 302, headers: { Location: 'http://192.168.0.1/' } });
+  });
+  assert.equal(redirected.verdict, 'not_found');
+  assert.equal(requests, 1);
+});
+
+test('fallback meters web search and does not copy a model-suggested contact or an uncorroborated site', async () => {
+  const { result, usage } = await checkBusinessReachability({ name: 'Example Workshop', city: 'London' }, {
+    key: 'fake-key',
+    fetcher: async (input, init) => {
+      if (input === 'https://api.anthropic.com/v1/messages') {
+        assert.equal(JSON.parse(init.body).tools[0].max_uses, 1);
+        return Response.json({
+          content: [{ type: 'web_search_tool_result', content: [] },
+            { type: 'text', text: 'https://unrelated.com/\nmade-up@unrelated.com' }],
+          usage: { input_tokens: 200, output_tokens: 20, server_tool_use: { web_search_requests: 1 } },
+        });
+      }
+      if (input === 'https://unrelated.com/') return html('<title>Other Business</title><p>Book a consultation in London</p>');
+      return html('', 404);
+    },
+  });
+  assert.equal(result.verdict, 'not_found');
+  assert.equal(result.email, null);
+  assert.equal(result.website, null);
+  assert.equal(reachabilityCost(usage), 0.0103);
+});
+
+test('bare lookup is dual-rail Bazaar discovery only; unsupported credentials cannot run a lookup', async () => {
+  const response = await site.fetch(new Request(url), env);
+  assert.equal(response.status, 402);
+  assert.equal(Challenge.fromResponse(response).request.amount, '17500');
+  const base = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+  assert.equal(base.accepts[0].amount, '17500');
+  assert.equal(validateDiscoveryExtension(base.extensions.bazaar).valid, true);
+  const body = await response.json();
+  assert.equal(body.discovery_only, true);
+  assert.equal(body.amount_usd, businessReachabilityPrice);
+  assert.equal(body.payment_options.prepaid, null);
+  assert.deepEqual(body.input_schema, businessReachabilityDiscovery.querySchema);
+  assert.equal((await site.fetch(new Request(url, { headers: { 'Payment-Signature': 'no-input' } }), env)).status, 400);
+  assert.equal((await site.fetch(new Request(url + '?domain=exampleworkshop.com', { headers: { Authorization: 'Bearer not-allowed' } }), env)).status, 400);
+  assert.equal((await site.fetch(new Request(url + '?name=Example'), env)).status, 400);
+});
+
+test('populated lookup prepares a payable result and the example acceptance contract', async (t) => {
+  const example = url + '?domain=' + businessReachabilityDiscovery.queryParams.domain;
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    assert.equal(input, 'https://futuresgrove.co.uk/');
+    return html('<title>Futures Grove</title><p>Work with us</p><a href="mailto:info@futuresgrove.co.uk">Contact</a>');
+  });
+  const { response, result } = await probePaidRoute((request) => site.fetch(request, env), example, 'GET');
+  assert.equal(response.status, 402);
+  assert.equal((await response.json()).discovery_only, undefined);
+  assert.equal(result.verdict, 'trading');
+  assert.equal(result.email, 'info@futuresgrove.co.uk');
+  const contract = (await (await site.fetch(new Request(origin + '/api/health/acceptance?route=business-reachability'), env)).json());
+  assert.equal(contract.discovery.http_status, 402);
+  assert.equal(contract.paid.example_response.email, result.email);
+});

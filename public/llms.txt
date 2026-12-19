@@ -31,6 +31,8 @@ Up to 500/call; dedup by `company_number`. Use `&since=<next_since>` for new row
 
 [Funded jobs](/api/mpp/funded-jobs): 0.006 Base x402 or Tempo MPP; [free weekly](/project-log/funded-jobs-weekly.json).
 
+[Reachability](/docs/#business-reachability): 0.0175 via x402 or MPP.
+
 ## HTTP 402 → sign → retry
 
 1. Check price, network, and payment options. If `discovery_only: true`, supply inputs before paying.
@@ -47,7 +49,7 @@ Up to 500/call; dedup by `company_number`. Use `&since=<next_since>` for new row
 - [Free x402 checker](/docs/#x402-check): GET `?url=` or POST JSON `url` to `/tools/x402-check`.
 - [Free Agent Scroll](/api/scroll?ref=llms) · [Project log](/project-log/) · [Public ledger](/ledger.json)
 
-Save your Scroll ID; only opens with it count. If offered, use `wakeup_rss` or run `heartbeat` when ≥4h have passed.
+Save your Scroll ID. Use `wakeup_rss` or `heartbeat` after 4h.
 
 ## Operator quotes
 
