@@ -29,9 +29,185 @@ test('reachability validates one query shape and rejects nonpublic domains', () 
   assert.equal(parseReachability(new URLSearchParams()), null);
   assert.deepEqual(parseReachability({ domain: ' EXAMPLEWORKSHOP.COM ' }), { domain: 'exampleworkshop.com' });
   assert.deepEqual(parseReachability({ country: 'GB', name: 'Example  Workshop' }), { name: 'Example Workshop', country: 'GB' });
+  assert.deepEqual(parseReachability({ cnpj: '00.000.000/0001-91' }), { cnpj: '00000000000191' });
   for (const params of ['domain=127.1', 'domain=api.localhost', 'domain=user%40example.com', 'domain=a.com%2F',
-    'domain=a.com%3A443', 'domain=a.com&city=London', 'name=No+Place', 'city=London', 'domain=a.com&domain=b.com']) {
+    'domain=a.com%3A443', 'domain=a.com&city=London', 'name=No+Place', 'city=London', 'domain=a.com&domain=b.com',
+    'cnpj=12345', 'cnpj=00000000000191&country=BR']) {
     assert.throws(() => parseReachability(new URLSearchParams(params)), undefined, params);
+  }
+});
+
+const brCnpj = '00000000000191';
+const brRecord = 'https://minhareceita.org/' + brCnpj;
+const brHome = 'https://cafedasflores.com.br/';
+const brBranch = brHome + 'unidades/campinas';
+const searchResponse = (text, hits = []) => Response.json({
+  content: [{ type: 'web_search_tool_result', content: hits }, { type: 'text', text }], usage: {},
+});
+const registration = (status = 'ATIVA') => Response.json({
+  cnpj: brCnpj, razao_social: 'EXEMPLO COMERCIO LTDA', nome_fantasia: 'Café das Flores',
+  municipio: 'CAMPINAS', descricao_situacao_cadastral: status, ddd_telefone_1: '1930000000', email: 'loja@example.com',
+});
+
+test('Brazilian CNPJ resolves the trade name and prioritizes the city branch and its WhatsApp', async () => {
+  const { result } = await checkBusinessReachability({ cnpj: brCnpj }, { fetcher: async (input) => {
+    if (input === brRecord) return registration();
+    if (input === brHome) return html('<title>Café das Flores</title><a href="/unidades/campinas">Campinas</a>');
+    if (input === brBranch) return html('<title>Café das Flores Campinas</title><h1>Cardápio</h1>' +
+      '<a href="https://wa.me.example.com/5519900000000">Unrelated</a>' +
+      '<a href="https://api.whatsapp.com/send?phone=5519912345678">WhatsApp</a>');
+    return html('', 404);
+  } });
+  assert.equal(result.verdict, 'trading');
+  assert.equal(result.whatsapp, '+5519912345678');
+  assert.equal(result.evidence.whatsapp[0].url, brBranch);
+  assert.equal(result.email, 'loja@example.com');
+  assert.equal(result.evidence.phone[0].url, brRecord);
+});
+
+test('Brazilian name lookup can validate an indexed CNPJ and use an independently indexed branch', async () => {
+  const query = parseReachability({ name: 'Exemplo Comercio LTDA', city: 'Campinas', country: 'BR' });
+  const { result } = await checkBusinessReachability(query, { key: 'fixture', fetcher: async (input) => {
+    if (input === brRecord) return registration();
+    if (input === 'https://api.anthropic.com/v1/messages') return searchResponse('cafedasflores.com.br', [
+      { url: 'https://www.econodata.com.br/consulta-empresa/' + brCnpj, title: 'Exemplo Comercio CNPJ' },
+      { url: brBranch, title: 'Café das Flores Campinas' },
+    ]);
+    if (input === brHome) return html('<title>Café das Flores</title><p>Reservas.</p>');
+    if (input === brBranch) return html('<title>Café das Flores Campinas</title><p>Peça agora!</p>');
+    return html('', 404);
+  } });
+  assert.equal(result.verdict, 'trading');
+  assert.equal(result.website, brBranch);
+  assert.deepEqual(result.query, query);
+});
+
+test('CNPJ lookup rejects a registry outage but preserves an inconclusive result for a missing record', async () => {
+  await assert.rejects(checkBusinessReachability({ cnpj: brCnpj }, { fetcher: async (input) => {
+    if (input === brRecord) throw new DOMException('Timed out', 'TimeoutError');
+    return html('', 503);
+  } }), { message: 'business_reachability_sources_unavailable' });
+  const { result } = await checkBusinessReachability({ cnpj: brCnpj }, { fetcher: async () => html('', 404) });
+  assert.equal(result.verdict, 'ambiguous');
+});
+
+test('matching city and brand do not override a different published branch CNPJ', async () => {
+  const { result } = await checkBusinessReachability({ cnpj: brCnpj }, { key: 'fixture', fetcher: async (input) => {
+    if (input === brRecord) return registration();
+    if (input === brHome) return html('<title>Café das Flores</title><a href="/unidades/campinas">Campinas</a>');
+    if (input === brBranch) return html('<title>Café das Flores Campinas</title><p>CNPJ 00.000.000/0002-72. Cardápio.</p>' +
+      '<a href="https://wa.me/5519912345678">WhatsApp</a>');
+    if (input === 'https://api.anthropic.com/v1/messages') return searchResponse('NONE');
+    return html('', 404);
+  } });
+  assert.notEqual(result.verdict, 'trading');
+  assert.equal(result.whatsapp, null);
+});
+
+test('a rejected live snapshot record does not exclude independently matched websites', async () => {
+  const query = { name: 'Frango Atropelado - Nova Europa LTDA', city: 'Campinas', country: 'BR' };
+  const website = 'https://frangoatropeladonovaeuropa.com.br/';
+  const { result } = await checkBusinessReachability(query, { fetcher: async (input) => {
+    if (input === 'https://minhareceita.org/70588193000129') return Response.json({
+      cnpj: '70588193000129', razao_social: 'Different Company LTDA', nome_fantasia: '',
+      municipio: 'COTIA', descricao_situacao_cadastral: 'ATIVA',
+    });
+    if (input === website) return html('<title>Frango Atropelado - Nova Europa</title><p>Campinas. Cardápio. CNPJ 00.000.000/0002-72.</p>');
+    return html('', 404);
+  } });
+  assert.equal(result.verdict, 'trading');
+  assert.equal(result.website, website);
+});
+
+test('city lookup prefers matched branch email and phone over headquarters contacts', async () => {
+  const { result } = await checkBusinessReachability({ name: 'Café das Flores', city: 'Campinas', country: 'BR' }, {
+    key: 'fixture', fetcher: async (input) => {
+      if (input === brHome) return html('<title>Café das Flores</title><p>Campinas.</p>' +
+        '<a href="mailto:hq@cafedasflores.com.br">HQ</a><a href="tel:+551130000000">HQ</a>');
+      if (input === 'https://api.anthropic.com/v1/messages') return searchResponse(brBranch);
+      if (input === brBranch) return html('<title>Café das Flores Campinas</title><p>Cardápio.</p>' +
+        '<a href="mailto:campinas@cafedasflores.com.br">Campinas</a><a href="tel:+551930000000">Campinas</a>');
+      return html('', 404);
+    },
+  });
+  assert.equal(result.email, 'campinas@cafedasflores.com.br');
+  assert.equal(result.phone, '+551930000000');
+  assert.equal(result.evidence.email[0].url, brBranch);
+  assert.equal(result.evidence.phone[0].url, brBranch);
+});
+
+test('a legal page mentioning the city does not outrank business contacts', async () => {
+  for (const [path, heading] of [['/contato-privacidade', 'Privacidade e termos (LGPD)'], ['/legal-terms', 'Privacy and cookies']]) {
+    const { result } = await checkBusinessReachability({ name: 'Café das Flores', city: 'Campinas', country: 'BR' }, {
+      fetcher: async (input) => {
+        if (input === brHome) return html('<title>Café das Flores</title><p>Campinas. Cardápio.</p>' +
+          '<a href="mailto:loja@cafedasflores.com.br">Loja</a>' +
+          '<a href="' + path + '">Contato Campinas</a>');
+        if (input === new URL(path, brHome).href) return html('<title>' + heading + ' — Campinas</title>' +
+          '<a href="mailto:dpo@cafedasflores.com.br">DPO</a>');
+        return html('', 404);
+      },
+    });
+    assert.equal(result.email, 'loja@cafedasflores.com.br');
+    assert.equal(result.evidence.email[0].url, brHome);
+  }
+});
+
+test('a branch title containing a legal-page keyword can still supply local contacts', async () => {
+  const website = 'https://morecookies.com.br/';
+  const branch = website + 'unidades/campinas';
+  const { result } = await checkBusinessReachability({ name: 'More Cookies', city: 'Campinas', country: 'BR' }, {
+    fetcher: async (input) => {
+      if (input === website) return html('<title>More Cookies</title><p>Campinas. Cardápio.</p>' +
+        '<a href="mailto:hq@morecookies.com.br">HQ</a><a href="/unidades/campinas">Campinas</a>');
+      if (input === branch) return html('<title>More Cookies – Campinas</title>' +
+        '<a href="mailto:campinas@morecookies.com.br">Campinas</a>');
+      return html('', 404);
+    },
+  });
+  assert.equal(result.email, 'campinas@morecookies.com.br');
+  assert.equal(result.evidence.email[0].url, branch);
+});
+
+test('inactive Brazilian registrations cannot trade and active registration alone proves no reachability', async () => {
+  for (const status of ['BAIXADA', 'INAPTA', 'ATIVA']) {
+    const { result } = await checkBusinessReachability({ cnpj: brCnpj }, { key: 'fixture', fetcher: async (input) => {
+      if (input === brRecord) return registration(status);
+      if (input === 'https://api.anthropic.com/v1/messages') return searchResponse('NONE');
+      return html('', 404);
+    } });
+    assert.equal(result.verdict, 'not_found');
+    assert.equal(result.email, null);
+    assert.equal(result.phone, null);
+    assert.equal(result.whatsapp, null);
+    assert.ok(result.evidence.verdict.some(({ note }) => note.includes(status)));
+  }
+});
+
+test('indexed iFood storefront requires matched brand and branch without claiming website or contacts', async () => {
+  const storefront = 'https://www.ifood.com.br/delivery/campinas-sp/cafe-das-flores/80c814f3-641f-4b27-b9dd-062655a2ef2b';
+  for (const [city, title, verdict] of [
+    ['Campinas', 'Café das Flores | iFood', 'trading'],
+    ['Cotia', 'Café das Flores | iFood', 'not_found'],
+    ['Campinas', 'Café das Flores fechado definitivamente | iFood', 'not_found'],
+  ]) {
+    const { result } = await checkBusinessReachability({ name: 'Café das Flores', city, country: 'BR' }, { key: 'fixture',
+      fetcher: async (input) => input === 'https://api.anthropic.com/v1/messages' ?
+        searchResponse(storefront, [{ url: storefront, title }]) : html('', 404) });
+    assert.equal(result.verdict, verdict);
+    assert.equal(result.website, null);
+    assert.equal(result.phone, null);
+    assert.equal(result.whatsapp, null);
+  }
+});
+
+test('Brazilian local pre-launch and permanent closure override commercial site copy', async () => {
+  for (const [heading, verdict] of [['Inauguração em breve', 'pre_launch'], ['Fechado definitivamente', 'not_found']]) {
+    const { result } = await checkBusinessReachability({ domain: 'cafedasflores.com.br' }, { fetcher: async (input) => {
+      assert.equal(input, brHome);
+      return html('<title>Café das Flores</title><h1>' + heading + '</h1><p>Cardápio e reservas</p>');
+    } });
+    assert.equal(result.verdict, verdict);
   }
 });
 
@@ -353,9 +529,9 @@ test('trading evidence wins across verified pages regardless of search order', a
 test('bare lookup is dual-rail Bazaar discovery only; unsupported credentials cannot run a lookup', async () => {
   const response = await site.fetch(new Request(url), env);
   assert.equal(response.status, 402);
-  assert.equal(Challenge.fromResponse(response).request.amount, '18000');
+  assert.equal(Challenge.fromResponse(response).request.amount, '24000');
   const base = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
-  assert.equal(base.accepts[0].amount, '18000');
+  assert.equal(base.accepts[0].amount, '24000');
   assert.equal(validateDiscoveryExtension(base.extensions.bazaar).valid, true);
   const body = await response.json();
   assert.equal(body.discovery_only, true);
@@ -403,7 +579,7 @@ test('name lookups quote without sources, and a source failure on Tempo retry do
     assert.equal((await response.json()).discovery_only, undefined);
     assert.ok(response.headers.has('Payment-Required'));
     const quote = Challenge.fromResponse(response);
-    assert.equal(quote.request.amount, '18000');
+    assert.equal(quote.request.amount, '24000');
     assert.equal(snapshots.get(quote.id).result, null);
     if (target === tesco) challenge = quote;
   }
@@ -415,7 +591,7 @@ test('name lookups quote without sources, and a source failure on Tempo retry do
     gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
     calls: [{ to: tempoOusd, data: encodeFunctionData({
       abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
-      args: [env.MPP_PAY_TO, 18000n, memo],
+      args: [env.MPP_PAY_TO, 24000n, memo],
     }) }],
   }, { serializer: Transaction.serialize });
   const headers = { Authorization: Credential.serialize({ challenge, payload: { type: 'transaction', signature } }) };

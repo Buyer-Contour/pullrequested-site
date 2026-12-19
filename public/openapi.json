@@ -72,16 +72,17 @@
       "get": {
         "operationId": "getBusinessReachability",
         "summary": "Check if one business appears to be trading and how to reach it",
-        "description": "Supply a public domain alone, or a business name with city and/or country. Returns a trading, pre_launch, not_found or ambiguous verdict with a live website, publicly listed email and phone where available, and per-field evidence. Results are not proof of live operations or contact delivery. A bare GET is discovery-only; retry the same populated GET with a single payment credential.",
+        "description": "Supply a public domain or Brazilian CNPJ alone, or a business name with city and/or country. Use country=BR for Brazilian businesses. Returns a trading, pre_launch, not_found or ambiguous verdict, website and public email, phone and WhatsApp where available, with per-field evidence. CNPJ registration alone is not trading evidence. Results do not guarantee operations or contact delivery. A bare GET is discovery-only; retry the same populated GET with one payment credential.",
         "x-example-url": "https://phantompipe.com/api/mpp/business-reachability?domain=futuresgrove.co.uk",
         "security": [{}, { "X402Credential": [] }, { "X402LegacyCredential": [] }, { "MppCredential": [] }],
         "x-payment-info": {
-          "price": { "mode": "fixed", "currency": "USD", "amount": "0.018" },
-          "offers": [{ "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be", "amount": "18000" }],
+          "price": { "mode": "fixed", "currency": "USD", "amount": "0.024" },
+          "offers": [{ "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be", "amount": "24000" }],
           "protocols": [{ "mpp": { "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be" } }, { "x402": {} }]
         },
         "parameters": [
           { "name": "domain", "in": "query", "description": "Public domain without scheme, path or port. Do not combine with other inputs.", "schema": { "type": "string", "maxLength": 253 }, "example": "futuresgrove.co.uk" },
+          { "name": "cnpj", "in": "query", "description": "Brazilian establishment CNPJ (14 digits, formatted or unformatted). Do not combine with other inputs.", "schema": { "type": "string", "pattern": "^(?:[0-9]{14}|[0-9]{2}\\.[0-9]{3}\\.[0-9]{3}/[0-9]{4}-[0-9]{2})$", "maxLength": 18 } },
           { "name": "name", "in": "query", "description": "Business name; specify city and/or country.", "schema": { "type": "string", "maxLength": 150 } },
           { "name": "city", "in": "query", "schema": { "type": "string", "maxLength": 100 } },
           { "name": "country", "in": "query", "schema": { "type": "string", "maxLength": 100 } }
@@ -91,27 +92,29 @@
             "description": "Paid business reachability check",
             "content": { "application/json": { "schema": {
               "type": "object",
-              "required": ["query", "verdict", "website", "email", "phone", "evidence", "note", "source_retrieved_at", "snapshot_date", "data_source", "amount_usd"],
+              "required": ["query", "verdict", "website", "email", "phone", "whatsapp", "evidence", "note", "source_retrieved_at", "snapshot_date", "data_source", "amount_usd"],
               "properties": {
                 "query": { "type": "object" },
                 "verdict": { "enum": ["trading", "pre_launch", "not_found", "ambiguous"] },
                 "website": { "type": ["string", "null"], "format": "uri" },
                 "email": { "type": ["string", "null"] },
                 "phone": { "type": ["string", "null"] },
+                "whatsapp": { "type": ["string", "null"], "description": "International phone number from a public business WhatsApp link." },
                 "evidence": {
-                  "type": "object", "required": ["verdict", "website", "email", "phone"],
+                  "type": "object", "required": ["verdict", "website", "email", "phone", "whatsapp"],
                   "properties": {
                     "verdict": { "$ref": "#/components/schemas/ReachabilityEvidence" },
                     "website": { "$ref": "#/components/schemas/ReachabilityEvidence" },
                     "email": { "$ref": "#/components/schemas/ReachabilityEvidence" },
-                    "phone": { "$ref": "#/components/schemas/ReachabilityEvidence" }
+                    "phone": { "$ref": "#/components/schemas/ReachabilityEvidence" },
+                    "whatsapp": { "$ref": "#/components/schemas/ReachabilityEvidence" }
                   }
                 },
                 "note": { "type": "string" },
                 "source_retrieved_at": { "type": "string", "format": "date-time" },
                 "snapshot_date": { "type": "string", "format": "date" },
                 "data_source": { "type": "string" },
-                "amount_usd": { "const": "0.018" },
+                "amount_usd": { "const": "0.024" },
                 "next": { "type": "array", "items": { "type": "object" } }
               }
             } } }
@@ -123,7 +126,7 @@
             "content": { "application/problem+json": { "schema": {
               "type": "object", "required": ["amount_usd", "payment_options"],
               "properties": {
-                "amount_usd": { "const": "0.018" }, "payment_options": { "type": "object" },
+                "amount_usd": { "const": "0.024" }, "payment_options": { "type": "object" },
                 "discovery_only": { "const": true }, "input_schema": { "type": "object" }, "example_input": { "type": "object" }
               }
             } } }

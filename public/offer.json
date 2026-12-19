@@ -322,7 +322,7 @@
     {
       "id": "business-reachability",
       "name": "Business reachability check",
-      "description": "Check one business by domain or name and location for public trading evidence, live website, business email and phone. Includes evidence links and distinguishes pre-launch and uncertain matches.",
+      "description": "Check one business by domain, name and location, or Brazilian CNPJ for public trading, website, email, phone and WhatsApp evidence.",
       "method": "GET",
       "url": "https://phantompipe.com/api/mpp/business-reachability",
       "docs_url": "https://phantompipe.com/docs/#business-reachability",
@@ -330,10 +330,10 @@
       "docs_example_url": "https://phantompipe.com/api/mpp/business-reachability?domain=futuresgrove.co.uk&docs_example=business-reachability",
       "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=business-reachability",
       "weekly_cap": null,
-      "discovery": "A bare GET returns a discovery-only 402. Supply domain or name with city and/or country before requesting a payable challenge.",
-      "data_source": "Public business websites, Companies House, and web search",
-      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.018" },
-      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.018" }
+      "discovery": "A bare GET returns a discovery-only 402. Supply domain, Brazilian cnpj, or name with city and/or country before requesting a payable challenge.",
+      "data_source": "Public business websites, Companies House, Brazilian CNPJ data, and web search",
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.024" },
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.024" }
     },
     {
       "id": "funded-jobs",
