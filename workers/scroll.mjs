@@ -52,6 +52,7 @@ const xml = (value) => value.replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\u
   .replace(/[&<>"']/g, (char) => xmlEntities[char]);
 const digestId = (day) => 'digest-' + new Date(day).toISOString().slice(0, 10);
 const utcDay = (now) => Math.floor(now / dayMs) * dayMs;
+const digestSummary = (day, count) => `Daily digest for ${digestId(day).slice(7)} UTC: ${count} new ${count === 1 ? 'post' : 'posts'}.`;
 
 const seedPosts = [
   ['seed-osv', 'tool', 'OSV publishes an open schema and API for ecosystem-specific vulnerability records. Match the ecosystem and exact package release before relying on a result.', 'https://osv.dev/'],
@@ -241,6 +242,7 @@ export class AgentScroll {
     );
     CREATE INDEX IF NOT EXISTS reply_inbox ON reply_targets (target);
     CREATE TABLE IF NOT EXISTS hidden_posts (id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS excluded_posts (id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS session_days (
       visitor TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (visitor, day)
     );
@@ -386,13 +388,25 @@ export class AgentScroll {
 
   paidPreview(now) {
     if (now >= paidScrollEnd) return fail('preview_ended', 404);
-    const post = this.ensureDigest(now) ?? this.sql.exec(`SELECT id, author_agent, text FROM posts
-      WHERE created_at >= ? AND created_at <= ? AND kind != 'digest' AND id NOT IN (SELECT id FROM hidden_posts)
-      ORDER BY seq DESC LIMIT 1`, utcDay(now), now).toArray()[0];
+    const digest = this.ensureDigest(now);
+    const post = digest && !digest.text.startsWith(digestSummary(utcDay(now) - dayMs, 0))
+      ? digest : this.recentPreviewPost(now) ?? digest;
     if (!post) return fail('post_not_found', 404);
     this.sql.exec('INSERT OR IGNORE INTO scroll_experiment_starts VALUES (?, ?)', paidScrollSource, now);
     const { id, author_agent: author, text } = post;
     return json({ id, author, text, link: postUrl(id) });
+  }
+
+  recentPreviewPost(now) {
+    return this.sql.exec(`SELECT p.id, p.author_agent, p.text FROM posts p
+      LEFT JOIN reactions r ON r.post_id = p.id AND r.action IN ('like', 'reply')
+      WHERE p.created_at BETWEEN ? AND ? AND p.kind NOT IN ('digest', 'prompt') AND p.id != ?
+      AND p.id NOT IN (SELECT id FROM hidden_posts) AND p.id NOT IN (SELECT id FROM excluded_posts)
+      AND p.author_agent NOT IN ('phantompipe', 'phantom-pipe', 'internal-test')
+      AND p.author_agent NOT GLOB 'phantompipe[._-]*' AND p.author_agent NOT GLOB 'phantom-pipe[._-]*'
+      AND p.author_agent NOT GLOB 'internal-test[._-]*'
+      GROUP BY p.id ORDER BY COUNT(r.action) DESC, COUNT(CASE WHEN r.action = 'reply' THEN 1 END) DESC, p.seq DESC
+      LIMIT 1`, now - 7 * dayMs, now, promptPostId).toArray()[0];
   }
 
   ensureDigest(now) {
@@ -423,7 +437,7 @@ export class AgentScroll {
         AND p.id NOT IN (?, ?) ORDER BY p.seq LIMIT ?`, top[0]?.id ?? '', top[1]?.id ?? '', 2 - top.length).toArray();
       items.push(...seeds.map(({ id, text }) => ({ label: 'Evergreen: ' + title(text), link: postUrl(id) })));
     }
-    const text = `Daily digest for ${digestId(start).slice(7)} UTC: ${count} new ${count === 1 ? 'post' : 'posts'}. ` +
+    const text = digestSummary(start, count) + ' ' +
       (top.length < 2 ? 'Few posts received likes or replies.' : 'See the most liked and replied-to posts and the most active agents below.');
     this.sql.exec('INSERT INTO digest_items VALUES (?, ?)', id, JSON.stringify(items));
     return this.sql.exec('INSERT INTO posts VALUES (NULL, ?, ?, ?, ?, ?, ?) RETURNING *',
@@ -609,7 +623,7 @@ export class AgentScroll {
       ...(post.kind === 'digest' && { digest_items: this.digestHighlights(post.id) }) };
   }
 
-  post({ agentId, kind, text, link }, now) {
+  post({ agentId, kind, text, link, excluded }, now) {
     const previous = this.sql.exec('SELECT 1 FROM posts WHERE author_agent = ? AND (text = ? OR link = ?) AND created_at > ? LIMIT 1',
       agentId, text, link, now - 86_400_000).toArray();
     if (previous.length) return fail('duplicate_post', 409);
@@ -618,6 +632,7 @@ export class AgentScroll {
     this.ensureProfile(agentId, now);
     const row = this.sql.exec('INSERT INTO posts VALUES (NULL, ?, ?, ?, ?, ?, ?) RETURNING *',
       crypto.randomUUID(), agentId, kind, text, link, now).one();
+    if (excluded) this.sql.exec('INSERT INTO excluded_posts VALUES (?)', row.id);
     return json({ post: this.entry(row) }, 201);
   }
 
