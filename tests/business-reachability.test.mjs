@@ -125,6 +125,23 @@ test('fallback meters web search and does not copy a model-suggested contact or 
   assert.equal(reachabilityCost(usage), 0.0103);
 });
 
+test('fallback checks the full hosted business URL even after probing its host', async () => {
+  const hosted = 'https://exampleworkshop.com/shops/london?store=42';
+  const { result } = await checkBusinessReachability({ name: 'Example Workshop', city: 'London' }, {
+    key: 'fake-key',
+    fetcher: async (input) => {
+      if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
+        content: [{ type: 'web_search_tool_result', content: [] }, { type: 'text', text: hosted + '#contact' }], usage: {},
+      });
+      if (input === home) return html('<title>Example Workshop hosting</title><p>Hosted business sites</p>');
+      if (input === hosted) return html('<title>Example Workshop</title><p>Book now in London</p>');
+      return html('', 404);
+    },
+  });
+  assert.equal(result.verdict, 'trading');
+  assert.equal(result.website, hosted);
+});
+
 test('bare lookup is dual-rail Bazaar discovery only; unsupported credentials cannot run a lookup', async () => {
   const response = await site.fetch(new Request(url), env);
   assert.equal(response.status, 402);

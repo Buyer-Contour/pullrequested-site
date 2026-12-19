@@ -56,7 +56,6 @@ const legalSuffix = /(?:[.,]?\s+(?:ltd|limited|incorporated|inc|corporation|corp
 const normalized = (value) => value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const compact = (value) => normalized(value).replace(/ /g, '');
 const brandOf = (name) => name.replace(legalSuffix, '');
-const root = (url) => new URL('/', url).href;
 const hostKey = (url) => new URL(url).hostname.replace(/^www\./, '');
 const hostLabel = (url) => hostKey(url).split('.')[0];
 const hasWords = (body, phrase) => !!normalized(phrase) && (' ' + body + ' ').includes(' ' + normalized(phrase) + ' ');
@@ -348,7 +347,10 @@ async function searchSites(query, key, fetcher, deadline) {
   }
   return {
     urls: unique(content.filter(({ type }) => type === 'text').flatMap(({ text }) =>
-      text.split('\n').map((line) => publicUrl(line.trim())).filter(Boolean).map(root))).slice(0, 3),
+      text.split('\n').map((line) => publicUrl(line.trim())).filter(Boolean).map((url) => {
+        url.hash = '';
+        return url.href;
+      }))).slice(0, 3),
     usage: {
       input_tokens: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
       output_tokens: usage.output_tokens ?? 0, web_searches: usage.server_tool_use?.web_search_requests ?? 0,
@@ -372,8 +374,10 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
       (fromSearch || query.domain || suggestsBrand(page, query)));
     const newPages = [];
     for (const page of candidates) {
-      if (tried.has(hostKey(page.url))) continue;
-      tried.add(hostKey(page.url));
+      const url = new URL(page.url);
+      const siteKey = hostKey(url) + url.pathname + url.search;
+      if (tried.has(siteKey)) continue;
+      tried.add(siteKey);
       newPages.push(page);
       if (newPages.length === 3) break;
     }
