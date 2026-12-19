@@ -58,6 +58,7 @@ const compact = (value) => normalized(value).replace(/ /g, '');
 const brandOf = (name) => name.replace(legalSuffix, '');
 const hostKey = (url) => new URL(url).hostname.replace(/^www\./, '');
 const hostLabel = (url) => hostKey(url).split('.')[0];
+const brandLabel = (url) => hostLabel(url).replaceAll('-', '');
 const hasWords = (body, phrase) => !!normalized(phrase) && (' ' + body + ' ').includes(' ' + normalized(phrase) + ' ');
 const unique = (values) => [...new Set(values)];
 const sameSite = (a, b) => hostKey(a) === hostKey(b);
@@ -231,6 +232,7 @@ function priority(url) {
 
 const parked = /domain (?:name )?(?:(?:may be|is) )?for sale|buy this domain|sedo domain parking|hugedomains\.com|afternic\.com|this domain is parked|website is parked|this account has been suspended/i;
 const prelaunch = /\b(?:launching soon|site (?:is )?coming soon|our website is under construction|programmes are proposals|(?:is|are) being established|presentation demo only|internal prototype|not yet open)\b/i;
+const indexedShopping = /\b(?:online (?:food|grocery) shopping|grocery delivery)\b/i;
 const liveSignal = /\b(?:work with us|(?:request|start|book|email about|enquire about) (?:a |your |the )?(?:trial|pilot|demo|consultation|appointment|quote)|send (?:an? )?enquir(?:y|ies)|(?:order|shop|buy|book|reserve) (?:online|now)|add to (?:cart|basket)|(?:our|consulting|professional) services|start (?:your )?(?:\d+-day )?free trial|available on the app store|get it on google play|open(?:ing)? hours|weekly menu|book a free)\b/i;
 
 function statusEvidence(pages) {
@@ -358,10 +360,54 @@ async function searchSites(query, key, fetcher, deadline) {
         url.hash = '';
         return url.href;
       }))).slice(0, 3),
+    hits: content.filter(({ type, content }) => type === 'web_search_tool_result' && Array.isArray(content))
+      .flatMap(({ content }) => content.flatMap(({ url, title }) => {
+        const page = publicUrl(url);
+        return page && typeof title === 'string' ? [{ url: page.href, title }] : [];
+      })),
     usage: {
       input_tokens: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
       output_tokens: usage.output_tokens ?? 0, web_searches: usage.server_tool_use?.web_search_requests ?? 0,
     },
+  };
+}
+
+const regionNames = new Intl.DisplayNames('en', { type: 'region', fallback: 'none' });
+
+function localeRegion(segment) {
+  const region = /^[a-z]{2}(?:-[a-z]{4})?-([a-z]{2})$/i.exec(segment)?.[1]?.toUpperCase();
+  if (region && regionNames.of(region)) return region;
+}
+
+const matchesRegion = (region, country) =>
+  [region, regionNames.of(region)].some((value) => normalized(value) === normalized(country)) ||
+  (region === 'GB' && uk.test(country)) ||
+  (region === 'US' && /^(?:usa|united states of america)$/i.test(country));
+
+function blockedSearchSite(url, query, hits) {
+  const brand = brandOf(query.name);
+  if (brandLabel(url) !== compact(brand)) return null;
+  const blockedRegion = new URL(url).pathname.split('/').map(localeRegion).find(Boolean);
+  if (blockedRegion && query.country && !matchesRegion(blockedRegion, query.country)) return null;
+  const hit = hits.find((hit) => {
+    if (!sameSite(url, hit.url) || !hasWords(normalized(hit.title), brand) || parked.test(hit.title) ||
+        prelaunch.test(hit.title) || !(liveSignal.test(hit.title) || indexedShopping.test(hit.title))) return false;
+    const segments = new URL(hit.url).pathname.split('/');
+    const region = segments.map(localeRegion).find(Boolean);
+    if (blockedRegion && region && blockedRegion !== region) return false;
+    const words = normalized(hit.title + ' ' + segments.filter((segment) => !localeRegion(segment)).join('/'));
+    return (!query.city || hasWords(words, query.city)) && (!query.country || (region ?
+      matchesRegion(region, query.country) : countryMatch({ words, url: hit.url }, query.country)));
+  });
+  if (!hit) return null;
+  return {
+    home: { url, links: [] },
+    identity: [link(hit.url, 'Search index ties the business and requested location to this site.'),
+      link(url, 'The site blocked direct access; contacts were not verified.')],
+    verdict: 'trading',
+    evidence: link(hit.url, 'Search-indexed commercial offering: ' + hit.title.slice(0, 200) + '.'),
+    email: { value: null, evidence: [] }, phone: { value: null, evidence: [] },
+    indexed: true,
   };
 }
 
@@ -370,10 +416,15 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
   const get = webFetcher(fetcher, deadline);
   let usage = webUsage();
   const tried = new Set();
+  const blocked = new Set();
   let blockedDomain;
+  const onBlocked = (url) => {
+    if (query.domain) blockedDomain = url;
+    else blocked.add(url);
+  };
   const [records, homes] = await Promise.all([
     registryLookup(query, get),
-    parallel(candidateDomains(query), (url) => get(url, query.domain ? (blocked) => { blockedDomain = blocked; } : undefined)),
+    parallel(candidateDomains(query), (url) => get(url, onBlocked)),
   ]);
   const directors = new Map(await parallel(records.slice(0, 2), async (record) => [record.number, await officers(record, get)]));
   const inspect = async (pages, fromSearch = false) => {
@@ -394,7 +445,8 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
   if (!query.domain && !sites.some(({ identity, verdict }) => identity.length && verdict !== 'ambiguous')) {
     const search = await searchSites(query, key, fetcher, deadline);
     usage = search.usage;
-    sites.push(...await inspect(await parallel(search.urls, get), true));
+    sites.push(...await inspect(await parallel(search.urls, (url) => get(url, onBlocked)), true));
+    sites.push(...[...blocked].map((url) => blockedSearchSite(url, query, search.hits)).filter(Boolean));
   }
   const verifiedByHost = new Map();
   const linkedBusinessPage = (a, b) => {
@@ -418,7 +470,14 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
     }
   }
   const verified = [...verifiedByHost.values()];
-  const best = verified.length === 1 ? verified[0] : null;
+  const indexed = verified.filter((site) => site.indexed);
+  const registryBacked = indexed.length ? verified.filter((site) => !site.indexed &&
+    site.identity.some(({ url }) => new URL(url).origin === ukRegistry)) : [];
+  const brand = query.name && compact(brandOf(query.name));
+  const best = verified.length === 1 ? verified[0] : registryBacked.length === 1 ? registryBacked[0] :
+    !registryBacked.length && indexed.length === 1 &&
+    verified.every((site) => site === indexed[0] || site.verdict === 'ambiguous' ||
+      (brand && brandLabel(site.home.url).startsWith(brand) && brandLabel(site.home.url) !== brand)) ? indexed[0] : null;
   const candidates = best ? [] : (verified.length > 1 ? verified : sites);
   const verdict = best?.verdict ?? (candidates.length || blockedDomain ? 'ambiguous' : 'not_found');
   const evidence = {

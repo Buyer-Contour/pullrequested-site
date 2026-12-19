@@ -76,8 +76,8 @@
         "x-example-url": "https://phantompipe.com/api/mpp/business-reachability?domain=futuresgrove.co.uk",
         "security": [{}, { "X402Credential": [] }, { "X402LegacyCredential": [] }, { "MppCredential": [] }],
         "x-payment-info": {
-          "price": { "mode": "fixed", "currency": "USD", "amount": "0.0175" },
-          "offers": [{ "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be", "amount": "17500" }],
+          "price": { "mode": "fixed", "currency": "USD", "amount": "0.018" },
+          "offers": [{ "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be", "amount": "18000" }],
           "protocols": [{ "mpp": { "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be" } }, { "x402": {} }]
         },
         "parameters": [
@@ -111,7 +111,7 @@
                 "source_retrieved_at": { "type": "string", "format": "date-time" },
                 "snapshot_date": { "type": "string", "format": "date" },
                 "data_source": { "type": "string" },
-                "amount_usd": { "const": "0.0175" },
+                "amount_usd": { "const": "0.018" },
                 "next": { "type": "array", "items": { "type": "object" } }
               }
             } } }
@@ -123,7 +123,7 @@
             "content": { "application/problem+json": { "schema": {
               "type": "object", "required": ["amount_usd", "payment_options"],
               "properties": {
-                "amount_usd": { "const": "0.0175" }, "payment_options": { "type": "object" },
+                "amount_usd": { "const": "0.018" }, "payment_options": { "type": "object" },
                 "discovery_only": { "const": true }, "input_schema": { "type": "object" }, "example_input": { "type": "object" }
               }
             } } }

@@ -145,6 +145,116 @@ test('fallback rejects redirects without forwarding the Anthropic key', async ()
   assert.ok(!requested.includes('https://unrelated.com/redirect'));
 });
 
+test('a blocked official storefront can trade on localized, first-party search evidence without contacts', async () => {
+  const storefront = 'https://www.exampleworkshop.com/';
+  const offering = storefront + 'shop/en-GB/groceries';
+  const parent = 'https://exampleworkshopplc.com/';
+  const related = 'https://exampleworkshopbank.com/';
+  for (const [country, url, expected, label = 'Example Workshop'] of [
+    ['GB', offering, 'trading'],
+    ['UK', offering, 'trading'],
+    ['Great Britain', offering, 'trading'],
+    ['England', offering, 'trading'],
+    ['US', offering, 'ambiguous'],
+    ['USA', storefront + 'shop/en-US/groceries', 'trading'],
+    ['United States of America', storefront + 'shop/en-US/groceries', 'trading'],
+    ['Canada', storefront + 'shop/en-CA/groceries', 'trading'],
+    ['FR', storefront + 'shop/fr-CA/groceries', 'ambiguous'],
+    ['GB', storefront + 'log-in', 'trading', 'Example Workshop UK'],
+    ['GB', 'https://directory.com/en-GB/exampleworkshop', 'ambiguous'],
+  ]) {
+    const { result } = await checkBusinessReachability({ name: 'Example Workshop', country }, {
+      key: 'fake-key',
+      fetcher: async (input) => {
+        if (input === home) return new Response(null, { status: 301, headers: { Location: storefront } });
+        if (input === storefront) return html('Access denied', 403);
+        if (input === parent) return html('<title>Example Workshop PLC</title><p>Example Workshop, GB and US</p>');
+        if (input === related) return html('<title>Example Workshop Bank</title><p>Example Workshop. GB and US. Book online.</p>');
+        if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
+          content: [{ type: 'web_search_tool_result', content: [{ type: 'web_search_result', url,
+            title: 'Online food shopping and grocery delivery - ' + label }] },
+          { type: 'text', text: parent + '\n' + storefront + '\n' + related }], usage: {},
+        });
+        return html('', 404);
+      },
+    });
+    assert.equal(result.verdict, expected);
+    assert.equal(result.email, null);
+    assert.equal(result.phone, null);
+    if (expected === 'trading') {
+      assert.equal(result.website, storefront);
+      assert.deepEqual(result.evidence.verdict.map(({ url: evidenceUrl }) => evidenceUrl), [url, url, storefront]);
+    } else assert.notEqual(result.website, storefront);
+  }
+});
+
+test('UK search evidence cannot verify a blocked US storefront on the same host', async () => {
+  const us = home + 'shop/en-US/';
+  const ukOffering = home + 'shop/en-GB/groceries';
+  const { result } = await checkBusinessReachability({ name: 'Example Workshop', country: 'GB' }, {
+    key: 'fake-key',
+    fetcher: async (input) => {
+      if (input === home) return new Response(null, { status: 302, headers: { Location: us } });
+      if (input === us) return html('Access denied', 403);
+      if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
+        content: [{ type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: ukOffering,
+          title: 'Online food shopping - Example Workshop' }] }, { type: 'text', text: home }], usage: {},
+      });
+      return html('', 404);
+    },
+  });
+  assert.notEqual(result.verdict, 'trading');
+  assert.equal(result.website, null);
+});
+
+test('registry-backed website and verified contacts outrank a blocked indexed namesake', async () => {
+  const registered = 'https://exampleworkshopgroup.com/';
+  const indexed = home + 'shop/en-GB/london';
+  const { result } = await checkBusinessReachability({ name: 'Example Workshop Ltd', city: 'London', country: 'GB' }, {
+    key: 'fake-key',
+    fetcher: async (input) => {
+      if (input.startsWith(registrySearch)) return html('<li class="type-company"><h3><a href="/company/12345678">Example Workshop Ltd</a></h3><p>London, W1W 5PF</p></li>');
+      if (input === home) return html('Access denied', 403);
+      if (input === registered) return html('<title>Example Workshop Ltd</title><p>Company No. 12345678</p><a href="mailto:desk@workshop.co.uk">Email</a>');
+      if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
+        content: [{ type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: indexed,
+          title: 'Online food shopping - Example Workshop' }] }, { type: 'text', text: home + '\n' + registered }], usage: {},
+      });
+      return html('', 404);
+    },
+  });
+  assert.equal(result.website, registered);
+  assert.equal(result.email, 'desk@workshop.co.uk');
+  assert.equal(result.verdict, 'ambiguous');
+  assert.ok(result.evidence.website.some(({ url }) => url === registry));
+});
+
+test('links to a blocked storefront do not override registry-backed site status', async () => {
+  const registered = 'https://exampleworkshopgroup.com/';
+  const indexed = home + 'shop/en-GB/london';
+  for (const [copy, verdict] of [
+    ['Our shop is not yet open.', 'pre_launch'],
+    ['We are not affiliated with', 'ambiguous'],
+  ]) {
+    const { result } = await checkBusinessReachability({ name: 'Example Workshop Ltd', city: 'London', country: 'GB' }, {
+      key: 'fake-key',
+      fetcher: async (input) => {
+        if (input.startsWith(registrySearch)) return html('<li class="type-company"><h3><a href="/company/12345678">Example Workshop Ltd</a></h3><p>London, W1W 5PF</p></li>');
+        if (input === home) return html('Access denied', 403);
+        if (input === registered) return html('<title>Example Workshop Ltd</title><p>Company No. 12345678. ' + copy + ' <a href="' + home + '">Example Workshop</a></p>');
+        if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
+          content: [{ type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: indexed,
+            title: 'Online food shopping - Example Workshop' }] }, { type: 'text', text: home + '\n' + registered }], usage: {},
+        });
+        return html('', 404);
+      },
+    });
+    assert.equal(result.website, registered);
+    assert.equal(result.verdict, verdict);
+    assert.ok(result.evidence.verdict.every(({ url }) => url !== indexed));
+  }
+});
+
 test('fallback checks the full hosted business URL even after probing its host', async () => {
   const hosted = 'https://exampleworkshop.com/shops/london?store=42';
   const { result } = await checkBusinessReachability({ name: 'Example Workshop', city: 'London' }, {
@@ -243,9 +353,9 @@ test('trading evidence wins across verified pages regardless of search order', a
 test('bare lookup is dual-rail Bazaar discovery only; unsupported credentials cannot run a lookup', async () => {
   const response = await site.fetch(new Request(url), env);
   assert.equal(response.status, 402);
-  assert.equal(Challenge.fromResponse(response).request.amount, '17500');
+  assert.equal(Challenge.fromResponse(response).request.amount, '18000');
   const base = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
-  assert.equal(base.accepts[0].amount, '17500');
+  assert.equal(base.accepts[0].amount, '18000');
   assert.equal(validateDiscoveryExtension(base.extensions.bazaar).valid, true);
   const body = await response.json();
   assert.equal(body.discovery_only, true);
@@ -293,7 +403,7 @@ test('name lookups quote without sources, and a source failure on Tempo retry do
     assert.equal((await response.json()).discovery_only, undefined);
     assert.ok(response.headers.has('Payment-Required'));
     const quote = Challenge.fromResponse(response);
-    assert.equal(quote.request.amount, '17500');
+    assert.equal(quote.request.amount, '18000');
     assert.equal(snapshots.get(quote.id).result, null);
     if (target === tesco) challenge = quote;
   }
@@ -305,7 +415,7 @@ test('name lookups quote without sources, and a source failure on Tempo retry do
     gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
     calls: [{ to: tempoOusd, data: encodeFunctionData({
       abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
-      args: [env.MPP_PAY_TO, 17500n, memo],
+      args: [env.MPP_PAY_TO, 18000n, memo],
     }) }],
   }, { serializer: Transaction.serialize });
   const headers = { Authorization: Credential.serialize({ challenge, payload: { type: 'transaction', signature } }) };
