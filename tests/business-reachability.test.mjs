@@ -50,6 +50,23 @@ test('name lookup corroborates registration and extracts first-party contacts wi
   assert.equal(reachabilityCost(usage), 0);
 });
 
+test('a registry match does not verify a namesake website outside the requested city', async () => {
+  const { result } = await checkBusinessReachability({ name: 'Example Workshop Ltd', city: 'London' }, {
+    key: 'fake-key',
+    fetcher: async (input) => {
+      if (input.startsWith(registrySearch)) return html('<li class="type-company"><h3><a href="/company/12345678">Example Workshop Ltd</a></h3><p>1 Work Road, London, W1W 5PF</p></li>');
+      if (input === home) return html('<title>Example Workshop Ltd</title><p>Book now in Manchester</p><a href="mailto:desk@exampleworkshop.com">Email</a>');
+      if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
+        content: [{ type: 'web_search_tool_result', content: [] }, { type: 'text', text: 'NONE' }], usage: {},
+      });
+      return html('', 404);
+    },
+  });
+  assert.equal(result.verdict, 'ambiguous');
+  assert.equal(result.website, null);
+  assert.equal(result.email, null);
+});
+
 test('pre-launch wins over commercial copy and parked or unsafe redirected sites are not matches', async () => {
   const query = { domain: 'exampleworkshop.com' };
   const answer = async (fetcher) => (await checkBusinessReachability(query, { fetcher })).result;

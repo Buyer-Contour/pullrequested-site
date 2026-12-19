@@ -243,15 +243,17 @@ function countryMatch(page, country) {
 function identifies(pages, query, records, directors) {
   if (query.domain) return [link(pages[0].url, 'Live official-site candidate for supplied domain.')];
   const legalName = (page) => hasWords(page.words, query.name);
+  const matchesLocation = (page) => (!query.city || hasWords(page.words, query.city)) &&
+    (!query.country || countryMatch(page, query.country));
   for (const page of pages) {
     for (const record of records) {
       const exactNumber = new RegExp('\\b' + record.number + '\\b', 'i').test(page.text);
       const address = record.postcode && hasWords(page.words, record.postcode) &&
         hasWords(page.words.replace(/\bstreet\b/g, 'st').replace(/\broad\b/g, 'rd'),
           record.address.split(',')[0].trim().replace(/\bstreet\b/gi, 'st').replace(/\broad\b/gi, 'rd'));
-      if (exactNumber || address || legalName(page)) {
+      if (exactNumber || address || (legalName(page) && matchesLocation(page))) {
         return [
-          link(page.url, exactNumber ? 'Company registration number matches.' : address ? 'Registered street address and postcode match.' : 'Full registered business name appears on the site.'),
+          link(page.url, exactNumber ? 'Company registration number matches.' : address ? 'Registered street address and postcode match.' : 'Full registered business name and requested location appear on the site.'),
           link(record.url, 'Official company record matching the requested business and locality.'),
         ];
       }
@@ -264,8 +266,7 @@ function identifies(pages, query, records, directors) {
       ];
     }
   }
-  const locallyBranded = pages.find((page) => suggestsBrand(page, query) && (!query.city || hasWords(page.words, query.city)) &&
-    (!query.country || countryMatch(page, query.country)) && (!records.length || legalName(page)));
+  const locallyBranded = pages.find((page) => suggestsBrand(page, query) && matchesLocation(page) && (!records.length || legalName(page)));
   return locallyBranded ? [link(locallyBranded.url, 'Business branding and requested location appear together.')] : [];
 }
 
