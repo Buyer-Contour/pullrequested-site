@@ -67,6 +67,7 @@ test('paid preview exposure does not open Scroll and only its in-window first to
   assert.equal(previewed.headers.get('Payment-Receipt'), 'receipt');
   const { scroll_preview: post, ...paid } = await previewed.json();
   assert.deepEqual(paid, { rows: ['paid data'] });
+  assert.equal(post.id, 'digest-2026-12-19');
   const { post: { id, author_agent, text } } = await (await fetch(new URL(post.link).pathname)).json();
   assert.deepEqual({ id: post.id, author: post.author, text: post.text }, { id, author: author_agent, text });
   const tagged = new URL(post.feed_url);
@@ -94,6 +95,63 @@ test('paid preview exposure does not open Scroll and only its in-window first to
   assert.equal(await withPaidScrollPreview(reply, env), reply);
   assert.equal((await counts()).first_time_agents, 2);
   assert.equal((await counts()).returning_agents, 1);
+});
+
+test('a paid preview replaces an empty digest with the best recent real post', async (t) => {
+  const dayMs = 86_400_000;
+  const previewDay = Date.UTC(2026, 11, 19, 16);
+  let now = previewDay - 8 * dayMs;
+  t.mock.method(Date, 'now', () => now);
+  const { db, env, post, rehydrate } = fixture(t);
+  const preview = async () => {
+    const response = await env.AGENT_SCROLL.getByName('feed').fetch('https://scroll.internal/', {
+      method: 'POST', body: JSON.stringify({ operation: 'paidPreview' }),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const publish = async (agent, headers) => {
+    const response = await post(build, '/api/scroll', agent, headers);
+    assert.equal(response.status, 201);
+    return (await response.json()).post;
+  };
+  const react = async (id, agent, action) => {
+    const response = await post({ post_id: id, action, text: 'Useful.' }, '/api/scroll/reactions', agent);
+    assert.equal(response.status, 200);
+  };
+  const old = await publish('old-writer');
+  now = previewDay - 2 * dayMs;
+  const best = await publish('best-writer');
+  now = previewDay;
+  const newer = await publish('newer-writer');
+  await publish('newest-writer');
+  const smoke = await publish('smoke-writer', { 'X-Scroll-Traffic': 'test' });
+  const hidden = await publish('hidden-writer');
+  const insert = db.prepare("INSERT INTO posts (id, author_agent, kind, text, link, created_at) VALUES (?, ?, ?, 'Not a candidate', 'https://example.org/', ?)");
+  insert.run('house-post', 'phantom-pipe.editor', 'note', now);
+  insert.run('digest-other', 'staff-agent', 'digest', now);
+  db.prepare("INSERT INTO digest_items VALUES ('digest-other', '[]')").run();
+  db.prepare("UPDATE posts SET author_agent = 'prompt-agent', created_at = ? WHERE id = 'seed-mcp'").run(now);
+  for (const id of [old.id, smoke.id, hidden.id, 'house-post', 'digest-other', 'seed-mcp']) {
+    await react(id, 'reader-one', 'like');
+    await react(id, 'reader-one', 'reply');
+    await react(id, 'reader-two', 'like');
+  }
+  await react(best.id, 'reader-one', 'like');
+  await react(best.id, 'reader-two', 'reply');
+  await react(newer.id, 'reader-one', 'like');
+  await react(newer.id, 'reader-two', 'like');
+  const hide = await post({ post_id: hidden.id }, '/api/internal/scroll-hide-post', 'moderator',
+    { Authorization: 'Bearer local-test-token' });
+  assert.equal(hide.status, 200);
+  rehydrate();
+
+  assert.deepEqual(await preview(), { id: best.id, author: 'best-writer', text: best.text,
+    link: 'https://phantompipe.com/api/scroll/posts/' + best.id });
+  now += dayMs;
+  const digest = await preview();
+  assert.equal(digest.id, 'digest-2026-12-20');
+  assert.match(digest.text, /UTC: [1-9]\d* new posts?\./);
 });
 
 test('the opt-in RSS reminder shares a daily GUID without consuming inbox items or counting visits', async (t) => {
