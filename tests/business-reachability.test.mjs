@@ -166,15 +166,15 @@ test('hosted business pages do not borrow contacts from elsewhere on the platfor
   assert.equal(result.phone, '+442070000000');
 });
 
-test('a verified booking page supplements the verified homepage on the same site', async () => {
-  const booking = home + 'booking';
+for (const booking of [home + 'booking', 'https://book.exampleworkshop.com/calendar']) {
+test('a verified booking page supplements the verified homepage: ' + booking, async () => {
   const { result } = await checkBusinessReachability({ name: 'Example Workshop', city: 'London' }, {
     key: 'fake-key',
     fetcher: async (input) => {
       if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
         content: [{ type: 'web_search_tool_result', content: [] }, { type: 'text', text: booking }], usage: {},
       });
-      if (input === home) return html('<title>Example Workshop</title><p>London</p><a href="mailto:desk@exampleworkshop.com">Email</a>');
+      if (input === home) return html('<title>Example Workshop</title><p>London</p><a href="mailto:desk@exampleworkshop.com">Email</a><a href="' + booking + '">Booking</a>');
       if (input === booking) return html('<title>Example Workshop</title><p>Book now in London</p><a href="tel:+442070000000">Call</a>');
       return html('', 404);
     },
@@ -185,6 +185,7 @@ test('a verified booking page supplements the verified homepage on the same site
   assert.equal(result.phone, '+442070000000');
   assert.equal(result.evidence.verdict[0].url, booking);
 });
+}
 
 test('bare lookup is dual-rail Bazaar discovery only; unsupported credentials cannot run a lookup', async () => {
   const response = await site.fetch(new Request(url), env);

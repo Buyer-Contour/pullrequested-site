@@ -397,9 +397,17 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
     sites.push(...await inspect(await parallel(search.urls, get), true));
   }
   const verifiedByHost = new Map();
+  const linkedBusinessPage = (a, b) => {
+    const from = new URL(a.home.url);
+    const to = new URL(b.home.url);
+    const parent = hostKey(from);
+    return from.pathname === '/' && hostKey(to).endsWith('.' + parent) &&
+      a.home.links.some(({ href }) => href.split('#')[0] === to.href);
+  };
   for (const site of sites.filter(({ identity }) => identity.length)) {
     const host = hostKey(site.home.url);
-    const existing = verifiedByHost.get(host);
+    const existing = verifiedByHost.get(host) ?? [...verifiedByHost.values()].find((candidate) =>
+      linkedBusinessPage(candidate, site) || linkedBusinessPage(site, candidate));
     if (!existing) verifiedByHost.set(host, site);
     else {
       if (existing.verdict === 'ambiguous' && site.verdict !== 'ambiguous') {
