@@ -367,8 +367,9 @@ function contacts(pages, kind) {
 const publishedCnpjs = (page) => [...page.text.matchAll(/\b(?:\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14})\b/g)]
   .map(([value]) => value.replace(/\D/g, ''));
 
-async function inspectSite(home, query, records, directors, get, brazil, registration, cnpj) {
+async function inspectSite(home, query, records, directors, get, brazil, registration) {
   const fetched = [home, ...(await parallel(usefulLinks(home, brazil, query.city), get)).filter((page) => page && withinSitePath(home.url, page.url))];
+  const cnpj = query.cnpj ?? registration?.cnpj;
   const pages = !cnpj ? fetched : fetched.filter((page) => {
     const published = publishedCnpjs(page);
     return !published.length || published.includes(cnpj);
@@ -561,7 +562,7 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
       if (newPages.length === 3) break;
     }
     return (await parallel(newPages, (page) =>
-      inspectSite(page, target, records, directors, get, brazil, registration, registration?.cnpj || number))).filter(Boolean);
+      inspectSite(page, target, records, directors, get, brazil, registration))).filter(Boolean);
   };
   const sites = await inspect(homes);
   if (!query.domain && !sites.some(({ identity, verdict }) => identity.length && verdict !== 'ambiguous')) {

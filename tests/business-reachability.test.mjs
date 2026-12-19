@@ -104,6 +104,21 @@ test('matching city and brand do not override a different published branch CNPJ'
   assert.equal(result.whatsapp, null);
 });
 
+test('a rejected live snapshot record does not exclude independently matched websites', async () => {
+  const query = { name: 'Frango Atropelado - Nova Europa LTDA', city: 'Campinas', country: 'BR' };
+  const website = 'https://frangoatropeladonovaeuropa.com.br/';
+  const { result } = await checkBusinessReachability(query, { fetcher: async (input) => {
+    if (input === 'https://minhareceita.org/70588193000129') return Response.json({
+      cnpj: '70588193000129', razao_social: 'Different Company LTDA', nome_fantasia: '',
+      municipio: 'COTIA', descricao_situacao_cadastral: 'ATIVA',
+    });
+    if (input === website) return html('<title>Frango Atropelado - Nova Europa</title><p>Campinas. Cardápio. CNPJ 00.000.000/0002-72.</p>');
+    return html('', 404);
+  } });
+  assert.equal(result.verdict, 'trading');
+  assert.equal(result.website, website);
+});
+
 test('city lookup prefers matched branch email and phone over headquarters contacts', async () => {
   const { result } = await checkBusinessReachability({ name: 'Café das Flores', city: 'Campinas', country: 'BR' }, {
     key: 'fixture', fetcher: async (input) => {
