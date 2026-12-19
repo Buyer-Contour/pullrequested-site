@@ -229,27 +229,30 @@ test('registry-backed website and verified contacts outrank a blocked indexed na
   assert.ok(result.evidence.website.some(({ url }) => url === registry));
 });
 
-test('a registry-backed site can corroborate trading through its linked blocked storefront', async () => {
+test('links to a blocked storefront do not override registry-backed site status', async () => {
   const registered = 'https://exampleworkshopgroup.com/';
   const indexed = home + 'shop/en-GB/london';
-  const { result } = await checkBusinessReachability({ name: 'Example Workshop Ltd', city: 'London', country: 'GB' }, {
-    key: 'fake-key',
-    fetcher: async (input) => {
-      if (input.startsWith(registrySearch)) return html('<li class="type-company"><h3><a href="/company/12345678">Example Workshop Ltd</a></h3><p>London, W1W 5PF</p></li>');
-      if (input === home) return html('Access denied', 403);
-      if (input === registered) return html('<title>Example Workshop Ltd</title><p>Company No. 12345678</p><a href="mailto:desk@workshop.co.uk">Email</a><a href="' + home + '">Groceries</a>');
-      if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
-        content: [{ type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: indexed,
-          title: 'Online food shopping - Example Workshop' }] }, { type: 'text', text: home + '\n' + registered }], usage: {},
-      });
-      return html('', 404);
-    },
-  });
-  assert.equal(result.website, registered);
-  assert.equal(result.email, 'desk@workshop.co.uk');
-  assert.equal(result.verdict, 'trading');
-  assert.equal(result.evidence.verdict[0].url, indexed);
-  assert.ok(result.evidence.verdict.some(({ url }) => url === home));
+  for (const [copy, verdict] of [
+    ['Our shop is not yet open.', 'pre_launch'],
+    ['We are not affiliated with', 'ambiguous'],
+  ]) {
+    const { result } = await checkBusinessReachability({ name: 'Example Workshop Ltd', city: 'London', country: 'GB' }, {
+      key: 'fake-key',
+      fetcher: async (input) => {
+        if (input.startsWith(registrySearch)) return html('<li class="type-company"><h3><a href="/company/12345678">Example Workshop Ltd</a></h3><p>London, W1W 5PF</p></li>');
+        if (input === home) return html('Access denied', 403);
+        if (input === registered) return html('<title>Example Workshop Ltd</title><p>Company No. 12345678. ' + copy + ' <a href="' + home + '">Example Workshop</a></p>');
+        if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
+          content: [{ type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: indexed,
+            title: 'Online food shopping - Example Workshop' }] }, { type: 'text', text: home + '\n' + registered }], usage: {},
+        });
+        return html('', 404);
+      },
+    });
+    assert.equal(result.website, registered);
+    assert.equal(result.verdict, verdict);
+    assert.ok(result.evidence.verdict.every(({ url }) => url !== indexed));
+  }
 });
 
 test('fallback checks the full hosted business URL even after probing its host', async () => {

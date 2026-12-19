@@ -449,12 +449,11 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
     sites.push(...[...blocked].map((url) => blockedSearchSite(url, query, search.hits)).filter(Boolean));
   }
   const verifiedByHost = new Map();
-  const isRegistryBacked = (site) => !site.indexed && site.identity.some(({ url }) => new URL(url).origin === ukRegistry);
   const linkedBusinessPage = (a, b) => {
     const from = new URL(a.home.url);
     const to = new URL(b.home.url);
     const parent = hostKey(from);
-    return ((b.indexed && isRegistryBacked(a)) || (from.pathname === '/' && hostKey(to).endsWith('.' + parent))) &&
+    return from.pathname === '/' && hostKey(to).endsWith('.' + parent) &&
       a.home.links.some(({ href }) => href.split('#')[0] === to.href);
   };
   for (const site of sites.filter(({ identity }) => identity.length)) {
@@ -466,14 +465,14 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
       if (site.verdict === 'trading' || (site.verdict === 'pre_launch' && existing.verdict === 'ambiguous')) {
         existing.verdict = site.verdict;
         existing.evidence = site.evidence;
-        if (site.indexed && isRegistryBacked(existing)) existing.identity.push(...site.identity);
       }
       for (const kind of ['email', 'phone']) if (!existing[kind].value) existing[kind] = site[kind];
     }
   }
   const verified = [...verifiedByHost.values()];
   const indexed = verified.filter((site) => site.indexed);
-  const registryBacked = indexed.length ? verified.filter(isRegistryBacked) : [];
+  const registryBacked = indexed.length ? verified.filter((site) => !site.indexed &&
+    site.identity.some(({ url }) => new URL(url).origin === ukRegistry)) : [];
   const brand = query.name && compact(brandOf(query.name));
   const best = verified.length === 1 ? verified[0] : registryBacked.length === 1 ? registryBacked[0] :
     !registryBacked.length && indexed.length === 1 &&
