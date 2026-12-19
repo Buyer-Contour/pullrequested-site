@@ -145,6 +145,41 @@ test('fallback rejects redirects without forwarding the Anthropic key', async ()
   assert.ok(!requested.includes('https://unrelated.com/redirect'));
 });
 
+test('a blocked official storefront can trade on localized, first-party search evidence without contacts', async () => {
+  const storefront = 'https://www.exampleworkshop.com/';
+  const offering = storefront + 'shop/en-GB/groceries';
+  const parent = 'https://exampleworkshopplc.com/';
+  const related = 'https://exampleworkshopbank.com/';
+  for (const [country, url, expected] of [
+    ['GB', offering, 'trading'],
+    ['US', offering, 'ambiguous'],
+    ['GB', 'https://directory.com/en-GB/exampleworkshop', 'ambiguous'],
+  ]) {
+    const { result } = await checkBusinessReachability({ name: 'Example Workshop', country }, {
+      key: 'fake-key',
+      fetcher: async (input) => {
+        if (input === home) return new Response(null, { status: 301, headers: { Location: storefront } });
+        if (input === storefront) return html('Access denied', 403);
+        if (input === parent) return html('<title>Example Workshop PLC</title><p>Example Workshop, GB and US</p>');
+        if (input === related) return html('<title>Example Workshop Bank</title><p>Example Workshop. GB and US. Book online.</p>');
+        if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
+          content: [{ type: 'web_search_tool_result', content: [{ type: 'web_search_result', url,
+            title: 'Online food shopping and grocery delivery - Example Workshop' }] },
+          { type: 'text', text: parent + '\n' + storefront + '\n' + related }], usage: {},
+        });
+        return html('', 404);
+      },
+    });
+    assert.equal(result.verdict, expected);
+    assert.equal(result.email, null);
+    assert.equal(result.phone, null);
+    if (expected === 'trading') {
+      assert.equal(result.website, storefront);
+      assert.deepEqual(result.evidence.verdict.map(({ url }) => url), [offering, offering, storefront]);
+    } else assert.notEqual(result.website, storefront);
+  }
+});
+
 test('fallback checks the full hosted business URL even after probing its host', async () => {
   const hosted = 'https://exampleworkshop.com/shops/london?store=42';
   const { result } = await checkBusinessReachability({ name: 'Example Workshop', city: 'London' }, {
