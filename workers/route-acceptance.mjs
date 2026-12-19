@@ -121,9 +121,9 @@ const paid = {
   'web-read': () => answer({ markdown: text, final_url: text }),
   'business-reachability': (query) => answer({
     query: object({ domain: literal(query.get('domain')) }),
-    verdict: oneOf(...reachabilityVerdicts), website: nullableText, email: nullableText, phone: nullableText,
+    verdict: oneOf(...reachabilityVerdicts), website: nullableText, email: nullableText, phone: nullableText, whatsapp: nullableText,
     amount_usd: literal(businessReachabilityPrice), note: text,
-    evidence: object({ verdict: evidenceLinks, website: evidenceLinks, email: evidenceLinks, phone: evidenceLinks }),
+    evidence: object({ verdict: evidenceLinks, website: evidenceLinks, email: evidenceLinks, phone: evidenceLinks, whatsapp: evidenceLinks }),
   }),
   'fx-rate': (query) => query.size ? answer({ rate: positive, converted_amount: positive, rate_date: date }) : latestRates,
   'ip-lookup': (query) => answer({ ip: literal(query.get('ip')), asn: positiveInteger, as_owner: text, country: pattern(/^[A-Z]{2}$/) }),

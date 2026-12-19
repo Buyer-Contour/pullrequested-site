@@ -224,7 +224,7 @@ const tools = [
   },
   {
     name: 'get_business_reachability_link',
-    description: `Build a URL to check one business for trading evidence and a public website, email or phone. The HTTP API costs ${businessReachabilityPrice} via Base USDC x402 or Tempo MPP. This tool does not run the check or pay.`,
+    description: `Build a business reachability URL by domain, name and location, or Brazilian CNPJ. Returns website, email, phone and WhatsApp evidence via the HTTP API (${businessReachabilityPrice} on Base x402 or Tempo MPP). This tool does not run the check or pay.`,
     annotations: readOnly,
     inputSchema: reachabilityQuerySchema,
   },

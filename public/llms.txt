@@ -31,7 +31,7 @@ Up to 500/call; dedup by `company_number`. Use `&since=<next_since>` for new row
 
 [Funded jobs](/api/mpp/funded-jobs): 0.006 Base x402 or Tempo MPP; [free weekly](/project-log/funded-jobs-weekly.json).
 
-[Reachability](/docs/#business-reachability): 0.018 via x402 or MPP.
+[Reachability: BR CNPJ/WhatsApp](/docs/#business-reachability) $0.024.
 
 ## HTTP 402 → sign → retry
 
