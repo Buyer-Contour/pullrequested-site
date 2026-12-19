@@ -136,6 +136,23 @@ test('city lookup prefers matched branch email and phone over headquarters conta
   assert.equal(result.evidence.phone[0].url, brBranch);
 });
 
+test('a legal page mentioning the city does not outrank business contacts', async () => {
+  for (const [path, heading] of [['/contato-privacidade', 'Privacidade e termos (LGPD)'], ['/legal-terms', 'Privacy and cookies']]) {
+    const { result } = await checkBusinessReachability({ name: 'Café das Flores', city: 'Campinas', country: 'BR' }, {
+      fetcher: async (input) => {
+        if (input === brHome) return html('<title>Café das Flores</title><p>Campinas. Cardápio.</p>' +
+          '<a href="mailto:loja@cafedasflores.com.br">Loja</a>' +
+          '<a href="' + path + '">Contato Campinas</a>');
+        if (input === new URL(path, brHome).href) return html('<title>' + heading + ' — Campinas</title>' +
+          '<a href="mailto:dpo@cafedasflores.com.br">DPO</a>');
+        return html('', 404);
+      },
+    });
+    assert.equal(result.email, 'loja@cafedasflores.com.br');
+    assert.equal(result.evidence.email[0].url, brHome);
+  }
+});
+
 test('inactive Brazilian registrations cannot trade and active registration alone proves no reachability', async () => {
   for (const status of ['BAIXADA', 'INAPTA', 'ATIVA']) {
     const { result } = await checkBusinessReachability({ cnpj: brCnpj }, { key: 'fixture', fetcher: async (input) => {
