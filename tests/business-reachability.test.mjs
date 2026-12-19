@@ -142,6 +142,30 @@ test('fallback checks the full hosted business URL even after probing its host',
   assert.equal(result.website, hosted);
 });
 
+test('hosted business pages do not borrow contacts from elsewhere on the platform', async () => {
+  const hosted = 'https://storefront.example.com/shops/workshop/';
+  const platformSupport = 'https://storefront.example.com/support/contact';
+  const { result } = await checkBusinessReachability({ name: 'Example Workshop', city: 'London' }, {
+    key: 'fake-key',
+    fetcher: async (input) => {
+      if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
+        content: [{ type: 'web_search_tool_result', content: [] }, { type: 'text', text: hosted }], usage: {},
+      });
+      if (input === hosted) return html('<title>Example Workshop</title><p>Order online in London</p>' +
+        '<a href="' + platformSupport + '">Contact platform</a><a href="contact">Contact the shop</a>' +
+        '<a href="about">About the shop</a>');
+      if (input === hosted + 'contact') return html('<a href="tel:+442070000000">Call the shop</a>');
+      if (input === hosted + 'about') return new Response(null, { status: 302, headers: { Location: platformSupport } });
+      if (input === platformSupport) return html('<a href="mailto:support@storefront.example.com">Contact platform</a>');
+      return html('', 404);
+    },
+  });
+  assert.equal(result.verdict, 'trading');
+  assert.equal(result.website, hosted);
+  assert.equal(result.email, null);
+  assert.equal(result.phone, '+442070000000');
+});
+
 test('a verified booking page supplements the verified homepage on the same site', async () => {
   const booking = home + 'booking';
   const { result } = await checkBusinessReachability({ name: 'Example Workshop', city: 'London' }, {

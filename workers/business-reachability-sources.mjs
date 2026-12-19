@@ -208,10 +208,17 @@ function suggestsBrand(page, query) {
     hostLabel(page.url).replaceAll('-', '') === brand || header.includes(brand) || hasWords(page.words, brandOf(query.name)));
 }
 
+function withinSitePath(home, candidate) {
+  const base = new URL(home);
+  const url = new URL(candidate);
+  const path = base.pathname.replace(/\/$/, '');
+  return sameSite(base, url) && (url.pathname === base.pathname || url.pathname.startsWith(path + '/'));
+}
+
 function usefulLinks(page) {
   return unique(page.links.flatMap(({ href, label }) => {
     const url = publicUrl(href);
-    if (!url || !sameSite(url, page.url) || url.pathname === new URL(page.url).pathname) return [];
+    if (!url || !withinSitePath(page.url, url) || url.pathname === new URL(page.url).pathname) return [];
     const key = url.pathname + ' ' + label;
     return /privacy|contact|legal|terms|about|impressum/i.test(key) ? [url.href] : [];
   })).sort((a, b) => new URL(a).pathname.split('/').length - new URL(b).pathname.split('/').length ||
@@ -318,7 +325,7 @@ function contacts(pages, kind) {
 }
 
 async function inspectSite(home, query, records, directors, get) {
-  const pages = [home, ...(await parallel(usefulLinks(home), get)).filter((page) => page && sameSite(home.url, page.url))];
+  const pages = [home, ...(await parallel(usefulLinks(home), get)).filter((page) => page && withinSitePath(home.url, page.url))];
   if (!query.domain && !pages.some((page) => suggestsBrand(page, query))) return null;
   const identity = identifies(pages, query, records, directors);
   if (!identity.length) identity.push(...await relatedOperator(pages, records, directors, get));
