@@ -152,7 +152,12 @@ test('a blocked official storefront can trade on localized, first-party search e
   const related = 'https://exampleworkshopbank.com/';
   for (const [country, url, expected, label = 'Example Workshop'] of [
     ['GB', offering, 'trading'],
+    ['UK', offering, 'trading'],
+    ['Great Britain', offering, 'trading'],
+    ['England', offering, 'trading'],
     ['US', offering, 'ambiguous'],
+    ['USA', storefront + 'shop/en-US/groceries', 'trading'],
+    ['United States of America', storefront + 'shop/en-US/groceries', 'trading'],
     ['Canada', storefront + 'shop/en-CA/groceries', 'trading'],
     ['FR', storefront + 'shop/fr-CA/groceries', 'ambiguous'],
     ['GB', storefront + 'log-in', 'trading', 'Example Workshop UK'],

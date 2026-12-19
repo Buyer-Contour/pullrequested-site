@@ -381,7 +381,8 @@ function localeRegion(segment) {
 
 const matchesRegion = (region, country) =>
   [region, regionNames.of(region)].some((value) => normalized(value) === normalized(country)) ||
-  (region === 'GB' && uk.test(country));
+  (region === 'GB' && uk.test(country)) ||
+  (region === 'US' && /^(?:usa|united states of america)$/i.test(country));
 
 function blockedSearchSite(url, query, hits) {
   const brand = brandOf(query.name);
