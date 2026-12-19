@@ -3476,10 +3476,11 @@ test('claiming an expired exact prepaid quote reports expiry even with a newer q
 });
 
 test('Base prepaid deposits credit one buyer once; purchases, empty results, and one sample are distinct', async (t) => {
+  t.mock.method(Date, 'now', () => Date.UTC(2026, 11, 19, 17));
   const { request, dbs, env, alertJobs } = fixture();
   const alerts = [];
   const deliver = enableAlerts(env, alerts);
-  const snapshotDate = new Date().toISOString().slice(0, 10);
+  const snapshotDate = new Date(Date.now()).toISOString().slice(0, 10);
   const dailyFilter = path + '?sic=62012,62020&town=London,Manchester,Birmingham&date=' + snapshotDate + '&limit=500';
   let dailyRows = 110;
   let queries = 0;
@@ -3635,7 +3636,11 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
       buyer_id: first.buyer_id, currency: 'USDC', balance: '0.300000' });
   }
   assert.equal(await balance(), '0.300000');
-  const sample = await request(buyerQuery + '&sample=true', { headers });
+  const post = { id: 'digest-2026-12-19', author: 'phantompipe.digest', text: 'Daily digest',
+    link: 'https://phantompipe.com/api/scroll/posts/digest-2026-12-19' };
+  const preview = t.mock.fn(async () => Response.json(post));
+  env.AGENT_SCROLL = { getByName: () => ({ fetch: preview }) };
+  const sample = await request(buyerQuery + '&sample=true&r=partner', { headers });
   assert.equal(sample.status, 200);
   assert.ok(sample.headers.has('Prepaid-Receipt'));
   const sampleBody = await sample.json();
@@ -3643,6 +3648,8 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.ok(sampleBody.companies.length > 0 && sampleBody.companies.length <= 10);
   const sampleAgain = await request(buyerQuery + '&sample=true', { headers });
   assert.equal(sampleAgain.headers.get('Prepaid-Receipt'), sample.headers.get('Prepaid-Receipt'));
+  assert.deepEqual(await sampleAgain.json(), sampleBody);
+  assert.equal(preview.mock.callCount(), 0);
   const secondSample = await request(path + '?sic=62012&town=London&sample=true', { headers });
   assert.equal(secondSample.status, 409);
   assert.equal((await secondSample.json()).error, 'sample_already_used');
@@ -3651,7 +3658,8 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.equal(paid.status, 200);
   assert.ok(paid.headers.has('Prepaid-Receipt'));
   const paidBody = await paid.json();
-  assert.deepEqual(paidBody, { ...sampleBody, next: paidNext('uk-new-companies', sampleBody) });
+  assert.deepEqual(paidBody, { ...sampleBody, next: paidNext('uk-new-companies', sampleBody),
+    scroll_preview: { ...post, feed_url: 'https://phantompipe.com/api/scroll?ref=paid-preview' } });
   const repeat = await request(path + '?town=Manchester,LONDON,Birmingham&sic=63120,63110,62020,62012&days=7', { headers });
   assert.equal(repeat.headers.get('Prepaid-Receipt'), paid.headers.get('Prepaid-Receipt'));
   assert.deepEqual(await repeat.json(), paidBody);

@@ -27,6 +27,7 @@ const upstreamRequestsPerMinute = 80;
 export const ledgerExportPath = '/api/internal/ledger-export';
 export const routeHealthStoragePath = '/route-health';
 const routeHealthProbes = new WeakMap();
+const paidRouteSamples = new WeakSet();
 const outsidePaidCallTotals = new WeakMap();
 const ledgerExportPrefixes = new Set(['purchase:', 'prepaid:top-up:', 'prepaid:purchase:', prepaidRefundPrefix]);
 const ledgerExportPageSize = 10;
@@ -347,10 +348,15 @@ export async function probePaidRoute(fetcher, url, method) {
   }
 }
 
+export function isPaidRouteSample(request) {
+  return paidRouteSamples.has(request);
+}
+
 export async function chargeForResult(request, env, options) {
   const resultResponse = await charge(request, env, options);
   const route = paidRouteId(options.scope);
   if (!resultResponse.ok) return resultResponse;
+  if (options.sample) paidRouteSamples.add(request);
   const headers = new Headers(resultResponse.headers);
   headers.append('Link', scrollStartLink('paid'));
   if (!route || options.sample || !['Prepaid-Receipt', 'Payment-Receipt', 'Payment-Response', 'X-Payment-Response']

@@ -27,7 +27,7 @@ import { nextRouteDescription } from './next-routes.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
 import { handlePayerCheck, payerCheckDescription, payerCheckPath } from './payer-check.mjs';
 import { payerCheckExample } from './payer-classifications.mjs';
-import { chargeForResult, copyPaidRequestContext, handlePrepaidMppTopUp, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
+import { chargeForResult, copyPaidRequestContext, handlePrepaidMppTopUp, isPaidRouteSample, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
 import { capPath, handlePrepaid, prepaidMppTopUpPath, readWeeklyCapQuote } from './prepaid.mjs';
 import { handleRouteRequest, internalRouteRequestsPath, routeRequestPath } from './route-requests.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
@@ -226,10 +226,6 @@ const site = {
     await Promise.all([saveRouteHealth(env), resolveContests(env), refreshFundedJobs(env)]);
   },
   async fetch(request, env, ctx) {
-    if (!new URL(request.url).pathname.startsWith('/api/mpp/')) return site.route(request, env, ctx);
-    return withPaidScrollPreview(await site.route(request, env, ctx), env);
-  },
-  async route(request, env, ctx) {
     const url = new URL(request.url);
     if (url.hostname === 'www.phantompipe.com') {
       url.protocol = 'https:';
@@ -250,6 +246,13 @@ const site = {
       if (tag) requestReferralTags.set(normalized, tag);
       request = normalized;
     }
+    const response = site.route(request, env, ctx, url, tag);
+    if (!pathname.startsWith('/api/mpp/')) return response;
+    const result = await response;
+    return isPaidRouteSample(request) ? result : withPaidScrollPreview(result, env);
+  },
+  async route(request, env, ctx, url, tag) {
+    const { pathname } = url;
     if (pathname === contestPayoutPath) return ledgerTokenError(request, env) ?? readContestPayouts(request, env);
     if (pathname === contestHouseEntryPath) return ledgerTokenError(request, env) ?? submitContestHouseEntry(request, env);
     if (pathname === contestDisqualificationPath) return ledgerTokenError(request, env) ?? disqualifyContestEntries(request, env);
