@@ -113,6 +113,7 @@ test('fallback meters web search and does not copy a model-suggested contact or 
     key: 'fake-key',
     fetcher: async (input, init) => {
       if (input === 'https://api.anthropic.com/v1/messages') {
+        assert.equal(init.redirect, 'manual');
         assert.equal(JSON.parse(init.body).tools[0].max_uses, 1);
         return Response.json({
           content: [{ type: 'web_search_tool_result', content: [] },
@@ -128,6 +129,20 @@ test('fallback meters web search and does not copy a model-suggested contact or 
   assert.equal(result.email, null);
   assert.equal(result.website, null);
   assert.equal(reachabilityCost(usage), 0.0103);
+});
+
+test('fallback rejects redirects without forwarding the Anthropic key', async () => {
+  const requested = [];
+  await assert.rejects(checkBusinessReachability({ name: 'Example Workshop', country: 'GB' }, {
+    key: 'fake-key',
+    fetcher: async (input, init) => {
+      requested.push(input);
+      if (input !== 'https://api.anthropic.com/v1/messages') return html('', 404);
+      assert.equal(init.redirect, 'manual');
+      return new Response(null, { status: 307, headers: { Location: 'https://unrelated.com/redirect' } });
+    },
+  }), /business_reachability_search_unavailable/);
+  assert.ok(!requested.includes('https://unrelated.com/redirect'));
 });
 
 test('fallback checks the full hosted business URL even after probing its host', async () => {
