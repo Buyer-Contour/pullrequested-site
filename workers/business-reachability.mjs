@@ -5,7 +5,7 @@ import { chargeForResult, failure, isRouteHealthProbe } from './pay-per-call.mjs
 
 export const businessReachabilityPath = '/api/mpp/business-reachability';
 export const businessReachabilityDocs = 'https://phantompipe.com/docs/#business-reachability';
-export const businessReachabilityPrice = '0.0175';
+export const businessReachabilityPrice = '0.018';
 const description = 'Check whether one business shows signs of trading and find its live website, public email and phone with evidence.';
 const source = 'Public business websites, Companies House, and web search';
 const text = { type: 'string' };

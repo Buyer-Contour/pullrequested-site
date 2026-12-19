@@ -332,8 +332,8 @@
       "weekly_cap": null,
       "discovery": "A bare GET returns a discovery-only 402. Supply domain or name with city and/or country before requesting a payable challenge.",
       "data_source": "Public business websites, Companies House, and web search",
-      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.0175" },
-      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.0175" }
+      "alternative_payment": { "protocol": "x402", "scheme": "exact", "network": "eip155:8453", "currency": "USDC", "amount": "0.018" },
+      "payment": { "protocol": "MPP", "network": "Tempo", "currency": "OUSD", "amount": "0.018" }
     },
     {
       "id": "funded-jobs",

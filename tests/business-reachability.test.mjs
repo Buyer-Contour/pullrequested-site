@@ -353,9 +353,9 @@ test('trading evidence wins across verified pages regardless of search order', a
 test('bare lookup is dual-rail Bazaar discovery only; unsupported credentials cannot run a lookup', async () => {
   const response = await site.fetch(new Request(url), env);
   assert.equal(response.status, 402);
-  assert.equal(Challenge.fromResponse(response).request.amount, '17500');
+  assert.equal(Challenge.fromResponse(response).request.amount, '18000');
   const base = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
-  assert.equal(base.accepts[0].amount, '17500');
+  assert.equal(base.accepts[0].amount, '18000');
   assert.equal(validateDiscoveryExtension(base.extensions.bazaar).valid, true);
   const body = await response.json();
   assert.equal(body.discovery_only, true);
@@ -403,7 +403,7 @@ test('name lookups quote without sources, and a source failure on Tempo retry do
     assert.equal((await response.json()).discovery_only, undefined);
     assert.ok(response.headers.has('Payment-Required'));
     const quote = Challenge.fromResponse(response);
-    assert.equal(quote.request.amount, '17500');
+    assert.equal(quote.request.amount, '18000');
     assert.equal(snapshots.get(quote.id).result, null);
     if (target === tesco) challenge = quote;
   }
@@ -415,7 +415,7 @@ test('name lookups quote without sources, and a source failure on Tempo retry do
     gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
     calls: [{ to: tempoOusd, data: encodeFunctionData({
       abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
-      args: [env.MPP_PAY_TO, 17500n, memo],
+      args: [env.MPP_PAY_TO, 18000n, memo],
     }) }],
   }, { serializer: Transaction.serialize });
   const headers = { Authorization: Credential.serialize({ challenge, payload: { type: 'transaction', signature } }) };
