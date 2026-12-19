@@ -364,11 +364,18 @@ function contacts(pages, kind) {
   return { value: null, evidence: [] };
 }
 
-async function inspectSite(home, query, records, directors, get, brazil, registration) {
-  const pages = [home, ...(await parallel(usefulLinks(home, brazil, query.city), get)).filter((page) => page && withinSitePath(home.url, page.url))];
-  const tied = registration && pages.find((page) => page.text.replace(/[^\d./-]/g, ' ').split(/\s+/)
-    .some((part) => part.replace(/\D/g, '') === registration.cnpj) ||
-    (registration.street && /^\d+$/.test(registration.number) && hasWords(page.words, registration.street + ' ' + registration.number) &&
+const publishedCnpjs = (page) => [...page.text.matchAll(/\b(?:\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14})\b/g)]
+  .map(([value]) => value.replace(/\D/g, ''));
+
+async function inspectSite(home, query, records, directors, get, brazil, registration, cnpj) {
+  const fetched = [home, ...(await parallel(usefulLinks(home, brazil, query.city), get)).filter((page) => page && withinSitePath(home.url, page.url))];
+  const pages = !cnpj ? fetched : fetched.filter((page) => {
+    const published = publishedCnpjs(page);
+    return !published.length || published.includes(cnpj);
+  });
+  if (!pages.length) return null;
+  const tied = cnpj && pages.find((page) => publishedCnpjs(page).includes(cnpj) ||
+    (registration?.street && /^\d+$/.test(registration.number) && hasWords(page.words, registration.street + ' ' + registration.number) &&
      hasWords(page.words, registration.city)));
   if (!tied && !query.domain && !pages.some((page) => suggestsBrand(page, query))) return null;
   const identity = tied ? [link(tied.url, 'Published business address or CNPJ matches the Brazilian registry.')] :
@@ -376,7 +383,7 @@ async function inspectSite(home, query, records, directors, get, brazil, registr
   if (!identity.length) identity.push(...await relatedOperator(pages, records, directors, get));
   const whatsappPages = brazil && query.city ? pages.filter((page) => page === tied ||
     hasWords(normalized(page.title + ' ' + new URL(page.url).pathname), query.city)) : pages;
-  return { home, identity, ...statusEvidence(pages, brazil, query.city), email: contacts(pages, 'email'),
+  return { home: pages[0], identity, ...statusEvidence(pages, brazil, query.city), email: contacts(pages, 'email'),
     phone: contacts(pages, 'phone'), whatsapp: contacts(whatsappPages, 'whatsapp') };
 }
 
@@ -546,7 +553,8 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
       newPages.push(page);
       if (newPages.length === 3) break;
     }
-    return (await parallel(newPages, (page) => inspectSite(page, target, records, directors, get, brazil, registration))).filter(Boolean);
+    return (await parallel(newPages, (page) =>
+      inspectSite(page, target, records, directors, get, brazil, registration, registration?.cnpj || number))).filter(Boolean);
   };
   const sites = await inspect(homes);
   if (!query.domain && !sites.some(({ identity, verdict }) => identity.length && verdict !== 'ambiguous')) {

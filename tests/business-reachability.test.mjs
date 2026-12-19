@@ -91,6 +91,19 @@ test('CNPJ lookup rejects a registry outage but preserves an inconclusive result
   assert.equal(result.verdict, 'ambiguous');
 });
 
+test('matching city and brand do not override a different published branch CNPJ', async () => {
+  const { result } = await checkBusinessReachability({ cnpj: brCnpj }, { key: 'fixture', fetcher: async (input) => {
+    if (input === brRecord) return registration();
+    if (input === brHome) return html('<title>Café das Flores</title><a href="/unidades/campinas">Campinas</a>');
+    if (input === brBranch) return html('<title>Café das Flores Campinas</title><p>CNPJ 00.000.000/0002-72. Cardápio.</p>' +
+      '<a href="https://wa.me/5519912345678">WhatsApp</a>');
+    if (input === 'https://api.anthropic.com/v1/messages') return searchResponse('NONE');
+    return html('', 404);
+  } });
+  assert.notEqual(result.verdict, 'trading');
+  assert.equal(result.whatsapp, null);
+});
+
 test('inactive Brazilian registrations cannot trade and active registration alone proves no reachability', async () => {
   for (const status of ['BAIXADA', 'INAPTA', 'ATIVA']) {
     const { result } = await checkBusinessReachability({ cnpj: brCnpj }, { key: 'fixture', fetcher: async (input) => {
