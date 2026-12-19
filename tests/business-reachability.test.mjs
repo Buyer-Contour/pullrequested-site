@@ -150,11 +150,12 @@ test('a blocked official storefront can trade on localized, first-party search e
   const offering = storefront + 'shop/en-GB/groceries';
   const parent = 'https://exampleworkshopplc.com/';
   const related = 'https://exampleworkshopbank.com/';
-  for (const [country, url, expected] of [
+  for (const [country, url, expected, label = 'Example Workshop'] of [
     ['GB', offering, 'trading'],
     ['US', offering, 'ambiguous'],
     ['Canada', storefront + 'shop/en-CA/groceries', 'trading'],
     ['FR', storefront + 'shop/fr-CA/groceries', 'ambiguous'],
+    ['GB', storefront + 'log-in', 'trading', 'Example Workshop UK'],
     ['GB', 'https://directory.com/en-GB/exampleworkshop', 'ambiguous'],
   ]) {
     const { result } = await checkBusinessReachability({ name: 'Example Workshop', country }, {
@@ -166,7 +167,7 @@ test('a blocked official storefront can trade on localized, first-party search e
         if (input === related) return html('<title>Example Workshop Bank</title><p>Example Workshop. GB and US. Book online.</p>');
         if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
           content: [{ type: 'web_search_tool_result', content: [{ type: 'web_search_result', url,
-            title: 'Online food shopping and grocery delivery - Example Workshop' }] },
+            title: 'Online food shopping and grocery delivery - ' + label }] },
           { type: 'text', text: parent + '\n' + storefront + '\n' + related }], usage: {},
         });
         return html('', 404);

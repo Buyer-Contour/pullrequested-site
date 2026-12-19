@@ -375,7 +375,7 @@ async function searchSites(query, key, fetcher, deadline) {
 const regionNames = new Intl.DisplayNames('en', { type: 'region', fallback: 'none' });
 
 function localeRegion(segment) {
-  const region = /^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2})$/i.exec(segment)?.[1]?.toUpperCase();
+  const region = /^[a-z]{2}(?:-[a-z]{4})?-([a-z]{2})$/i.exec(segment)?.[1]?.toUpperCase();
   if (region && regionNames.of(region)) return region;
 }
 
