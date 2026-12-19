@@ -142,6 +142,19 @@ test('fallback checks the full hosted business URL even after probing its host',
   assert.equal(result.website, hosted);
 });
 
+test('a locale landing page can use the same-site contact page at the root', async () => {
+  const { result } = await checkBusinessReachability({ domain: 'exampleworkshop.com' }, {
+    fetcher: async (input) => {
+      if (input === home) return new Response(null, { status: 302, headers: { Location: '/en/' } });
+      if (input === home + 'en/') return html(fixtureSite);
+      if (input === home + 'contact') return html('<a href="mailto:desk@exampleworkshop.com">Email</a>');
+      return html('', 404);
+    },
+  });
+  assert.equal(result.verdict, 'trading');
+  assert.equal(result.email, 'desk@exampleworkshop.com');
+});
+
 test('hosted business pages do not borrow contacts from elsewhere on the platform', async () => {
   const hosted = 'https://storefront.example.com/shops/workshop/';
   const platformSupport = 'https://storefront.example.com/support/contact';

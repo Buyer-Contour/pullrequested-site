@@ -211,7 +211,7 @@ function suggestsBrand(page, query) {
 function withinSitePath(home, candidate) {
   const base = new URL(home);
   const url = new URL(candidate);
-  const path = base.pathname.replace(/\/$/, '');
+  const path = /^\/[a-z]{2}(?:-[a-z]{2})?\/?$/i.test(base.pathname) ? '' : base.pathname.replace(/\/$/, '');
   return sameSite(base, url) && (url.pathname === base.pathname || url.pathname.startsWith(path + '/'));
 }
 
