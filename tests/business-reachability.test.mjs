@@ -153,6 +153,8 @@ test('a blocked official storefront can trade on localized, first-party search e
   for (const [country, url, expected] of [
     ['GB', offering, 'trading'],
     ['US', offering, 'ambiguous'],
+    ['Canada', storefront + 'shop/en-CA/groceries', 'trading'],
+    ['FR', storefront + 'shop/fr-CA/groceries', 'ambiguous'],
     ['GB', 'https://directory.com/en-GB/exampleworkshop', 'ambiguous'],
   ]) {
     const { result } = await checkBusinessReachability({ name: 'Example Workshop', country }, {
@@ -175,7 +177,7 @@ test('a blocked official storefront can trade on localized, first-party search e
     assert.equal(result.phone, null);
     if (expected === 'trading') {
       assert.equal(result.website, storefront);
-      assert.deepEqual(result.evidence.verdict.map(({ url }) => url), [offering, offering, storefront]);
+      assert.deepEqual(result.evidence.verdict.map(({ url: evidenceUrl }) => evidenceUrl), [url, url, storefront]);
     } else assert.notEqual(result.website, storefront);
   }
 });

@@ -372,14 +372,28 @@ async function searchSites(query, key, fetcher, deadline) {
   };
 }
 
+const regionNames = new Intl.DisplayNames('en', { type: 'region', fallback: 'none' });
+
+function pathRegion(url) {
+  for (const segment of new URL(url).pathname.split('/')) {
+    const region = /^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2})$/i.exec(segment)?.[1]?.toUpperCase();
+    if (region && regionNames.of(region)) return region;
+  }
+}
+
 function blockedSearchSite(url, query, hits) {
   const brand = brandOf(query.name);
   if (brandLabel(url) !== compact(brand)) return null;
   const hit = hits.find((hit) => {
     if (!sameSite(url, hit.url) || !hasWords(normalized(hit.title), brand) || parked.test(hit.title) ||
         prelaunch.test(hit.title) || !(liveSignal.test(hit.title) || indexedShopping.test(hit.title))) return false;
-    const words = normalized(hit.title + ' ' + new URL(hit.url).pathname.replace(/\b([a-z]{2})-([a-z]{2})\b/gi, '$1 $2'));
-    return (!query.city || hasWords(words, query.city)) && (!query.country || countryMatch({ words, url: hit.url }, query.country));
+    const path = new URL(hit.url).pathname.split('/').filter((segment) => !pathRegion(new URL('/' + segment, hit.url))).join('/');
+    const words = normalized(hit.title + ' ' + path);
+    const region = pathRegion(hit.url);
+    return (!query.city || hasWords(words, query.city)) && (!query.country || (region ?
+      [region, regionNames.of(region)].some((value) => normalized(value) === normalized(query.country)) ||
+        (region === 'GB' && uk.test(query.country)) :
+      countryMatch({ words, url: hit.url }, query.country)));
   });
   if (!hit) return null;
   return {
