@@ -470,8 +470,11 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
   }
   const verified = [...verifiedByHost.values()];
   const indexed = verified.filter((site) => site.indexed);
+  const registryBacked = indexed.length ? verified.filter((site) => !site.indexed &&
+    site.identity.some(({ url }) => new URL(url).origin === ukRegistry)) : [];
   const brand = query.name && compact(brandOf(query.name));
-  const best = verified.length === 1 ? verified[0] : indexed.length === 1 &&
+  const best = verified.length === 1 ? verified[0] : registryBacked.length === 1 ? registryBacked[0] :
+    !registryBacked.length && indexed.length === 1 &&
     verified.every((site) => site === indexed[0] || site.verdict === 'ambiguous' ||
       (brand && brandLabel(site.home.url).startsWith(brand) && brandLabel(site.home.url) !== brand)) ? indexed[0] : null;
   const candidates = best ? [] : (verified.length > 1 ? verified : sites);
