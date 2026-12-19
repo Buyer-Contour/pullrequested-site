@@ -502,7 +502,7 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
   const brazil = isBrQuery(query);
   const snapshot = brazil && query.name ? snapshotCnpj(query) : null;
   const number = query.cnpj || snapshot?.cnpj;
-  let registration = number ? await fetchBrRegistration(number, fetcher, deadline) : null;
+  let registration = number ? await fetchBrRegistration(number, fetcher, deadline, Boolean(query.cnpj)) : null;
   if (!query.cnpj && !registrationMatches(registration, query)) registration = null;
   let target = query;
   const useRegistration = () => {

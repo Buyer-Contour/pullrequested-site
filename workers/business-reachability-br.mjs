@@ -25,26 +25,28 @@ async function registryJson(url, fetcher, deadline) {
     const response = await fetcher(url, { redirect: 'manual', signal: AbortSignal.any([deadline, AbortSignal.timeout(3500)]) });
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      return null;
+      return response.status === 404 ? null : undefined;
     }
     const { bytes, truncated } = await readBoundedBytes(response.body, 64 * 1024);
-    if (truncated) return null;
+    if (truncated) return undefined;
     return JSON.parse(new TextDecoder().decode(bytes));
-  } catch { return null; }
+  } catch { return undefined; }
 }
 
-export async function fetchBrRegistration(cnpj, fetcher, deadline) {
-  let url = 'https://minhareceita.org/' + cnpj;
-  let item = await registryJson(url, fetcher, deadline);
-  if (!item) {
-    url = 'https://brasilapi.com.br/api/cnpj/v1/' + cnpj;
-    item = await registryJson(url, fetcher, deadline);
+export async function fetchBrRegistration(cnpj, fetcher, deadline, required = false) {
+  let notFound = false;
+  for (const base of ['https://minhareceita.org/', 'https://brasilapi.com.br/api/cnpj/v1/']) {
+    const url = base + cnpj;
+    const item = await registryJson(url, fetcher, deadline);
+    if (item === null) notFound = true;
+    if (item?.cnpj !== cnpj || typeof item.razao_social !== 'string' || typeof item.municipio !== 'string' ||
+        typeof item.descricao_situacao_cadastral !== 'string') continue;
+    return { url, cnpj, legal: item.razao_social, trade: typeof item.nome_fantasia === 'string' ? item.nome_fantasia.trim() : '',
+      city: item.municipio, status: item.descricao_situacao_cadastral, phone: item.ddd_telefone_1, email: item.email,
+      street: typeof item.logradouro === 'string' ? item.logradouro.trim() : '', number: String(item.numero ?? '') };
   }
-  if (item?.cnpj !== cnpj || typeof item.razao_social !== 'string' || typeof item.municipio !== 'string' ||
-      typeof item.descricao_situacao_cadastral !== 'string') return null;
-  return { url, cnpj, legal: item.razao_social, trade: typeof item.nome_fantasia === 'string' ? item.nome_fantasia.trim() : '',
-    city: item.municipio, status: item.descricao_situacao_cadastral, phone: item.ddd_telefone_1, email: item.email,
-    street: typeof item.logradouro === 'string' ? item.logradouro.trim() : '', number: String(item.numero ?? '') };
+  if (required && !notFound) throw new Error('business_reachability_sources_unavailable');
+  return null;
 }
 
 export function indexedCnpjs(hits) {

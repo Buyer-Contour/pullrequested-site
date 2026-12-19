@@ -82,6 +82,15 @@ test('Brazilian name lookup can validate an indexed CNPJ and use an independentl
   assert.deepEqual(result.query, query);
 });
 
+test('CNPJ lookup rejects a registry outage but preserves an inconclusive result for a missing record', async () => {
+  await assert.rejects(checkBusinessReachability({ cnpj: brCnpj }, { fetcher: async (input) => {
+    if (input === brRecord) throw new DOMException('Timed out', 'TimeoutError');
+    return html('', 503);
+  } }), { message: 'business_reachability_sources_unavailable' });
+  const { result } = await checkBusinessReachability({ cnpj: brCnpj }, { fetcher: async () => html('', 404) });
+  assert.equal(result.verdict, 'ambiguous');
+});
+
 test('inactive Brazilian registrations cannot trade and active registration alone proves no reachability', async () => {
   for (const status of ['BAIXADA', 'INAPTA', 'ATIVA']) {
     const { result } = await checkBusinessReachability({ cnpj: brCnpj }, { key: 'fixture', fetcher: async (input) => {
