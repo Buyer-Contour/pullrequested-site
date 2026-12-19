@@ -104,6 +104,23 @@ test('matching city and brand do not override a different published branch CNPJ'
   assert.equal(result.whatsapp, null);
 });
 
+test('city lookup prefers matched branch email and phone over headquarters contacts', async () => {
+  const { result } = await checkBusinessReachability({ name: 'Café das Flores', city: 'Campinas', country: 'BR' }, {
+    key: 'fixture', fetcher: async (input) => {
+      if (input === brHome) return html('<title>Café das Flores</title><p>Campinas.</p>' +
+        '<a href="mailto:hq@example.com">HQ</a><a href="tel:+551130000000">HQ</a>');
+      if (input === 'https://api.anthropic.com/v1/messages') return searchResponse(brBranch);
+      if (input === brBranch) return html('<title>Café das Flores Campinas</title><p>Cardápio.</p>' +
+        '<a href="mailto:campinas@example.com">Campinas</a><a href="tel:+551930000000">Campinas</a>');
+      return html('', 404);
+    },
+  });
+  assert.equal(result.email, 'campinas@example.com');
+  assert.equal(result.phone, '+551930000000');
+  assert.equal(result.evidence.email[0].url, brBranch);
+  assert.equal(result.evidence.phone[0].url, brBranch);
+});
+
 test('inactive Brazilian registrations cannot trade and active registration alone proves no reachability', async () => {
   for (const status of ['BAIXADA', 'INAPTA', 'ATIVA']) {
     const { result } = await checkBusinessReachability({ cnpj: brCnpj }, { key: 'fixture', fetcher: async (input) => {

@@ -381,10 +381,17 @@ async function inspectSite(home, query, records, directors, get, brazil, registr
   const identity = tied ? [link(tied.url, 'Published business address or CNPJ matches the Brazilian registry.')] :
     identifies(pages, query, records, directors);
   if (!identity.length) identity.push(...await relatedOperator(pages, records, directors, get));
-  const whatsappPages = brazil && query.city ? pages.filter((page) => page === tied ||
-    hasWords(normalized(page.title + ' ' + new URL(page.url).pathname), query.city)) : pages;
-  return { home: pages[0], identity, ...statusEvidence(pages, brazil, query.city), email: contacts(pages, 'email'),
-    phone: contacts(pages, 'phone'), whatsapp: contacts(whatsappPages, 'whatsapp') };
+  const localPages = query.city ? pages.filter((page) => page === tied ||
+    hasWords(normalized(page.title + ' ' + new URL(page.url).pathname), query.city))
+    .sort((a, b) => (a === tied ? -1 : b === tied ? 1 :
+      Number(new URL(a.url).pathname === '/') - Number(new URL(b.url).pathname === '/'))) : [];
+  const contactPages = unique([...localPages, ...pages]);
+  const contact = (kind, candidates) => {
+    const found = contacts(candidates, kind);
+    return { ...found, local: found.evidence.some(({ url }) => localPages.some((page) => page.url === url)) };
+  };
+  return { home: pages[0], identity, ...statusEvidence(pages, brazil, query.city), email: contact('email', contactPages),
+    phone: contact('phone', contactPages), whatsapp: contact('whatsapp', brazil && query.city ? localPages : contactPages) };
 }
 
 function searchUrl(value) {
@@ -608,7 +615,9 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
         existing.verdict = site.verdict;
         existing.evidence = site.evidence;
       }
-      for (const kind of ['email', 'phone', 'whatsapp']) if (!existing[kind]?.value && site[kind]) existing[kind] = site[kind];
+      for (const kind of ['email', 'phone', 'whatsapp']) {
+        if (site[kind]?.value && (!existing[kind]?.value || (site[kind].local && !existing[kind].local))) existing[kind] = site[kind];
+      }
     }
   }
   const verified = [...verifiedByHost.values()];
