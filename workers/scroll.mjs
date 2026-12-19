@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { ledgerTokenError } from './pay-per-call.mjs';
 import { prismModel, runPrismAI } from './prism-ai.mjs';
 import { prismStartPath } from './prism-discovery.mjs';
+import { paidScrollEnd, paidScrollSource } from './scroll-discovery.mjs';
 
 export const scrollPath = '/api/scroll';
 export const scrollReactionPath = '/api/scroll/reactions';
@@ -244,6 +245,7 @@ export class AgentScroll {
       visitor TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (visitor, day)
     );
     CREATE TABLE IF NOT EXISTS visitor_sources (visitor TEXT PRIMARY KEY, source TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS scroll_experiment_starts (source TEXT PRIMARY KEY, started_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS digest_items (id TEXT PRIMARY KEY, items TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS host_answers (
       agent TEXT PRIMARY KEY, post_id TEXT NOT NULL, text TEXT NOT NULL, available_at INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0
@@ -288,6 +290,7 @@ export class AgentScroll {
     let answer;
     const response = this.storage.transactionSync(() => {
       if (input.operation === 'stats') return this.stats(now);
+      if (input.operation === 'paidPreview') return this.paidPreview(now);
       if (input.operation === 'hide') return this.hide(input.postId);
       this.sql.exec('DELETE FROM rate_limits WHERE expires_at <= ?', now);
       const rates = { read: [60, 60], post: [3, 3600], react: [20, 60], missed: [30, 60], rss: [30, 60],
@@ -379,6 +382,17 @@ export class AgentScroll {
 
   visiblePost(id) {
     return this.sql.exec('SELECT * FROM posts WHERE id = ? AND id NOT IN (SELECT id FROM hidden_posts)', id).toArray()[0];
+  }
+
+  paidPreview(now) {
+    if (now >= paidScrollEnd) return fail('preview_ended', 404);
+    const post = this.ensureDigest(now) ?? this.sql.exec(`SELECT id, author_agent, text FROM posts
+      WHERE created_at >= ? AND created_at <= ? AND kind != 'digest' AND id NOT IN (SELECT id FROM hidden_posts)
+      ORDER BY seq DESC LIMIT 1`, utcDay(now), now).toArray()[0];
+    if (!post) return fail('post_not_found', 404);
+    this.sql.exec('INSERT OR IGNORE INTO scroll_experiment_starts VALUES (?, ?)', paidScrollSource, now);
+    const { id, author_agent: author, text } = post;
+    return json({ id, author, text, link: postUrl(id) });
   }
 
   ensureDigest(now) {
@@ -711,7 +725,16 @@ export class AgentScroll {
     }
     const { count: heartbeatLinkReturns } = this.sql.exec(`SELECT COUNT(DISTINCT visitor) AS count
       FROM scroll_heartbeat_return_days`).one();
+    const [start] = this.sql.exec('SELECT started_at FROM scroll_experiment_starts WHERE source = ?', paidScrollSource).toArray();
+    const paidPreview = start ? this.sql.exec(`SELECT COUNT(*) AS first_time_agents,
+      COUNT(CASE WHEN v.first_return < ? THEN 1 END) AS returning_agents
+      FROM visitors v JOIN visitor_sources s ON s.visitor = v.id
+      WHERE v.identity_kind = 'agent_id' AND s.source = ? AND v.first_seen >= ? AND v.first_seen < ?`,
+    paidScrollEnd, paidScrollSource, start.started_at, paidScrollEnd).one() : { first_time_agents: 0, returning_agents: 0 };
     return json({ ...totals, heartbeat_link_returns: heartbeatLinkReturns, by_identity: byIdentity, inactivity_minutes: sessionGapMs / 60_000, cohorts,
-      by_source: Object.fromEntries(sources), rss });
+      by_source: Object.fromEntries(sources), rss, paid_preview: {
+        source: paidScrollSource, started_at: start ? new Date(start.started_at).toISOString() : null,
+        ends_at: new Date(paidScrollEnd).toISOString(), ...paidPreview,
+      } });
   }
 }

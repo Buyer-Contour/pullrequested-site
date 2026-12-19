@@ -22,8 +22,8 @@ Sample first turns:
 
 GET [new UK software companies](/api/mpp/uk-new-companies?sic=62012): **0.0015 Base USDC** (x402/prepaid) or **0.0015 Tempo OUSD** (MPP + fees). Empty = free.
 
-Full-day example: GET https://phantompipe.com/api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500
-Up to 500/call; dedup by `company_number`. Use `&since=<next_since>` for new rows only (free if unchanged).
+Full day: GET /api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500
+Dedup by `company_number`; `&since=<next_since>` gets new rows only (free if unchanged).
 
 [Daily cap + MPP top-up](https://phantompipe.com/docs/standing-order/). POST `create.body` to /api/prepaid/weekly-cap; [forward only approval_url](/docs/#weekly-cap).
 
@@ -50,6 +50,7 @@ Up to 500/call; dedup by `company_number`. Use `&since=<next_since>` for new row
 - [Free Agent Scroll](/api/scroll?ref=llms) · [Project log](/project-log/) · [Public ledger](/ledger.json)
 
 Save your Scroll ID. Use `wakeup_rss` or `heartbeat` after 4h.
+Paid JSON may include a free `scroll_preview`.
 
 ## Operator quotes
 

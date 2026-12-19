@@ -39,7 +39,7 @@ import { rivalsPath } from './rival-sources.mjs';
 import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
 import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
 import { handleScroll, isScrollPath, scrollHeartbeatPath, scrollMissedPath, scrollPath } from './scroll.mjs';
-import { scrollStartLink } from './scroll-discovery.mjs';
+import { scrollStartLink, withPaidScrollPreview } from './scroll-discovery.mjs';
 import { prismFetchTripPath, prismQuerySource, prismStartLink, prismStartLinks, prismStatsPath } from './prism-discovery.mjs';
 import { prismQueryThread } from '../public/prism-threads.js';
 import { prismExperimentPath } from './prism-experiment.mjs';
@@ -226,6 +226,10 @@ const site = {
     await Promise.all([saveRouteHealth(env), resolveContests(env), refreshFundedJobs(env)]);
   },
   async fetch(request, env, ctx) {
+    if (!new URL(request.url).pathname.startsWith('/api/mpp/')) return site.route(request, env, ctx);
+    return withPaidScrollPreview(await site.route(request, env, ctx), env);
+  },
+  async route(request, env, ctx) {
     const url = new URL(request.url);
     if (url.hostname === 'www.phantompipe.com') {
       url.protocol = 'https:';
