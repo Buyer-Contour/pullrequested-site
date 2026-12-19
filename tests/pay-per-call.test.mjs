@@ -28,6 +28,7 @@ import { listAuditBrief, listAuditUrl } from '../lib/payments/list-audit.mjs';
 import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { buildPackedIpData, uploadPackedIpData } from '../scripts/load-ip-lookup.mjs';
 import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
+import { businessReachabilityDiscovery } from '../workers/business-reachability.mjs';
 import { companyCardDiscovery, companyCardPath } from '../workers/company-card.mjs';
 import { rivalsDiscovery, rivalsExample } from '../workers/rival-changes.mjs';
 import { rivalsPath } from '../workers/rival-sources.mjs';
@@ -2358,6 +2359,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
   const address = walletCheckExample;
   const cases = {
     'base-gas': [baseGasDiscovery.outputExample, []],
+    'business-reachability': [businessReachabilityDiscovery.outputExample, []],
     'funded-jobs': [fundedJobsDiscovery.outputExample, []],
     'fx-rate': [fxRateDiscovery.outputExample, []],
     'ip-lookup': [ipLookupDiscovery.outputExample, []],

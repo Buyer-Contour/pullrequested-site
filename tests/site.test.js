@@ -418,6 +418,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { buyerMapPath, buyerMapPrice } = await import('../workers/buyer-map.mjs');
   const { usBusinessesPath, usBusinessesPrice } = await import('../workers/us-business-query.mjs');
   const { brRestaurantsPath, brRestaurantsPrice } = await import('../workers/br-restaurant-query.mjs');
+  const { businessReachabilityPath, businessReachabilityPrice } = await import('../workers/business-reachability.mjs');
   const { fundedJobsPath, fundedJobsPrice, fundedJobsWeeklyPath } = await import('../workers/funded-jobs.mjs');
   const { walletCheckPath, walletCheckPrice } = await import('../workers/wallet-check.mjs');
   const { payerCheckPath, payerCheckPrice } = await import('../workers/payer-check.mjs');
@@ -449,6 +450,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', ukCompanyPath],
     ['GET', usBusinessesPath],
     ['GET', brRestaurantsPath],
+    ['GET', businessReachabilityPath],
     ['GET', fundedJobsPath],
     ['GET', secFilingsPath],
     ['GET', fxRatePath],
@@ -492,6 +494,8 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     { ...paid.payment, amount: usdUnits(usBusinessesPrice), amount_usdc: usBusinessesPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === brRestaurantsPath).payment,
     { ...paid.payment, amount: usdUnits(brRestaurantsPrice), amount_usdc: brRestaurantsPrice });
+  assert.deepEqual(manifest.resources.find(({ path }) => path === businessReachabilityPath).payment,
+    { ...paid.payment, amount: usdUnits(businessReachabilityPrice), amount_usdc: businessReachabilityPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === fundedJobsPath).payment,
     { ...paid.payment, amount: usdUnits(fundedJobsPrice), amount_usdc: fundedJobsPrice });
   assert.equal(manifest.resources.find(({ path }) => path === fundedJobsWeeklyPath).payment, undefined);

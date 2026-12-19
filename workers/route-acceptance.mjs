@@ -9,6 +9,8 @@ import { latestFxExample, paidExamples, retrievedAt } from './route-acceptance-e
 import { routeRequestLink } from './route-requests.mjs';
 import { defaultCompanyLimit, maxCompanyLimit } from './uk-company-query.mjs';
 import { brRestaurantsDiscovery } from './br-restaurant-query.mjs';
+import { businessReachabilityDiscovery, businessReachabilityPrice } from './business-reachability.mjs';
+import { reachabilityVerdicts } from './business-reachability-sources.mjs';
 
 export const routeAcceptancePath = '/api/health/acceptance';
 const dialect = 'https://json-schema.org/draft/2020-12/schema';
@@ -29,6 +31,7 @@ const positive = field({ type: 'number', exclusiveMinimum: 0 }, (value) => Numbe
 const integer = field({ type: 'integer' }, Number.isInteger);
 const positiveInteger = field({ type: 'integer', minimum: 1 }, (value) => Number.isInteger(value) && value > 0);
 const oneOf = (...values) => field({ enum: values }, (value) => values.includes(value));
+const nullableText = field({ anyOf: [text.schema, { type: 'null' }] }, (value) => value === null || text.accepts(value));
 const object = (properties) => {
   const entries = Object.entries(properties);
   return field({
@@ -40,6 +43,7 @@ const list = (items, { minItems = 1, contains } = {}) => field({
   type: 'array', minItems, items: items.schema, ...(contains && { contains: contains.schema }),
 }, (value) => Array.isArray(value) && value.length >= minItems && value.every(items.accepts) &&
   (!contains || value.some(contains.accepts)));
+const evidenceLinks = list(object({ url: pattern(/^https?:\/\//), note: text }), { minItems: 0 });
 const where = (rule, description, test) => ({ ...field(rule.schema, (value) => rule.accepts(value) && test(value)), rules: [description] });
 
 const source = { source_retrieved_at: date };
@@ -115,6 +119,12 @@ const paid = {
     signals: list(object({ event_date: date })) }),
   'sec-filings': () => answer({ filings: list(object({ accession: text, url: text, filed_date: date })) }),
   'web-read': () => answer({ markdown: text, final_url: text }),
+  'business-reachability': (query) => answer({
+    query: object({ domain: literal(query.get('domain')) }),
+    verdict: oneOf(...reachabilityVerdicts), website: nullableText, email: nullableText, phone: nullableText,
+    amount_usd: literal(businessReachabilityPrice), note: text,
+    evidence: object({ verdict: evidenceLinks, website: evidenceLinks, email: evidenceLinks, phone: evidenceLinks }),
+  }),
   'fx-rate': (query) => query.size ? answer({ rate: positive, converted_amount: positive, rate_date: date }) : latestRates,
   'ip-lookup': (query) => answer({ ip: literal(query.get('ip')), asn: positiveInteger, as_owner: text, country: pattern(/^[A-Z]{2}$/) }),
   weather: () => answer({ location: object({ lat: number, lon: number }), current: object({ temperature_c: number }),
@@ -208,6 +218,7 @@ const freeConditions = {
 };
 
 function paidExample(route) {
+  if (route.id === 'business-reachability') return businessReachabilityDiscovery.outputExample;
   if (route.id === 'funded-jobs') return fundedJobsDiscovery.outputExample;
   if (route.id === 'br-new-restaurants') return paidExamples[route.id];
   if (route.id !== 'payer-check') return { source_retrieved_at: retrievedAt, ...paidExamples[route.id] };
@@ -234,6 +245,9 @@ function publicAcceptance(route) {
     paid: delivery(paid, paidExample(route)),
     ...(route.id === 'br-new-restaurants' && {
       discovery: payPerCallChallenge(bareRequest, route.payment.amount, { discoveryOnly: true }),
+    }),
+    ...(route.id === 'business-reachability' && {
+      discovery: payPerCallChallenge(bareRequest, route.payment.amount, { discoveryOnly: true, allowPrepaid: false }),
     }),
     ...(route.change_check && {
       change_check: {

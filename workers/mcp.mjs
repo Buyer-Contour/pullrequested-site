@@ -3,6 +3,8 @@ import { docsExampleRoutes } from './docs-example-queries.mjs';
 import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { baseGasDescription, baseGasDocs, baseGasPath, baseGasPrice } from './base-gas.mjs';
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
+import { businessReachabilityDocs, businessReachabilityPath, businessReachabilityPrice } from './business-reachability.mjs';
+import { parseReachability, reachabilityQuerySchema } from './business-reachability-sources.mjs';
 import { companyCardDiscovery, companyCardDocs, companyCardPath, companyCardPrice, normalizeCompanyCardDomain } from './company-card.mjs';
 import { counterpartyCheckDiscovery, counterpartyCheckDocs, counterpartyCheckPath, counterpartyCheckPrice } from './counterparty-check.mjs';
 import { emailCheckDiscovery, emailCheckDocs, emailCheckPath, emailCheckPrice, normalizeEmail } from './email-check.mjs';
@@ -219,6 +221,12 @@ const tools = [
     description: 'Build a .com or .net domain registration and email DNS check URL. The HTTP API costs 0.0015 with a refundable prepaid key, Base USDC x402, or Tempo MPP. This tool does not query sources or pay.',
     annotations: readOnly,
     inputSchema: domainCheckDiscovery.querySchema,
+  },
+  {
+    name: 'get_business_reachability_link',
+    description: `Build a URL to check one business for trading evidence and a public website, email or phone. The HTTP API costs ${businessReachabilityPrice} via Base USDC x402 or Tempo MPP. This tool does not run the check or pay.`,
+    annotations: readOnly,
+    inputSchema: reachabilityQuerySchema,
   },
   {
     name: 'get_company_card_link',
@@ -470,6 +478,17 @@ async function callTool(name, args, siteRequest, takeTrip, referralFor) {
     return toolResult({ url: url.href, method: 'GET', docs_url: domainCheckDocs, prepaid: prepaidOffer,
       alternative_payment: 'Base USDC x402', amount_usdc: domainCheckPrice, payment: 'Tempo MPP', amount_ousd: domainCheckPrice,
       charge_once_per: ['payer', 'normalized_domain', 'utc_source_snapshot_date'] });
+  }
+  if (name === 'get_business_reachability_link') {
+    let query;
+    try { query = parseReachability(args); }
+    catch (error) { return toolResult({ error: error.message }, true); }
+    if (!query) return toolResult({ error: 'business_input_required' }, true);
+    const url = new URL(businessReachabilityPath, 'https://phantompipe.com');
+    url.search = new URLSearchParams(query).toString();
+    return toolResult({ url: url.href, method: 'GET', docs_url: businessReachabilityDocs,
+      alternative_payment: 'Base USDC x402', amount_usdc: businessReachabilityPrice,
+      payment: 'Tempo MPP', amount_ousd: businessReachabilityPrice });
   }
   if (name === 'get_company_card_link') {
     let domain;

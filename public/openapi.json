@@ -6,6 +6,7 @@
     "us-new-businesses": "https://phantompipe.com/api/mpp/us-new-businesses?docs_example=us-new-businesses",
     "br-new-restaurants": "https://phantompipe.com/api/mpp/br-new-restaurants?city=Cotia&state=SP&docs_example=br-new-restaurants",
     "funded-jobs": "https://phantompipe.com/api/mpp/funded-jobs?docs_example=funded-jobs",
+    "business-reachability": "https://phantompipe.com/api/mpp/business-reachability?domain=futuresgrove.co.uk&docs_example=business-reachability",
     "rival-changes": "https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects&docs_example=rival-changes",
     "buyer-map": "https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com&docs_example=buyer-map",
     "sec-filings": "https://phantompipe.com/api/mpp/sec-filings?ticker=AAPL&docs_example=sec-filings",
@@ -67,6 +68,71 @@
     }
   },
   "paths": {
+    "/api/mpp/business-reachability": {
+      "get": {
+        "operationId": "getBusinessReachability",
+        "summary": "Check if one business appears to be trading and how to reach it",
+        "description": "Supply a public domain alone, or a business name with city and/or country. Returns a trading, pre_launch, not_found or ambiguous verdict with a live website, publicly listed email and phone where available, and per-field evidence. Results are not proof of live operations or contact delivery. A bare GET is discovery-only; retry the same populated GET with a single payment credential.",
+        "x-example-url": "https://phantompipe.com/api/mpp/business-reachability?domain=futuresgrove.co.uk",
+        "security": [{}, { "X402Credential": [] }, { "X402LegacyCredential": [] }, { "MppCredential": [] }],
+        "x-payment-info": {
+          "price": { "mode": "fixed", "currency": "USD", "amount": "0.0175" },
+          "offers": [{ "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be", "amount": "17500" }],
+          "protocols": [{ "mpp": { "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be" } }, { "x402": {} }]
+        },
+        "parameters": [
+          { "name": "domain", "in": "query", "description": "Public domain without scheme, path or port. Do not combine with other inputs.", "schema": { "type": "string", "maxLength": 253 }, "example": "futuresgrove.co.uk" },
+          { "name": "name", "in": "query", "description": "Business name; specify city and/or country.", "schema": { "type": "string", "maxLength": 150 } },
+          { "name": "city", "in": "query", "schema": { "type": "string", "maxLength": 100 } },
+          { "name": "country", "in": "query", "schema": { "type": "string", "maxLength": 100 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paid business reachability check",
+            "content": { "application/json": { "schema": {
+              "type": "object",
+              "required": ["query", "verdict", "website", "email", "phone", "evidence", "note", "source_retrieved_at", "snapshot_date", "data_source", "amount_usd"],
+              "properties": {
+                "query": { "type": "object" },
+                "verdict": { "enum": ["trading", "pre_launch", "not_found", "ambiguous"] },
+                "website": { "type": ["string", "null"], "format": "uri" },
+                "email": { "type": ["string", "null"] },
+                "phone": { "type": ["string", "null"] },
+                "evidence": {
+                  "type": "object", "required": ["verdict", "website", "email", "phone"],
+                  "properties": {
+                    "verdict": { "$ref": "#/components/schemas/ReachabilityEvidence" },
+                    "website": { "$ref": "#/components/schemas/ReachabilityEvidence" },
+                    "email": { "$ref": "#/components/schemas/ReachabilityEvidence" },
+                    "phone": { "$ref": "#/components/schemas/ReachabilityEvidence" }
+                  }
+                },
+                "note": { "type": "string" },
+                "source_retrieved_at": { "type": "string", "format": "date-time" },
+                "snapshot_date": { "type": "string", "format": "date" },
+                "data_source": { "type": "string" },
+                "amount_usd": { "const": "0.0175" },
+                "next": { "type": "array", "items": { "type": "object" } }
+              }
+            } } }
+          },
+          "400": { "description": "Invalid input, payment without inputs, or unsupported credential; no charge." },
+          "402": {
+            "description": "With inputs: payable Base x402 and Tempo MPP challenges. Without inputs: discovery-only, with example and input schema.",
+            "headers": { "Payment-Required": { "schema": { "type": "string" } }, "WWW-Authenticate": { "schema": { "type": "string" } } },
+            "content": { "application/problem+json": { "schema": {
+              "type": "object", "required": ["amount_usd", "payment_options"],
+              "properties": {
+                "amount_usd": { "const": "0.0175" }, "payment_options": { "type": "object" },
+                "discovery_only": { "const": true }, "input_schema": { "type": "object" }, "example_input": { "type": "object" }
+              }
+            } } }
+          },
+          "429": { "description": "Lookup rate limit; no charge." },
+          "503": { "description": "Required source could not be checked; no charge." }
+        }
+      }
+    },
     "/api/mpp/funded-jobs": {
       "get": {
         "operationId": "getFundedJobs",
@@ -13873,6 +13939,13 @@
       }
     },
     "schemas": {
+      "ReachabilityEvidence": {
+        "type": "array",
+        "items": {
+          "type": "object", "required": ["url", "note"],
+          "properties": { "url": { "type": "string", "format": "uri" }, "note": { "type": "string" } }
+        }
+      },
       "FundedJobsSnapshot": {
         "type": "object",
         "required": ["as_of", "source_retrieved_at", "data_source", "markets"],

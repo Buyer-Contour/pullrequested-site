@@ -6,6 +6,7 @@ import { apiCatalogLink, apiCatalogPath, readApiCatalog } from './api-catalog.mj
 import { baseGasDescription, baseGasPath, handleBaseGas } from './base-gas.mjs';
 import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { companyCardExample, companyCardPath, handleCompanyCard } from './company-card.mjs';
+import { businessReachabilityDiscovery, businessReachabilityPath, handleBusinessReachability } from './business-reachability.mjs';
 import { counterpartyCheckExample, counterpartyCheckPath, handleCounterpartyCheck } from './counterparty-check.mjs';
 import { emailCheckExample, emailCheckPath, handleEmailCheck } from './email-check.mjs';
 import { followOnStatsPath } from './follow-on-stats.mjs';
@@ -99,6 +100,7 @@ function x402Discovery(request, url) {
     url.origin + emailCheckPath + '?' + new URLSearchParams({ email: emailCheckExample }),
     url.origin + domainCheckPath + '?domain=' + domainCheckExample,
     url.origin + companyCardPath + '?domain=' + companyCardExample,
+    url.origin + businessReachabilityPath + '?' + new URLSearchParams(businessReachabilityDiscovery.queryParams),
     url.origin + packageCheckPath + '?' + new URLSearchParams(packageCheckDiscovery.queryParams),
     url.origin + nameLookupPath + '?name=' + nameLookupExample,
     url.origin + sanctionsCheckPath + '?address=' + sanctionsCheckExample,
@@ -298,6 +300,7 @@ const site = {
     if (pathname === emailCheckPath) return handleEmailCheck(request, env);
     if (pathname === domainCheckPath) return handleDomainCheck(request, env);
     if (pathname === companyCardPath) return handleCompanyCard(request, env);
+    if (pathname === businessReachabilityPath) return handleBusinessReachability(request, env);
     if (pathname === packageCheckPath) return handlePackageCheck(request, env);
     if (pathname === nameLookupPath) return handleNameLookup(request, env);
     if (pathname === sanctionsCheckPath) return handleSanctionsCheck(request, env);
