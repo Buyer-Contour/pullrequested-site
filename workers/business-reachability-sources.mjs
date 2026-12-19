@@ -107,11 +107,11 @@ function webFetcher(fetcher, deadline) {
   let remaining = 41;
   let active = 0;
   const queue = [];
-  return async (value, timeout = 3500) => {
+  return async (value, onBlocked) => {
     if (active < 5) active++;
     else await new Promise((resolve) => queue.push(resolve));
     let url = publicUrl(value);
-    const signal = AbortSignal.any([deadline, AbortSignal.timeout(timeout)]);
+    const signal = AbortSignal.any([deadline, AbortSignal.timeout(3500)]);
     try {
       for (let hop = 0; url && hop < 3 && remaining > 0; hop++) {
         remaining--;
@@ -128,13 +128,19 @@ function webFetcher(fetcher, deadline) {
         const type = response.headers.get('content-type');
         if (!response.ok || (type && !/^(?:text\/html|application\/xhtml\+xml)\b/i.test(type))) {
           void response.body?.cancel().catch(() => {});
+          if ([401, 403, 429].includes(response.status) || response.headers.get('cf-mitigated') === 'challenge') onBlocked?.(url.href);
           return null;
         }
         const { bytes } = await readBoundedBytes(response.body, 1024 * 1024);
         const html = decodeBoundedText(bytes, type);
         const page = pageFrom(html, url.href);
-        if (!page.text || /^(?:just a moment|attention required|access denied|please wait|verify you are human|page not found|404\b)/i.test(page.title) ||
-            /please wait while your request is being verified|checking if the site connection is secure/i.test(page.text)) return null;
+        if (response.headers.get('cf-mitigated') === 'challenge' ||
+            /^(?:just a moment|attention required|access denied|please wait|verify you are human)/i.test(page.title) ||
+            /please wait while your request is being verified|checking if the site connection is secure/i.test(page.text)) {
+          onBlocked?.(url.href);
+          return null;
+        }
+        if (!page.text || /^(?:page not found|404\b)/i.test(page.title)) return null;
         return page;
       }
     } catch {} finally {
@@ -355,8 +361,10 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
   const get = webFetcher(fetcher, deadline);
   let usage = webUsage();
   const tried = new Set();
+  let blockedDomain;
   const [records, homes] = await Promise.all([
-    registryLookup(query, get), parallel(candidateDomains(query), get),
+    registryLookup(query, get),
+    parallel(candidateDomains(query), (url) => get(url, query.domain ? (blocked) => { blockedDomain = blocked; } : undefined)),
   ]);
   const directors = new Map(await parallel(records.slice(0, 2), async (record) => [record.number, await officers(record, get)]));
   const inspect = async (pages, fromSearch = false) => {
@@ -380,9 +388,10 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
   const verified = sites.filter(({ identity }) => identity.length);
   const best = verified.length === 1 ? verified[0] : null;
   const candidates = best ? [] : (verified.length > 1 ? verified : sites);
-  const verdict = best?.verdict ?? (candidates.length ? 'ambiguous' : 'not_found');
+  const verdict = best?.verdict ?? (candidates.length || blockedDomain ? 'ambiguous' : 'not_found');
   const evidence = {
-    verdict: best ? [best.evidence, ...best.identity] : candidates.flatMap(({ home, verdict, evidence }) => [
+    verdict: best ? [best.evidence, ...best.identity] : blockedDomain ?
+      [link(blockedDomain, 'Access was blocked; the site could not be checked.')] : candidates.flatMap(({ home, verdict, evidence }) => [
       link(home.url, verified.length > 1 ? 'More than one candidate matched; identity is not unique.' : 'Candidate site found, but the business identity was not corroborated.'),
       ...(verdict === 'pre_launch' ? [evidence] : []),
     ]),
@@ -391,7 +400,8 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
   const result = {
     query, verdict, website: best?.home.url ?? null, email: best?.email.value ?? null, phone: best?.phone.value ?? null, evidence,
     note: best ? 'Based on public web evidence, not a guarantee of current operations or contact delivery.' :
-      verdict === 'ambiguous' ? 'The business could not be uniquely tied to a live public site.' :
+      blockedDomain ? 'The supplied site blocked access; its trading status is unknown.' :
+        verdict === 'ambiguous' ? 'The business could not be uniquely tied to a live public site.' :
         'No matching live public site was found. This is not proof the business is closed or nonexistent.',
   };
   return { result, usage };

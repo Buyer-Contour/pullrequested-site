@@ -84,6 +84,15 @@ test('pre-launch wins over commercial copy and parked or unsafe redirected sites
   assert.equal(requests, 1);
 });
 
+test('a blocked domain is inconclusive rather than missing', async () => {
+  for (const fetcher of [async () => html('Forbidden', 403), async () => html('<title>Just a moment</title>')]) {
+    const { result } = await checkBusinessReachability({ domain: 'exampleworkshop.com' }, { fetcher });
+    assert.equal(result.verdict, 'ambiguous');
+    assert.equal(result.website, null);
+    assert.deepEqual(result.evidence.verdict, [{ url: home, note: 'Access was blocked; the site could not be checked.' }]);
+  }
+});
+
 test('fallback meters web search and does not copy a model-suggested contact or an uncorroborated site', async () => {
   const { result, usage } = await checkBusinessReachability({ name: 'Example Workshop', city: 'London' }, {
     key: 'fake-key',
