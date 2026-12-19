@@ -84,6 +84,16 @@ test('pre-launch wins over commercial copy and parked or unsafe redirected sites
   assert.equal(requests, 1);
 });
 
+test('privacy language about information not being sent is not a pre-launch signal', async () => {
+  const { result } = await checkBusinessReachability({ domain: 'exampleworkshop.com' }, {
+    fetcher: async (input) => input === home ?
+      html('<title>Example Workshop</title><p>Order online</p><a href="/privacy">Privacy</a>') :
+      html('<title>Privacy</title><p>No information is sent to advertisers.</p>'),
+  });
+  assert.equal(result.verdict, 'trading');
+  assert.match(result.evidence.verdict[0].note, /Order online/);
+});
+
 test('a blocked domain is inconclusive rather than missing', async () => {
   for (const fetcher of [async () => html('Forbidden', 403), async () => html('<title>Just a moment</title>')]) {
     const { result } = await checkBusinessReachability({ domain: 'exampleworkshop.com' }, { fetcher });

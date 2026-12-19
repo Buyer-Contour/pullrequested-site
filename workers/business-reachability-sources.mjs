@@ -224,7 +224,7 @@ function priority(url) {
 }
 
 const parked = /domain (?:name )?(?:(?:may be|is) )?for sale|buy this domain|sedo domain parking|hugedomains\.com|afternic\.com|this domain is parked|website is parked|this account has been suspended/i;
-const prelaunch = /\b(?:launching soon|site (?:is )?coming soon|our website is under construction|programmes are proposals|(?:is|are) being established|presentation demo only|no (?:email|information) (?:is|will be) sent|internal prototype|not yet open)\b/i;
+const prelaunch = /\b(?:launching soon|site (?:is )?coming soon|our website is under construction|programmes are proposals|(?:is|are) being established|presentation demo only|internal prototype|not yet open)\b/i;
 const liveSignal = /\b(?:work with us|(?:request|start|book|email about|enquire about) (?:a |your |the )?(?:trial|pilot|demo|consultation|appointment|quote)|send (?:an? )?enquir(?:y|ies)|(?:order|shop|buy|book|reserve) (?:online|now)|add to (?:cart|basket)|(?:our|consulting|professional) services|start (?:your )?(?:\d+-day )?free trial|available on the app store|get it on google play|open(?:ing)? hours|weekly menu|book a free)\b/i;
 
 function statusEvidence(pages) {
