@@ -153,6 +153,22 @@ test('a legal page mentioning the city does not outrank business contacts', asyn
   }
 });
 
+test('a branch title containing a legal-page keyword can still supply local contacts', async () => {
+  const website = 'https://morecookies.com.br/';
+  const branch = website + 'unidades/campinas';
+  const { result } = await checkBusinessReachability({ name: 'More Cookies', city: 'Campinas', country: 'BR' }, {
+    fetcher: async (input) => {
+      if (input === website) return html('<title>More Cookies</title><p>Campinas. Cardápio.</p>' +
+        '<a href="mailto:hq@morecookies.com.br">HQ</a><a href="/unidades/campinas">Campinas</a>');
+      if (input === branch) return html('<title>More Cookies – Campinas</title>' +
+        '<a href="mailto:campinas@morecookies.com.br">Campinas</a>');
+      return html('', 404);
+    },
+  });
+  assert.equal(result.email, 'campinas@morecookies.com.br');
+  assert.equal(result.evidence.email[0].url, branch);
+});
+
 test('inactive Brazilian registrations cannot trade and active registration alone proves no reachability', async () => {
   for (const status of ['BAIXADA', 'INAPTA', 'ATIVA']) {
     const { result } = await checkBusinessReachability({ cnpj: brCnpj }, { key: 'fixture', fetcher: async (input) => {

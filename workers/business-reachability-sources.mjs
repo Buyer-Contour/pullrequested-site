@@ -383,9 +383,9 @@ async function inspectSite(home, query, records, directors, get, brazil, registr
     identifies(pages, query, records, directors);
   if (!identity.length) identity.push(...await relatedOperator(pages, records, directors, get));
   const localPages = query.city ? pages.filter((page) => {
-    const location = normalized(page.title + ' ' + new URL(page.url).pathname);
-    return !/\b(?:privacy|legal|terms|cookies?|privacidade|termos|lgpd)\b/.test(location) &&
-      (page === tied || hasWords(location, query.city));
+    const path = new URL(page.url).pathname;
+    return !/\b(?:privacy|legal|terms|cookies?|privacidade|termos|lgpd)\b/.test(normalized(path)) &&
+      (page === tied || hasWords(normalized(page.title + ' ' + path), query.city));
   })
     .sort((a, b) => (a === tied ? -1 : b === tied ? 1 :
       Number(new URL(a.url).pathname === '/') - Number(new URL(b.url).pathname === '/'))) : [];
