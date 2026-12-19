@@ -374,26 +374,29 @@ async function searchSites(query, key, fetcher, deadline) {
 
 const regionNames = new Intl.DisplayNames('en', { type: 'region', fallback: 'none' });
 
-function pathRegion(url) {
-  for (const segment of new URL(url).pathname.split('/')) {
-    const region = /^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2})$/i.exec(segment)?.[1]?.toUpperCase();
-    if (region && regionNames.of(region)) return region;
-  }
+function localeRegion(segment) {
+  const region = /^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2})$/i.exec(segment)?.[1]?.toUpperCase();
+  if (region && regionNames.of(region)) return region;
 }
+
+const matchesRegion = (region, country) =>
+  [region, regionNames.of(region)].some((value) => normalized(value) === normalized(country)) ||
+  (region === 'GB' && uk.test(country));
 
 function blockedSearchSite(url, query, hits) {
   const brand = brandOf(query.name);
   if (brandLabel(url) !== compact(brand)) return null;
+  const blockedRegion = new URL(url).pathname.split('/').map(localeRegion).find(Boolean);
+  if (blockedRegion && query.country && !matchesRegion(blockedRegion, query.country)) return null;
   const hit = hits.find((hit) => {
     if (!sameSite(url, hit.url) || !hasWords(normalized(hit.title), brand) || parked.test(hit.title) ||
         prelaunch.test(hit.title) || !(liveSignal.test(hit.title) || indexedShopping.test(hit.title))) return false;
-    const path = new URL(hit.url).pathname.split('/').filter((segment) => !pathRegion(new URL('/' + segment, hit.url))).join('/');
-    const words = normalized(hit.title + ' ' + path);
-    const region = pathRegion(hit.url);
+    const segments = new URL(hit.url).pathname.split('/');
+    const region = segments.map(localeRegion).find(Boolean);
+    if (blockedRegion && region && blockedRegion !== region) return false;
+    const words = normalized(hit.title + ' ' + segments.filter((segment) => !localeRegion(segment)).join('/'));
     return (!query.city || hasWords(words, query.city)) && (!query.country || (region ?
-      [region, regionNames.of(region)].some((value) => normalized(value) === normalized(query.country)) ||
-        (region === 'GB' && uk.test(query.country)) :
-      countryMatch({ words, url: hit.url }, query.country)));
+      matchesRegion(region, query.country) : countryMatch({ words, url: hit.url }, query.country)));
   });
   if (!hit) return null;
   return {

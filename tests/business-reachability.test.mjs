@@ -182,6 +182,25 @@ test('a blocked official storefront can trade on localized, first-party search e
   }
 });
 
+test('UK search evidence cannot verify a blocked US storefront on the same host', async () => {
+  const us = home + 'shop/en-US/';
+  const ukOffering = home + 'shop/en-GB/groceries';
+  const { result } = await checkBusinessReachability({ name: 'Example Workshop', country: 'GB' }, {
+    key: 'fake-key',
+    fetcher: async (input) => {
+      if (input === home) return new Response(null, { status: 302, headers: { Location: us } });
+      if (input === us) return html('Access denied', 403);
+      if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
+        content: [{ type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: ukOffering,
+          title: 'Online food shopping - Example Workshop' }] }, { type: 'text', text: home }], usage: {},
+      });
+      return html('', 404);
+    },
+  });
+  assert.notEqual(result.verdict, 'trading');
+  assert.equal(result.website, null);
+});
+
 test('fallback checks the full hosted business URL even after probing its host', async () => {
   const hosted = 'https://exampleworkshop.com/shops/london?store=42';
   const { result } = await checkBusinessReachability({ name: 'Example Workshop', city: 'London' }, {
