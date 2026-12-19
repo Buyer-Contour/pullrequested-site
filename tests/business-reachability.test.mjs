@@ -200,6 +200,26 @@ test('a verified booking page supplements the verified homepage: ' + booking, as
 });
 }
 
+test('trading evidence wins across verified pages regardless of search order', async () => {
+  const launch = home + 'launch';
+  const booking = home + 'booking';
+  for (const urls of [[launch, booking], [booking, launch]]) {
+    const { result } = await checkBusinessReachability({ name: 'Example Workshop', city: 'London' }, {
+      key: 'fake-key',
+      fetcher: async (input) => {
+        if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
+          content: [{ type: 'web_search_tool_result', content: [] }, { type: 'text', text: urls.join('\n') }], usage: {},
+        });
+        if (input === launch) return html('<title>Example Workshop</title><p>Launching soon in London</p>');
+        if (input === booking) return html('<title>Example Workshop</title><p>Book now in London</p>');
+        return html('', 404);
+      },
+    });
+    assert.equal(result.verdict, 'trading');
+    assert.equal(result.evidence.verdict[0].url, booking);
+  }
+});
+
 test('bare lookup is dual-rail Bazaar discovery only; unsupported credentials cannot run a lookup', async () => {
   const response = await site.fetch(new Request(url), env);
   assert.equal(response.status, 402);

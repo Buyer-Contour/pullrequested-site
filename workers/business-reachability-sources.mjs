@@ -410,7 +410,7 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
       linkedBusinessPage(candidate, site) || linkedBusinessPage(site, candidate));
     if (!existing) verifiedByHost.set(host, site);
     else {
-      if (existing.verdict === 'ambiguous' && site.verdict !== 'ambiguous') {
+      if (site.verdict === 'trading' || (site.verdict === 'pre_launch' && existing.verdict === 'ambiguous')) {
         existing.verdict = site.verdict;
         existing.evidence = site.evidence;
       }
