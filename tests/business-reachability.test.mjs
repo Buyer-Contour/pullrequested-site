@@ -142,6 +142,26 @@ test('fallback checks the full hosted business URL even after probing its host',
   assert.equal(result.website, hosted);
 });
 
+test('a verified booking page supplements the verified homepage on the same site', async () => {
+  const booking = home + 'booking';
+  const { result } = await checkBusinessReachability({ name: 'Example Workshop', city: 'London' }, {
+    key: 'fake-key',
+    fetcher: async (input) => {
+      if (input === 'https://api.anthropic.com/v1/messages') return Response.json({
+        content: [{ type: 'web_search_tool_result', content: [] }, { type: 'text', text: booking }], usage: {},
+      });
+      if (input === home) return html('<title>Example Workshop</title><p>London</p><a href="mailto:desk@exampleworkshop.com">Email</a>');
+      if (input === booking) return html('<title>Example Workshop</title><p>Book now in London</p><a href="tel:+442070000000">Call</a>');
+      return html('', 404);
+    },
+  });
+  assert.equal(result.verdict, 'trading');
+  assert.equal(result.website, home);
+  assert.equal(result.email, 'desk@exampleworkshop.com');
+  assert.equal(result.phone, '+442070000000');
+  assert.equal(result.evidence.verdict[0].url, booking);
+});
+
 test('bare lookup is dual-rail Bazaar discovery only; unsupported credentials cannot run a lookup', async () => {
   const response = await site.fetch(new Request(url), env);
   assert.equal(response.status, 402);

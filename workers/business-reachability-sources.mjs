@@ -389,7 +389,20 @@ export async function checkBusinessReachability(query, { key, fetcher = fetch } 
     usage = search.usage;
     sites.push(...await inspect(await parallel(search.urls, get), true));
   }
-  const verified = sites.filter(({ identity }) => identity.length);
+  const verifiedByHost = new Map();
+  for (const site of sites.filter(({ identity }) => identity.length)) {
+    const host = hostKey(site.home.url);
+    const existing = verifiedByHost.get(host);
+    if (!existing) verifiedByHost.set(host, site);
+    else {
+      if (existing.verdict === 'ambiguous' && site.verdict !== 'ambiguous') {
+        existing.verdict = site.verdict;
+        existing.evidence = site.evidence;
+      }
+      for (const kind of ['email', 'phone']) if (!existing[kind].value) existing[kind] = site[kind];
+    }
+  }
+  const verified = [...verifiedByHost.values()];
   const best = verified.length === 1 ? verified[0] : null;
   const candidates = best ? [] : (verified.length > 1 ? verified : sites);
   const verdict = best?.verdict ?? (candidates.length || blockedDomain ? 'ambiguous' : 'not_found');
