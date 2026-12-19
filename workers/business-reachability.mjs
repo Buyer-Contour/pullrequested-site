@@ -73,7 +73,7 @@ export async function handleBusinessReachability(request, env) {
   const probe = isRouteHealthProbe(request);
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
   const scope = businessReachabilityPath + ':' + createHash('sha256').update(JSON.stringify(query)).digest('hex');
-  return chargeForResult(request, env, { ...terms, scope, result: () => lookup(query, env, scope, probe),
+  return chargeForResult(request, env, { ...terms, scope, deferLookup: !query.domain, result: () => lookup(query, env, scope, probe),
     checkLookup: async () => {
       if (!probe && env.UK_COMPANY_LOOKUPS &&
           !(await env.UK_COMPANY_LOOKUPS.limit({ key: 'business-reachability:' + ip })).success) {

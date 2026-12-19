@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Challenge } from 'mppx';
+import { Challenge, Credential } from 'mppx';
+import { Attribution } from 'mppx/tempo';
+import { encodeFunctionData, parseAbi } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { Transaction } from 'viem/tempo';
 import { validateDiscoveryExtension } from '@x402/extensions/bazaar';
+import { tempoOusd } from '../lib/payments/mpp.mjs';
 import site from '../workers/site.mjs';
 import { businessReachabilityDiscovery, businessReachabilityPath, businessReachabilityPrice } from '../workers/business-reachability.mjs';
 import { checkBusinessReachability, parseReachability, reachabilityCost } from '../workers/business-reachability-sources.mjs';
@@ -108,6 +113,7 @@ test('fallback meters web search and does not copy a model-suggested contact or 
     key: 'fake-key',
     fetcher: async (input, init) => {
       if (input === 'https://api.anthropic.com/v1/messages') {
+        assert.equal(init.redirect, 'manual');
         assert.equal(JSON.parse(init.body).tools[0].max_uses, 1);
         return Response.json({
           content: [{ type: 'web_search_tool_result', content: [] },
@@ -123,6 +129,20 @@ test('fallback meters web search and does not copy a model-suggested contact or 
   assert.equal(result.email, null);
   assert.equal(result.website, null);
   assert.equal(reachabilityCost(usage), 0.0103);
+});
+
+test('fallback rejects redirects without forwarding the Anthropic key', async () => {
+  const requested = [];
+  await assert.rejects(checkBusinessReachability({ name: 'Example Workshop', country: 'GB' }, {
+    key: 'fake-key',
+    fetcher: async (input, init) => {
+      requested.push(input);
+      if (input !== 'https://api.anthropic.com/v1/messages') return html('', 404);
+      assert.equal(init.redirect, 'manual');
+      return new Response(null, { status: 307, headers: { Location: 'https://unrelated.com/redirect' } });
+    },
+  }), /business_reachability_search_unavailable/);
+  assert.ok(!requested.includes('https://unrelated.com/redirect'));
 });
 
 test('fallback checks the full hosted business URL even after probing its host', async () => {
@@ -235,6 +255,72 @@ test('bare lookup is dual-rail Bazaar discovery only; unsupported credentials ca
   assert.equal((await site.fetch(new Request(url, { headers: { 'Payment-Signature': 'no-input' } }), env)).status, 400);
   assert.equal((await site.fetch(new Request(url + '?domain=exampleworkshop.com', { headers: { Authorization: 'Bearer not-allowed' } }), env)).status, 400);
   assert.equal((await site.fetch(new Request(url + '?name=Example'), env)).status, 400);
+});
+
+test('name lookups quote without sources, and a source failure on Tempo retry does not settle', async (t) => {
+  const snapshots = new Map();
+  let sources = 0;
+  let resultAvailable = false;
+  let settlements = 0;
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    sources++;
+    if (resultAvailable && input === 'https://tesco.com/') {
+      return html('<title>Tesco</title><p>United Kingdom. Order online.</p>');
+    }
+    return html('', 404);
+  });
+  const workerEnv = { ...env, PAY_PER_CALL_STATE: { getByName: (id) => ({ fetch: async (input, init) => {
+    const path = new URL(input).pathname;
+    if (path === '/paid-payment') return new Response(null, { status: 404 });
+    if (path === '/settle') {
+      settlements++;
+      const { result } = JSON.parse(init.body);
+      return Response.json(result);
+    }
+    if (path === '/quota' || path === '/cache') return new Response(null, { status: 204 });
+    assert.equal(path, '/');
+    if (init?.method === 'POST') {
+      snapshots.set(id, JSON.parse(init.body));
+      return new Response(null, { status: 204 });
+    }
+    return snapshots.has(id) ? Response.json(snapshots.get(id)) : new Response(null, { status: 404 });
+  } }) } };
+  const tesco = url + '?name=Tesco&country=GB';
+  let challenge;
+  for (const target of [tesco, url + '?name=Tesco&country=US', url + '?name=Tesco&city=London']) {
+    const response = await site.fetch(new Request(target), workerEnv);
+    assert.equal(response.status, 402);
+    assert.equal((await response.json()).discovery_only, undefined);
+    assert.ok(response.headers.has('Payment-Required'));
+    const quote = Challenge.fromResponse(response);
+    assert.equal(quote.request.amount, '17500');
+    assert.equal(snapshots.get(quote.id).result, null);
+    if (target === tesco) challenge = quote;
+  }
+  assert.equal(sources, 0);
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const memo = Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm });
+  const signature = await payer.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: Math.floor(Date.parse(challenge.expires) / 1000),
+    gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({
+      abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+      args: [env.MPP_PAY_TO, 17500n, memo],
+    }) }],
+  }, { serializer: Transaction.serialize });
+  const headers = { Authorization: Credential.serialize({ challenge, payload: { type: 'transaction', signature } }) };
+  assert.equal((await site.fetch(new Request(url + '?name=Tesco&country=US', { headers }), workerEnv)).status, 400);
+  assert.equal(sources, 0);
+  const failure = await site.fetch(new Request(tesco, { headers }), workerEnv);
+  assert.equal(failure.status, 503);
+  assert.equal((await failure.json()).error, 'business_reachability_sources_unavailable');
+  assert.ok(sources > 0);
+  assert.equal(settlements, 0);
+  resultAvailable = true;
+  const paid = await site.fetch(new Request(tesco, { headers }), workerEnv);
+  assert.equal(paid.status, 200);
+  assert.equal((await paid.json()).verdict, 'trading');
+  assert.equal(settlements, 1);
 });
 
 test('populated lookup prepares a payable result and the example acceptance contract', async (t) => {

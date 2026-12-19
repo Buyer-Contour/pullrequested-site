@@ -370,7 +370,7 @@ async function charge(request, env, {
   sample = false, supportsSample = false, publicSampleHint, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
   oncePerOrder = false, perPayment = false,
   recoverX402 = false, replaySnapshot, perBlock = false, challengeMetadata,
-  allowPrepaid = true, allowCappedPrepaid = false, x402Only = false, checkLookup, prepaidRetry,
+  allowPrepaid = true, allowCappedPrepaid = false, x402Only = false, checkLookup, prepaidRetry, deferLookup = false,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -441,6 +441,18 @@ async function charge(request, env, {
       const saved = await snapshot.fetch('https://results.internal/');
       if (!saved.ok) return fail('company_lookup_expired', 410, sourceAt);
       const { scope: savedScope, result: savedResult, receipt, credentialHash } = await saved.json();
+      if (deferLookup && savedResult === null) {
+        if (savedScope !== scope) return fail('payment_query_mismatch', 400, sourceAt);
+        if (!pull || !proof || !Number.isFinite(Date.parse(challenge.expires)) || Date.parse(challenge.expires) <= Date.now()) {
+          return fail('company_payment_expired', 410, sourceAt);
+        }
+        const blocked = await checkLookup?.();
+        if (blocked) return blocked;
+        result = await suppliedResult(Date.now());
+        if (result instanceof Response) return result;
+        return await settle(env, { ...terms, ...attribution, amount, result: withFilter(result, filter), proof, filter, authorization,
+          url: request.url, deferredLookup: true });
+      }
       result = withFilter(savedResult, filter);
       sourceAt = result.source_retrieved_at;
       if (savedScope !== scope) return fail('payment_query_mismatch', 400, sourceAt);
@@ -523,13 +535,14 @@ async function charge(request, env, {
     const blocked = await checkLookup?.();
     if (blocked) return blocked;
     const probe = routeHealthProbes.get(request);
+    const deferred = deferLookup && pullOnly && !probe && !baseProof && authorization === null;
     const lookupTime = Date.now();
     const snapshotDay = new Date(lookupTime).toISOString().slice(0, 10);
     const quote = amountForResult && !discoveryOnly && !sample && !probe
       ? env.PAY_PER_CALL_STATE.getByName('quote:' + snapshotDay + ':' + scope) : null;
     const savedQuote = quote ? await quote.fetch('https://results.internal/') : null;
     let quoted = savedQuote?.ok ? await savedQuote.json() : null;
-    if (discoveryOnly) result = {};
+    if (discoveryOnly || deferred) result = {};
     else if (quoted) result = quoted.result;
     else if (typeof suppliedResult === 'function') result = await suppliedResult(lookupTime);
     if (result instanceof Response) return result;
@@ -594,7 +607,7 @@ async function charge(request, env, {
     if (!discoveryOnly && !probe) {
       const { id } = Challenge.fromResponse(challenge.challenge);
       const saved = await env.PAY_PER_CALL_STATE.getByName(id).fetch('https://results.internal/', {
-        method: 'POST', body: JSON.stringify({ scope, result, docsExample: terms.docsExample }),
+        method: 'POST', body: JSON.stringify({ scope, result: deferred ? null : result, docsExample: terms.docsExample }),
       });
       if (!saved.ok) return fail('company_lookup_unavailable', 503, sourceAt);
     }
@@ -935,7 +948,7 @@ export class PayPerCallLedger {
 
   async settlePayment(input) {
     const { scope, amount, description, result, proof, cdpRequest, version, authorization, url, recordedReceipt, previouslyRecorded,
-      legacy, free: isFree, filter, oncePerOrder, perPayment, recoverX402, perBlock, docsExample, referralTag } = input;
+      legacy, free: isFree, filter, oncePerOrder, perPayment, recoverX402, perBlock, docsExample, referralTag, deferredLookup } = input;
     const attribution = referralTag ? { referralTag } : {};
     const sourceAt = result.source_retrieved_at ?? null;
     const quote = operatorQuote(scope.split(':', 1)[0]);
@@ -1167,7 +1180,7 @@ export class PayPerCallLedger {
         if (!saved.receipt && deadline > Date.now() && saved.expires > now) {
           const retry = new Request(url, { headers: { Authorization: authorization } });
           const paid = await payment.charge({ amount, scope, description,
-            meta: { source_retrieved_at: sourceAt } })(retry);
+            meta: deferredLookup ? undefined : { source_retrieved_at: sourceAt } })(retry);
           if (paid.status !== 402) saved.receipt = (await paid.withReceipt(json(result))).headers.get('Payment-Receipt');
         }
         outcome = saved.receipt ? 'paid' : saved.expires + 30 <= now ? 'failed' : 'pending';

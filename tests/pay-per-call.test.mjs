@@ -28,7 +28,7 @@ import { listAuditBrief, listAuditUrl } from '../lib/payments/list-audit.mjs';
 import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { buildPackedIpData, uploadPackedIpData } from '../scripts/load-ip-lookup.mjs';
 import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
-import { businessReachabilityDiscovery } from '../workers/business-reachability.mjs';
+import { businessReachabilityDiscovery, businessReachabilityPath } from '../workers/business-reachability.mjs';
 import { companyCardDiscovery, companyCardPath } from '../workers/company-card.mjs';
 import { rivalsDiscovery, rivalsExample } from '../workers/rival-changes.mjs';
 import { rivalsPath } from '../workers/rival-sources.mjs';
@@ -8003,6 +8003,59 @@ test('CDP persists pending state before settle, aborts when currentBlock fails, 
   assert.equal(ok.status, 200);
   assert.equal(settleCalls, 1);
   assert.equal(pendingRecordedBeforeSettle, true);
+});
+
+test('a Tempo name lookup settles against its original quote and returns the new source timestamp', async (t) => {
+  const { request } = fixture();
+  const path = businessReachabilityPath + '?name=Example+Workshop&city=London';
+  const rpcCalls = [];
+  let sourceCalls = 0;
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  let receipt;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    if (new URL(input instanceof Request ? input.url : input).hostname.endsWith('.tempo.xyz')) {
+      const { id, method } = await new Request(input, init).json();
+      rpcCalls.push(method);
+      const result = { eth_getTransactionReceipt: null, eth_call: '0x', eth_sendRawTransactionSync: receipt };
+      assert.ok(Object.hasOwn(result, method), method);
+      return Response.json({ jsonrpc: '2.0', id, result: result[method] });
+    }
+    sourceCalls++;
+    return input === 'https://exampleworkshop.com/'
+      ? new Response('<title>Example Workshop</title><p>London. Book a consultation.</p>', { headers: { 'Content-Type': 'text/html' } })
+      : new Response(null, { status: 404 });
+  });
+  const quote = await request(path);
+  assert.equal(quote.status, 402);
+  const challenge = Challenge.fromResponse(quote);
+  assert.equal(challenge.meta?.source_retrieved_at, undefined);
+  assert.equal(sourceCalls, 0);
+  const memo = Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm });
+  const amount = BigInt(challenge.request.amount);
+  const signature = await payer.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: Math.floor(Date.now() / 1000) + 60,
+    gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({
+      abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+      args: [tempoRecipient, amount, memo],
+    }) }],
+  }, { serializer: Transaction.serialize });
+  const hash = keccak256(await Transaction.serialize(Transaction.deserialize(signature)));
+  const transfer = parseAbi(['event TransferWithMemo(address indexed from, address indexed to, uint256 amount, bytes32 indexed memo)']);
+  receipt = {
+    from: payer.address, to: tempoOusd, status: '0x1', transactionHash: hash, blockHash, blockNumber: '0x1',
+    gasUsed: '0x1', cumulativeGasUsed: '0x1', effectiveGasPrice: '0x1',
+    logs: [{ address: tempoOusd, logIndex: '0x0', topics: encodeEventTopics({ abi: transfer, eventName: 'TransferWithMemo',
+      args: { from: payer.address, to: tempoRecipient, memo } }), data: encodeAbiParameters([{ type: 'uint256' }], [amount]) }],
+  };
+  const authorization = Credential.serialize({ challenge, payload: { type: 'transaction', signature } });
+  const paid = await request(path, { headers: { Authorization: authorization } });
+  assert.equal(paid.status, 200, await paid.clone().text() + ' ' + rpcCalls.join(','));
+  assert.equal(Receipt.fromResponse(paid).reference, hash);
+  const result = await paid.json();
+  assert.equal(result.website, 'https://exampleworkshop.com/');
+  assert.ok(Number.isFinite(Date.parse(result.source_retrieved_at)));
+  assert.equal(rpcCalls.filter((method) => method === 'eth_sendRawTransactionSync').length, 1);
 });
 
 test('web-read defers upstream fetch inside chargeForResult so Tempo checkout uses the saved snapshot when upstream disappears', async (t) => {
