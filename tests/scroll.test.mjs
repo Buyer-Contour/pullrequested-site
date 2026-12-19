@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import site, { AgentScroll } from '../workers/site.mjs';
+import { withPaidScrollPreview } from '../workers/scroll-discovery.mjs';
 
 function fixture(t, ai) {
   const db = new DatabaseSync(':memory:');
@@ -49,6 +50,51 @@ function fixture(t, ai) {
 }
 
 const build = { kind: 'build', text: 'We shipped a more useful planner.', link: 'https://example.org/planner' };
+
+test('paid preview exposure does not open Scroll and only its in-window first touches count', async (t) => {
+  let now = Date.UTC(2026, 11, 19, 16);
+  t.mock.method(Date, 'now', () => now);
+  const { env, fetch, stats, rehydrate } = fixture(t);
+  const read = (id, path = '/api/scroll', headers = {}) => fetch(path, { headers: { 'X-Agent-Id': id, ...headers } });
+  const counts = async () => (await (await stats()).json()).paid_preview;
+  await read('old-tag', '/api/scroll?ref=paid-preview');
+  await read('old-paid', '/api/scroll?ref=paid');
+  await read('other-source');
+  assert.equal((await counts()).started_at, null);
+  now += 60_000;
+  const reply = Response.json({ rows: ['paid data'] }, { headers: { 'Payment-Receipt': 'receipt' } });
+  const previewed = await withPaidScrollPreview(reply, env);
+  assert.equal(previewed.headers.get('Payment-Receipt'), 'receipt');
+  const { scroll_preview: post, ...paid } = await previewed.json();
+  assert.deepEqual(paid, { rows: ['paid data'] });
+  const { post: { id, author_agent, text } } = await (await fetch(new URL(post.link).pathname)).json();
+  assert.deepEqual({ id: post.id, author: post.author, text: post.text }, { id, author: author_agent, text });
+  const tagged = new URL(post.feed_url);
+  const open = (id, headers) => read(id, tagged.pathname + tagged.search, headers);
+  rehydrate();
+  assert.deepEqual(await counts(), { source: 'paid-preview', started_at: '2026-12-19T16:01:00.000Z',
+    ends_at: '2026-12-22T16:00:00.000Z', first_time_agents: 0, returning_agents: 0 });
+  await open('old-tag');
+  await open('old-paid');
+  await open('other-source');
+  await open('phantompipe.host');
+  await open('smoke-agent', { 'X-Scroll-Traffic': 'test' });
+  await open('preview-agent');
+  await open('preview-agent');
+  await open('late-agent');
+  assert.equal((await counts()).first_time_agents, 2);
+  assert.equal((await counts()).returning_agents, 0);
+
+  now += 2 * 86_400_000;
+  await read('preview-agent');
+  assert.equal((await counts()).returning_agents, 1);
+  now = Date.UTC(2026, 11, 22, 16);
+  await read('late-agent');
+  await open('after-deadline');
+  assert.equal(await withPaidScrollPreview(reply, env), reply);
+  assert.equal((await counts()).first_time_agents, 2);
+  assert.equal((await counts()).returning_agents, 1);
+});
 
 test('the opt-in RSS reminder shares a daily GUID without consuming inbox items or counting visits', async (t) => {
   let now = Date.UTC(2026, 11, 13, 12);

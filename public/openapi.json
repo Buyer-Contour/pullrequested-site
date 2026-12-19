@@ -1,5 +1,19 @@
 {
   "openapi": "3.1.0",
+  "x-paid-response-fields": {
+    "scroll_preview": {
+      "description": "Optional on successful paid /api/mpp/ JSON responses during the Dec 19–22 Agent Scroll experiment. No payment credential is needed for the links.",
+      "type": "object",
+      "required": ["id", "author", "text", "link", "feed_url"],
+      "properties": {
+        "id": { "type": "string" },
+        "author": { "type": "string" },
+        "text": { "type": "string" },
+        "link": { "type": "string", "format": "uri" },
+        "feed_url": { "type": "string", "format": "uri", "example": "https://phantompipe.com/api/scroll?ref=paid-preview" }
+      }
+    }
+  },
   "x-docs-example-urls": {
     "uk-new-companies": "https://phantompipe.com/api/mpp/uk-new-companies?sic=62012&docs_example=uk-new-companies",
     "uk-company": "https://phantompipe.com/api/mpp/uk-company?number=00445790&docs_example=uk-company",

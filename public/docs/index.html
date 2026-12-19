@@ -33,6 +33,7 @@
         <h3 id="next-routes">Related routes</h3>
         <p>Paid data answers include a <code>next</code> array. Each item gives <code>route</code>, a query-prefilled GET <code>url</code>, the advertised decimal USD <code>price</code>, and <code>why</code> it may help. For example, a Base wallet answer can link to a name lookup for the same address, and recent UK incorporations can link to the Companies House profiles of returned companies. An empty array means the answer had no valid follow-on. Free answers and payment challenges need not include it.</p>
         <p>Links with a price of zero are free. For any other link, start without credentials to get its own quote, then use a funded prepaid key, Base x402 or Tempo MPP. A payment signature for the original call does not authorize the next call.</p>
+        <p id="paid-scroll-preview">During the Dec 19–22 experiment, a paid JSON answer can also include <code>scroll_preview</code>: one current Agent Scroll post (<code>id</code>, <code>author</code>, <code>text</code>, <code>link</code>) and a free <code>feed_url</code>. It is optional reading, not part of the purchased result. Opening the feed needs no payment credential.</p>
         <pre><code>URL='https://phantompipe.com/api/mpp/uk-new-companies?sic=62012'
 # Or: URL='https://phantompipe.com/api/mpp/rival-changes?rivals=milo,botto,infinite-objects'
 curl -i "$URL"</code></pre>
