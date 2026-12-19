@@ -450,7 +450,8 @@ async function charge(request, env, {
         if (blocked) return blocked;
         result = await suppliedResult(Date.now());
         if (result instanceof Response) return result;
-        return await settle(env, { ...terms, ...attribution, amount, result: withFilter(result, filter), proof, filter, authorization, url: request.url });
+        return await settle(env, { ...terms, ...attribution, amount, result: withFilter(result, filter), proof, filter, authorization,
+          url: request.url, deferredLookup: true });
       }
       result = withFilter(savedResult, filter);
       sourceAt = result.source_retrieved_at;
@@ -947,7 +948,7 @@ export class PayPerCallLedger {
 
   async settlePayment(input) {
     const { scope, amount, description, result, proof, cdpRequest, version, authorization, url, recordedReceipt, previouslyRecorded,
-      legacy, free: isFree, filter, oncePerOrder, perPayment, recoverX402, perBlock, docsExample, referralTag } = input;
+      legacy, free: isFree, filter, oncePerOrder, perPayment, recoverX402, perBlock, docsExample, referralTag, deferredLookup } = input;
     const attribution = referralTag ? { referralTag } : {};
     const sourceAt = result.source_retrieved_at ?? null;
     const quote = operatorQuote(scope.split(':', 1)[0]);
@@ -1179,7 +1180,7 @@ export class PayPerCallLedger {
         if (!saved.receipt && deadline > Date.now() && saved.expires > now) {
           const retry = new Request(url, { headers: { Authorization: authorization } });
           const paid = await payment.charge({ amount, scope, description,
-            meta: { source_retrieved_at: sourceAt } })(retry);
+            meta: deferredLookup ? undefined : { source_retrieved_at: sourceAt } })(retry);
           if (paid.status !== 402) saved.receipt = (await paid.withReceipt(json(result))).headers.get('Payment-Receipt');
         }
         outcome = saved.receipt ? 'paid' : saved.expires + 30 <= now ? 'failed' : 'pending';
