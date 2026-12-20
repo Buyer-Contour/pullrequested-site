@@ -122,7 +122,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.deepEqual(tools.map(({ name }) => name), [
     'list_offers', 'get_offer', 'submit_brief', 'get_quote_request_status', 'get_quote_payment_links', 'get_uk_new_companies_link',
     'get_us_new_businesses_link', 'get_br_new_restaurants_link', 'get_funded_jobs_link', 'get_rival_changes_link', 'get_buyer_map_link', 'get_uk_company_link', 'get_wallet_check_link',
-    'get_payer_check_link', 'get_wallet_watch_link', 'get_listing_protection_link', 'get_token_check_link', 'get_base_gas_link', 'get_email_check_link', 'get_domain_check_link',
+    'get_payer_check_link', 'get_wallet_watch_link', 'get_listing_protection_link', 'get_token_check_link', 'get_base_gas_link', 'get_chain_tip_link', 'get_email_check_link', 'get_domain_check_link',
     'get_business_reachability_link', 'get_company_card_link', 'get_name_lookup_link', 'get_package_check_link', 'get_sec_filings_link', 'get_sanctions_check_link', 'get_counterparty_check_link', 'get_web_read_link',
     'get_weather_link',
     'get_fx_rate_link',
@@ -317,6 +317,14 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   assert.equal(gasLink.amount_ousd, baseGas.payment.amount);
   assert.deepEqual(gasLink.charge_once_per, baseGas.charge_once_per);
   await assert.rejects(call('get_base_gas_link', { snapshot: 'latest' }), { code: -32602 });
+  const chainTip = offer.pay_per_call.find(({ id }) => id === 'chain-tip');
+  const tipLink = (await call('get_chain_tip_link', {})).structuredContent;
+  assert.equal(tipLink.url, chainTip.url);
+  assert.equal(tipLink.docs_example_url, chainTip.docs_example_url);
+  assert.equal(tipLink.amount_usdc, chainTip.alternative_payment.amount);
+  assert.equal(tipLink.amount_ousd, chainTip.payment.amount);
+  assert.equal(tipLink.prepaid, undefined);
+  await assert.rejects(call('get_chain_tip_link', { chain: 'base' }), { code: -32602 });
   const emailCheck = offer.pay_per_call.find(({ id }) => id === 'email-check');
   assert.deepEqual((await call('get_offer', { id: 'email-check' })).structuredContent, emailCheck);
   const emailLink = (await call('get_email_check_link', { email: emailCheck.example_json_body.email.toUpperCase() })).structuredContent;

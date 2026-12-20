@@ -1,6 +1,7 @@
 import offer from '../public/offer.json' with { type: 'json' };
 import { listAuditBrief } from '../lib/payments/list-audit.mjs';
 import { fxLatestDiscovery } from './fx-rate.mjs';
+import { chainTipDiscovery, chainTipPrice } from './chain-tip.mjs';
 import { fundedJobsDiscovery, fundedJobsPrice } from './funded-jobs.mjs';
 import { fundedJobVenues } from './funded-jobs-sources.mjs';
 import { protectionPrice } from './listing-protection.mjs';
@@ -145,6 +146,15 @@ const paid = {
   'token-check': () => answer({ is_contract: literal(true), name: text, symbol: text, decimals: integer, total_supply_raw: text }),
   'base-gas': () => answer({ block_number: positive, eth_usd: positiveDecimal, base_fee_wei: decimal,
     bands: object({ low: gasBand, standard: gasBand, high: gasBand }) }),
+  'chain-tip': () => where(answer({
+    chain: literal('eip155:1'), block_number: positiveInteger, block_hash: pattern(/^0x[0-9a-fA-F]{64}$/),
+    block_timestamp: date, age_seconds: field({ type: 'integer', minimum: 0, maximum: 120 },
+      (value) => Number.isInteger(value) && value >= 0 && value <= 120),
+    base_fee_wei: pattern(/^\d+$/), upstream_source: oneOf(...chainTipDiscovery.outputSchema.properties.upstream_source.enum),
+    fetched_at: date, amount_usd: literal(chainTipPrice),
+  }), 'The age is measured at fetched_at, which equals source_retrieved_at.',
+  (value) => value.fetched_at === value.source_retrieved_at &&
+    value.age_seconds === Math.floor((Date.parse(value.fetched_at) - Date.parse(value.block_timestamp)) / 1000)),
   'email-check': () => answer({ syntax_valid: literal(true), domain_exists: literal(true), verdict: text,
     mx_records: list(object({ exchange: text })) }),
   'domain-check': () => answer({ created: date, registrar: text, nameservers: list(text) }),
@@ -220,6 +230,7 @@ const freeConditions = {
 function paidExample(route) {
   if (route.id === 'business-reachability') return businessReachabilityDiscovery.outputExample;
   if (route.id === 'funded-jobs') return fundedJobsDiscovery.outputExample;
+  if (route.id === 'chain-tip') return chainTipDiscovery.outputExample;
   if (route.id === 'br-new-restaurants') return paidExamples[route.id];
   if (route.id !== 'payer-check') return { source_retrieved_at: retrievedAt, ...paidExamples[route.id] };
   const address = new URL(route.example_url).searchParams.get('address').toLowerCase();

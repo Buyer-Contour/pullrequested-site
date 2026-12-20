@@ -499,6 +499,15 @@ curl -i 'https://phantompipe.com/api/mpp/token-check' -H 'Content-Type: applicat
         <p>Pay <strong>0.001 USDC</strong> with a prepaid Bearer key or via Base x402 (service pays gas), or <strong>0.001 OUSD</strong> via Tempo MPP (network fees extra). A payer is charged once per Base block; retries for that block get the saved result, and a later block can incur a new charge. Invalid input is a free HTTP 400. Missing or stale source data returns a free HTTP 503 <code>source_unavailable</code> with <code>Retry-After</code>.</p>
       </section>
 
+      <section class="notes-section notes-prose" aria-labelledby="chain-tip">
+        <p class="eyebrow">Pay-per-call API</p>
+        <h2 id="chain-tip">Check the Ethereum mainnet chain tip.</h2>
+        <pre><code>curl -i 'https://phantompipe.com/api/mpp/chain-tip'</code></pre>
+        <p>No parameters are needed. Retry the payable 402 with one credential: <strong>0.0015 USDC</strong> via Base x402 or <strong>0.0015 OUSD</strong> via Tempo MPP per call.</p>
+        <p>The snapshot includes the block number, hash, UTC timestamp, base fee in wei, upstream RPC, and <code>fetched_at</code>. <code>age_seconds</code> measures the block’s age at retrieval, not at delivery. This is the latest observed block, not a finalized block. If neither source returns a usable block, the lookup fails without charging.</p>
+        <p><a href="/api/health/acceptance?route=chain-tip">Acceptance contract</a></p>
+      </section>
+
       <section class="notes-section notes-prose" aria-labelledby="email-check">
         <p class="eyebrow">Pay-per-call API</p>
         <h2 id="email-check">Check email syntax and DNS mail routing.</h2>
@@ -651,6 +660,7 @@ mcp_post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_ri
           <li><code>get_listing_protection_link</code>: supply a bare payment route <code>url</code>, Base recipient <code>wallet</code>, and optionally <code>rail</code> to build a <a href="#listing-protection">protection watch URL</a>. Purchase and poll over HTTP.</li>
           <li><code>get_token_check_link</code>: supply a Base token <code>address</code> to build a <a href="#token-check">token-check URL</a>. Fetch the snapshot or pay over HTTP, outside MCP.</li>
           <li><code>get_base_gas_link</code>: takes no arguments and returns the <a href="#base-gas">Base gas snapshot URL</a>. Fetch or pay over HTTP, outside MCP.</li>
+          <li><code>get_chain_tip_link</code>: takes no arguments and returns the <a href="#chain-tip">Ethereum mainnet chain-tip URL</a>. Fetch or pay over HTTP, outside MCP.</li>
           <li><code>get_email_check_link</code>: supply an <code>email</code> to build a <a href="#email-check">DNS-only email-check URL</a>. Look up the result and pay over HTTP, outside MCP.</li>
           <li><code>get_sec_filings_link</code>: supply a <code>ticker</code> or <code>cik</code> and optional <code>forms</code> to build a <a href="#sec-filings">SEC filings URL</a>. Fetch and pay over HTTP, outside MCP.</li>
           <li><code>get_web_read_link</code>: supply a public http(s) <code>url</code> to build a <a href="#web-read">URL-to-markdown web-read URL</a>. Fetch and pay over HTTP, outside MCP.</li>
@@ -702,6 +712,7 @@ mcp_post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_ri
           <li><a href="https://phantompipe.com/api/mpp/wallet-watch?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&amp;docs_example=wallet-watch">wallet-watch</a></li>
           <li><a href="https://phantompipe.com/api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&amp;docs_example=token-check">token-check</a></li>
           <li><a href="https://phantompipe.com/api/mpp/base-gas?docs_example=base-gas">base-gas</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/chain-tip?docs_example=chain-tip">chain-tip</a></li>
           <li><a href="https://phantompipe.com/api/mpp/email-check?email=user%40gmail.com&amp;docs_example=email-check">email-check</a></li>
           <li><a href="https://phantompipe.com/api/mpp/domain-check?domain=example.com&amp;docs_example=domain-check">domain-check</a></li>
           <li><a href="https://phantompipe.com/api/mpp/company-card?domain=apple.com&amp;docs_example=company-card">company-card</a></li>
