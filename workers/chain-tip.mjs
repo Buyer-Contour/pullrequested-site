@@ -41,7 +41,7 @@ async function readTip() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: ['latest', false] }),
     signal: AbortSignal.timeout(2500),
-    redirect: 'error',
+    redirect: 'manual',
   });
   if (!response.ok) {
     throw new Error('upstream_http_error', { cause: { upstreamStatus: response.status } });
