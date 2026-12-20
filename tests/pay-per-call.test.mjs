@@ -3476,7 +3476,8 @@ test('claiming an expired exact prepaid quote reports expiry even with a newer q
 });
 
 test('Base prepaid deposits credit one buyer once; purchases, empty results, and one sample are distinct', async (t) => {
-  t.mock.method(Date, 'now', () => Date.UTC(2026, 11, 19, 17));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 19, 17) });
+  t.after(() => t.mock.timers.reset());
   const { request, dbs, env, alertJobs } = fixture();
   const alerts = [];
   const deliver = enableAlerts(env, alerts);
