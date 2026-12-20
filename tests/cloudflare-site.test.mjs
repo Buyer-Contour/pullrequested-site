@@ -15,6 +15,7 @@ import { fieldPrice, trackedFields } from '../workers/rival-sources.mjs';
 import { tokenCheckDiscovery, tokenCheckPath, tokenCheckPrice } from '../workers/token-check.mjs';
 import { baseGasDescription, baseGasDiscovery, baseGasPath, baseGasPrice } from '../workers/base-gas.mjs';
 import { chainTipDescription, chainTipPath } from '../workers/chain-tip.mjs';
+import { treasuryCurveDescription, treasuryCurvePath } from '../workers/treasury-curve.mjs';
 import { secFilingsDiscovery, secFilingsPath, secFilingsPrice } from '../workers/sec-filings.mjs';
 import { webReadDiscovery, webReadExample, webReadPath, webReadPrice } from '../workers/web-read.mjs';
 import { domainCheckDiscovery, domainCheckPath, domainCheckPrice } from '../workers/domain-check.mjs';
@@ -1046,6 +1047,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     ['/api/mpp/uk-new-companies', '1500', 'company_returned'],
     ['/api/mpp/funded-jobs', '6000'],
     [chainTipPath, '1500'],
+    [treasuryCurvePath, '1500'],
     ['/api/mpp/rival-changes', '10000', 'changed_field'],
     ['/api/mpp/capybara-exit', '1505'],
     ['/api/mpp/capybara-tip', '1505'],
@@ -1079,6 +1081,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
     origin + baseGasPath,
     origin + chainTipPath,
+    origin + treasuryCurvePath,
     origin + emailCheckPath + '?' + new URLSearchParams(emailCheckDiscovery.queryParams),
     origin + domainCheckPath + '?domain=' + domainCheckDiscovery.queryParams.domain,
     origin + '/api/mpp/company-card?domain=apple.com',
@@ -1091,7 +1094,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     resources.find(({ path }) => path === '/api/mpp/listing-check').url,
     resources.find(({ path }) => path === '/api/mpp/listing-protection').url,
     ...['/api/mpp/capybara-body', '/api/mpp/capybara-exit', '/api/mpp/capybara-tip'].map((route) => resources.find(({ path }) => path === route).url),
-  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription } });
+  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [treasuryCurvePath]: treasuryCurveDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription } });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
 });

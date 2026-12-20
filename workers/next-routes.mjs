@@ -52,6 +52,7 @@ const buyerMap = (value) => spec('buyer-map', 'domain', value, 'Get source-backe
 export const nextRouteMap = {
   'base-gas': () => [],
   'chain-tip': () => [],
+  'treasury-curve': () => [],
   'business-reachability': () => [],
   'funded-jobs': () => [],
   'package-check': () => [],

@@ -20,6 +20,7 @@
     "token-check": "https://phantompipe.com/api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&docs_example=token-check",
     "base-gas": "https://phantompipe.com/api/mpp/base-gas?docs_example=base-gas",
     "chain-tip": "https://phantompipe.com/api/mpp/chain-tip?docs_example=chain-tip",
+    "treasury-curve": "https://phantompipe.com/api/mpp/treasury-curve?docs_example=treasury-curve",
     "email-check": "https://phantompipe.com/api/mpp/email-check?email=user%40gmail.com&docs_example=email-check",
     "domain-check": "https://phantompipe.com/api/mpp/domain-check?domain=example.com&docs_example=domain-check",
     "company-card": "https://phantompipe.com/api/mpp/company-card?domain=apple.com&docs_example=company-card",
@@ -281,6 +282,21 @@
       "path": "/api/mpp/chain-tip",
       "url": "https://phantompipe.com/api/mpp/chain-tip",
       "description": "Read the latest Ethereum mainnet block height, hash, timestamp, age and base fee with upstream provenance.",
+      "mimeType": "application/json",
+      "payment": {
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "payTo": "0xD95C1942dce3c8622AcdB0436B4BC9e93B3E0765",
+        "amount": "1500",
+        "amount_usdc": "0.0015"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/mpp/treasury-curve",
+      "url": "https://phantompipe.com/api/mpp/treasury-curve",
+      "description": "Read the latest published U.S. Treasury daily par yields and the 10-year minus 2-year spread.",
       "mimeType": "application/json",
       "payment": {
         "scheme": "exact",

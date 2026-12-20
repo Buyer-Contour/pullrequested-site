@@ -5,6 +5,7 @@ import { withVariant } from '../lib/variants.mjs';
 import { apiCatalogLink, apiCatalogPath, readApiCatalog } from './api-catalog.mjs';
 import { baseGasDescription, baseGasPath, handleBaseGas } from './base-gas.mjs';
 import { chainTipDescription, chainTipPath, handleChainTip } from './chain-tip.mjs';
+import { handleTreasuryCurve, treasuryCurveDescription, treasuryCurvePath } from './treasury-curve.mjs';
 import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { companyCardExample, companyCardPath, handleCompanyCard } from './company-card.mjs';
 import { businessReachabilityDiscovery, businessReachabilityPath, handleBusinessReachability } from './business-reachability.mjs';
@@ -99,6 +100,7 @@ function x402Discovery(request, url) {
     url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
     url.origin + baseGasPath,
     url.origin + chainTipPath,
+    url.origin + treasuryCurvePath,
     url.origin + emailCheckPath + '?' + new URLSearchParams({ email: emailCheckExample }),
     url.origin + domainCheckPath + '?domain=' + domainCheckExample,
     url.origin + companyCardPath + '?domain=' + companyCardExample,
@@ -117,7 +119,7 @@ function x402Discovery(request, url) {
     const { pathname, search } = new URL(example);
     return new URL(pathname + search, url.origin).href;
   }),
-  resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription }, paid_answer: nextRouteDescription }, null, 2) + '\n';
+  resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [treasuryCurvePath]: treasuryCurveDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
   } });
@@ -306,6 +308,7 @@ const site = {
     if (pathname === tokenCheckPath) return handleTokenCheck(request, env);
     if (pathname === baseGasPath) return handleBaseGas(request, env);
     if (pathname === chainTipPath) return handleChainTip(request, env);
+    if (pathname === treasuryCurvePath) return handleTreasuryCurve(request, env);
     if (pathname === weatherPath) return handleWeather(request, env);
     if (pathname === emailCheckPath) return handleEmailCheck(request, env);
     if (pathname === domainCheckPath) return handleDomainCheck(request, env);

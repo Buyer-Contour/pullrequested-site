@@ -615,6 +615,34 @@
       "payment": {"protocol":"MPP","network":"Tempo","currency":"OUSD","amount":"0.0015"}
     },
     {
+      "id": "treasury-curve",
+      "name": "U.S. Treasury par yield curve",
+      "description": "Read the latest published U.S. Treasury daily par yields and the 10-year minus 2-year spread.",
+      "method": "GET",
+      "url": "https://phantompipe.com/api/mpp/treasury-curve",
+      "docs_url": "https://phantompipe.com/docs/#treasury-curve",
+      "example_url": "https://phantompipe.com/api/mpp/treasury-curve",
+      "docs_example_url": "https://phantompipe.com/api/mpp/treasury-curve?docs_example=treasury-curve",
+      "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=treasury-curve",
+      "weekly_cap": null,
+      "discovery": "A bare GET returns a payable 402. Retry the same URL with one payment credential.",
+      "data_source": "U.S. Department of the Treasury daily par yield curve",
+      "data_license": "U.S. government public-domain data (17 U.S.C. §105).",
+      "alternative_payment": {
+        "protocol": "x402",
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "currency": "USDC",
+        "amount": "0.0015"
+      },
+      "payment": {
+        "protocol": "MPP",
+        "network": "Tempo",
+        "currency": "OUSD",
+        "amount": "0.0015"
+      }
+    },
+    {
       "id": "email-check",
       "operator_quote": {"line":"Expected rows/day: one DNS result per daily lookup; dedup: input email; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/email-check","expected_rows_per_day":"one DNS result per daily lookup","dedup_key":"input email","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/email-check"},
       "name": "DNS-only email check",
