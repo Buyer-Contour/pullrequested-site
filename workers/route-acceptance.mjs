@@ -2,6 +2,7 @@ import offer from '../public/offer.json' with { type: 'json' };
 import { listAuditBrief } from '../lib/payments/list-audit.mjs';
 import { fxLatestDiscovery } from './fx-rate.mjs';
 import { chainTipDiscovery, chainTipPrice, chainTipRpcUrl } from './chain-tip.mjs';
+import { treasuryCurveDiscovery, treasuryCurvePrice, treasuryCurveSource } from './treasury-curve.mjs';
 import { fundedJobsDiscovery, fundedJobsPrice } from './funded-jobs.mjs';
 import { fundedJobVenues } from './funded-jobs-sources.mjs';
 import { protectionPrice } from './listing-protection.mjs';
@@ -155,6 +156,16 @@ const paid = {
   }), 'The age is measured at fetched_at, which equals source_retrieved_at.',
   (value) => value.fetched_at === value.source_retrieved_at &&
     value.age_seconds === Math.floor((Date.parse(value.fetched_at) - Date.parse(value.block_timestamp)) / 1000)),
+  'treasury-curve': () => where(answer({
+    curve_date: field({ type: 'string', format: 'date' }, (value) =>
+      typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && date.accepts(value) &&
+      new Date(value).toISOString().slice(0, 10) === value),
+    yields_pct: object(Object.fromEntries(treasuryCurveDiscovery.outputSchema.properties.yields_pct.required
+      .map((tenor) => [tenor, ['2y', '10y'].includes(tenor) ? number :
+        field({ type: ['number', 'null'] }, (value) => value === null || Number.isFinite(value))]))),
+    spread_10y_2y_bps: integer, upstream_source: literal(treasuryCurveSource), amount_usd: literal(treasuryCurvePrice),
+  }), 'The 10-year minus 2-year spread is expressed in basis points.',
+  ({ yields_pct: rates, spread_10y_2y_bps: spread }) => spread === Math.round((rates['10y'] - rates['2y']) * 100)),
   'email-check': () => answer({ syntax_valid: literal(true), domain_exists: literal(true), verdict: text,
     mx_records: list(object({ exchange: text })) }),
   'domain-check': () => answer({ created: date, registrar: text, nameservers: list(text) }),
@@ -231,6 +242,7 @@ function paidExample(route) {
   if (route.id === 'business-reachability') return businessReachabilityDiscovery.outputExample;
   if (route.id === 'funded-jobs') return fundedJobsDiscovery.outputExample;
   if (route.id === 'chain-tip') return chainTipDiscovery.outputExample;
+  if (route.id === 'treasury-curve') return treasuryCurveDiscovery.outputExample;
   if (route.id === 'br-new-restaurants') return paidExamples[route.id];
   if (route.id !== 'payer-check') return { source_retrieved_at: retrievedAt, ...paidExamples[route.id] };
   const address = new URL(route.example_url).searchParams.get('address').toLowerCase();

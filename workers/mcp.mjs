@@ -3,6 +3,7 @@ import { docsExampleRoutes } from './docs-example-queries.mjs';
 import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { baseGasDescription, baseGasDocs, baseGasPath, baseGasPrice } from './base-gas.mjs';
 import { chainTipDescription, chainTipDiscovery, chainTipDocs, chainTipPath, chainTipPrice } from './chain-tip.mjs';
+import { treasuryCurveDescription, treasuryCurveDiscovery, treasuryCurveDocs, treasuryCurvePath, treasuryCurvePrice } from './treasury-curve.mjs';
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { businessReachabilityDocs, businessReachabilityPath, businessReachabilityPrice } from './business-reachability.mjs';
 import { parseReachability, reachabilityQuerySchema } from './business-reachability-sources.mjs';
@@ -216,6 +217,12 @@ const tools = [
     description: `${chainTipDescription} This tool only builds the URL; pay ${chainTipPrice} on Base x402 or Tempo MPP over HTTP.`,
     annotations: readOnly,
     inputSchema: chainTipDiscovery.querySchema,
+  },
+  {
+    name: 'get_treasury_curve_link',
+    description: `${treasuryCurveDescription} This tool only builds the URL; pay ${treasuryCurvePrice} on Base x402 or Tempo MPP over HTTP.`,
+    annotations: readOnly,
+    inputSchema: treasuryCurveDiscovery.querySchema,
   },
   {
     name: 'get_email_check_link',
@@ -434,6 +441,10 @@ async function callTool(name, args, siteRequest, takeTrip, referralFor) {
   if (name === 'get_chain_tip_link') {
     return toolResult({ url: new URL(chainTipPath, 'https://phantompipe.com').href, method: 'GET', docs_url: chainTipDocs,
       alternative_payment: 'Base USDC x402', amount_usdc: chainTipPrice, payment: 'Tempo MPP', amount_ousd: chainTipPrice });
+  }
+  if (name === 'get_treasury_curve_link') {
+    return toolResult({ url: new URL(treasuryCurvePath, 'https://phantompipe.com').href, method: 'GET', docs_url: treasuryCurveDocs,
+      alternative_payment: 'Base USDC x402', amount_usdc: treasuryCurvePrice, payment: 'Tempo MPP', amount_ousd: treasuryCurvePrice });
   }
   if (name === 'get_wallet_watch_link') {
     let address;

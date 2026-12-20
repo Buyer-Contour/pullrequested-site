@@ -29,6 +29,7 @@ import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { buildPackedIpData, uploadPackedIpData } from '../scripts/load-ip-lookup.mjs';
 import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
 import { chainTipDiscovery, chainTipPath } from '../workers/chain-tip.mjs';
+import { treasuryCurveDiscovery, treasuryCurvePath } from '../workers/treasury-curve.mjs';
 import { businessReachabilityDiscovery, businessReachabilityPath } from '../workers/business-reachability.mjs';
 import { companyCardDiscovery, companyCardPath } from '../workers/company-card.mjs';
 import { rivalsDiscovery, rivalsExample } from '../workers/rival-changes.mjs';
@@ -1611,7 +1612,7 @@ test('bare discovery GETs on paid data routes return 402 in parallel without ups
     'IP_LOOKUP_DATA', 'MET_WEATHER', 'SANCTIONS_SNAPSHOTS', 'WALLET_WATCHES', 'PRISM_WORLD', 'PROTECTION_WATCHES']) {
     env[binding] = { getByName: unexpected, get: unexpected };
   }
-  const payableWithoutInputs = new Set([baseGasPath, chainTipPath, fxRatePath, usBusinessesPath, fundedJobsPath]);
+  const payableWithoutInputs = new Set([baseGasPath, chainTipPath, treasuryCurvePath, fxRatePath, usBusinessesPath, fundedJobsPath]);
   const paths = offer.pay_per_call.map(({ url }) => new URL(url).pathname).filter((path) => !payableWithoutInputs.has(path));
   const responses = await Promise.all(paths.map((path) => request(path)));
   for (const [index, response] of responses.entries()) {
@@ -2374,6 +2375,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
   const cases = {
     'base-gas': [baseGasDiscovery.outputExample, []],
     'chain-tip': [chainTipDiscovery.outputExample, []],
+    'treasury-curve': [treasuryCurveDiscovery.outputExample, []],
     'business-reachability': [businessReachabilityDiscovery.outputExample, []],
     'funded-jobs': [fundedJobsDiscovery.outputExample, []],
     'fx-rate': [fxRateDiscovery.outputExample, []],
@@ -5218,6 +5220,59 @@ test('chain tip advertises both rails, probes Flashbots and does not charge or f
   assert.equal(redirected.status, 503);
   assert.equal((await redirected.json()).error, 'source_unavailable');
   assert.equal(fetchRpc.mock.callCount(), 4);
+  assert.equal(confirm.mock.callCount(), 1);
+});
+
+test('Treasury curve picks the newest publication, probes both rails, and rejects malformed data without settlement', async (t) => {
+  const confirm = t.mock.fn(async () => ({ status: 'paid', hash: tx }));
+  const { env, request } = fixture({
+    authorizationUsed: async () => false, canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }), confirm,
+  });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(treasuryCurveDiscovery.outputExample.source_retrieved_at) });
+  const header = 'Date,"1 Mo","1.5 Month","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"';
+  let csv = header + '\n12/17/2026,4.31,4.34,4.44,4.42,4.52,4.61,4.74,4.81,4.82,4.82,4.88,4.99,5.41,5.37' +
+    '\n12/18/2026,4.31,4.35,4.44,4.42,4.52,4.61,4.74,4.81,4.82,4.82,4.88,4.98,5.41,5.37';
+  const upstream = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(new URL(url).hostname, 'home.treasury.gov');
+    assert.equal(init.redirect, 'manual');
+    if (url.includes('/daily-treasury-rates.csv/2027/all')) return new Response(null, { status: 404 });
+    assert.match(url, /daily-treasury-rates\.csv\/2026\/all/);
+    return new Response(csv);
+  });
+  assert.equal((await request(treasuryCurvePath + '?date=2026-12-18')).status, 400);
+  assert.equal((await request(treasuryCurvePath, { method: 'POST' })).status, 405);
+  const response = await request(treasuryCurvePath);
+  assert.equal(response.status, 402);
+  assert.equal(upstream.mock.callCount(), 0);
+  const challenge = Challenge.fromResponse(response);
+  assert.equal(challenge.method, 'tempo');
+  assert.equal(challenge.request.amount, '1500');
+  const x402 = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+  assert.equal(x402.accepts[0].network, 'eip155:8453');
+  assert.equal(x402.accepts[0].amount, '1500');
+  assertValidBazaar(x402.extensions.bazaar);
+  const route = offer.pay_per_call.find(({ id }) => id === 'treasury-curve');
+  const report = await runRouteHealth((probe) => site.fetch(probe, env), [route]);
+  assert.equal(report.routes[0].status, 'ok');
+  assert.equal(confirm.mock.callCount(), 0);
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const headers = await signX402V2(payer, x402, 'a', '1500');
+  const paid = await request(treasuryCurvePath, { headers });
+  assert.equal(paid.status, 200, await paid.clone().text());
+  assert.deepEqual(await paid.json(), treasuryCurveDiscovery.outputExample);
+  t.mock.timers.setTime(Date.parse('2027-01-01T10:00:00Z'));
+  const beforeJanuary = upstream.mock.callCount();
+  const january = await runRouteHealth((probe) => site.fetch(probe, env), [route]);
+  assert.equal(january.routes[0].status, 'ok');
+  assert.equal(upstream.mock.callCount() - beforeJanuary, 2);
+  csv = header + '\n12/18/2026,4.31,4.35,4.44,4.42,4.52,4.61,4.74,N/A,4.82,4.82,4.88,4.98,5.41,5.37';
+  const unavailable = await request(treasuryCurvePath, { headers: await signX402V2(payer, x402, 'b', '1500') });
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get('Retry-After'), '30');
+  const error = await unavailable.json();
+  assert.equal(error.error, 'source_unavailable');
+  assert.equal(error.charged, false);
   assert.equal(confirm.mock.callCount(), 1);
 });
 

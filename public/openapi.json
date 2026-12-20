@@ -34,6 +34,7 @@
     "token-check": "https://phantompipe.com/api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&docs_example=token-check",
     "base-gas": "https://phantompipe.com/api/mpp/base-gas?docs_example=base-gas",
     "chain-tip": "https://phantompipe.com/api/mpp/chain-tip?docs_example=chain-tip",
+    "treasury-curve": "https://phantompipe.com/api/mpp/treasury-curve?docs_example=treasury-curve",
     "email-check": "https://phantompipe.com/api/mpp/email-check?email=user%40gmail.com&docs_example=email-check",
     "domain-check": "https://phantompipe.com/api/mpp/domain-check?domain=example.com&docs_example=domain-check",
     "company-card": "https://phantompipe.com/api/mpp/company-card?domain=apple.com&docs_example=company-card",
@@ -236,6 +237,49 @@
           "429": { "description": "Lookup rate limit; no charge." },
           "503": { "description": "Flashbots did not return a usable recent block; no charge. Honor Retry-After.",
             "headers": { "Retry-After": { "schema": { "type": "string" } } } }
+        }
+      }
+    },
+    "/api/mpp/treasury-curve": {
+      "get": {
+        "operationId": "getTreasuryCurve",
+        "summary": "Read the U.S. Treasury par yield curve",
+        "description": "Read the latest published U.S. Treasury daily par yields and the 10-year minus 2-year spread. No query parameters. Price: 0.0015 via Base x402 or Tempo MPP.",
+        "x-example-url": "https://phantompipe.com/api/mpp/treasury-curve",
+        "security": [{}, { "X402Credential": [] }, { "X402LegacyCredential": [] }, { "MppCredential": [] }],
+        "x-payment-info": {
+          "price": { "mode": "fixed", "currency": "USD", "amount": "0.0015" },
+          "offers": [{ "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be", "amount": "1500" }],
+          "protocols": [{ "mpp": { "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be" } }, { "x402": {} }]
+        },
+        "responses": {
+          "200": {
+            "description": "Paid daily par yield curve. Null yields were not published for that tenor.",
+            "content": { "application/json": { "schema": {
+              "type": "object",
+              "required": ["curve_date","yields_pct","spread_10y_2y_bps","upstream_source","source_retrieved_at","amount_usd"],
+              "properties": {
+                "curve_date": {"type":"string","format":"date"},
+                "yields_pct": {"type":"object","required":["1m","6w","2m","3m","4m","6m","1y","2y","3y","5y","7y","10y","20y","30y"],"properties":{"1m":{"type":["number","null"]},"6w":{"type":["number","null"]},"2m":{"type":["number","null"]},"3m":{"type":["number","null"]},"4m":{"type":["number","null"]},"6m":{"type":["number","null"]},"1y":{"type":["number","null"]},"2y":{"type":["number","null"]},"3y":{"type":["number","null"]},"5y":{"type":["number","null"]},"7y":{"type":["number","null"]},"10y":{"type":["number","null"]},"20y":{"type":["number","null"]},"30y":{"type":["number","null"]}}},
+                "spread_10y_2y_bps": {"type":"integer"},
+                "upstream_source": {"const":"https://home.treasury.gov/resource-center/data-chart-center/interest-rates"},
+                "source_retrieved_at": {"type":"string","format":"date-time"},
+                "amount_usd": {"const":"0.0015"},
+                "next": {"type":"array","items":{"type":"object"}}
+              }
+            } } }
+          },
+          "400": { "description": "Invalid input or unsupported payment credential; no charge." },
+          "402": {
+            "description": "Payable Base x402 and Tempo MPP challenges.",
+            "headers": { "Payment-Required": { "schema": { "type": "string" } }, "WWW-Authenticate": { "schema": { "type": "string" } } },
+            "content": { "application/problem+json": { "schema": {
+              "type": "object", "required": ["amount_usd", "payment_options"],
+              "properties": { "amount_usd": { "const": "0.0015" }, "payment_options": { "type": "object" } }
+            } } }
+          },
+          "429": { "description": "Lookup rate limit; no charge." },
+          "503": { "description": "Treasury did not return a usable curve; no charge. Honor Retry-After." }
         }
       }
     },

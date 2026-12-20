@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "test": "node --test \"tests/*.test.*js\"",
+    "predeploy:probe": "node scripts/predeploy-probe.mjs",
     "build:surge": "node scripts/build-surge.js",
     "payments:quote": "node scripts/make-quote.js",
     "payments:dev": "node scripts/payments-server.mjs",
