@@ -5167,11 +5167,12 @@ test('chain tip advertises both rails, probes Flashbots and does not charge or f
   const route = offer.pay_per_call.find(({ id }) => id === 'chain-tip');
   const now = Date.parse(chainTipDiscovery.outputExample.fetched_at);
   t.mock.method(Date, 'now', () => now);
-  let available = true;
+  let upstreamError;
   const fetchRpc = t.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(url, 'https://rpc.flashbots.net');
+    assert.equal(init.redirect, 'manual');
     assert.deepEqual(JSON.parse(init.body), { jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: ['latest', false] });
-    if (!available) return new Response(null, { status: 503 });
+    if (upstreamError) return upstreamError;
     const result = { number: '0x16e3600', timestamp: '0x' + (now / 1000 - 4).toString(16), hash: '0x' + '1'.repeat(64),
       baseFeePerGas: '0x3b9aca00' };
     return Response.json({ jsonrpc: '2.0', id: 1, result });
@@ -5199,7 +5200,7 @@ test('chain tip advertises both rails, probes Flashbots and does not charge or f
   assert.equal(paid.status, 200, await paid.clone().text());
   assert.deepEqual(await paid.json(), chainTipDiscovery.outputExample);
   assert.equal(confirm.mock.callCount(), 1);
-  available = false;
+  upstreamError = new Response(null, { status: 503 });
   const replay = await request(chainTipPath, { headers });
   assert.equal(replay.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
   assert.equal(fetchRpc.mock.callCount(), 2);
@@ -5211,6 +5212,12 @@ test('chain tip advertises both rails, probes Flashbots and does not charge or f
   assert.equal(failure.error, 'source_unavailable');
   assert.equal(failure.charged, false);
   assert.equal(fetchRpc.mock.callCount(), 3);
+  assert.equal(confirm.mock.callCount(), 1);
+  upstreamError = Response.redirect('https://example.com/');
+  const redirected = await request(chainTipPath, { headers: await signX402V2(payer, x402, 'c', '1500') });
+  assert.equal(redirected.status, 503);
+  assert.equal((await redirected.json()).error, 'source_unavailable');
+  assert.equal(fetchRpc.mock.callCount(), 4);
   assert.equal(confirm.mock.callCount(), 1);
 });
 
