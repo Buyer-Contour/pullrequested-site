@@ -5,8 +5,8 @@ export const chainTipPath = '/api/mpp/chain-tip';
 export const chainTipDocs = 'https://phantompipe.com/docs/#chain-tip';
 export const chainTipPrice = '0.0015';
 export const chainTipDescription = 'Read the latest Ethereum mainnet block height, hash, timestamp, age and base fee with upstream provenance.';
+export const chainTipRpcUrl = 'https://rpc.flashbots.net';
 const source = 'Ethereum mainnet eth_getBlockByNumber';
-const rpcUrls = ['https://rpc.flashbots.net', 'https://eth.drpc.org'];
 const quantity = /^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/i;
 const blockHash = /^0x[0-9a-f]{64}$/i;
 const timestamp = { type: 'string', format: 'date-time' };
@@ -17,7 +17,7 @@ const properties = {
   block_timestamp: timestamp,
   age_seconds: { type: 'integer', minimum: 0, maximum: 120 },
   base_fee_wei: { type: 'string', pattern: '^[0-9]+$' },
-  upstream_source: { type: 'string', enum: rpcUrls },
+  upstream_source: { type: 'string', const: chainTipRpcUrl },
   fetched_at: timestamp,
   source_retrieved_at: timestamp,
   amount_usd: { type: 'string', const: chainTipPrice },
@@ -30,13 +30,13 @@ export const chainTipDiscovery = {
   outputExample: {
     chain: 'eip155:1', block_number: 24_000_000, block_hash: '0x' + '1'.repeat(64),
     block_timestamp: '2026-01-01T12:00:00.000Z', age_seconds: 4, base_fee_wei: '1000000000',
-    upstream_source: rpcUrls[0], fetched_at: '2026-01-01T12:00:04.000Z',
+    upstream_source: chainTipRpcUrl, fetched_at: '2026-01-01T12:00:04.000Z',
     source_retrieved_at: '2026-01-01T12:00:04.000Z', amount_usd: chainTipPrice, next: [],
   },
 };
 
-async function readTip(url) {
-  const response = await fetch(url, {
+async function readTip() {
+  const response = await fetch(chainTipRpcUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: ['latest', false] }),
@@ -60,7 +60,7 @@ async function readTip(url) {
   return {
     chain: 'eip155:1', block_number: number, block_hash: result.hash,
     block_timestamp: new Date(seconds * 1000).toISOString(), age_seconds: age,
-    base_fee_wei: BigInt(result.baseFeePerGas).toString(), upstream_source: url,
+    base_fee_wei: BigInt(result.baseFeePerGas).toString(), upstream_source: chainTipRpcUrl,
     fetched_at: fetchedAt, source_retrieved_at: fetchedAt, amount_usd: chainTipPrice,
   };
 }
@@ -86,12 +86,13 @@ export async function handleChainTip(request, env) {
       }
     },
     result: async () => {
-      for (const url of rpcUrls) {
-        try { return await readTip(url); }
-        catch (error) { logRouteHealthFailure(request, new URL(url).hostname, error); }
+      try {
+        return await readTip();
+      } catch (error) {
+        logRouteHealthFailure(request, new URL(chainTipRpcUrl).hostname, error);
+        return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 30 } },
+          503, { 'Retry-After': '30' });
       }
-      return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 30 } },
-        503, { 'Retry-After': '30' });
     },
   });
 }

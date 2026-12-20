@@ -1,7 +1,7 @@
 import offer from '../public/offer.json' with { type: 'json' };
 import { listAuditBrief } from '../lib/payments/list-audit.mjs';
 import { fxLatestDiscovery } from './fx-rate.mjs';
-import { chainTipDiscovery, chainTipPrice } from './chain-tip.mjs';
+import { chainTipDiscovery, chainTipPrice, chainTipRpcUrl } from './chain-tip.mjs';
 import { fundedJobsDiscovery, fundedJobsPrice } from './funded-jobs.mjs';
 import { fundedJobVenues } from './funded-jobs-sources.mjs';
 import { protectionPrice } from './listing-protection.mjs';
@@ -150,7 +150,7 @@ const paid = {
     chain: literal('eip155:1'), block_number: positiveInteger, block_hash: pattern(/^0x[0-9a-fA-F]{64}$/),
     block_timestamp: date, age_seconds: field({ type: 'integer', minimum: 0, maximum: 120 },
       (value) => Number.isInteger(value) && value >= 0 && value <= 120),
-    base_fee_wei: pattern(/^\d+$/), upstream_source: oneOf(...chainTipDiscovery.outputSchema.properties.upstream_source.enum),
+    base_fee_wei: pattern(/^\d+$/), upstream_source: literal(chainTipRpcUrl),
     fetched_at: date, amount_usd: literal(chainTipPrice),
   }), 'The age is measured at fetched_at, which equals source_retrieved_at.',
   (value) => value.fetched_at === value.source_retrieved_at &&

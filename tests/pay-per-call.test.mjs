@@ -5158,7 +5158,7 @@ test('weather source failure is free and Retry-After suppresses further upstream
   assert.equal(dbs.size, 0);
 });
 
-test('chain tip advertises both rails, probes the fallback snapshot and does not charge for unavailable data', async (t) => {
+test('chain tip advertises both rails, probes Flashbots and does not charge or fail over when it is unavailable', async (t) => {
   const confirm = t.mock.fn(async () => ({ status: 'paid', hash: tx }));
   const { env, request } = fixture({
     authorizationUsed: async () => false, canPay: async () => true,
@@ -5169,9 +5169,11 @@ test('chain tip advertises both rails, probes the fallback snapshot and does not
   t.mock.method(Date, 'now', () => now);
   let available = true;
   const fetchRpc = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://rpc.flashbots.net');
     assert.deepEqual(JSON.parse(init.body), { jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: ['latest', false] });
+    if (!available) return new Response(null, { status: 503 });
     const result = { number: '0x16e3600', timestamp: '0x' + (now / 1000 - 4).toString(16), hash: '0x' + '1'.repeat(64),
-      baseFeePerGas: url === 'https://rpc.flashbots.net' || !available ? 'invalid' : '0x3b9aca00' };
+      baseFeePerGas: '0x3b9aca00' };
     return Response.json({ jsonrpc: '2.0', id: 1, result });
   });
   assert.equal((await request(chainTipPath + '?chain=base')).status, 400);
@@ -5190,22 +5192,25 @@ test('chain tip advertises both rails, probes the fallback snapshot and does not
   assert.equal(fetchRpc.mock.callCount(), 0);
   const report = await runRouteHealth((request) => site.fetch(request, env), [route]);
   assert.equal(report.routes[0].status, 'ok');
-  assert.deepEqual(fetchRpc.mock.calls.map(({ arguments: [url] }) => url),
-    ['https://rpc.flashbots.net', 'https://eth.drpc.org']);
+  assert.equal(fetchRpc.mock.callCount(), 1);
   const payer = privateKeyToAccount('0x' + '2'.repeat(64));
   const headers = await signX402V2(payer, x402, 'a', '1500');
   const paid = await request(chainTipPath, { headers });
   assert.equal(paid.status, 200, await paid.clone().text());
-  assert.deepEqual(await paid.json(), { ...chainTipDiscovery.outputExample, upstream_source: 'https://eth.drpc.org' });
+  assert.deepEqual(await paid.json(), chainTipDiscovery.outputExample);
   assert.equal(confirm.mock.callCount(), 1);
   available = false;
   const replay = await request(chainTipPath, { headers });
   assert.equal(replay.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
+  assert.equal(fetchRpc.mock.callCount(), 2);
   const fresh = await signX402V2(payer, x402, 'b', '1500');
   const unavailable = await request(chainTipPath, { headers: fresh });
   assert.equal(unavailable.status, 503);
   assert.equal(unavailable.headers.get('Retry-After'), '30');
-  assert.equal((await unavailable.json()).charged, false);
+  const failure = await unavailable.json();
+  assert.equal(failure.error, 'source_unavailable');
+  assert.equal(failure.charged, false);
+  assert.equal(fetchRpc.mock.callCount(), 3);
   assert.equal(confirm.mock.callCount(), 1);
 });
 

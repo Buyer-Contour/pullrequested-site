@@ -504,7 +504,7 @@ curl -i 'https://phantompipe.com/api/mpp/token-check' -H 'Content-Type: applicat
         <h2 id="chain-tip">Check the Ethereum mainnet chain tip.</h2>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/chain-tip'</code></pre>
         <p>No parameters are needed. Retry the payable 402 with one credential: <strong>0.0015 USDC</strong> via Base x402 or <strong>0.0015 OUSD</strong> via Tempo MPP per call.</p>
-        <p>The snapshot includes the block number, hash, UTC timestamp, base fee in wei, upstream RPC, and <code>fetched_at</code>. <code>age_seconds</code> measures the block’s age at retrieval, not at delivery. This is the latest observed block, not a finalized block. If neither source returns a usable block, the lookup fails without charging.</p>
+        <p>The snapshot includes the block number, hash, UTC timestamp, base fee in wei, upstream RPC, and <code>fetched_at</code>. <code>age_seconds</code> measures the block’s age at retrieval, not at delivery. This is the latest observed block, not a finalized block. If Flashbots does not return a usable block, the lookup returns <code>503 source_unavailable</code> without charging.</p>
         <p><a href="/api/health/acceptance?route=chain-tip">Acceptance contract</a></p>
       </section>
 

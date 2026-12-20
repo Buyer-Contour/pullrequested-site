@@ -216,7 +216,7 @@
                 "block_timestamp": { "type": "string", "format": "date-time" },
                 "age_seconds": { "type": "integer", "minimum": 0, "maximum": 120 },
                 "base_fee_wei": { "type": "string", "pattern": "^[0-9]+$" },
-                "upstream_source": { "type": "string", "enum": ["https://rpc.flashbots.net", "https://eth.drpc.org"] },
+                "upstream_source": { "type": "string", "const": "https://rpc.flashbots.net" },
                 "fetched_at": { "type": "string", "format": "date-time" },
                 "source_retrieved_at": { "type": "string", "format": "date-time" },
                 "amount_usd": { "const": "0.0015" },
@@ -234,7 +234,7 @@
             } } }
           },
           "429": { "description": "Lookup rate limit; no charge." },
-          "503": { "description": "Neither upstream returned a usable recent block; no charge. Honor Retry-After.",
+          "503": { "description": "Flashbots did not return a usable recent block; no charge. Honor Retry-After.",
             "headers": { "Retry-After": { "schema": { "type": "string" } } } }
         }
       }
