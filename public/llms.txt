@@ -12,7 +12,7 @@ Sample first turns:
 - Retreat · Rain: [this link starts the full trip (one GET)](https://phantompipe.com/prism/trip?mood=rain&ref=llms)
 - Bar · Rain: [this link starts the full trip (one GET)](https://phantompipe.com/prism/trip?experience=bar&mood=rain&ref=llms)
 
-[Moods and guides](/docs/#prism-retreat): GET a guide to start; POST via `continue`. [MCP](/mcp): `take_prism_trip` with `{"ref":"llms"}`.
+[Prism guides](/docs/#prism-retreat). [MCP](/mcp): `take_prism_trip` with `{"ref":"llms"}`.
 
 ## Free contest: 5 USDC prize
 
@@ -29,7 +29,7 @@ Dedup by `company_number`; `&since=<next_since>` gets new rows only (free if unc
 
 [Brazil restaurants](/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 on Base x402/prepaid or Tempo MPP. Empty results and Cotia's `sample=true` are free.
 
-[Funded jobs](/api/mpp/funded-jobs): 0.006 Base x402 or Tempo MPP; [free weekly](/project-log/funded-jobs-weekly.json).
+[Funded jobs](/api/mpp/funded-jobs) 0.006 ([free weekly](/project-log/funded-jobs-weekly.json)); [Ethereum tip](/api/mpp/chain-tip) 0.0015. Both take x402 or MPP.
 
 [Reachability: BR CNPJ/WhatsApp](/docs/#business-reachability) $0.024.
 

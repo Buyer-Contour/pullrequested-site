@@ -28,6 +28,7 @@ import { listAuditBrief, listAuditUrl } from '../lib/payments/list-audit.mjs';
 import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { buildPackedIpData, uploadPackedIpData } from '../scripts/load-ip-lookup.mjs';
 import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
+import { chainTipDiscovery, chainTipPath } from '../workers/chain-tip.mjs';
 import { businessReachabilityDiscovery, businessReachabilityPath } from '../workers/business-reachability.mjs';
 import { companyCardDiscovery, companyCardPath } from '../workers/company-card.mjs';
 import { rivalsDiscovery, rivalsExample } from '../workers/rival-changes.mjs';
@@ -1610,7 +1611,7 @@ test('bare discovery GETs on paid data routes return 402 in parallel without ups
     'IP_LOOKUP_DATA', 'MET_WEATHER', 'SANCTIONS_SNAPSHOTS', 'WALLET_WATCHES', 'PRISM_WORLD', 'PROTECTION_WATCHES']) {
     env[binding] = { getByName: unexpected, get: unexpected };
   }
-  const payableWithoutInputs = new Set([baseGasPath, fxRatePath, usBusinessesPath, fundedJobsPath]);
+  const payableWithoutInputs = new Set([baseGasPath, chainTipPath, fxRatePath, usBusinessesPath, fundedJobsPath]);
   const paths = offer.pay_per_call.map(({ url }) => new URL(url).pathname).filter((path) => !payableWithoutInputs.has(path));
   const responses = await Promise.all(paths.map((path) => request(path)));
   for (const [index, response] of responses.entries()) {
@@ -2372,6 +2373,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
   const address = walletCheckExample;
   const cases = {
     'base-gas': [baseGasDiscovery.outputExample, []],
+    'chain-tip': [chainTipDiscovery.outputExample, []],
     'business-reachability': [businessReachabilityDiscovery.outputExample, []],
     'funded-jobs': [fundedJobsDiscovery.outputExample, []],
     'fx-rate': [fxRateDiscovery.outputExample, []],
@@ -5154,6 +5156,62 @@ test('weather source failure is free and Retry-After suppresses further upstream
   }
   assert.equal(fetchMock.mock.callCount(), 1);
   assert.equal(dbs.size, 0);
+});
+
+test('chain tip advertises both rails, probes Flashbots and does not charge or fail over when it is unavailable', async (t) => {
+  const confirm = t.mock.fn(async () => ({ status: 'paid', hash: tx }));
+  const { env, request } = fixture({
+    authorizationUsed: async () => false, canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }), confirm,
+  });
+  const route = offer.pay_per_call.find(({ id }) => id === 'chain-tip');
+  const now = Date.parse(chainTipDiscovery.outputExample.fetched_at);
+  t.mock.method(Date, 'now', () => now);
+  let available = true;
+  const fetchRpc = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://rpc.flashbots.net');
+    assert.deepEqual(JSON.parse(init.body), { jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: ['latest', false] });
+    if (!available) return new Response(null, { status: 503 });
+    const result = { number: '0x16e3600', timestamp: '0x' + (now / 1000 - 4).toString(16), hash: '0x' + '1'.repeat(64),
+      baseFeePerGas: '0x3b9aca00' };
+    return Response.json({ jsonrpc: '2.0', id: 1, result });
+  });
+  assert.equal((await request(chainTipPath + '?chain=base')).status, 400);
+  assert.equal((await request(chainTipPath, { method: 'POST' })).status, 405);
+  assert.equal(fetchRpc.mock.callCount(), 0);
+  const response = await request(chainTipPath);
+  assert.equal(response.status, 402);
+  const challenge = Challenge.fromResponse(response);
+  assert.equal(challenge.method, 'tempo');
+  assert.equal(challenge.request.amount, '1500');
+  const x402 = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+  assert.equal(x402.accepts[0].network, 'eip155:8453');
+  assert.equal(x402.accepts[0].amount, '1500');
+  assertValidBazaar(x402.extensions.bazaar);
+  assert.equal((await response.json()).payment_options.prepaid, null);
+  assert.equal(fetchRpc.mock.callCount(), 0);
+  const report = await runRouteHealth((request) => site.fetch(request, env), [route]);
+  assert.equal(report.routes[0].status, 'ok');
+  assert.equal(fetchRpc.mock.callCount(), 1);
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const headers = await signX402V2(payer, x402, 'a', '1500');
+  const paid = await request(chainTipPath, { headers });
+  assert.equal(paid.status, 200, await paid.clone().text());
+  assert.deepEqual(await paid.json(), chainTipDiscovery.outputExample);
+  assert.equal(confirm.mock.callCount(), 1);
+  available = false;
+  const replay = await request(chainTipPath, { headers });
+  assert.equal(replay.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
+  assert.equal(fetchRpc.mock.callCount(), 2);
+  const fresh = await signX402V2(payer, x402, 'b', '1500');
+  const unavailable = await request(chainTipPath, { headers: fresh });
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get('Retry-After'), '30');
+  const failure = await unavailable.json();
+  assert.equal(failure.error, 'source_unavailable');
+  assert.equal(failure.charged, false);
+  assert.equal(fetchRpc.mock.callCount(), 3);
+  assert.equal(confirm.mock.callCount(), 1);
 });
 
 test('bare Base gas probes advertise both payable rails and Bazaar schemas without charging', async (t) => {

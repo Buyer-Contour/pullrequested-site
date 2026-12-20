@@ -26,6 +26,7 @@ For a documentation probe, use the route-specific example below. For a real look
 - [wallet-watch](https://phantompipe.com/api/mpp/wallet-watch?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&docs_example=wallet-watch)
 - [token-check](https://phantompipe.com/api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&docs_example=token-check)
 - [base-gas](https://phantompipe.com/api/mpp/base-gas?docs_example=base-gas)
+- [chain-tip](https://phantompipe.com/api/mpp/chain-tip?docs_example=chain-tip)
 - [email-check](https://phantompipe.com/api/mpp/email-check?email=user%40gmail.com&docs_example=email-check)
 - [domain-check](https://phantompipe.com/api/mpp/domain-check?domain=example.com&docs_example=domain-check)
 - [company-card](https://phantompipe.com/api/mpp/company-card?domain=apple.com&docs_example=company-card)
@@ -212,6 +213,12 @@ Tempo MPP pays for the snapshot prepared with the challenge. Get a fresh challen
 Returns the Base block and timestamp, base fee in wei, observed priority fee bands (10th/50th/90th percentiles), and Chainlink ETH/USD with its round timestamp. Estimates for a simple ETH transfer (21,000 gas) and a typical USDC transfer (65,000 gas) are in ETH and USD; they cover L2 execution only and exclude L1 data and any operator fees. The result cites both public onchain sources.
 
 Pay 0.001 USDC with a prepaid Bearer key or via Base x402, or 0.001 OUSD via Tempo MPP. Each payer is charged once per Base block; a new block can incur a new charge. Invalid input is a free 400; source outages are a free 503 with `Retry-After`. Use MCP's `get_base_gas_link` for the URL. [Guide](https://phantompipe.com/docs/#base-gas).
+
+## Ethereum mainnet chain tip (pay per call)
+
+GET [the Ethereum mainnet chain tip](https://phantompipe.com/api/mpp/chain-tip) without parameters. A bare GET returns a payable 402. Pay 0.0015 Base USDC via x402 or 0.0015 Tempo OUSD via MPP per call.
+
+Returns the latest observed block’s `block_number`, `block_hash`, `block_timestamp`, `age_seconds` at `fetched_at`, `base_fee_wei` as a decimal string, and `upstream_source`. This is not a finality check. A source outage returns 503 without charging. MCP's `get_chain_tip_link` builds the URL without paying. [Guide](https://phantompipe.com/docs/#chain-tip) · [Acceptance contract](https://phantompipe.com/api/health/acceptance?route=chain-tip).
 
 ## Base x402 payer classification (pay per call)
 

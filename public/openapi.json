@@ -33,6 +33,7 @@
     "wallet-watch": "https://phantompipe.com/api/mpp/wallet-watch?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&docs_example=wallet-watch",
     "token-check": "https://phantompipe.com/api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&docs_example=token-check",
     "base-gas": "https://phantompipe.com/api/mpp/base-gas?docs_example=base-gas",
+    "chain-tip": "https://phantompipe.com/api/mpp/chain-tip?docs_example=chain-tip",
     "email-check": "https://phantompipe.com/api/mpp/email-check?email=user%40gmail.com&docs_example=email-check",
     "domain-check": "https://phantompipe.com/api/mpp/domain-check?domain=example.com&docs_example=domain-check",
     "company-card": "https://phantompipe.com/api/mpp/company-card?domain=apple.com&docs_example=company-card",
@@ -182,6 +183,59 @@
             } } }
           },
           "503": { "description": "No usable recent snapshot; no charge. Honor Retry-After.", "headers": { "Retry-After": { "schema": { "type": "string" } } } }
+        }
+      }
+    },
+    "/api/mpp/chain-tip": {
+      "get": {
+        "operationId": "getChainTip",
+        "summary": "Read the Ethereum mainnet chain tip",
+        "description": "Latest observed Ethereum mainnet block, with age measured at retrieval. No query parameters are needed. Costs 0.0015 per call via Base x402 or Tempo MPP.",
+        "x-example-url": "https://phantompipe.com/api/mpp/chain-tip",
+        "security": [{}, { "X402Credential": [] }, { "X402LegacyCredential": [] }, { "MppCredential": [] }],
+        "x-payment-info": {
+          "price": { "mode": "fixed", "currency": "USD", "amount": "0.0015" },
+          "offers": [{ "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be", "amount": "1500" }],
+          "protocols": [{ "mpp": { "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be" } }, { "x402": {} }]
+        },
+        "responses": {
+          "200": {
+            "description": "Paid Ethereum mainnet block snapshot.",
+            "headers": {
+              "Payment-Receipt": { "schema": { "type": "string" } },
+              "Payment-Response": { "schema": { "type": "string" } },
+              "X-Payment-Response": { "schema": { "type": "string" } }
+            },
+            "content": { "application/json": { "schema": {
+              "type": "object",
+              "required": ["chain", "block_number", "block_hash", "block_timestamp", "age_seconds", "base_fee_wei", "upstream_source", "fetched_at", "source_retrieved_at", "amount_usd"],
+              "properties": {
+                "chain": { "const": "eip155:1" },
+                "block_number": { "type": "integer", "minimum": 1 },
+                "block_hash": { "type": "string", "pattern": "^0x[0-9a-fA-F]{64}$" },
+                "block_timestamp": { "type": "string", "format": "date-time" },
+                "age_seconds": { "type": "integer", "minimum": 0, "maximum": 120 },
+                "base_fee_wei": { "type": "string", "pattern": "^[0-9]+$" },
+                "upstream_source": { "type": "string", "const": "https://rpc.flashbots.net" },
+                "fetched_at": { "type": "string", "format": "date-time" },
+                "source_retrieved_at": { "type": "string", "format": "date-time" },
+                "amount_usd": { "const": "0.0015" },
+                "next": { "type": "array", "items": { "type": "object" } }
+              }
+            } } }
+          },
+          "400": { "description": "Invalid input or unsupported payment credential; no charge." },
+          "402": {
+            "description": "Payable Base x402 and Tempo MPP challenges. Retry the same GET with one credential.",
+            "headers": { "Payment-Required": { "schema": { "type": "string" } }, "WWW-Authenticate": { "schema": { "type": "string" } } },
+            "content": { "application/problem+json": { "schema": {
+              "type": "object", "required": ["amount_usd", "payment_options"],
+              "properties": { "amount_usd": { "const": "0.0015" }, "payment_options": { "type": "object" } }
+            } } }
+          },
+          "429": { "description": "Lookup rate limit; no charge." },
+          "503": { "description": "Flashbots did not return a usable recent block; no charge. Honor Retry-After.",
+            "headers": { "Retry-After": { "schema": { "type": "string" } } } }
         }
       }
     },

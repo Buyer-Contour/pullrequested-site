@@ -2,6 +2,7 @@ import serverManifest from '../server.json' with { type: 'json' };
 import { docsExampleRoutes } from './docs-example-queries.mjs';
 import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { baseGasDescription, baseGasDocs, baseGasPath, baseGasPrice } from './base-gas.mjs';
+import { chainTipDescription, chainTipDiscovery, chainTipDocs, chainTipPath, chainTipPrice } from './chain-tip.mjs';
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { businessReachabilityDocs, businessReachabilityPath, businessReachabilityPrice } from './business-reachability.mjs';
 import { parseReachability, reachabilityQuerySchema } from './business-reachability-sources.mjs';
@@ -209,6 +210,12 @@ const tools = [
     description: `Build the parameterless Base gas URL. ${baseGasDescription} The HTTP API costs ${baseGasPrice} via prepaid, Base USDC x402, or Tempo MPP. This tool does not read the chain or pay.`,
     annotations: readOnly,
     inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  {
+    name: 'get_chain_tip_link',
+    description: `${chainTipDescription} This tool only builds the URL; pay ${chainTipPrice} on Base x402 or Tempo MPP over HTTP.`,
+    annotations: readOnly,
+    inputSchema: chainTipDiscovery.querySchema,
   },
   {
     name: 'get_email_check_link',
@@ -423,6 +430,10 @@ async function callTool(name, args, siteRequest, takeTrip, referralFor) {
     return toolResult({ url: url.href, method: 'GET', docs_url: baseGasDocs, prepaid: { ...prepaidOffer, amount: baseGasPrice },
       alternative_payment: 'Base USDC x402', amount_usdc: baseGasPrice, payment: 'Tempo MPP', amount_ousd: baseGasPrice,
       charge_once_per: ['payer', 'block_number'] });
+  }
+  if (name === 'get_chain_tip_link') {
+    return toolResult({ url: new URL(chainTipPath, 'https://phantompipe.com').href, method: 'GET', docs_url: chainTipDocs,
+      alternative_payment: 'Base USDC x402', amount_usdc: chainTipPrice, payment: 'Tempo MPP', amount_ousd: chainTipPrice });
   }
   if (name === 'get_wallet_watch_link') {
     let address;
