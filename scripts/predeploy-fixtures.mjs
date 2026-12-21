@@ -20,7 +20,7 @@ export function probeSourceFetch(input) {
       company_status: 'active', date_of_creation: searchParams.get('incorporated_to'), sic_codes: ['62012'] }] });
   }
   if (url.href === 'https://www.sec.gov/files/company_tickers.json') {
-    return Response.json({ 0: { cik_str: Number(cik), ticker: 'AAPL' } });
+    return Response.json({ 0: { cik_str: Number(cik), ticker: 'AAPL', title: 'Apple Inc.' } });
   }
   if (url.href === 'https://data.sec.gov/submissions/CIK' + cik + '.json') {
     return Response.json({ cik, name: 'Apple Inc.', sic: '3571', filings: { files: [], recent: {

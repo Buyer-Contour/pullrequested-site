@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { predeployFetch } from '../scripts/predeploy-fetch.mjs';
+import { probeSourceFetch } from '../scripts/predeploy-fixtures.mjs';
 
 const script = fileURLToPath(new URL('../scripts/predeploy-probe.mjs', import.meta.url));
 const routes = ['uk-company', 'email-check', 'domain-check', 'ip-lookup', 'sec-filings', 'fx-rate'];
@@ -14,6 +15,11 @@ const routes = ['uk-company', 'email-check', 'domain-check', 'ip-lookup', 'sec-f
 function startProbe(args, env = process.env) {
   return spawn(process.execPath, [script, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 }
+
+test('SEC ticker fixture supports company-card name lookup', async () => {
+  const rows = Object.values(await probeSourceFetch('https://www.sec.gov/files/company_tickers.json').json());
+  assert.equal(rows.find(({ ticker }) => ticker === 'AAPL').title, 'Apple Inc.');
+});
 
 test('predeploy fetch leaves redirects for the Worker to validate', async () => {
   const origin = 'https://apple.com/';
