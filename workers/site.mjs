@@ -1,34 +1,34 @@
 import serverManifest from '../server.json' with { type: 'json' };
 import publicLedger from '../public/ledger.json' with { type: 'json' };
+import x402Manifest from '../public/.well-known/x402.json' with { type: 'json' };
 import { projectLogAsset, projectLogFeedTypes, renderProjectLogFeed } from '../lib/project-log-feed.mjs';
 import { withVariant } from '../lib/variants.mjs';
 import { apiCatalogLink, apiCatalogPath, readApiCatalog } from './api-catalog.mjs';
 import { baseGasDescription, baseGasPath, handleBaseGas } from './base-gas.mjs';
 import { chainTipDescription, chainTipPath, handleChainTip } from './chain-tip.mjs';
 import { handleTreasuryCurve, treasuryCurveDescription, treasuryCurvePath } from './treasury-curve.mjs';
-import { buyerMapDomain, buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
-import { companyCardExample, companyCardPath, handleCompanyCard } from './company-card.mjs';
-import { businessReachabilityDiscovery, businessReachabilityPath, handleBusinessReachability } from './business-reachability.mjs';
-import { counterpartyCheckExample, counterpartyCheckPath, handleCounterpartyCheck } from './counterparty-check.mjs';
-import { emailCheckExample, emailCheckPath, handleEmailCheck } from './email-check.mjs';
+import { buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
+import { companyCardPath, handleCompanyCard } from './company-card.mjs';
+import { businessReachabilityPath, handleBusinessReachability } from './business-reachability.mjs';
+import { counterpartyCheckPath, handleCounterpartyCheck } from './counterparty-check.mjs';
+import { emailCheckPath, handleEmailCheck } from './email-check.mjs';
 import { followOnStatsPath } from './follow-on-stats.mjs';
-import { domainCheckExample, domainCheckPath, handleDomainCheck } from './domain-check.mjs';
+import { domainCheckPath, handleDomainCheck } from './domain-check.mjs';
 import { docsExampleParam, docsExampleRequests, docsExampleRoutes, matchesDocsExample } from './docs-example-queries.mjs';
-import { handlePackageCheck, packageCheckDiscovery, packageCheckPath } from './package-check.mjs';
-import { fxRateDescription, fxRateDiscovery, fxRatePath, handleFxRate } from './fx-rate.mjs';
+import { handlePackageCheck, packageCheckPath } from './package-check.mjs';
+import { fxRateDescription, fxRatePath, handleFxRate } from './fx-rate.mjs';
 import { fundedJobsDiffPath, fundedJobsPath, fundedJobsWeeklyPath, handleFundedJobs, handleFundedJobsDiff, handleWeeklyFundedJobs, refreshFundedJobs } from './funded-jobs.mjs';
-import { handleIpLookup, handleIpLookupData, ipLookupDataPath, ipLookupExample, ipLookupPath } from './ip-lookup.mjs';
-import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
+import { handleIpLookup, handleIpLookupData, ipLookupDataPath, ipLookupPath } from './ip-lookup.mjs';
+import { handleListingCheck, listingCheckPath } from './listing-check.mjs';
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
 import { handleListAudit, listAuditPath } from './list-audit.mjs';
 import { inspectProtection } from './listing-protection-checks.mjs';
-import { handleProtection, pollProtection, protectionExampleUrl, protectionPath, ProtectionWatches } from './listing-protection.mjs';
+import { handleProtection, pollProtection, protectionPath, ProtectionWatches } from './listing-protection.mjs';
 import { handleMcp } from './mcp.mjs';
-import { contestDisqualificationPath, contestEntryPaths, contestHouseEntryPath, contestPaths, contestPayoutPath, disqualifyContestEntries, handleContest, readContestPayouts, resolveContests, submitContestHouseEntry } from './forecast-cup.mjs';
 import { nextRouteDescription } from './next-routes.mjs';
+import { contestDisqualificationPath, contestEntryPaths, contestHouseEntryPath, contestPaths, contestPayoutPath, disqualifyContestEntries, handleContest, readContestPayouts, resolveContests, submitContestHouseEntry } from './forecast-cup.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
 import { handlePayerCheck, payerCheckDescription, payerCheckPath } from './payer-check.mjs';
-import { payerCheckExample } from './payer-classifications.mjs';
 import { chargeForResult, copyPaidRequestContext, handlePrepaidMppTopUp, isPaidRouteSample, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
 import { capPath, handlePrepaid, prepaidMppTopUpPath, readWeeklyCapQuote } from './prepaid.mjs';
 import { handleRouteRequest, internalRouteRequestsPath, routeRequestPath } from './route-requests.mjs';
@@ -38,28 +38,28 @@ import { createRivalChanges } from './rival-changes.mjs';
 import { readRouteAcceptance, routeAcceptancePath } from './route-acceptance.mjs';
 import { handleRouteHealthProbe, readRouteHealth, routeHealthPath, routeHealthProbePath, routeHealthRunPath, saveRouteHealth, startRouteHealth } from './route-health.mjs';
 import { rivalsPath } from './rival-sources.mjs';
-import { handleSecFilings, secFilingsExample, secFilingsPath } from './sec-filings.mjs';
-import { handleSanctionsCheck, sanctionsCheckExample, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
+import { handleSecFilings, secFilingsPath } from './sec-filings.mjs';
+import { handleSanctionsCheck, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
 import { handleScroll, isScrollPath, scrollHeartbeatPath, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartLink, withPaidScrollPreview } from './scroll-discovery.mjs';
 import { prismFetchTripPath, prismQuerySource, prismStartLink, prismStartLinks, prismStatsPath } from './prism-discovery.mjs';
 import { prismQueryThread } from '../public/prism-threads.js';
 import { prismExperimentPath } from './prism-experiment.mjs';
-import { handleTokenCheck, tokenCheckExample, tokenCheckPath } from './token-check.mjs';
+import { handleTokenCheck, tokenCheckPath } from './token-check.mjs';
 import { handleUkCompanies } from './uk-companies.mjs';
-import { handleUkCompany, ukCompanyExample, ukCompanyPath } from './uk-company-profile.mjs';
+import { handleUkCompany, ukCompanyPath } from './uk-company-profile.mjs';
 import { companiesPath } from './uk-company-query.mjs';
 import { usBusinessesPath } from './us-business-query.mjs';
 import { handleUsBusinesses } from './us-businesses.mjs';
 import { brRestaurantsPath } from './br-restaurant-query.mjs';
 import { handleBrRestaurants } from './br-restaurants.mjs';
 import { readVariants, recordVariant } from './variant-stats.mjs';
-import { handleWalletCheck, walletCheckExample, walletCheckPath } from './wallet-check.mjs';
+import { handleWalletCheck, walletCheckPath } from './wallet-check.mjs';
 import { handleWalletCheckReport, walletCheckReportPath } from './wallet-check-report.mjs';
 import { handleWalletWatch, pollWalletWatch, walletWatchPath } from './wallet-watch.mjs';
-import { handleWeather, weatherDiscovery, weatherPath } from './weather.mjs';
-import { handleWebRead, webReadExample, webReadPath } from './web-read.mjs';
-import { handleNameLookup, nameLookupExample, nameLookupPath } from './name-lookup.mjs';
+import { handleWeather, weatherPath } from './weather.mjs';
+import { handleWebRead, webReadPath } from './web-read.mjs';
+import { handleNameLookup, nameLookupPath } from './name-lookup.mjs';
 import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 import {
   createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, capybaraBodyPath, capybaraExitPath, capybaraTipPath,
@@ -82,44 +82,20 @@ const handleRivalChanges = createRivalChanges({ charge: chargeForResult, isReadO
 const capybaras = createCapybaraRoutes({ charge: chargeForResult, isProbe: isRouteHealthProbe });
 
 function x402Discovery(request, url) {
-  const body = JSON.stringify({ version: 1, resources: [
-    url.origin + companiesPath,
-    url.origin + ukCompanyPath + '?number=' + ukCompanyExample,
-    url.origin + usBusinessesPath,
-    url.origin + brRestaurantsPath,
-    url.origin + fundedJobsPath,
-    url.origin + secFilingsPath + '?ticker=' + secFilingsExample,
-    url.origin + rivalsPath,
-    url.origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
-    url.origin + ipLookupPath + '?ip=' + ipLookupExample,
-    url.origin + weatherPath + '?' + new URLSearchParams(weatherDiscovery.queryParams),
-    url.origin + buyerMapPath + '?domain=' + buyerMapDomain,
-    url.origin + walletCheckPath + '?address=' + walletCheckExample,
-    url.origin + payerCheckPath + '?address=' + payerCheckExample,
-    url.origin + walletWatchPath + '?address=' + walletCheckExample,
-    url.origin + tokenCheckPath + '?address=' + tokenCheckExample,
-    url.origin + baseGasPath,
-    url.origin + chainTipPath,
-    url.origin + treasuryCurvePath,
-    url.origin + emailCheckPath + '?' + new URLSearchParams({ email: emailCheckExample }),
-    url.origin + domainCheckPath + '?domain=' + domainCheckExample,
-    url.origin + companyCardPath + '?domain=' + companyCardExample,
-    url.origin + businessReachabilityPath + '?' + new URLSearchParams(businessReachabilityDiscovery.queryParams),
-    url.origin + packageCheckPath + '?' + new URLSearchParams(packageCheckDiscovery.queryParams),
-    url.origin + nameLookupPath + '?name=' + nameLookupExample,
-    url.origin + sanctionsCheckPath + '?address=' + sanctionsCheckExample,
-    url.origin + counterpartyCheckPath + '?address=' + counterpartyCheckExample,
-    url.origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
-    url.origin + listingCheckPath + '?' + new URLSearchParams({ url: listingCheckExampleTarget }),
-    url.origin + protectionPath + new URL(protectionExampleUrl).search,
-    url.origin + capybaraBodyPath + '?agent=example-agent',
-    url.origin + capybaraExitPath,
-    url.origin + capybaraTipPath,
-  ], docs_examples: [...docsExampleRoutes.values()].map((example) => {
+  const resources = x402Manifest.resources.map((resource) => {
+    const { pathname, search } = new URL(resource.url ?? resource.path, x402Manifest.url);
+    return new URL(pathname + search, url.origin).href;
+  });
+  const docs_examples = [...docsExampleRoutes.values()].map((example) => {
     const { pathname, search } = new URL(example);
     return new URL(pathname + search, url.origin).href;
-  }),
-  resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [treasuryCurvePath]: treasuryCurveDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription }, paid_answer: nextRouteDescription }, null, 2) + '\n';
+  });
+  const body = JSON.stringify({ version: x402Manifest.x402Version, resources, docs_examples,
+    resource_descriptions: {
+      [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription,
+      [treasuryCurvePath]: treasuryCurveDescription, [sanctionsCheckPath]: sanctionsNotice,
+      [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription,
+    }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
   } });

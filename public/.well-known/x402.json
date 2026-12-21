@@ -356,7 +356,7 @@
       "method": "GET",
       "path": "/api/mpp/domain-check",
       "url": "https://phantompipe.com/api/mpp/domain-check?domain=example.com",
-      "description": "Read .com and .net registration and email DNS facts from public RDAP and DNS over HTTPS. Bare GET and POST return discovery-only 402s; source failures are not charged.",
+      "description": "Read .com and .net registration and email DNS facts from public RDAP and DNS over HTTPS. Bare GET returns a discovery-only 402; source failures are not charged.",
       "mimeType": "application/json",
       "payment": {
         "scheme": "exact",
@@ -386,7 +386,7 @@
       "method": "GET",
       "path": "/api/mpp/package-check",
       "url": "https://phantompipe.com/api/mpp/package-check?ecosystem=npm&name=lodash&version=4.17.20",
-      "description": "Check one exact npm or PyPI release for known vulnerabilities in approved OSV.dev sources and get the registry’s latest version and deprecation or yanked status. A no-match result is not proof that the release is safe. A bare GET or empty POST returns a discovery-only 402. Supply ecosystem, name and version without credentials to get a payable challenge.",
+      "description": "Check one exact npm or PyPI release for known vulnerabilities in approved OSV.dev sources and get the registry’s latest version and deprecation or yanked status. A no-match result is not proof that the release is safe. A bare GET returns a discovery-only 402. Supply ecosystem, name and version without credentials to get a payable challenge.",
       "mimeType": "application/json",
       "payment": {
         "scheme": "exact",

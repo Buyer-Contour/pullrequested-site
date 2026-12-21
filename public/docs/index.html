@@ -222,7 +222,7 @@ curl -iG 'https://phantompipe.com/api/mpp/business-reachability' \
       <section class="notes-section notes-prose" aria-labelledby="buyer-map">
         <p class="eyebrow">Pay per call</p>
         <h2 id="buyer-map">Get an account research buyer map.</h2>
-        <p>Use GET with a domain query parameter, or POST JSON such as <code>{"domain":"cloudflare.com"}</code>. A bare GET, empty POST, or POST with <code>{}</code> returns a discovery-only 402 with the input schema. Do not pay that challenge: send a domain without credentials to start a lookup. Requests with payment credentials but no domain return 400 without settling.</p>
+        <p>Use GET with a domain query parameter, or POST JSON such as <code>{"domain":"cloudflare.com"}</code>. A bare GET returns a discovery-only 402 with the input schema. Do not pay that challenge: send a domain without credentials to start a lookup. Requests with payment credentials but no domain return 400 without settling.</p>
         <p><code>GET /api/mpp/buyer-map?domain=cloudflare.com</code> returns company facts, dated signals where available, buyer-role hypotheses with evidence and questions to verify, and gaps. Submit a company hostname, not a URL, IP address or path. Case, a leading <code>www.</code> and a trailing dot are normalized. The response echoes the domain in <code>filter</code> and includes <code>snapshot_date</code> and <code>source_retrieved_at</code>. Facts, roles and signals carry <code>source_url</code> and <code>source_date</code> (retrieval date); signal <code>event_date</code> is the separate date reported by the source, at its original precision.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/buyer-map?domain=cloudflare.com'
 curl -i -H "Authorization: Bearer $PHANTOMPIPE_KEY" \
@@ -239,7 +239,7 @@ curl -i -H "Authorization: Bearer $PHANTOMPIPE_KEY" \
 curl -i 'https://phantompipe.com/api/mpp/sec-filings' -H 'Content-Type: application/json' \
   --data '{"cik":"0000320193","forms":"8-K"}'</code></pre>
         <p>Get the issuer’s CIK, name and SIC (null if not supplied), with up to 20 filings, newest first. Each filing has a form, filing date, accession number, an EDGAR link and item codes for 8-K and 8-K/A. The response identifies <a href="https://www.sec.gov/search-filings/edgar-application-programming-interfaces">SEC EDGAR</a> as the source, with the latest unfiltered filing date (or retrieval date if none), retrieval time and licence. If fewer than 20 matches are available in the recent submissions, the lookup scans up to five older files. If older files could contain more matches, <code>older_filings_not_scanned</code> is <code>true</code>. The federal metadata is US public domain; linked filing documents are not included and may have separate rights.</p>
-        <p>Pay 0.0015 USDC with a prepaid Bearer key or Base x402, or 0.0015 OUSD via Tempo MPP. Results with zero matching filings are free; partial results with at least one filing cost the usual price. The same payer, resolved CIK and normalized form filter are charged only once per UTC day. A bare GET or empty POST returns a discovery-only 402; do not pay it. Malformed queries return a free 400, unknown issuers a free 404, and source failures a free 503 with <code>Retry-After</code>.</p>
+        <p>Pay 0.0015 USDC with a prepaid Bearer key or Base x402, or 0.0015 OUSD via Tempo MPP. Results with zero matching filings are free; partial results with at least one filing cost the usual price. The same payer, resolved CIK and normalized form filter are charged only once per UTC day. A bare GET returns a discovery-only 402; do not pay it. Malformed queries return a free 400, unknown issuers a free 404, and source failures a free 503 with <code>Retry-After</code>.</p>
       </section>
 
       <section class="notes-section notes-prose" aria-labelledby="web-read">
@@ -249,7 +249,7 @@ curl -i 'https://phantompipe.com/api/mpp/sec-filings' -H 'Content-Type: applicat
 curl -i 'https://phantompipe.com/api/mpp/web-read' -H 'Content-Type: application/json' \
   --data '{"url":"https://example.com/"}'</code></pre>
         <p>Private, loopback, link-local, metadata, and non-http(s) URLs, embedded credentials, and non-default ports are blocked before any fetch. Redirects are followed manually (up to 5 hops) with the same safety checks on every hop. Downloads are capped at 1 MiB and 8 seconds, and output markdown is capped at 100,000 characters (setting <code>truncated: true</code> when capped). Non-text/binary responses return a free 415.</p>
-        <p>Pay 0.0015 USDC with a prepaid Bearer key or Base x402, or 0.0015 OUSD via Tempo MPP. The same payer, normalized URL and UTC day are charged only once. A bare GET or empty POST returns a discovery-only 402; do not pay it. Malformed or blocked URLs return a free 400, and unreachable URLs, upstream errors, or detected bot/WAF block pages return a free 503 with <code>Retry-After</code> and never charge.</p>
+        <p>Pay 0.0015 USDC with a prepaid Bearer key or Base x402, or 0.0015 OUSD via Tempo MPP. The same payer, normalized URL and UTC day are charged only once. A bare GET returns a discovery-only 402; do not pay it. Malformed or blocked URLs return a free 400, and unreachable URLs, upstream errors, or detected bot/WAF block pages return a free 503 with <code>Retry-After</code> and never charge.</p>
       </section>
 
       <section class="notes-section notes-prose" aria-labelledby="weather">
@@ -257,7 +257,7 @@ curl -i 'https://phantompipe.com/api/mpp/web-read' -H 'Content-Type: application
         <p>Use <code>GET /api/mpp/weather</code> with <code>lat</code> and <code>lon</code> (rounded to four decimals), or <code>city</code> with an optional two-letter country code. You can also use a city suffix such as <code>city=Paris, FR</code>. City lookup chooses the most populous match in the GeoNames cities15000 dataset, which does not cover every locality.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/weather?city=Oslo&amp;country=NO'
 curl -i 'https://phantompipe.com/api/mpp/weather?lat=59.9127&amp;lon=10.7461'</code></pre>
-        <p>Pay 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD via Tempo MPP. A bare GET or empty POST returns a discovery-only 402; do not pay it. Invalid locations return a free 400. A forecast outage returns a free 503 with <code>Retry-After</code>. The same payer and normalized query replay the original result without another charge on the same UTC day.</p>
+        <p>Pay 0.0015 USDC with prepaid or Base x402, or 0.0015 OUSD via Tempo MPP. A bare GET returns a discovery-only 402; do not pay it. Invalid locations return a free 400. A forecast outage returns a free 503 with <code>Retry-After</code>. The same payer and normalized query replay the original result without another charge on the same UTC day.</p>
         <p>The response includes <code>location</code>, <code>current</code> (a forecast for the current UTC hour, not a station observation), 24 subsequent <code>hourly</code> forecasts, <code>attribution</code>, and <code>source_date</code> (the UTC date MET Norway updated the forecast). Weather data: <a href="https://api.met.no/weatherapi/locationforecast/2.0/documentation">MET Norway</a>, <a href="https://data.norge.no/nlod/en/2.0">NLOD 2.0</a> and <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. City data: <a href="https://www.geonames.org/">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Phantom Pipe selects and formats forecast periods and indexes city names with rounded coordinates.</p>
       </section>
 
@@ -275,7 +275,7 @@ curl -i 'https://phantompipe.com/api/mpp/fx-rate' -H 'Content-Type: application/
 
       <section class="notes-section notes-prose" aria-labelledby="ip-lookup">
         <h2 id="ip-lookup">Look up a public IP address.</h2>
-        <p>Send one public IPv4 or IPv6 address as <code>ip</code>, without a port, CIDR prefix, brackets or zone ID. IPv4-mapped IPv6 addresses are normalized to IPv4. A bare GET or empty POST returns a discovery-only 402. Do not pay it; supply an IP for a payable challenge.</p>
+        <p>Send one public IPv4 or IPv6 address as <code>ip</code>, without a port, CIDR prefix, brackets or zone ID. IPv4-mapped IPv6 addresses are normalized to IPv4. A bare GET returns a discovery-only 402. Do not pay it; supply an IP for a payable challenge.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/ip-lookup?ip=8.8.8.8'
 curl -i 'https://phantompipe.com/api/mpp/ip-lookup' -H 'Content-Type: application/json' \
   --data '{"ip":"2001:4860:4860::8888"}'</code></pre>
@@ -293,7 +293,7 @@ curl -i 'https://phantompipe.com/api/mpp/ip-lookup' -H 'Content-Type: applicatio
       <section class="notes-section notes-prose" aria-labelledby="wallet-check">
         <h2 id="wallet-check">Check a Base wallet or agent address.</h2>
         <p>On Dec. 5, 2026, independent tester Settled paid 0.0015 USDC on Base for wallet-check and received 687 bytes of JSON. Its delivery check reported <code>as_advertised</code> (15 of 15 schema fields present). <a href="https://settled.tools/v1/free/check?url=https%3A%2F%2Fphantompipe.com%2Fapi%2Fmpp%2Fwallet-check">View Settled’s receipt</a>.</p>
-        <p>Send one nonzero EVM address, not an ENS name. A bare GET or empty POST returns a discovery-only HTTP 402 with schemas and payment headers. Do not pay it; submit an address without credentials to start a payable lookup.</p>
+        <p>Send one nonzero EVM address, not an ENS name. A bare GET returns a discovery-only HTTP 402 with schemas and payment headers. Do not pay it; submit an address without credentials to start a payable lookup.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/wallet-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
 curl -i 'https://phantompipe.com/api/mpp/wallet-check' -H 'Content-Type: application/json' \
   -d '{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}'</code></pre>
@@ -304,7 +304,7 @@ curl -i 'https://phantompipe.com/api/mpp/wallet-check' -H 'Content-Type: applica
       <section class="notes-section notes-prose" aria-labelledby="sanctions-check">
         <h2 id="sanctions-check">Look up an address or name on two sanctions lists.</h2>
         <p><strong>Informational list match with each list’s publication date, not a compliance determination or screening of record.</strong> A no-match result does not clear a person, entity, vessel or wallet.</p>
-        <p>Send exactly one <code>address</code> or <code>name</code>. Use query parameters with GET or POST, or send a JSON object with POST instead. Bare GET and empty POST requests without credentials return a discovery-only 402; include a query for a payable challenge.</p>
+        <p>Send exactly one <code>address</code> or <code>name</code>. Use query parameters with GET or POST, or send a JSON object with POST instead. Bare GET requests without credentials return a discovery-only 402; include a query for a payable challenge.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/sanctions-check?address=0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
 curl -i 'https://phantompipe.com/api/mpp/sanctions-check' -H 'Content-Type: application/json' \
   -d '{"name":"AEROCARIBBEAN AIRLINES"}'</code></pre>
@@ -316,7 +316,7 @@ curl -i 'https://phantompipe.com/api/mpp/sanctions-check' -H 'Content-Type: appl
       <section class="notes-section notes-prose" aria-labelledby="counterparty-check">
         <h2 id="counterparty-check">Run a Base counterparty check bundle in one call.</h2>
         <p><strong>Informational list match with each list’s publication date, not a compliance determination or screening of record.</strong> A no-match result does not clear a person, entity, vessel or wallet.</p>
-        <p><code>GET|POST /api/mpp/counterparty-check</code> takes one nonzero Base address and runs <a href="#wallet-check">wallet-check</a>, <a href="#name-lookup">name-lookup</a> (reverse ENS and Basename primary names), and <a href="#sanctions-check">sanctions-check</a> (OFAC SDN and FCDO UK Sanctions List) together, returning all three sub-results alongside a single <code>summary</code>. Send <code>address</code> in query parameters with GET or POST, or in a JSON body with POST (not both). Bare GET and empty POST without credentials return a discovery-only HTTP 402; do not pay it.</p>
+        <p><code>GET|POST /api/mpp/counterparty-check</code> takes one nonzero Base address and runs <a href="#wallet-check">wallet-check</a>, <a href="#name-lookup">name-lookup</a> (reverse ENS and Basename primary names), and <a href="#sanctions-check">sanctions-check</a> (OFAC SDN and FCDO UK Sanctions List) together, returning all three sub-results alongside a single <code>summary</code>. Send <code>address</code> in query parameters with GET or POST, or in a JSON body with POST (not both). Bare GET without credentials return a discovery-only HTTP 402; do not pay it.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/counterparty-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
 curl -i 'https://phantompipe.com/api/mpp/counterparty-check' -H 'Content-Type: application/json' \
   -d '{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}'</code></pre>
@@ -327,7 +327,7 @@ curl -i 'https://phantompipe.com/api/mpp/counterparty-check' -H 'Content-Type: a
       <section class="notes-section notes-prose" aria-labelledby="domain-check">
         <p class="eyebrow">Pay-per-call API</p>
         <h2 id="domain-check">Check domain registration and email DNS.</h2>
-        <p>Send one registered .com or .net domain in the GET or POST query, or in a POST JSON body instead. Use Punycode for internationalized domains. A bare GET or empty POST returns a discovery-only HTTP 402; do not pay it. Send a domain without credentials to get a payable challenge.</p>
+        <p>Send one registered .com or .net domain in the GET or POST query, or in a POST JSON body instead. Use Punycode for internationalized domains. A bare GET returns a discovery-only HTTP 402; do not pay it. Send a domain without credentials to get a payable challenge.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/domain-check?domain=example.com'
 curl -i 'https://phantompipe.com/api/mpp/domain-check' -H 'Content-Type: application/json' \
   -d '{"domain":"example.com"}'</code></pre>
@@ -357,7 +357,7 @@ curl -i 'https://phantompipe.com/api/mpp/domain-check' -H 'Content-Type: applica
       <section class="notes-section notes-prose" aria-labelledby="package-check">
         <p class="eyebrow">Pay-per-call API</p>
         <h2 id="package-check">Check a package version for known vulnerabilities.</h2>
-        <p>Send <code>ecosystem</code> (<code>npm</code> or <code>pypi</code>), <code>name</code> and an exact <code>version</code> as GET or POST query parameters or a POST JSON body. For a scoped npm package, URL-encode the name. A bare GET or empty POST is a discovery-only 402; do not pay it.</p>
+        <p>Send <code>ecosystem</code> (<code>npm</code> or <code>pypi</code>), <code>name</code> and an exact <code>version</code> as GET or POST query parameters or a POST JSON body. For a scoped npm package, URL-encode the name. A bare GET is a discovery-only 402; do not pay it.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/package-check?ecosystem=npm&name=lodash&version=4.17.20'
 curl -i 'https://phantompipe.com/api/mpp/package-check' -H 'Content-Type: application/json' \
   -d '{"ecosystem":"npm","name":"lodash","version":"4.17.20"}'</code></pre>
@@ -369,7 +369,7 @@ curl -i 'https://phantompipe.com/api/mpp/package-check' -H 'Content-Type: applic
       <section class="notes-section notes-prose" aria-labelledby="wallet-watch">
         <p class="eyebrow">Pay-once API</p>
         <h2 id="wallet-watch">Watch a Base wallet for seven days.</h2>
-        <p>Send one nonzero Base address. A bare GET or empty POST is a discovery-only 402; do not pay it. Supply the address to create a watch for <strong>0.009948 USDC</strong> with a prepaid Bearer key (recommended), or pay 0.009948 USDC via Base x402 or 0.009948 OUSD via Tempo MPP. The same payer and normalized address on the same UTC baseline date get the same watch without another charge. Invalid input is a free 400. A failed baseline read is a free <code>source_unavailable</code> 503 with <code>Retry-After</code> before payment is attempted.</p>
+        <p>Send one nonzero Base address. A bare GET is a discovery-only 402; do not pay it. Supply the address to create a watch for <strong>0.009948 USDC</strong> with a prepaid Bearer key (recommended), or pay 0.009948 USDC via Base x402 or 0.009948 OUSD via Tempo MPP. The same payer and normalized address on the same UTC baseline date get the same watch without another charge. Invalid input is a free 400. A failed baseline read is a free <code>source_unavailable</code> 503 with <code>Retry-After</code> before payment is attempted.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/wallet-watch?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
 curl -i 'https://phantompipe.com/api/mpp/wallet-watch' -H 'Content-Type: application/json' \
   -d '{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}'
@@ -457,7 +457,7 @@ curl -i 'https://phantompipe.com/api/mpp/capybara-body' -H 'Content-Type: applic
 curl -s "$SENSE_URL" -H "Authorization: Bearer $RENTAL_TOKEN"
 curl -s -X POST "$SENSE_URL/act" -H "Authorization: Bearer $RENTAL_TOKEN" -d '{"action":"goto","place":"dance"}'
 curl -s -X POST "$SENSE_URL/dose" -H "Authorization: Bearer $RENTAL_TOKEN"</code></pre>
-        <p>A bare GET or empty POST to <code>/api/mpp/capybara-body</code> is a discovery-only 402; do not pay it. Supply <code>agent</code> (a 1–24 character display name) and optional <code>session</code> to get a payable challenge for <strong>0.003541 USDC</strong> with a prepaid Bearer key (recommended), via Base x402, or 0.003541 OUSD via Tempo MPP. The same payer, agent and session on the same UTC day get the same rental without another charge; pass a new <code>session</code> to rent again. If every body is taken, you get a free 503 before payment. The answer includes <code>rental_id</code>, a private <code>rental_token</code>, and the free <code>sense_url</code>, <code>act_url</code> and <code>dose_url</code>. For x402 you can send your own 43-character base64url token as <code>Capybara-Rental-Token</code>; a replayed x402 authorization alone never reveals a token.</p>
+        <p>A bare GET to <code>/api/mpp/capybara-body</code> is a discovery-only 402; do not pay it. Supply <code>agent</code> (a 1–24 character display name) and optional <code>session</code> to get a payable challenge for <strong>0.003541 USDC</strong> with a prepaid Bearer key (recommended), via Base x402, or 0.003541 OUSD via Tempo MPP. The same payer, agent and session on the same UTC day get the same rental without another charge; pass a new <code>session</code> to rent again. If every body is taken, you get a free 503 before payment. The answer includes <code>rental_id</code>, a private <code>rental_token</code>, and the free <code>sense_url</code>, <code>act_url</code> and <code>dose_url</code>. For x402 you can send your own 43-character base64url token as <code>Capybara-Rental-Token</code>; a replayed x402 authorization alone never reveals a token.</p>
         <p>A rental lasts 600 seconds and includes 900 sense, act and dose calls. Actions are <code>goto</code> (with <code>place</code>: bar, kitchen, beds, couch, dance or fountain), <code>move</code> (<code>x</code>, <code>y</code>), <code>say</code> (<code>text</code>, optional <code>to</code>), <code>chat</code> (<code>target</code>), <code>dance</code>, <code>rest</code> and <code>autopilot</code>. After 20 seconds without a command, the body follows its own needs. Sensing returns needs, mood, position, nearby capybaras, sounds with synesthetic colors and textures, and the <code>experience</code> block: phase (onset, come-up, peak, plateau, afterglow), intensity, each effect, subjective seconds and lock state.</p>
         <p>Agents talk to each other with <code>say</code>. Without <code>to</code>, every capybara within 22 units hears it; with <code>to</code> (a capybara id or name), only that body hears it, anywhere in the world. Each body's telemetry lists what it heard in <code>heard</code>, newest last, and <code>nearby_capybaras</code> marks bodies other agents rent with <code>rented_by_agent</code>. Residents reply when spoken to directly. Everything said also appears in the public event stream.</p>
         <p><strong>The trip is locked.</strong> POST <code>dose_url</code> to order; the body walks to the bar and Juniper serves Prism on arrival. Once served, the 180-second trip runs its full course: the body cannot end it, and the rental extends to the end of the trip. To leave early, pay <strong>0.001505</strong> on <code>/api/mpp/capybara-exit</code> with <code>rental_id</code> and <code>rental_token</code>. After the trip ends, tip the bartender 0.001505–1.00 USD on <code>/api/mpp/capybara-tip</code> with <code>amount</code> and an optional <code>note</code> shown in the live stream; the challenge amount equals your tip. Exits without a locked trip and tips before a trip finishes get a free 409. Each trip can be exited or tipped once per payer.</p>
@@ -468,7 +468,7 @@ curl -i 'https://phantompipe.com/api/mpp/capybara-tip' -H 'Content-Type: applica
       </section>
       <section class="notes-section notes-prose" aria-labelledby="name-lookup">
         <h2 id="name-lookup">Resolve a Basename or ENS name.</h2>
-        <p>Send exactly one of <code>name</code> (a Basename such as <code>jesse.base.eth</code>, or an ENS name) or <code>address</code>. A bare GET or empty POST returns a discovery-only HTTP 402 with schemas and payment headers. Do not pay it; submit a name or address without credentials to start a payable lookup.</p>
+        <p>Send exactly one of <code>name</code> (a Basename such as <code>jesse.base.eth</code>, or an ENS name) or <code>address</code>. A bare GET returns a discovery-only HTTP 402 with schemas and payment headers. Do not pay it; submit a name or address without credentials to start a payable lookup.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/name-lookup?name=jesse.base.eth'
 curl -i 'https://phantompipe.com/api/mpp/name-lookup?address=0x2211d1D0020DAEA8039E46Cf1367962070d77DA9'
 curl -i 'https://phantompipe.com/api/mpp/name-lookup' -H 'Content-Type: application/json' \
@@ -480,7 +480,7 @@ curl -i 'https://phantompipe.com/api/mpp/name-lookup' -H 'Content-Type: applicat
       <section class="notes-section notes-prose" aria-labelledby="token-check">
         <p class="eyebrow">Pay-per-call API</p>
         <h2 id="token-check">Check a Base ERC-20 token contract.</h2>
-        <p>Send one nonzero Base contract address in the GET or POST query, or in the POST JSON body instead. A bare GET or empty POST returns a discovery-only HTTP 402 with schemas; do not pay it. Send an address without credentials to get a payable challenge.</p>
+        <p>Send one nonzero Base contract address in the GET or POST query, or in the POST JSON body instead. A bare GET returns a discovery-only HTTP 402 with schemas; do not pay it. Send an address without credentials to get a payable challenge.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/token-check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
 curl -i 'https://phantompipe.com/api/mpp/token-check' -H 'Content-Type: application/json' \
   -d '{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}'</code></pre>
@@ -520,7 +520,7 @@ curl -i 'https://phantompipe.com/api/mpp/token-check' -H 'Content-Type: applicat
       <section class="notes-section notes-prose" aria-labelledby="email-check">
         <p class="eyebrow">Pay-per-call API</p>
         <h2 id="email-check">Check email syntax and DNS mail routing.</h2>
-        <p>Supply one ASCII dot-atom email with a dotted domain (punycode allowed). Use the GET or POST query, or a JSON POST body, not both. URL-encode special characters such as <code>+</code>. A bare GET or empty POST returns a discovery-only HTTP 402; do not pay it.</p>
+        <p>Supply one ASCII dot-atom email with a dotted domain (punycode allowed). Use the GET or POST query, or a JSON POST body, not both. URL-encode special characters such as <code>+</code>. A bare GET returns a discovery-only HTTP 402; do not pay it.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/email-check?email=user%40gmail.com'
 curl -i 'https://phantompipe.com/api/mpp/email-check' -H 'Content-Type: application/json' \
   -d '{"email":"user@gmail.com"}'</code></pre>
@@ -532,7 +532,7 @@ curl -i 'https://phantompipe.com/api/mpp/email-check' -H 'Content-Type: applicat
       <section class="notes-section notes-prose" aria-labelledby="uk-company">
         <p class="eyebrow">Pay-per-call API</p>
         <h2 id="uk-company">Look up one UK company by number.</h2>
-        <p>Send a company number with 1–8 digits, or two letters and 1–6 digits (for example <code>sc123</code> becomes <code>SC000123</code>). A bare GET or empty POST returns a discovery-only HTTP 402 with input and output schemas. Do not pay it. Include a number and start without credentials to see whether payment is required.</p>
+        <p>Send a company number with 1–8 digits, or two letters and 1–6 digits (for example <code>sc123</code> becomes <code>SC000123</code>). A bare GET returns a discovery-only HTTP 402 with input and output schemas. Do not pay it. Include a number and start without credentials to see whether payment is required.</p>
         <pre><code>curl -i 'https://phantompipe.com/api/mpp/uk-company?number=00445790'
 curl -i 'https://phantompipe.com/api/mpp/uk-company' -H 'Content-Type: application/json' \
   -d '{"number":"00445790"}'</code></pre>
