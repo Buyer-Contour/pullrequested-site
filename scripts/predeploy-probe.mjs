@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { createTestHarness, experimental_readRawConfig } from 'wrangler';
 import offer from '../public/offer.json' with { type: 'json' };
 import { runBoundRouteHealth } from '../workers/route-health.mjs';
-import { probeSourceFetch, seedIpLookup } from './predeploy-fixtures.mjs';
+import { predeployFetch } from './predeploy-fetch.mjs';
+import { seedIpLookup } from './predeploy-fixtures.mjs';
 
 const routes = process.argv.slice(2).map((id) => offer.pay_per_call.find((route) => route.id === id));
 if (!routes.length || routes.some((route) => !route)) {
@@ -45,16 +46,7 @@ const onTerminate = () => interrupt(143);
 process.on('SIGINT', onInterrupt);
 process.on('SIGTERM', onTerminate);
 const fetch = globalThis.fetch;
-globalThis.fetch = async (input, init) => {
-  const fixture = probeSourceFetch(input);
-  if (fixture) return fixture;
-  const response = await fetch(input, init);
-  if (!response.headers.has('Content-Encoding')) return response;
-  const headers = new Headers(response.headers);
-  headers.delete('Content-Encoding');
-  headers.delete('Content-Length');
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
-};
+globalThis.fetch = predeployFetch(fetch);
 try {
   await server.listen();
   interrupted.signal.throwIfAborted();

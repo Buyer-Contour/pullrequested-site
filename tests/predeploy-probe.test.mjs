@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { predeployFetch } from '../scripts/predeploy-fetch.mjs';
 
 const script = fileURLToPath(new URL('../scripts/predeploy-probe.mjs', import.meta.url));
 const routes = ['uk-company', 'email-check', 'domain-check', 'ip-lookup', 'sec-filings', 'fx-rate'];
@@ -13,6 +14,17 @@ const routes = ['uk-company', 'email-check', 'domain-check', 'ip-lookup', 'sec-f
 function startProbe(args, env = process.env) {
   return spawn(process.execPath, [script, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 }
+
+test('predeploy fetch leaves redirects for the Worker to validate', async () => {
+  const origin = 'https://apple.com/';
+  const destination = 'https://www.apple.com/';
+  const fetch = predeployFetch(async (url, init) =>
+    init.redirect === 'manual' ? Response.redirect(destination, 301) : new Response('followed'));
+  const response = await fetch(origin, new Request(origin));
+  assert.equal(response.status, 301);
+  assert.equal(response.headers.get('Location'), destination);
+  assert.equal(await (await fetch(origin, { redirect: 'follow' })).text(), 'followed');
+});
 
 test('predeploy probe checks paid lookups and Companies House search with local Worker bindings', { timeout: 60_000 }, async (t) => {
   const checkedRoutes = [...routes, 'uk-new-companies'];
