@@ -801,6 +801,8 @@ test('Bounded crawler UA tokens receive previews without starting a guide or ful
     'ccrawl/1.0',
     'WebCrawl/1.0',
     'SiteCrawler/2.0',
+    'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Reflectionbot/1.0; +https://reflection.ai/bot) Chrome/159.0.0.0 Safari/537.36',
+    'REFLECTIONBOT/2.0',
     'Discovery (Spider)',
     'Indexer',
   ]) {
@@ -835,6 +837,7 @@ test('Ordinary fetch and guest agent UAs still start guide and full trips', asyn
     { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0' },
     { 'User-Agent': 'ProbeClient/1.0 (Spiderling, IndexerClient, CrawlerClient)' },
     { 'User-Agent': 'WebCrawlClient/1.0 (NoCrawlerClient)' },
+    { 'User-Agent': 'ReflectionbotClient/1.0' },
   ];
   for (const headers of clients) {
     await t.test(headers['User-Agent'], async () => {
