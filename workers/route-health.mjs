@@ -113,17 +113,21 @@ export async function handleRouteHealthProbe(request, fetcher) {
   return Response.json(await checkRoute(fetcher, route, parts));
 }
 
-export async function saveRouteHealth(env) {
+export function runBoundRouteHealth(env, routes = offer.pay_per_call, signal) {
   const probe = env.PAY_PER_CALL_STATE.getByName('route-health-probe');
-  const report = await sweepRoutes(async (route, parts) => {
+  return sweepRoutes(async (route, parts) => {
     const url = new URL(routeHealthProbePath, storageUrl);
     url.searchParams.set('route', route.id);
     if (parts.bare) url.searchParams.set('bare', '1');
     if (parts.example) url.searchParams.set('example', '1');
-    const response = await probe.fetch(url.href, { method: 'POST' });
+    const response = await probe.fetch(url.href, { method: 'POST', signal });
     if (!response.ok) throw new Error('Could not run route health probe');
     return response.json();
-  }, offer.pay_per_call);
+  }, routes);
+}
+
+export async function saveRouteHealth(env) {
+  const report = await runBoundRouteHealth(env);
   const store = env.PAY_PER_CALL_STATE.getByName('route-health');
   const saved = await store.fetch(storageUrl, { method: 'PUT', body: JSON.stringify(report) });
   if (!saved.ok) throw new Error('Could not save route health');

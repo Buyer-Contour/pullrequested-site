@@ -1,0 +1,75 @@
+import { gzipSync } from 'node:zlib';
+import { fxLatestDiscovery } from '../workers/fx-rate.mjs';
+
+const rdapBase = 'https://rdap.verisign.com/com/v1/';
+const companyNumber = '00445790';
+const cik = '0000320193';
+const observationDate = '2025-01-03';
+
+export function probeSourceFetch(input) {
+  const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+  const { origin, pathname, searchParams } = url;
+  if (origin === 'https://api.company-information.service.gov.uk' && pathname === '/company/' + companyNumber) {
+    return Response.json({ company_number: companyNumber, company_name: 'TESCO PLC', company_status: 'active' });
+  }
+  if (url.href === 'https://www.sec.gov/files/company_tickers.json') {
+    return Response.json({ 0: { cik_str: Number(cik), ticker: 'AAPL' } });
+  }
+  if (url.href === 'https://data.sec.gov/submissions/CIK' + cik + '.json') {
+    return Response.json({ cik, name: 'Apple Inc.', sic: '3571', filings: { files: [], recent: {
+      form: ['10-K'], filingDate: ['2025-11-01'], accessionNumber: ['0000320193-25-000001'],
+      acceptanceDateTime: ['2025-11-01T12:00:00Z'], items: [''],
+    } } });
+  }
+  if (url.href === 'https://data.iana.org/rdap/dns.json') {
+    return Response.json({ services: [[['com'], [rdapBase]]] });
+  }
+  if (url.href === rdapBase + 'domain/example.com') {
+    return Response.json({ objectClassName: 'domain', ldhName: 'example.com',
+      events: [{ eventAction: 'registration', eventDate: '1995-08-14T04:00:00Z' }],
+      entities: [{ roles: ['registrar'], vcardArray: ['vcard', [['fn', {}, 'text', 'Example Registrar']]] }],
+    });
+  }
+  if (origin === 'https://cloudflare-dns.com' && pathname === '/dns-query') {
+    const name = searchParams.get('name');
+    const type = { NS: 2, MX: 15, TXT: 16 }[searchParams.get('type')] ?? Number(searchParams.get('type'));
+    const data = name === 'gmail.com' && type === 15 ? '10 gmail-smtp-in.l.google.com.' :
+      name === 'example.com' && type === 2 ? 'a.iana-servers.net.' : undefined;
+    if (['gmail.com', 'example.com', '_dmarc.example.com'].includes(name)) {
+      return Response.json({ Status: 0, TC: false, Question: [{ name, type }],
+        Answer: data ? [{ name, type, data }] : [] });
+    }
+  }
+  if (origin === 'https://data-api.ecb.europa.eu') {
+    const codes = /^\/service\/data\/EXR\/D\.([A-Z+]+)\.EUR\.SP00\.A$/.exec(pathname)?.[1]?.split('+');
+    const { rates } = fxLatestDiscovery.outputExample;
+    if (codes?.every((code) => Object.hasOwn(rates, code)) && searchParams.get('endPeriod') >= observationDate) {
+      return new Response(['KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE',
+        ...codes.map((code) => `EXR.D.${code}.EUR.SP00.A,D,${code},EUR,SP00,A,${observationDate},${rates[code]}`),
+      ].join('\n'));
+    }
+  }
+}
+
+export async function seedIpLookup(binding) {
+  const dataset = binding.getByName('dataset');
+  const version = 'predeploy-fixture';
+  const start = '08080800';
+  const end = '080808ff';
+  const sources = {};
+  async function load(action, body) {
+    const response = await dataset.fetch('https://ip-lookup.internal/api/internal/ip-lookup-data/' + action, {
+      method: 'POST', body: JSON.stringify({ version, ...body }),
+    });
+    if (!response.ok) throw new Error(`IP lookup fixture ${action} failed (HTTP ${response.status}).`);
+  }
+  for (const [source, row] of Object.entries({
+    iptoasn: [start, end, 15169, 'US', 'GOOGLE - Google LLC'],
+    dbip: [start, end, 'US', 'California', 'Mountain View', 37.422, -122.085],
+  })) {
+    const data_b64 = gzipSync(JSON.stringify([row])).toString('base64');
+    await load('chunks', { name: source + '-v4', chunks: [{ start, data_b64 }] });
+    sources[source] = { source_date: observationDate, counts: { v4: 1, v6: 0 } };
+  }
+  await load('activate', { sources });
+}

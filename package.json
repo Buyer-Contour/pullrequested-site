@@ -24,7 +24,8 @@
   "devDependencies": {
     "@agentcash/discovery": "1.7.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@x402/extensions": "2.33.0"
+    "@x402/extensions": "2.33.0",
+    "wrangler": "4.176.2"
   },
   "overrides": {
     "@modelcontextprotocol/sdk": {
