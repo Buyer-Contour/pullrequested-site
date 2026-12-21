@@ -548,6 +548,12 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   for (const id of ['sec-filings', 'weather', 'business-reachability', 'sanctions-check', 'name-lookup', 'fx-rate']) {
     assert.ok(spec.paths['/api/mpp/' + id].get.parameters.every(({ required }) => required !== true), id);
   }
+  for (const [path, { post }] of Object.entries(spec.paths)) {
+    if (!path.startsWith('/api/mpp/') || !post?.requestBody) continue;
+    const hasQueryInput = post.parameters?.some(({ in: location }) => location === 'query');
+    const acceptsEmptyInput = path === '/api/mpp/fx-rate' || path === '/api/mpp/base-gas';
+    assert.equal(post.requestBody.required ?? false, !hasQueryInput && !acceptsEmptyInput, path);
+  }
   assert.match(spec.openapi, /^3\.1\./);
   const proofs = spec['x-discovery'].ownershipProofs;
   assert.equal(proofs.length, 1);
