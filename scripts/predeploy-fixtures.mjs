@@ -12,6 +12,13 @@ export function probeSourceFetch(input) {
   if (origin === 'https://api.company-information.service.gov.uk' && pathname === '/company/' + companyNumber) {
     return Response.json({ company_number: companyNumber, company_name: 'TESCO PLC', company_status: 'active' });
   }
+  if (origin === 'https://api.company-information.service.gov.uk' && pathname === '/advanced-search/companies' &&
+      searchParams.get('sic_codes') === '62012' && searchParams.get('company_status') === 'active' &&
+      searchParams.get('start_index') === '0' && !searchParams.has('location') &&
+      /^\d{4}-\d{2}-\d{2}$/.test(searchParams.get('incorporated_to') ?? '')) {
+    return Response.json({ hits: 1, items: [{ company_number: '12345678', company_name: 'Fixture Software Ltd',
+      company_status: 'active', date_of_creation: searchParams.get('incorporated_to'), sic_codes: ['62012'] }] });
+  }
   if (url.href === 'https://www.sec.gov/files/company_tickers.json') {
     return Response.json({ 0: { cik_str: Number(cik), ticker: 'AAPL' } });
   }

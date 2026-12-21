@@ -14,8 +14,9 @@ function startProbe(args, env = process.env) {
   return spawn(process.execPath, [script, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-test('predeploy probe checks the six lookup routes with local Worker bindings', { timeout: 60_000 }, async (t) => {
-  const probe = startProbe(routes);
+test('predeploy probe checks paid lookups and Companies House search with local Worker bindings', { timeout: 60_000 }, async (t) => {
+  const checkedRoutes = [...routes, 'uk-new-companies'];
+  const probe = startProbe(checkedRoutes);
   t.after(() => probe.kill());
   const closed = once(probe, 'close');
   let output = '';
@@ -24,7 +25,7 @@ test('predeploy probe checks the six lookup routes with local Worker bindings', 
   probe.stderr.on('data', (chunk) => { errors += chunk; });
   assert.deepEqual(await closed, [0, null], errors);
   const reports = output.trim().split('\n').map(JSON.parse);
-  assert.deepEqual(reports.map((report) => report.routes[0].id), routes);
+  assert.deepEqual(reports.map((report) => report.routes[0].id), checkedRoutes);
   for (const { status, routes: [{ bare, example }] } of reports) {
     assert.equal(status, 'ok');
     assert.equal(bare.http_status, 402);
