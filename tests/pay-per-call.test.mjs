@@ -41,7 +41,7 @@ import { nextRouteMap, paidNext } from '../workers/next-routes.mjs';
 import { domainCheckDiscovery, domainCheckExample, domainCheckPath } from '../workers/domain-check.mjs';
 import { packageCheckDiscovery, packageCheckPath } from '../workers/package-check.mjs';
 import { fxLatestDiscovery, fxRateDiscovery, fxRatePath } from '../workers/fx-rate.mjs';
-import { fundedJobsDiscovery, fundedJobsPath, fundedJobsWeeklyPath } from '../workers/funded-jobs.mjs';
+import { fundedJobsDiffPath, fundedJobsDiscovery, fundedJobsPath, fundedJobsWeeklyPath, FundedJobsSnapshots } from '../workers/funded-jobs.mjs';
 import { fundedJobsExample } from '../workers/funded-jobs-sources.mjs';
 import { ipLookupDataPath, ipLookupDiscovery, ipLookupPath } from '../workers/ip-lookup.mjs';
 import { listAuditPath } from '../workers/list-audit.mjs';
@@ -1600,6 +1600,48 @@ test('funded jobs publishes payable challenges, replays an x402 receipt, and ser
   assert.equal(unavailable.status, 503);
   assert.equal(unavailable.headers.get('Retry-After'), '120');
   assert.equal(unavailable.headers.get('WWW-Authenticate'), null);
+});
+
+test('weekly funded jobs diff is free, uses the archived W51 baseline and keeps unknown deltas null', async () => {
+  const { env, request } = fixture();
+  const as_of = '2026-12-21T00:00:00.000Z';
+  const state = new Map();
+  const snapshots = new FundedJobsSnapshots({ storage: {
+    get: async (key) => state.get(key), put: async (key, value) => state.set(key, value),
+  } }, {}, { now: () => Date.parse(as_of), collect: async () => assert.fail('The current week is already frozen') });
+  env.FUNDED_JOBS_SNAPSHOTS = { getByName: () => ({ fetch: (url) => snapshots.fetch(new Request(url)) }) };
+  const archived = await (await request(fundedJobsWeeklyPath + '?week=2026-W51')).json();
+  assert.equal(archived.as_of, '2026-12-18T15:23:36.040Z');
+  const weekly = { ...archived, week: '2026-W52', as_of, markets: archived.markets.map((row) => {
+    if (row.marketplace === 'Taskmarket') return { ...row, total_listings: 535, funded_jobs: 535, confirmed_funded_jobs: 535 };
+    if (row.marketplace === 'WURK') return { ...row, total_listings: 120, confirmed_funded_jobs: 110 };
+    return row;
+  }) };
+  state.set('snapshots', { weekly });
+  const diffResponse = await request(fundedJobsDiffPath);
+  assert.equal(diffResponse.status, 200);
+  assert.equal(diffResponse.headers.get('Payment-Required'), null);
+  assert.equal(diffResponse.headers.get('WWW-Authenticate'), null);
+  const diff = await diffResponse.json();
+  assert.deepEqual(diff.from, { week: '2026-W51', as_of: archived.as_of });
+  assert.deepEqual(diff.to, { week: '2026-W52', as_of });
+  assert.match(diff.method, /Only aggregate counts were stored/);
+  assert.equal(diff.markets.length, 9);
+  assert.deepEqual(diff.markets.find(({ marketplace }) => marketplace === 'Taskmarket'),
+    { marketplace: 'Taskmarket', total_listings_delta: 2, funded_jobs_delta: 2, confirmed_funded_jobs_delta: 2 });
+  const wurk = diff.markets.find(({ marketplace }) => marketplace === 'WURK');
+  assert.deepEqual([wurk.total_listings_delta, wurk.funded_jobs_delta, wurk.confirmed_funded_jobs_delta], [-7, null, 1]);
+  assert.ok(wurk.funding_unknown.from.reason && wurk.funding_unknown.to.reason);
+  assert.match(wurk.funding_unknown.from.evidence_url, /^https:\/\//);
+  const colony = diff.markets.find(({ marketplace }) => marketplace === 'The Colony');
+  assert.equal(colony.confirmed_funded_jobs_delta, null);
+  assert.deepEqual(await (await request(fundedJobsDiffPath + '?week=2026-W52')).json(), diff);
+  const head = await request(fundedJobsDiffPath, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+  assert.equal((await request(fundedJobsDiffPath, { method: 'POST' })).status, 405);
+  assert.equal((await request(fundedJobsDiffPath + '?week=2025-W53')).status, 400);
+  assert.equal((await request(fundedJobsDiffPath + '?week=2026-W51')).status, 404);
 });
 
 test('bare discovery GETs on paid data routes return 402 in parallel without upstream or payment storage', async (t) => {

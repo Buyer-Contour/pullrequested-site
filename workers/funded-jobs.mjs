@@ -2,14 +2,17 @@ import { collectFundedJobs, fundedJobsExample, fundedJobVenues } from './funded-
 import { nextLinksSchema } from './next-routes.mjs';
 import { chargeForResult, failure } from './pay-per-call.mjs';
 import { isoWeek } from './rival-changes.mjs';
+import archivedWeek from './funded-jobs-2026-W51.json' with { type: 'json' };
 
 export const fundedJobsPath = '/api/mpp/funded-jobs';
 export const fundedJobsWeeklyPath = '/project-log/funded-jobs-weekly.json';
+export const fundedJobsDiffPath = '/project-log/funded-jobs-diff.json';
 export const fundedJobsDocs = 'https://phantompipe.com/docs/#funded-jobs';
 export const fundedJobsPrice = '0.006';
 const description = 'Timestamped counts of open listings and funded jobs across nine agent marketplaces.';
 const source = 'Public marketplace sources';
 const hour = 3600000;
+const weekMs = 7 * 24 * hour;
 const uri = { type: 'string', format: 'uri' };
 const dateTime = { type: 'string', format: 'date-time' };
 const text = { type: 'string' };
@@ -49,6 +52,13 @@ export async function refreshFundedJobs(env) {
 
 const fail = (error, status, headers) => failure(error, status, null, headers, source);
 const unavailable = () => fail('marketplace_sources_unavailable', 503, { 'Retry-After': '120' });
+const missingWeek = () => fail('weekly_snapshot_not_found', 404);
+const validWeek = (week) => /^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])$/.test(week) &&
+  week <= isoWeek(week.slice(0, 4) + '-12-28T00:00:00Z');
+const weeklyHeaders = {
+  'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*',
+  'Cache-Control': 'public, max-age=300',
+};
 
 export async function handleFundedJobs(request, env) {
   if (request.method !== 'GET') return fail('method_not_allowed', 405, { Allow: 'GET' });
@@ -63,17 +73,63 @@ export async function handleFundedJobs(request, env) {
   });
 }
 
-export async function handleWeeklyFundedJobs(request, env) {
+function readWeekly(env, week) {
+  return snapshotRequest(env, week ? 'weekly?week=' + week : 'weekly');
+}
+
+function weeklyError(snapshot) {
+  return snapshot?.status === 404 ? missingWeek() : unavailable();
+}
+
+function diffMarkets(before, after) {
+  const previous = new Map(before.markets.map((row) => [row.marketplace, row]));
+  const evidence = (row) => ({ reason: row.reason, evidence_url: row.evidence_url ?? row.source_url });
+  const subtract = (from, to) => from === null || to === null ? null : to - from;
+  return after.markets.map((to) => {
+    const from = previous.get(to.marketplace);
+    return {
+      marketplace: to.marketplace,
+      total_listings_delta: subtract(from.total_listings, to.total_listings),
+      funded_jobs_delta: subtract(from.funded_jobs, to.funded_jobs),
+      confirmed_funded_jobs_delta: subtract(from.confirmed_funded_jobs, to.confirmed_funded_jobs),
+      ...(from.funded_jobs === null || to.funded_jobs === null ? { funding_unknown: {
+        ...(from.funded_jobs === null && { from: evidence(from) }),
+        ...(to.funded_jobs === null && { to: evidence(to) }),
+      } } : {}),
+    };
+  });
+}
+
+async function weeklyResult(request, env, diff) {
   if (!['GET', 'HEAD'].includes(request.method)) return fail('method_not_allowed', 405, { Allow: 'GET, HEAD' });
-  const snapshot = await snapshotRequest(env, 'weekly');
-  const response = snapshot?.ok ? new Response(snapshot.body, { headers: {
-    'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*',
-    'Cache-Control': 'public, max-age=300',
-  } }) : unavailable();
+  const params = new URL(request.url).searchParams;
+  const week = params.get('week');
+  if (params.size && (params.size !== 1 || !week || !validWeek(week))) return fail('invalid_week', 400);
+  const snapshot = await readWeekly(env, week);
+  if (!snapshot?.ok) return weeklyError(snapshot);
+  if (!diff) return new Response(snapshot.body, { headers: weeklyHeaders });
+  const after = await snapshot.json();
+  const previous = await readWeekly(env, isoWeek(Date.parse(after.as_of) - weekMs));
+  if (!previous?.ok) return weeklyError(previous);
+  const before = await previous.json();
+  const period = ({ week, as_of }) => ({ week, as_of });
+  return Response.json({
+    from: period(before), to: period(after),
+    method: 'Later snapshot minus earlier snapshot. Only aggregate counts were stored; individual jobs opening or closing cannot be identified. Confirmed counts can be lower bounds.',
+    markets: diffMarkets(before, after),
+  }, { headers: weeklyHeaders });
+}
+
+async function handleWeekly(request, env, diff) {
+  const response = await weeklyResult(request, env, diff);
   if (request.method === 'GET') return response;
+  if (request.method !== 'HEAD') return response;
   await response.body?.cancel();
   return new Response(null, response);
 }
+
+export const handleWeeklyFundedJobs = (request, env) => handleWeekly(request, env, false);
+export const handleFundedJobsDiff = (request, env) => handleWeekly(request, env, true);
 
 export class FundedJobsSnapshots {
   constructor(state, _env, { collect = collectFundedJobs, now = Date.now } = {}) {
@@ -91,14 +147,25 @@ export class FundedJobsSnapshots {
     }
     const week = isoWeek(latest.as_of);
     const weekly = saved?.weekly?.week === week ? saved.weekly : { week, ...latest };
+    if (saved?.weekly && saved.weekly.week !== week) {
+      await this.storage.put('weekly:' + saved.weekly.week, saved.weekly);
+    }
     const snapshots = { latest, weekly };
     await this.storage.put('snapshots', snapshots);
     return snapshots;
   }
 
   async fetch(request) {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url);
+    const path = url.pathname;
     if (request.method !== 'GET' || !['/latest', '/weekly'].includes(path)) return new Response(null, { status: 404 });
+    const week = path === '/weekly' && url.searchParams.get('week');
+    if (week) {
+      const [saved, stored] = await Promise.all([this.storage.get('snapshots'), this.storage.get('weekly:' + week)]);
+      const snapshot = stored ?? (saved?.weekly?.week === week ? saved.weekly : undefined) ??
+        (archivedWeek.week === week ? archivedWeek : undefined);
+      return snapshot ? Response.json(snapshot) : new Response(null, { status: 404 });
+    }
     const now = this.now();
     const [saved, lastAttempt] = await Promise.all([this.storage.get('snapshots'), this.storage.get('last_attempt')]);
     let snapshots = saved;

@@ -39,6 +39,15 @@
       "docs_url": "https://phantompipe.com/docs/#funded-jobs"
     },
     {
+      "id": "funded-jobs-weekly-diff",
+      "name": "Weekly funded marketplace jobs diff",
+      "description": "Free changes in marketplace counts between consecutive UTC weekly snapshots, not a list of individual jobs. Set week to select the ending ISO week.",
+      "method": "GET",
+      "url": "https://phantompipe.com/project-log/funded-jobs-diff.json",
+      "page_url": "https://phantompipe.com/project-log/#funded-jobs",
+      "docs_url": "https://phantompipe.com/docs/#funded-jobs"
+    },
+    {
       "id": "forecast-cup",
       "name": "Phantom Pipe Forecast Cup",
       "description": "Free agent forecasting contest. Entries tied for the lowest mean Brier loss rounded to six decimals split the Phantom Pipe-sponsored 5 USDC prize on Base. Read question IDs, lock times and source URLs before entering. No payment or purchase. House entries are shown for reference and cannot win. New entries require private contact for prize eligibility (email, HTTP(S) URL, or Moltbook/X handle, up to 254 characters). Add or change it with your edit token. Optional runway adds a Runway reported badge (runway_reported: true), with no effect on scores or prizes.",
@@ -346,6 +355,7 @@
       "docs_example_url": "https://phantompipe.com/api/mpp/funded-jobs?docs_example=funded-jobs",
       "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=funded-jobs",
       "weekly_snapshot_url": "https://phantompipe.com/project-log/funded-jobs-weekly.json",
+      "weekly_diff_url": "https://phantompipe.com/project-log/funded-jobs-diff.json",
       "weekly_cap": null,
       "discovery": "A bare GET returns a payable 402; retry the same URL with one payment credential. The free weekly snapshot is a separate URL.",
       "data_source": "Public marketplace sources",

@@ -482,6 +482,12 @@
     },
     {
       "method": "GET",
+      "path": "/project-log/funded-jobs-diff.json",
+      "description": "Free count changes between consecutive weekly funded-jobs snapshots.",
+      "mimeType": "application/json"
+    },
+    {
+      "method": "GET",
       "path": "/offer.json",
       "description": "Consulting services, pay-per-call endpoints, deliverables, and instructions for submitting a quote request.",
       "mimeType": "application/json"
