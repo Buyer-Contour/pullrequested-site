@@ -111,6 +111,11 @@ test('bare sanctions checks publish both rail challenges and a valid Bazaar sche
   env.SANCTIONS_SNAPSHOTS = { getByName: () => assert.fail('discovery must not read sanctions') };
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(sanctionsCheckPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402, await response.clone().text());
     const { request: terms } = Challenge.fromResponse(response);
     assert.equal(terms.recipient, basePayTo);
@@ -597,11 +602,16 @@ test('IP dataset can activate one nonempty family per source', async (t) => {
   assert.equal((await activate()).status, 200);
 });
 
-test('IP lookup advertises GET and POST discovery without reading data or settling, with valid Bazaar schemas', async () => {
+test('IP lookup advertises GET discovery without reading data or settling, with valid Bazaar schemas', async () => {
   const { env, dbs, request } = fixture();
   env.IP_LOOKUP_DATA = { idFromName: () => assert.fail('discovery must not read the IP lookup store') };
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(ipLookupPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     assert.equal(Challenge.fromResponse(response).request.amount, '1500');
     const x402 = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
@@ -1054,6 +1064,11 @@ test('SEC filings exposes both discovery-only challenges without reading EDGAR o
   const outbound = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(secFilingsPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     const body = await response.json();
     assertPrepaidFirst(body);
@@ -1269,11 +1284,16 @@ test('SEC filings spaces outgoing reads globally and honors SEC backoff before a
   assert.equal(dbs.size, 0);
 });
 
-test('web-read exposes discovery-only 402 on bare GET and POST and blocks unsafe URLs before fetching', async (t) => {
+test('web-read exposes discovery-only 402 on bare GET and blocks unsafe URLs before fetching', async (t) => {
   const { request, dbs } = fixture();
   const outbound = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(webReadPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     const body = await response.json();
     assertPrepaidFirst(body);
@@ -1668,6 +1688,19 @@ test('bare discovery GETs on paid data routes return 402 in parallel without ups
     assert.ok(response.headers.get('Payment-Required'), path);
     assert.equal((await response.json()).discovery_only, true, path);
   }
+  for (const path of paths) {
+    for (const header of ['Authorization', 'Payment-Signature', 'X-Payment']) {
+      const response = await request(path, { headers: { [header]: '' } });
+      assert.equal(response.status, 400, path + ' ' + header);
+      assert.match((await response.json()).error, /_required$/);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      assert.equal(response.headers.get('WWW-Authenticate'), null);
+    }
+    const response = await request(path + '?unexpected=value');
+    assert.equal(response.status, 400, path);
+    assert.equal(response.headers.get('Payment-Required'), null);
+    assert.equal(response.headers.get('WWW-Authenticate'), null);
+  }
   assert.equal(unexpected.mock.callCount(), 0);
   assert.equal(outbound.mock.callCount(), 0);
 });
@@ -1717,7 +1750,7 @@ test('tagged API calls keep their normal payment terms and attribute only new ch
 
 test('referral tags are not treated as strict route inputs', async () => {
   const { request } = fixture();
-  const sec = await request(secFilingsPath + '?r=mb-post', { method: 'POST', body: '{}' });
+  const sec = await request(secFilingsPath + '?r=mb-post');
   assert.equal(sec.status, 402);
   assert.equal((await sec.json()).discovery_only, true);
   const route = '/api/mpp/listing-order';
@@ -2994,6 +3027,11 @@ test('bare buyer-map probes advertise the rails and input schema without enablin
   const route = '/api/mpp/buyer-map';
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(route, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     const challenge = Challenge.fromResponse(response);
     assert.equal(challenge.request.amount, '1500');
@@ -4475,6 +4513,11 @@ test('bare wallet checks advertise both rails and Bazaar schemas without queryin
   const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('must not read or settle'));
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(walletCheckPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     const challenge = Challenge.fromResponse(response);
     assert.equal(challenge.request.amount, '1500');
@@ -4969,11 +5012,16 @@ test('wallet checks debit a funded prepaid key only once for the normalized addr
 
 const gasQuery = baseGasPath + '?snapshot=latest';
 
-test('bare weather GET and POST advertise both rails and a valid Bazaar schema without source reads or settlement', async () => {
+test('bare weather GET advertises both rails and a valid Bazaar schema without source reads or settlement', async () => {
   const { env, request, dbs } = fixture();
   env.MET_WEATHER = { getByName: () => assert.fail('unexpected source read') };
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '' }, { method: 'POST', body: '{}' }]) {
     const response = await request(weatherPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     assert.equal(Challenge.fromResponse(response).request.amount, '1500');
     const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
@@ -6023,6 +6071,11 @@ test('bare wallet watches pass Bazaar validation with two payment headers and ne
   const rpc = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected outbound request'));
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(walletWatchPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     const { amount, recipient } = Challenge.fromResponse(response).request;
     assert.equal(amount, '9948');
@@ -6394,6 +6447,11 @@ test('bare token checks advertise prepaid, x402 Bazaar and MPP without reading o
   const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(tokenCheckPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     const { request: challenge } = Challenge.fromResponse(response);
     assert.equal(challenge.amount, '1500');
@@ -6552,6 +6610,11 @@ test('bare email checks advertise prepaid first, x402 Bazaar and Tempo without D
   const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(emailCheckPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     const { request: challenge } = Challenge.fromResponse(response);
     assert.equal(challenge.amount, '1500');
@@ -6581,11 +6644,16 @@ test('bare email checks advertise prepaid first, x402 Bazaar and Tempo without D
   assert.equal(dbs.size, 0);
 });
 
-test('bare rival-changes GET and POST return a Bazaar discovery 402 with a real report example and no settlement', async (t) => {
+test('bare rival-changes GET returns a Bazaar discovery 402 with a real report example and no settlement', async (t) => {
   const { request, dbs } = fixture();
   const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(rivalsPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     assert.equal(Challenge.fromResponse(response).request.amount, '10000');
     const body = await response.json();
@@ -7052,12 +7120,17 @@ function domainSources(input, init, { rdap, dns } = {}) {
   return Response.json({ Status: 0, Answer: answer.map(([type, data]) => ({ type, data })) });
 }
 
-test('domain check bare GET and POST advertise prepaid, x402 Bazaar and Tempo without reading or charging', async (t) => {
+test('domain check bare GET advertises prepaid, x402 Bazaar and Tempo without reading or charging', async (t) => {
   const { env, request, dbs } = fixture();
   env.MPP_PAY_TO = from;
   const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
   for (const method of ['GET', 'POST']) {
     const response = await request(domainCheckPath, { method });
+    if (method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     const { request: challenge } = Challenge.fromResponse(response);
     assert.equal(challenge.recipient, basePayTo);
@@ -7179,11 +7252,16 @@ const npmRelease = { name: 'lodash', version: '4.17.20', deprecated: 'Move to th
 const affected = [{ package: { ecosystem: 'npm', name: 'lodash' },
   ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '4.17.21' }] }] }];
 
-test('package-check bare GET and POST offer discovery without source fetches or settlement', async (t) => {
+test('package-check bare GET offers discovery without source fetches or settlement', async (t) => {
   const { request, dbs } = fixture();
   const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'));
   for (const method of ['GET', 'POST']) {
     const response = await request(packageCheckPath, { method });
+    if (method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     const { request: challenge } = Challenge.fromResponse(response);
     assert.equal(challenge.amount, '1500');
@@ -7476,6 +7554,11 @@ test('bare name lookups advertise all rails and Bazaar schemas without querying 
   const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('must not read or settle'));
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(nameLookupPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402, await response.clone().text());
     const challenge = Challenge.fromResponse(response);
     assert.equal(challenge.request.amount, '1500');
@@ -7753,6 +7836,11 @@ test('bare UK company lookups advertise both payment rails and pass Bazaar valid
   const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail('must not read or settle'));
   for (const init of [{}, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(ukCompanyPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402);
     const challenge = Challenge.fromResponse(response);
     assert.equal(challenge.request.amount, '1500');
@@ -8442,6 +8530,11 @@ test('bare counterparty-check returns discovery-only 402 with 0.004 price, valid
   env.SANCTIONS_SNAPSHOTS = { getByName: () => assert.fail('discovery must not read sanctions') };
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }]) {
     const response = await request(counterpartyCheckPath, init);
+    if (init.method === 'POST') {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get('Payment-Required'), null);
+      continue;
+    }
     assert.equal(response.status, 402, await response.clone().text());
     const { request: terms } = Challenge.fromResponse(response);
     assert.equal(terms.recipient, basePayTo);
@@ -8655,6 +8748,11 @@ test('Capybara body, early exit and tip routes publish discovery-only 402s and c
   for (const [route, discovery, units] of [[capybaraBodyPath, capybaraBodyDiscovery, '3541'], [capybaraExitPath, capybaraExitDiscovery, '1505'], [capybaraTipPath, capybaraTipDiscovery, '1505']]) {
     for (const method of ['GET', 'POST']) {
       const response = await request(route, { method });
+      if (method === 'POST') {
+        assert.equal(response.status, 400);
+        assert.equal(response.headers.get('Payment-Required'), null);
+        continue;
+      }
       assert.equal(response.status, 402, route + ' ' + method);
       const { request: challenge } = Challenge.fromResponse(response);
       assert.equal(challenge.amount, units);

@@ -534,6 +534,20 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   assert.match(docsHtml, /Try a complete trip in one MCP call.*take_prism_trip/);
   for (const result of [openapi, card]) assert.match(result.headers.get('Content-Type'), /^application\/json/);
   const spec = await openapi.json();
+  for (const [id, names] of Object.entries({
+    'listing-check': ['url'], 'listing-protection': ['url', 'wallet'], 'buyer-map': ['domain'],
+    'uk-company': ['number'], 'web-read': ['url'], 'ip-lookup': ['ip'], 'wallet-check': ['address'],
+    'payer-check': ['address'], 'wallet-watch': ['address'], 'token-check': ['address'], 'email-check': ['email'],
+    'counterparty-check': ['address'], 'domain-check': ['domain'], 'company-card': ['domain'],
+    'package-check': ['ecosystem', 'name', 'version'],
+  })) {
+    for (const name of names) {
+      assert.equal(spec.paths['/api/mpp/' + id].get.parameters.find((parameter) => parameter.name === name)?.required, true, id + ':' + name);
+    }
+  }
+  for (const id of ['sec-filings', 'weather', 'business-reachability', 'sanctions-check', 'name-lookup', 'fx-rate']) {
+    assert.ok(spec.paths['/api/mpp/' + id].get.parameters.every(({ required }) => required !== true), id);
+  }
   assert.match(spec.openapi, /^3\.1\./);
   const proofs = spec['x-discovery'].ownershipProofs;
   assert.equal(proofs.length, 1);
@@ -1039,7 +1053,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(await llms.text(), '');
   const discoveryDocument = await get('/.well-known/x402.json');
   assert.equal(discoveryDocument.headers.get('Content-Type'), 'application/json; charset=utf-8');
-  const { resources } = await discoveryDocument.json();
+  const { resources, x402Version } = await discoveryDocument.json();
   const ukLookup = resources.find(({ path }) => path === '/api/mpp/uk-new-companies');
   assert.match(ukLookup.description, /lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town/);
   assert.match(ukLookup.description, /0\.0015 USDC per returned row/);
@@ -1064,37 +1078,11 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(discovery.status, 200);
   assert.equal(discovery.headers.get('Content-Type'), 'application/json; charset=utf-8');
   assert.equal(discovery.headers.get('Access-Control-Allow-Origin'), '*');
-  const { paid_answer, docs_examples, ...resourcesResponse } = await discovery.json();
+  const { paid_answer, docs_examples, resource_descriptions, ...resourcesResponse } = await discovery.json();
   assert.deepEqual(docs_examples, offer.pay_per_call.map(({ docs_example_url }) => docs_example_url));
   assert.match(paid_answer, /Paid answers include next:/);
-  assert.deepEqual(resourcesResponse, { version: 1, resources: [
-    origin + '/api/mpp/uk-new-companies', origin + ukCompanyPath + '?number=' + ukCompanyDiscovery.queryParams.number,
-    origin + '/api/mpp/us-new-businesses', origin + '/api/mpp/br-new-restaurants', origin + '/api/mpp/funded-jobs',
-    origin + secFilingsPath + '?ticker=AAPL', origin + '/api/mpp/rival-changes',
-    origin + fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams),
-    origin + ipLookupPath + '?' + new URLSearchParams(ipLookupDiscovery.queryParams),
-    origin + weatherPath + '?' + new URLSearchParams(weatherDiscovery.queryParams),
-    origin + '/api/mpp/buyer-map?domain=cloudflare.com',
-    origin + walletCheckPath + '?address=' + walletCheckDiscovery.queryParams.address,
-    origin + payerCheckPath + '?address=' + payerCheckDiscovery.queryParams.address,
-    origin + walletWatchPath + '?address=' + walletCheckDiscovery.queryParams.address,
-    origin + tokenCheckPath + '?address=' + tokenCheckDiscovery.queryParams.address,
-    origin + baseGasPath,
-    origin + chainTipPath,
-    origin + treasuryCurvePath,
-    origin + emailCheckPath + '?' + new URLSearchParams(emailCheckDiscovery.queryParams),
-    origin + domainCheckPath + '?domain=' + domainCheckDiscovery.queryParams.domain,
-    origin + '/api/mpp/company-card?domain=apple.com',
-    origin + '/api/mpp/business-reachability?domain=futuresgrove.co.uk',
-    origin + packageCheckPath + '?' + new URLSearchParams(packageCheckDiscovery.queryParams),
-    origin + '/api/mpp/name-lookup?name=jesse.base.eth',
-    origin + sanctionsCheckPath + '?address=' + sanctionsCheckDiscovery.queryParams.address,
-    origin + counterpartyCheckPath + '?address=' + counterpartyCheckDiscovery.queryParams.address,
-    origin + webReadPath + '?' + new URLSearchParams({ url: webReadExample }),
-    resources.find(({ path }) => path === '/api/mpp/listing-check').url,
-    resources.find(({ path }) => path === '/api/mpp/listing-protection').url,
-    ...['/api/mpp/capybara-body', '/api/mpp/capybara-exit', '/api/mpp/capybara-tip'].map((route) => resources.find(({ path }) => path === route).url),
-  ], resource_descriptions: { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [treasuryCurvePath]: treasuryCurveDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription } });
+  assert.deepEqual(resource_descriptions, { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [treasuryCurvePath]: treasuryCurveDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription });
+  assert.deepEqual(resourcesResponse, { version: x402Version, resources: resources.map(({ path, url }) => url ?? origin + path) });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
 });

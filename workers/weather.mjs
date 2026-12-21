@@ -180,8 +180,7 @@ export async function handleWeather(request, env) {
   try { query = parseWeather(Object.fromEntries(params)); }
   catch (error) { return fail(error.message, 400); }
   if (!query) {
-    const probe = request.method === 'GET' ? request : new Request(request.url, { headers: request.headers });
-    return chargeForResult(probe, env, { ...terms, scope: weatherPath + ':discovery',
+    return chargeForResult(request, env, { ...terms, scope: weatherPath + ':discovery',
       discoveryOnly: { error: 'location_required', hint: 'Discovery only. GET with lat and lon, or city with optional country.' },
     });
   }

@@ -386,6 +386,11 @@ async function charge(request, env, {
   const authorization = request.headers.get('Authorization');
   const legacyX402 = request.headers.get('X-Payment');
   const modernX402 = request.headers.get('Payment-Signature');
+  const baseProof = legacyX402 !== null || modernX402 !== null;
+  if (discoveryOnly && (request.method !== 'GET' || new URL(request.url).searchParams.size || authorization !== null || baseProof)) {
+    return fail({ message: discoveryOnly.error ?? 'domain_required',
+      details: discoveryOnly.hint ? { hint: discoveryOnly.hint.replace(/^Discovery only\. /, '') } : {} }, 400);
+  }
   const exampleUrl = docsExampleRequests.get(request);
   const tag = requestReferralTags.get(request) ?? referralTag(new URL(request.url));
   const attribution = tag ? { referralTag: tag } : {};
@@ -400,9 +405,7 @@ async function charge(request, env, {
     const cdpEnabled = !!(env.CDP_API_KEY_ID?.trim() && env.CDP_API_KEY_SECRET?.trim()) && env.X402_FACILITATOR !== 'direct';
     const x402Enabled = !!env.BASE_SETTLER_PRIVATE_KEY || cdpEnabled;
     const pullOnly = x402Enabled || !legacyTempoFallback;
-    const baseProof = legacyX402 !== null || modernX402 !== null;
     const version = legacyX402 !== null ? 1 : 2;
-    if (discoveryOnly && (authorization !== null || baseProof)) return fail(discoveryOnly.error ?? 'domain_required', 400);
     if ((legacyX402 !== null && modernX402 !== null) || (authorization !== null && baseProof)) {
       return fail('use_one_payment_credential', 400);
     }
