@@ -197,6 +197,17 @@ function asset(request, env, path, personalized) {
   return env.ASSETS.fetch(assetRequest);
 }
 
+const paymentCorsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Expose-Headers': 'Payment-Required, Payment-Response, X-Payment-Response, WWW-Authenticate, Payment-Receipt, Retry-After',
+};
+
+function withPaymentCors(response) {
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(paymentCorsHeaders)) headers.set(name, value);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 function taggedPage(response, url) {
   const rewriter = new HTMLRewriter();
   if (url.pathname === '/') {
@@ -238,6 +249,16 @@ const site = {
       return Response.redirect(url, 308);
     }
     const { pathname } = url;
+    const paymentCors = pathname === chainTipPath || pathname === treasuryCurvePath;
+    if (paymentCors && request.method === 'OPTIONS' && request.headers.has('Origin') &&
+        request.headers.get('Access-Control-Request-Method') === 'GET') {
+      return new Response(null, { status: 204, headers: {
+        'Access-Control-Allow-Origin': paymentCorsHeaders['Access-Control-Allow-Origin'],
+        'Access-Control-Allow-Methods': 'GET',
+        'Access-Control-Allow-Headers': 'Accept-Payment, Authorization, Payment-Signature, X-Payment, Access-Control-Expose-Headers',
+        'Cache-Control': 'no-store',
+      } });
+    }
     const tag = referralTag(url);
     const removeReferral = pathname.startsWith('/api/') && pathname !== barPlayPath && pathname !== retreatPlayPath &&
       url.searchParams.has('r');
@@ -253,7 +274,8 @@ const site = {
     const response = site.route(request, env, ctx, url, tag);
     if (!pathname.startsWith('/api/mpp/')) return response;
     const result = await response;
-    return isPaidRouteSample(request) ? result : withPaidScrollPreview(result, env);
+    const previewed = isPaidRouteSample(request) ? result : await withPaidScrollPreview(result, env);
+    return paymentCors ? withPaymentCors(previewed) : previewed;
   },
   async route(request, env, ctx, url, tag) {
     const { pathname } = url;

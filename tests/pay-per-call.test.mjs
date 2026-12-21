@@ -5206,6 +5206,42 @@ test('weather source failure is free and Retry-After suppresses further upstream
   assert.equal(dbs.size, 0);
 });
 
+test('browser clients can read both payment challenges and preflight both routes', async () => {
+  const { request, dbs } = fixture();
+  const headers = { Origin: 'https://client.example' };
+  for (const path of [chainTipPath, treasuryCurvePath]) {
+    const preflight = await request(path, { method: 'OPTIONS', headers: {
+      ...headers, 'Access-Control-Request-Method': 'GET',
+      'Access-Control-Request-Headers': 'payment-signature,access-control-expose-headers',
+    } });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.equal(preflight.headers.get('Access-Control-Allow-Methods'), 'GET');
+    const allowed = preflight.headers.get('Access-Control-Allow-Headers').toLowerCase().split(/,\s*/);
+    for (const name of ['accept-payment', 'payment-signature', 'x-payment', 'authorization', 'access-control-expose-headers']) {
+      assert.ok(allowed.includes(name), name);
+    }
+    assert.equal((await request(path, { method: 'OPTIONS', headers: {
+      ...headers, 'Access-Control-Request-Method': 'POST',
+    } })).status, 405);
+  }
+  assert.equal(dbs.size, 0);
+  for (const path of [chainTipPath, treasuryCurvePath]) {
+    const quote = await request(path, { headers });
+    assert.equal(quote.status, 402);
+    assert.equal(quote.headers.get('Access-Control-Allow-Origin'), '*');
+    const exposed = quote.headers.get('Access-Control-Expose-Headers').toLowerCase().split(/,\s*/);
+    for (const name of ['payment-required', 'www-authenticate', 'payment-response', 'x-payment-response', 'payment-receipt']) {
+      assert.ok(exposed.includes(name), name);
+    }
+    assert.ok(quote.headers.has('Payment-Required'));
+    assert.equal(Challenge.fromResponse(quote).method, 'tempo');
+    const rejected = await request(path, { headers: { ...headers, 'Payment-Signature': 'invalid' } });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.headers.get('Access-Control-Allow-Origin'), '*');
+  }
+});
+
 test('chain tip advertises both rails, probes Flashbots and does not charge or fail over when it is unavailable', async (t) => {
   const confirm = t.mock.fn(async () => ({ status: 'paid', hash: tx }));
   const { env, request } = fixture({
@@ -5244,8 +5280,12 @@ test('chain tip advertises both rails, probes Flashbots and does not charge or f
   assert.equal(fetchRpc.mock.callCount(), 1);
   const payer = privateKeyToAccount('0x' + '2'.repeat(64));
   const headers = await signX402V2(payer, x402, 'a', '1500');
+  headers.Origin = 'https://client.example';
   const paid = await request(chainTipPath, { headers });
   assert.equal(paid.status, 200, await paid.clone().text());
+  assert.equal(paid.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.ok(paid.headers.has('Payment-Response'));
+  assert.match(paid.headers.get('Access-Control-Expose-Headers'), /\bPayment-Response\b/);
   assert.deepEqual(await paid.json(), chainTipDiscovery.outputExample);
   assert.equal(confirm.mock.callCount(), 1);
   upstreamError = new Response(null, { status: 503 });
