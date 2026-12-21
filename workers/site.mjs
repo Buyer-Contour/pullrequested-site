@@ -16,7 +16,7 @@ import { domainCheckExample, domainCheckPath, handleDomainCheck } from './domain
 import { docsExampleParam, docsExampleRequests, docsExampleRoutes, matchesDocsExample } from './docs-example-queries.mjs';
 import { handlePackageCheck, packageCheckDiscovery, packageCheckPath } from './package-check.mjs';
 import { fxRateDescription, fxRateDiscovery, fxRatePath, handleFxRate } from './fx-rate.mjs';
-import { fundedJobsPath, fundedJobsWeeklyPath, handleFundedJobs, handleWeeklyFundedJobs, refreshFundedJobs } from './funded-jobs.mjs';
+import { fundedJobsDiffPath, fundedJobsPath, fundedJobsWeeklyPath, handleFundedJobs, handleFundedJobsDiff, handleWeeklyFundedJobs, refreshFundedJobs } from './funded-jobs.mjs';
 import { handleIpLookup, handleIpLookupData, ipLookupDataPath, ipLookupExample, ipLookupPath } from './ip-lookup.mjs';
 import { handleListingCheck, listingCheckExampleTarget, listingCheckPath } from './listing-check.mjs';
 import { handleListingOrder, listingOrderPath } from './listing-order.mjs';
@@ -289,6 +289,7 @@ const site = {
     if (pathname === brRestaurantsPath) return handleBrRestaurants(request, env);
     if (pathname === fundedJobsPath) return handleFundedJobs(request, env);
     if (pathname === fundedJobsWeeklyPath) return handleWeeklyFundedJobs(request, env);
+    if (pathname === fundedJobsDiffPath) return handleFundedJobsDiff(request, env);
     if (pathname === secFilingsPath) return handleSecFilings(request, env);
     if (pathname === fxRatePath) return handleFxRate(request, env);
     if (pathname === ipLookupPath) return handleIpLookup(request, env);

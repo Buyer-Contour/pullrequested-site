@@ -105,4 +105,9 @@ test('one snapshot is shared per hour and the free snapshot is frozen until the 
   const nextWeek = await (await query('weekly')).json();
   assert.equal(nextWeek.week, '2026-W52');
   assert.equal(nextWeek.as_of, new Date(now).toISOString());
+  const restarted = new FundedJobsSnapshots(state, {}, clock);
+  assert.deepEqual(await (await query('weekly?week=2026-W51', restarted)).json(), originalWeek);
+  assert.deepEqual(await (await query('weekly?week=2026-W52', restarted)).json(), nextWeek);
+  assert.equal((await query('weekly?week=2026-W50', restarted)).status, 404);
+  assert.equal(calls, 4);
 });

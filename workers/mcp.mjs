@@ -14,7 +14,7 @@ import { nextRouteDescription, paidRouteId } from './next-routes.mjs';
 import { domainCheckDiscovery, domainCheckDocs, domainCheckPath, domainCheckPrice, normalizeDomainCheckInput } from './domain-check.mjs';
 import { packageCheckDiscovery, packageCheckDocs, packageCheckPath, packageCheckPrice, parsePackageCheck } from './package-check.mjs';
 import { fxRateDocs, fxRatePath, fxRatePrice, fxRateQuerySchema, parseFxRate } from './fx-rate.mjs';
-import { fundedJobsDocs, fundedJobsPath, fundedJobsPrice, fundedJobsWeeklyPath } from './funded-jobs.mjs';
+import { fundedJobsDiffPath, fundedJobsDocs, fundedJobsPath, fundedJobsPrice, fundedJobsWeeklyPath } from './funded-jobs.mjs';
 import { ipLookupChargeOncePer, ipLookupDiscovery, ipLookupDocs, ipLookupPath, ipLookupPrice } from './ip-lookup.mjs';
 import { parseProtection, protectionDiscovery, protectionDocs, protectionPath, protectionPrice } from './listing-protection.mjs';
 import { quoteServices } from './quote-intake.mjs';
@@ -139,7 +139,7 @@ const tools = [
   },
   {
     name: 'get_funded_jobs_link',
-    description: 'Get the HTTP links for timestamped counts of open listings and funded jobs across nine agent marketplaces. The latest data costs 0.006 via Base USDC x402 or Tempo OUSD MPP; the weekly project-log snapshot is free. This tool does not fetch the counts or pay.',
+    description: 'Get the HTTP links for timestamped counts of open listings and funded jobs across nine agent marketplaces. The latest data costs 0.006 via Base USDC x402 or Tempo OUSD MPP; the weekly snapshot and diff are free. This tool does not fetch the counts or pay.',
     annotations: readOnly,
     inputSchema: noArguments,
   },
@@ -734,7 +734,7 @@ async function callTool(name, args, siteRequest, takeTrip, referralFor) {
   if (name === 'get_funded_jobs_link') {
     const origin = 'https://phantompipe.com';
     return toolResult({ url: origin + fundedJobsPath, method: 'GET', docs_url: fundedJobsDocs,
-      weekly_snapshot_url: origin + fundedJobsWeeklyPath,
+      weekly_snapshot_url: origin + fundedJobsWeeklyPath, weekly_diff_url: origin + fundedJobsDiffPath,
       alternative_payment: 'Base USDC x402', amount_usdc: fundedJobsPrice, payment: 'Tempo MPP', amount_ousd: fundedJobsPrice });
   }
   if (name === 'get_br_new_restaurants_link') {

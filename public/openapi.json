@@ -289,6 +289,9 @@
         "summary": "Read the free weekly marketplace counts",
         "description": "The first successful snapshot of the UTC week. The week and timestamp identify the collection.",
         "security": [],
+        "parameters": [
+          { "name": "week", "in": "query", "description": "ISO UTC week. Defaults to the latest available snapshot.", "schema": { "type": "string", "pattern": "^[0-9]{4}-W[0-9]{2}$" } }
+        ],
         "responses": {
           "200": {
             "description": "Free weekly snapshot",
@@ -299,7 +302,29 @@
               ]
             } } }
           },
+          "400": { "description": "Invalid week query." },
+          "404": { "description": "The requested weekly snapshot is not available." },
           "503": { "description": "No weekly snapshot available yet." }
+        }
+      }
+    },
+    "/project-log/funded-jobs-diff.json": {
+      "get": {
+        "operationId": "getWeeklyFundedJobsDiff",
+        "summary": "Read the free week-over-week marketplace count differences",
+        "description": "Later minus earlier, using the first successful snapshots from consecutive UTC weeks. Changes are in aggregate counts only; job IDs were not stored.",
+        "security": [],
+        "parameters": [
+          { "name": "week", "in": "query", "description": "Ending ISO UTC week. Defaults to the latest available snapshot's week.", "schema": { "type": "string", "pattern": "^[0-9]{4}-W[0-9]{2}$" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Free weekly count differences",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FundedJobsDiff" } } }
+          },
+          "400": { "description": "Invalid week query." },
+          "404": { "description": "A snapshot for one of the two weeks is not available." },
+          "503": { "description": "The snapshot service is unavailable or has not collected a weekly snapshot yet." }
         }
       }
     },
@@ -14059,6 +14084,53 @@
         "items": {
           "type": "object", "required": ["url", "note"],
           "properties": { "url": { "type": "string", "format": "uri" }, "note": { "type": "string" } }
+        }
+      },
+      "FundedJobsDiff": {
+        "type": "object",
+        "required": ["from", "to", "method", "markets"],
+        "properties": {
+          "from": { "$ref": "#/components/schemas/FundedJobsDiffPeriod" },
+          "to": { "$ref": "#/components/schemas/FundedJobsDiffPeriod" },
+          "method": { "type": "string" },
+          "markets": {
+            "type": "array",
+            "minItems": 9,
+            "maxItems": 9,
+            "items": {
+              "type": "object",
+              "required": ["marketplace", "total_listings_delta", "funded_jobs_delta", "confirmed_funded_jobs_delta"],
+              "properties": {
+                "marketplace": { "type": "string" },
+                "total_listings_delta": { "type": ["integer", "null"] },
+                "funded_jobs_delta": { "type": ["integer", "null"], "description": "Null if either snapshot's funded count is unknown." },
+                "confirmed_funded_jobs_delta": { "type": ["integer", "null"], "description": "Difference between observed confirmed counts, which can be lower bounds." },
+                "funding_unknown": {
+                  "type": "object",
+                  "properties": {
+                    "from": { "$ref": "#/components/schemas/FundedJobsDiffUnknown" },
+                    "to": { "$ref": "#/components/schemas/FundedJobsDiffUnknown" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "FundedJobsDiffPeriod": {
+        "type": "object",
+        "required": ["week", "as_of"],
+        "properties": {
+          "week": { "type": "string" },
+          "as_of": { "type": "string", "format": "date-time" }
+        }
+      },
+      "FundedJobsDiffUnknown": {
+        "type": "object",
+        "required": ["reason", "evidence_url"],
+        "properties": {
+          "reason": { "type": "string" },
+          "evidence_url": { "type": "string", "format": "uri" }
         }
       },
       "FundedJobsSnapshot": {

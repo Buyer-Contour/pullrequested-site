@@ -151,6 +151,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
   const fundedLink = (await call('get_funded_jobs_link', {})).structuredContent;
   assert.equal(fundedLink.url, fundedJobs.url);
   assert.equal(fundedLink.weekly_snapshot_url, fundedJobs.weekly_snapshot_url);
+  assert.equal(fundedLink.weekly_diff_url, offer.free_tools.find(({ id }) => id === 'funded-jobs-weekly-diff').url);
   assert.equal(fundedLink.amount_usdc, fundedJobs.alternative_payment.amount);
   assert.equal(fundedLink.amount_ousd, fundedJobs.payment.amount);
   assert.equal(fundedLink.prepaid, undefined);

@@ -419,7 +419,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { usBusinessesPath, usBusinessesPrice } = await import('../workers/us-business-query.mjs');
   const { brRestaurantsPath, brRestaurantsPrice } = await import('../workers/br-restaurant-query.mjs');
   const { businessReachabilityPath, businessReachabilityPrice } = await import('../workers/business-reachability.mjs');
-  const { fundedJobsPath, fundedJobsPrice, fundedJobsWeeklyPath } = await import('../workers/funded-jobs.mjs');
+  const { fundedJobsDiffPath, fundedJobsPath, fundedJobsPrice, fundedJobsWeeklyPath } = await import('../workers/funded-jobs.mjs');
   const { walletCheckPath, walletCheckPrice } = await import('../workers/wallet-check.mjs');
   const { payerCheckPath, payerCheckPrice } = await import('../workers/payer-check.mjs');
   const { walletWatchPath, walletWatchPrice } = await import('../workers/wallet-watch.mjs');
@@ -481,6 +481,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', '/api/mpp/capybara-exit'],
     ['GET', '/api/mpp/capybara-tip'],
     ['GET', fundedJobsWeeklyPath],
+    ['GET', fundedJobsDiffPath],
     ['GET', '/offer.json'],
     ['GET', '/quote/'],
   ]);
@@ -503,6 +504,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   assert.deepEqual(manifest.resources.find(({ path }) => path === fundedJobsPath).payment,
     { ...paid.payment, amount: usdUnits(fundedJobsPrice), amount_usdc: fundedJobsPrice });
   assert.equal(manifest.resources.find(({ path }) => path === fundedJobsWeeklyPath).payment, undefined);
+  assert.equal(manifest.resources.find(({ path }) => path === fundedJobsDiffPath).payment, undefined);
   assert.equal(map.url, offer.pay_per_call.find(({ id }) => id === 'buyer-map').example_url);
   assert.deepEqual(map.payment, { ...paid.payment, amount: usdUnits(buyerMapPrice), amount_usdc: buyerMapPrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === walletCheckPath).payment,
