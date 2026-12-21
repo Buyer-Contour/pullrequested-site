@@ -56,7 +56,7 @@ const missingWeek = () => fail('weekly_snapshot_not_found', 404);
 const validWeek = (week) => /^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])$/.test(week) &&
   week <= isoWeek(week.slice(0, 4) + '-12-28T00:00:00Z');
 const weeklyHeaders = {
-  'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*',
+  'Content-Type': 'application/json; charset=utf-8',
   'Cache-Control': 'public, max-age=300',
 };
 
@@ -122,7 +122,7 @@ async function weeklyResult(request, env, diff) {
 
 async function handleWeekly(request, env, diff) {
   const response = await weeklyResult(request, env, diff);
-  if (request.method === 'GET') return response;
+  response.headers.set('Access-Control-Allow-Origin', '*');
   if (request.method !== 'HEAD') return response;
   await response.body?.cancel();
   return new Response(null, response);

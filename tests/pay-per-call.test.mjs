@@ -1641,7 +1641,11 @@ test('weekly funded jobs diff is free, uses the archived W51 baseline and keeps 
   assert.equal(await head.text(), '');
   assert.equal((await request(fundedJobsDiffPath, { method: 'POST' })).status, 405);
   assert.equal((await request(fundedJobsDiffPath + '?week=2025-W53')).status, 400);
-  assert.equal((await request(fundedJobsDiffPath + '?week=2026-W51')).status, 404);
+  const missing = await request(fundedJobsDiffPath + '?week=2026-W51', { headers: { Origin: 'https://example.org' } });
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(missing.headers.get('Cache-Control'), 'no-store');
+  assert.equal((await missing.json()).error, 'weekly_snapshot_not_found');
 });
 
 test('bare discovery GETs on paid data routes return 402 in parallel without upstream or payment storage', async (t) => {
