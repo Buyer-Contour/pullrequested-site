@@ -325,11 +325,18 @@
           },
           "429": { "description": "Lookup rate limit; no charge." },
           "503": {
-            "description": "The upstream feed did not return usable newsletters; no charge. Honor Retry-After.",
+            "description": "An unusable upstream feed returns source_unavailable with charged=false. Other 503 errors can indicate service unavailability or a pending payment receipt. Honor Retry-After when present; for company_receipt_pending, retry with the original credential and do not send another payment.",
             "headers": { "Retry-After": { "schema": { "type": "string" } } },
             "content": { "application/json": { "schema": {
-              "type": "object", "required": ["error", "charged", "retry_after_seconds"],
-              "properties": { "error": { "const": "source_unavailable" }, "charged": { "const": false }, "retry_after_seconds": { "const": 30 } }
+              "type": "object", "required": ["error"],
+              "properties": {
+                "error": { "type": "string" },
+                "charged": { "const": false },
+                "retry_after_seconds": { "const": 30 },
+                "next_step": { "type": "string" }
+              },
+              "if": { "properties": { "error": { "const": "source_unavailable" } } },
+              "then": { "required": ["charged", "retry_after_seconds"] }
             } } }
           }
         }
