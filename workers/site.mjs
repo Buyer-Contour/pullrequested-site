@@ -5,6 +5,7 @@ import { projectLogAsset, projectLogFeedTypes, renderProjectLogFeed } from '../l
 import { withVariant } from '../lib/variants.mjs';
 import { apiCatalogLink, apiCatalogPath, readApiCatalog } from './api-catalog.mjs';
 import { baseGasDescription, baseGasPath, handleBaseGas } from './base-gas.mjs';
+import { bitcoinOptechDescription, bitcoinOptechPath, handleBitcoinOptech } from './bitcoin-optech.mjs';
 import { chainTipDescription, chainTipPath, handleChainTip } from './chain-tip.mjs';
 import { handleTreasuryCurve, treasuryCurveDescription, treasuryCurvePath } from './treasury-curve.mjs';
 import { buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
@@ -93,7 +94,7 @@ function x402Discovery(request, url) {
   const body = JSON.stringify({ version: x402Manifest.x402Version, resources, docs_examples,
     resource_descriptions: {
       [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription,
-      [treasuryCurvePath]: treasuryCurveDescription, [sanctionsCheckPath]: sanctionsNotice,
+      [treasuryCurvePath]: treasuryCurveDescription, [bitcoinOptechPath]: bitcoinOptechDescription, [sanctionsCheckPath]: sanctionsNotice,
       [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription,
     }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
@@ -225,8 +226,9 @@ const site = {
       return Response.redirect(url, 308);
     }
     const { pathname } = url;
-    const paymentCors = pathname === chainTipPath || pathname === treasuryCurvePath;
-    if (paymentCors && request.method === 'OPTIONS' && request.headers.has('Origin') &&
+    const paymentCors = pathname === chainTipPath || pathname === treasuryCurvePath || pathname === bitcoinOptechPath;
+    if (paymentCors && (pathname !== bitcoinOptechPath || !url.searchParams.size) &&
+        request.method === 'OPTIONS' && request.headers.has('Origin') &&
         request.headers.get('Access-Control-Request-Method') === 'GET') {
       return new Response(null, { status: 204, headers: {
         'Access-Control-Allow-Origin': paymentCorsHeaders['Access-Control-Allow-Origin'],
@@ -236,7 +238,7 @@ const site = {
       } });
     }
     const tag = referralTag(url);
-    const removeReferral = pathname.startsWith('/api/') && pathname !== barPlayPath && pathname !== retreatPlayPath &&
+    const removeReferral = pathname.startsWith('/api/') && pathname !== barPlayPath && pathname !== retreatPlayPath && pathname !== bitcoinOptechPath &&
       url.searchParams.has('r');
     if (removeReferral) url.searchParams.delete('r');
     const docsExample = !request.body && url.searchParams.has(docsExampleParam) && matchesDocsExample(url);
@@ -308,6 +310,7 @@ const site = {
     if (pathname === baseGasPath) return handleBaseGas(request, env);
     if (pathname === chainTipPath) return handleChainTip(request, env);
     if (pathname === treasuryCurvePath) return handleTreasuryCurve(request, env);
+    if (pathname === bitcoinOptechPath) return handleBitcoinOptech(request, env);
     if (pathname === weatherPath) return handleWeather(request, env);
     if (pathname === emailCheckPath) return handleEmailCheck(request, env);
     if (pathname === domainCheckPath) return handleDomainCheck(request, env);

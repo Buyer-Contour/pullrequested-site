@@ -3,6 +3,8 @@ import { listAuditBrief } from '../lib/payments/list-audit.mjs';
 import { fxLatestDiscovery } from './fx-rate.mjs';
 import { chainTipDiscovery, chainTipPrice, chainTipRpcUrl } from './chain-tip.mjs';
 import { treasuryCurveDiscovery, treasuryCurvePrice, treasuryCurveSource } from './treasury-curve.mjs';
+import { bitcoinOptechDiscovery, bitcoinOptechLimit, bitcoinOptechNewsletterUrl, bitcoinOptechNotice,
+  bitcoinOptechPrice, bitcoinOptechPublisher, bitcoinOptechSource } from './bitcoin-optech.mjs';
 import { fundedJobsDiscovery, fundedJobsPrice } from './funded-jobs.mjs';
 import { fundedJobVenues } from './funded-jobs-sources.mjs';
 import { protectionPrice } from './listing-protection.mjs';
@@ -166,6 +168,21 @@ const paid = {
     spread_10y_2y_bps: integer, upstream_source: literal(treasuryCurveSource), amount_usd: literal(treasuryCurvePrice),
   }), 'The 10-year minus 2-year spread is expressed in basis points.',
   ({ yields_pct: rates, spread_10y_2y_bps: spread }) => spread === Math.round((rates['10y'] - rates['2y']) * 100)),
+  'bitcoin-optech': () => {
+    const row = object({ title: text, date: field({ type: 'string', format: 'date' }, (value) =>
+      date.accepts(value) && new Date(value).toISOString().slice(0, 10) === value),
+    url: pattern(bitcoinOptechNewsletterUrl) });
+    const rows = list(row);
+    return where(answer({
+      newsletters: field({ ...rows.schema, maxItems: bitcoinOptechLimit, items: { ...row.schema, additionalProperties: false } },
+        (value) => rows.accepts(value) && value.length <= bitcoinOptechLimit &&
+          value.every((entry) => Object.keys(entry).length === 3)),
+      upstream_source: literal(bitcoinOptechSource), publisher: literal(bitcoinOptechPublisher),
+      license: literal('MIT'), license_notice: literal(bitcoinOptechNotice), amount_usd: literal(bitcoinOptechPrice),
+    }), 'Newsletters are newest first with unique dates that match their canonical URLs.',
+    ({ newsletters }) => newsletters.every(({ date, url }, index) => url.endsWith('/' + date.replaceAll('-', '/') + '/') &&
+      (index === 0 || newsletters[index - 1].date > date)));
+  },
   'email-check': () => answer({ syntax_valid: literal(true), domain_exists: literal(true), verdict: text,
     mx_records: list(object({ exchange: text })) }),
   'domain-check': () => answer({ created: date, registrar: text, nameservers: list(text) }),
@@ -243,6 +260,7 @@ function paidExample(route) {
   if (route.id === 'funded-jobs') return fundedJobsDiscovery.outputExample;
   if (route.id === 'chain-tip') return chainTipDiscovery.outputExample;
   if (route.id === 'treasury-curve') return treasuryCurveDiscovery.outputExample;
+  if (route.id === 'bitcoin-optech') return bitcoinOptechDiscovery.outputExample;
   if (route.id === 'br-new-restaurants') return paidExamples[route.id];
   if (route.id !== 'payer-check') return { source_retrieved_at: retrievedAt, ...paidExamples[route.id] };
   const address = new URL(route.example_url).searchParams.get('address').toLowerCase();

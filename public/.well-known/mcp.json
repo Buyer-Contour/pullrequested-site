@@ -18,6 +18,7 @@
       "funded_jobs": "get_funded_jobs_link returns links for the 0.006 Base x402 or Tempo MPP latest marketplace counts, free weekly snapshot, and free diff. Guide: https://phantompipe.com/docs/#funded-jobs · Diff: https://phantompipe.com/project-log/funded-jobs-diff.json",
       "chain_tip": "get_chain_tip_link builds the Ethereum mainnet block freshness URL; 0.0015 per call via Base x402 or Tempo MPP: https://phantompipe.com/docs/#chain-tip",
       "treasury_curve": "get_treasury_curve_link builds the U.S. Treasury par yield curve URL; 0.0015 per call via Base x402 or Tempo MPP: https://phantompipe.com/docs/#treasury-curve",
+      "bitcoin_optech": "get_bitcoin_optech_link builds the Bitcoin Optech newsletter snapshot URL; 0.0015 per call via Base x402 or Tempo MPP: https://phantompipe.com/docs/#bitcoin-optech",
       "business_reachability": "get_business_reachability_link builds a trading and contact evidence URL by domain, name and location or Brazilian CNPJ; includes public WhatsApp where found. 0.024 per check via Base x402 or Tempo MPP: https://phantompipe.com/docs/#business-reachability",
       "paid_answer": "Paid answers include query-prefilled next links to related paid routes.",
       "weekly_cap": "For UK new companies, get_uk_new_companies_link includes the operator-approved Base USDC prepaid cap setup: https://phantompipe.com/docs/#weekly-cap",

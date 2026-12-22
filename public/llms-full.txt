@@ -28,6 +28,7 @@ For a documentation probe, use the route-specific example below. For a real look
 - [base-gas](https://phantompipe.com/api/mpp/base-gas?docs_example=base-gas)
 - [chain-tip](https://phantompipe.com/api/mpp/chain-tip?docs_example=chain-tip)
 - [treasury-curve](https://phantompipe.com/api/mpp/treasury-curve?docs_example=treasury-curve)
+- [bitcoin-optech](https://phantompipe.com/api/mpp/bitcoin-optech)
 - [email-check](https://phantompipe.com/api/mpp/email-check?email=user%40gmail.com&docs_example=email-check)
 - [domain-check](https://phantompipe.com/api/mpp/domain-check?domain=example.com&docs_example=domain-check)
 - [company-card](https://phantompipe.com/api/mpp/company-card?domain=apple.com&docs_example=company-card)
@@ -224,6 +225,10 @@ Returns the latest observed block’s `block_number`, `block_hash`, `block_times
 ## U.S. Treasury par yield curve (pay per call)
 
 GET [the latest published Treasury curve](https://phantompipe.com/api/mpp/treasury-curve) with no parameters. Retry the payable 402 with one payment (0.0015 Base USDC via x402 or 0.0015 Tempo OUSD via MPP). Returns the publication date, percent yields by tenor, signed 10-year minus 2-year spread in basis points, and Treasury provenance. Results are daily observations, not live traded yields. Source failures return an uncharged 503. MCP's `get_treasury_curve_link` only builds the URL. [Guide](https://phantompipe.com/docs/#treasury-curve) · [Acceptance contract](https://phantompipe.com/api/health/acceptance?route=treasury-curve).
+
+## Bitcoin Optech newsletter snapshot (pay per call)
+
+GET [the Bitcoin Optech snapshot](https://phantompipe.com/api/mpp/bitcoin-optech) without query parameters. Retry the payable 402 with one payment: 0.0015 Base USDC via x402 or 0.0015 Tempo OUSD via MPP. Returns up to five recent newsletters, newest first, with titles, publication dates, canonical URLs, feed attribution, and the MIT copyright and permission notice. No excerpts. An unusable feed returns an uncharged 503. MCP's `get_bitcoin_optech_link` only builds the URL. [Guide](https://phantompipe.com/docs/#bitcoin-optech) · [Acceptance contract](https://phantompipe.com/api/health/acceptance?route=bitcoin-optech).
 
 ## Base x402 payer classification (pay per call)
 
