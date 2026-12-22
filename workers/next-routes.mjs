@@ -53,6 +53,7 @@ export const nextRouteMap = {
   'base-gas': () => [],
   'chain-tip': () => [],
   'treasury-curve': () => [],
+  'bitcoin-optech': () => [],
   'business-reachability': () => [],
   'funded-jobs': () => [],
   'package-check': () => [],

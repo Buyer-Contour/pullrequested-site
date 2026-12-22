@@ -4,6 +4,7 @@ import { parsePublicIp } from '../lib/ip-lookup-data.mjs';
 import { baseGasDescription, baseGasDocs, baseGasPath, baseGasPrice } from './base-gas.mjs';
 import { chainTipDescription, chainTipDiscovery, chainTipDocs, chainTipPath, chainTipPrice } from './chain-tip.mjs';
 import { treasuryCurveDescription, treasuryCurveDiscovery, treasuryCurveDocs, treasuryCurvePath, treasuryCurvePrice } from './treasury-curve.mjs';
+import { bitcoinOptechDescription, bitcoinOptechDiscovery, bitcoinOptechDocs, bitcoinOptechPath, bitcoinOptechPrice } from './bitcoin-optech.mjs';
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { businessReachabilityDocs, businessReachabilityPath, businessReachabilityPrice } from './business-reachability.mjs';
 import { parseReachability, reachabilityQuerySchema } from './business-reachability-sources.mjs';
@@ -223,6 +224,12 @@ const tools = [
     description: `${treasuryCurveDescription} This tool only builds the URL; pay ${treasuryCurvePrice} on Base x402 or Tempo MPP over HTTP.`,
     annotations: readOnly,
     inputSchema: treasuryCurveDiscovery.querySchema,
+  },
+  {
+    name: 'get_bitcoin_optech_link',
+    description: `${bitcoinOptechDescription} This tool only builds the URL; pay ${bitcoinOptechPrice} on Base x402 or Tempo MPP over HTTP.`,
+    annotations: readOnly,
+    inputSchema: bitcoinOptechDiscovery.querySchema,
   },
   {
     name: 'get_email_check_link',
@@ -445,6 +452,10 @@ async function callTool(name, args, siteRequest, takeTrip, referralFor) {
   if (name === 'get_treasury_curve_link') {
     return toolResult({ url: new URL(treasuryCurvePath, 'https://phantompipe.com').href, method: 'GET', docs_url: treasuryCurveDocs,
       alternative_payment: 'Base USDC x402', amount_usdc: treasuryCurvePrice, payment: 'Tempo MPP', amount_ousd: treasuryCurvePrice });
+  }
+  if (name === 'get_bitcoin_optech_link') {
+    return toolResult({ url: new URL(bitcoinOptechPath, 'https://phantompipe.com').href, method: 'GET', docs_url: bitcoinOptechDocs,
+      alternative_payment: 'Base USDC x402', amount_usdc: bitcoinOptechPrice, payment: 'Tempo MPP', amount_ousd: bitcoinOptechPrice });
   }
   if (name === 'get_wallet_watch_link') {
     let address;

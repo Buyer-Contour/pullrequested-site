@@ -16,6 +16,7 @@ import { tokenCheckDiscovery, tokenCheckPath, tokenCheckPrice } from '../workers
 import { baseGasDescription, baseGasDiscovery, baseGasPath, baseGasPrice } from '../workers/base-gas.mjs';
 import { chainTipDescription, chainTipPath } from '../workers/chain-tip.mjs';
 import { treasuryCurveDescription, treasuryCurvePath } from '../workers/treasury-curve.mjs';
+import { bitcoinOptechDescription, bitcoinOptechPath } from '../workers/bitcoin-optech.mjs';
 import { secFilingsDiscovery, secFilingsPath, secFilingsPrice } from '../workers/sec-filings.mjs';
 import { webReadDiscovery, webReadExample, webReadPath, webReadPrice } from '../workers/web-read.mjs';
 import { domainCheckDiscovery, domainCheckPath, domainCheckPrice } from '../workers/domain-check.mjs';
@@ -1068,6 +1069,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     ['/api/mpp/funded-jobs', '6000'],
     [chainTipPath, '1500'],
     [treasuryCurvePath, '1500'],
+    [bitcoinOptechPath, '1500'],
     ['/api/mpp/rival-changes', '10000', 'changed_field'],
     ['/api/mpp/capybara-exit', '1505'],
     ['/api/mpp/capybara-tip', '1505'],
@@ -1087,7 +1089,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   const { paid_answer, docs_examples, resource_descriptions, ...resourcesResponse } = await discovery.json();
   assert.deepEqual(docs_examples, offer.pay_per_call.map(({ docs_example_url }) => docs_example_url));
   assert.match(paid_answer, /Paid answers include next:/);
-  assert.deepEqual(resource_descriptions, { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [treasuryCurvePath]: treasuryCurveDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription });
+  assert.deepEqual(resource_descriptions, { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [treasuryCurvePath]: treasuryCurveDescription, [bitcoinOptechPath]: bitcoinOptechDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription });
   assert.deepEqual(resourcesResponse, { version: x402Version, resources: resources.map(({ path, url }) => url ?? origin + path) });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);

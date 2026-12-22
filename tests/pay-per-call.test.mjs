@@ -30,6 +30,7 @@ import { buildPackedIpData, uploadPackedIpData } from '../scripts/load-ip-lookup
 import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
 import { chainTipDiscovery, chainTipPath } from '../workers/chain-tip.mjs';
 import { treasuryCurveDiscovery, treasuryCurvePath } from '../workers/treasury-curve.mjs';
+import { bitcoinOptechDiscovery, bitcoinOptechPath, bitcoinOptechSource } from '../workers/bitcoin-optech.mjs';
 import { businessReachabilityDiscovery, businessReachabilityPath } from '../workers/business-reachability.mjs';
 import { companyCardDiscovery, companyCardPath } from '../workers/company-card.mjs';
 import { rivalsDiscovery, rivalsExample } from '../workers/rival-changes.mjs';
@@ -1678,7 +1679,7 @@ test('bare discovery GETs on paid data routes return 402 in parallel without ups
     'IP_LOOKUP_DATA', 'MET_WEATHER', 'SANCTIONS_SNAPSHOTS', 'WALLET_WATCHES', 'PRISM_WORLD', 'PROTECTION_WATCHES']) {
     env[binding] = { getByName: unexpected, get: unexpected };
   }
-  const payableWithoutInputs = new Set([baseGasPath, chainTipPath, treasuryCurvePath, fxRatePath, usBusinessesPath, fundedJobsPath]);
+  const payableWithoutInputs = new Set([baseGasPath, chainTipPath, treasuryCurvePath, bitcoinOptechPath, fxRatePath, usBusinessesPath, fundedJobsPath]);
   const paths = offer.pay_per_call.map(({ url }) => new URL(url).pathname).filter((path) => !payableWithoutInputs.has(path));
   const responses = await Promise.all(paths.map((path) => request(path)));
   for (const [index, response] of responses.entries()) {
@@ -2455,6 +2456,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
     'base-gas': [baseGasDiscovery.outputExample, []],
     'chain-tip': [chainTipDiscovery.outputExample, []],
     'treasury-curve': [treasuryCurveDiscovery.outputExample, []],
+    'bitcoin-optech': [bitcoinOptechDiscovery.outputExample, []],
     'business-reachability': [businessReachabilityDiscovery.outputExample, []],
     'funded-jobs': [fundedJobsDiscovery.outputExample, []],
     'fx-rate': [fxRateDiscovery.outputExample, []],
@@ -5408,6 +5410,84 @@ test('Treasury curve picks the newest publication, probes both rails, and reject
   assert.equal(error.error, 'source_unavailable');
   assert.equal(error.charged, false);
   assert.equal(confirm.mock.callCount(), 1);
+});
+
+test('Bitcoin Optech validates newsletter data before settling and returns only attributed metadata', async (t) => {
+  const confirm = t.mock.fn(async () => ({ status: 'paid', hash: tx }));
+  const { env, request } = fixture({
+    authorizationUsed: async () => false, canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }), confirm,
+  });
+  const entry = (day, title, root = 'newsletters') =>
+    `<entry xml:lang="en"><title type="html">${title}</title>
+      <link rel="alternate" href="https://bitcoinops.org/en/${root}/2026/12/${day}/" />
+      <published>2026-12-${day}T00:00:00+00:00</published><content>not for resale</content></entry>`;
+  const wrap = (entries) => `<feed xmlns="http://www.w3.org/2005/Atom">${entries.join('')}</feed>`;
+  const example = bitcoinOptechDiscovery.outputExample;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(example.source_retrieved_at) });
+  let feed = () => new Response(wrap([
+    entry('10', 'Too old'), entry('13', 'Earlier'), entry('12', 'Earlier still'), entry('19', 'Podcast', 'podcast'),
+    entry('18', example.newsletters[0].title), entry('15', 'Lightning &amp; Bitcoin &#x2014; news'), entry('14', 'Another'),
+  ]));
+  const upstream = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, bitcoinOptechSource);
+    assert.equal(init.redirect, 'manual');
+    return feed();
+  });
+  for (const query of ['?limit=2', '?r=otto', '?docs_example=bitcoin-optech']) {
+    const invalid = await request(bitcoinOptechPath + query, { headers: { 'Payment-Signature': 'invalid' } });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).error, 'invalid_query');
+    assert.equal(invalid.headers.get('Payment-Required'), null);
+  }
+  assert.equal((await request(bitcoinOptechPath, { method: 'POST' })).status, 405);
+  assert.equal((await request(bitcoinOptechPath, { headers: { Authorization: 'Bearer test' } })).status, 400);
+  const bare = await request(bitcoinOptechPath);
+  assert.equal(bare.status, 402);
+  assert.equal((await bare.json()).payment_options.prepaid, null);
+  const challenge = Challenge.fromResponse(bare);
+  assert.equal(challenge.method, 'tempo');
+  assert.equal(challenge.request.amount, '1500');
+  const x402 = JSON.parse(Buffer.from(bare.headers.get('Payment-Required'), 'base64'));
+  assert.equal(x402.accepts[0].network, 'eip155:8453');
+  assert.equal(x402.accepts[0].amount, '1500');
+  assertValidBazaar(x402.extensions.bazaar);
+  assert.equal(upstream.mock.callCount(), 0);
+  const route = offer.pay_per_call.find(({ id }) => id === 'bitcoin-optech');
+  assert.equal((await runRouteHealth((probe) => site.fetch(probe, env), [route])).routes[0].status, 'ok');
+  assert.equal(confirm.mock.callCount(), 0);
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const buy = async (nonce) => request(bitcoinOptechPath, { headers: await signX402V2(payer, x402, nonce, '1500') });
+  const paid = await buy('a');
+  assert.equal(paid.status, 200, await paid.clone().text());
+  const row = (day, title) => ({ title, date: '2026-12-' + day, url: 'https://bitcoinops.org/en/newsletters/2026/12/' + day + '/' });
+  assert.deepEqual(await paid.json(), { ...example, newsletters: [example.newsletters[0],
+    row('15', 'Lightning & Bitcoin — news'), row('14', 'Another'), row('13', 'Earlier'), row('12', 'Earlier still')] });
+  assert.equal(confirm.mock.callCount(), 1);
+  const checkUnavailable = async (response) => {
+    assert.equal(response.status, 503, await response.clone().text());
+    assert.equal(response.headers.get('Retry-After'), '30');
+    const error = await response.json();
+    assert.equal(error.error, 'source_unavailable');
+    assert.equal(error.charged, false);
+  };
+  feed = () => Response.redirect('https://example.com/');
+  await checkUnavailable(await buy('b'));
+  feed = () => new Response(wrap([entry('18', '')]));
+  await checkUnavailable(await buy('c'));
+  const signature = await payer.signTransaction({
+    type: 'tempo', chainId: 4217, nonce: 0, validBefore: Math.floor(Date.now() / 1000) + 60,
+    gas: 60_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n,
+    calls: [{ to: tempoOusd, data: encodeFunctionData({
+      abi: parseAbi(['function transferWithMemo(address to, uint256 amount, bytes32 memo)']),
+      args: [challenge.request.recipient, 1500n, Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm })],
+    }) }],
+  }, { serializer: Transaction.serialize });
+  await checkUnavailable(await request(bitcoinOptechPath, { headers: {
+    Authorization: Credential.serialize({ challenge, payload: { type: 'transaction', signature } }),
+  } }));
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.equal(upstream.mock.callCount(), 5);
 });
 
 test('bare Base gas probes advertise both payable rails and Bazaar schemas without charging', async (t) => {

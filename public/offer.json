@@ -653,6 +653,23 @@
       }
     },
     {
+      "id": "bitcoin-optech",
+      "name": "Bitcoin Optech newsletter snapshot",
+      "description": "Read up to five recent Bitcoin Optech newsletters: titles, dates, and canonical links, without excerpts.",
+      "method": "GET",
+      "url": "https://phantompipe.com/api/mpp/bitcoin-optech",
+      "docs_url": "https://phantompipe.com/docs/#bitcoin-optech",
+      "example_url": "https://phantompipe.com/api/mpp/bitcoin-optech",
+      "docs_example_url": "https://phantompipe.com/api/mpp/bitcoin-optech",
+      "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=bitcoin-optech",
+      "weekly_cap": null,
+      "discovery": "A bare GET returns a payable 402. No query parameters. Retry the same URL with one payment credential.",
+      "data_source": "Bitcoin Optech public Atom feed",
+      "data_license": "MIT; copyright and permission notice included in each response.",
+      "alternative_payment": {"protocol":"x402","scheme":"exact","network":"eip155:8453","currency":"USDC","amount":"0.0015"},
+      "payment": {"protocol":"MPP","network":"Tempo","currency":"OUSD","amount":"0.0015"}
+    },
+    {
       "id": "email-check",
       "operator_quote": {"line":"Expected rows/day: one DNS result per daily lookup; dedup: input email; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/email-check","expected_rows_per_day":"one DNS result per daily lookup","dedup_key":"input email","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/email-check"},
       "name": "DNS-only email check",
