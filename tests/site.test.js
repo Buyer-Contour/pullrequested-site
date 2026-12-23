@@ -370,6 +370,15 @@ test('the project log is discoverable, public-safe, and browsable without JavaSc
   }
 });
 
+test('the project log separates buyer, auditor, and internal paid calls', () => {
+  const page = read('public/project-log/index.html');
+  const summary = page.match(/<aside aria-labelledby="payment-counts">([\s\S]*?)<\/aside>/)?.[1] ?? '';
+  assert.match(summary, /<h2 id="payment-counts">Payments so far \(as of <time datetime="[^"]+Z">[^<]+ UTC<\/time>\)<\/h2>/);
+  assert.match(summary, /<strong>Buyer calls: \d+\.<\/strong>/);
+  assert.match(summary, /<strong>Auditor, grader, and other test calls: \d+\.<\/strong>/);
+  assert.match(summary, /<strong>Our own test calls: \d+\.<\/strong>/);
+});
+
 test('the project log lists both Agent Scroll launch and retention', () => {
   const page = read('public/project-log/index.html');
   assert.match(page, /<li id="agent-scroll-retention">.*?<a href="\/scroll\/">Agent Scroll retention v1<\/a>.*?\/api\/scroll\/missed.*?<\/li>/);
