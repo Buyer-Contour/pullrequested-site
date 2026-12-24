@@ -374,7 +374,7 @@ test('the project log separates buyer, auditor, and internal paid calls', () => 
   const page = read('public/project-log/index.html');
   const summary = page.match(/<aside aria-labelledby="payment-counts">([\s\S]*?)<\/aside>/)?.[1] ?? '';
   assert.match(summary, /<h2 id="payment-counts">Payments so far \(as of <time datetime="[^"]+Z">[^<]+ UTC<\/time>\)<\/h2>/);
-  assert.match(summary, /<strong>Buyer calls: \d+\.<\/strong>/);
+  assert.match(summary, /<strong>Buyer payments: \d+\.<\/strong>/);
   assert.match(summary, /<strong>Auditor, grader, and other test calls: \d+\.<\/strong>/);
   assert.match(summary, /<strong>Our own test calls: \d+\.<\/strong>/);
 });
