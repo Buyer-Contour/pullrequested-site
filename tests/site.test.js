@@ -353,7 +353,12 @@ test('the project log is discoverable, public-safe, and browsable without JavaSc
     assert.ok(page.includes(`href="${url}${file}"`));
     assert.ok(read('public/llms-full.txt').includes(`](${url}${file})`));
   }
-  assert.doesNotMatch(page.replace('href="https://github.com/Buyer-Contour/pullrequested-site/pull/199"', ''), /<script\b|pullrequested|\/api\/internal\/|slack\.com|\b(?:Clay|Matthew)\b|0x[0-9a-f]{40}/i);
+  const publicReceiptHref = 'href="https://basescan.org/tx/0xc9d07528c3a1c0971c37b72281ddd00b05793110edaba800e7ba2c85f7a96191"';
+  assert.ok(page.match(/<li id="first-outside-payment">.*?<\/li>/)?.[0].includes(publicReceiptHref));
+  const publicSafePage = page
+    .replace('href="https://github.com/Buyer-Contour/pullrequested-site/pull/199"', '')
+    .replace(publicReceiptHref, '');
+  assert.doesNotMatch(publicSafePage, /<script\b|pullrequested|\/api\/internal\/|slack\.com|\b(?:Clay|Matthew)\b|0x[0-9a-f]{40}/i);
 
   const sections = [...page.matchAll(/<section[^>]+aria-labelledby="([^"]+)"[\s\S]*?<\/section>/g)];
   assert.deepEqual(sections.map(([, id]) => id), ['experiences', 'data-apis', 'commerce', 'services', 'research']);
