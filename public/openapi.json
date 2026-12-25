@@ -3435,7 +3435,7 @@
           },
           "400": {"description": "Invalid x402 credential, unsupported payment rail, or unexpected query parameters."},
           "402": {
-            "description": "Payment required. Read the v2 requirements from Payment-Required or the v1 accepts array from the JSON body. Browser clients requesting text/html get a Base wallet paywall.",
+            "description": "Payment required. Read the v2 requirements from Payment-Required or the matching JSON challenge. For v1 use x402_v1.accepts in the JSON body. Browser clients requesting text/html get a Base wallet paywall.",
             "headers": {
               "Payment-Required": {"description": "Base64-encoded exact Base USDC requirements (750000 atomic units) and Bazaar discovery metadata.", "schema": {"type": "string"}}
             }
@@ -3922,7 +3922,7 @@
                 }
               },
               "Payment-Required": {
-                "description": "Base64-encoded x402 v2 Base USDC requirements. For v1 read accepts in the response body. The v2 offer carries extensions.bazaar (input, output schema and example); the v1 accepts entry carries outputSchema.",
+                "description": "Base64-encoded x402 v2 Base USDC requirements. For v1 read x402_v1.accepts in the response body. The v2 offer carries extensions.bazaar (input, output schema and example); the v1 accepts entry carries outputSchema.",
                 "schema": {
                   "type": "string"
                 }
@@ -4349,7 +4349,7 @@
                 }
               },
               "Payment-Required": {
-                "description": "Base64-encoded x402 v2 offer with Bazaar input and output schemas. For v1 use accepts in the JSON body.",
+                "description": "Base64-encoded x402 v2 offer with Bazaar input and output schemas. For v1 use x402_v1.accepts in the JSON body.",
                 "schema": {
                   "type": "string"
                 }
@@ -5026,7 +5026,7 @@
                 }
               },
               "Payment-Required": {
-                "description": "Base64-encoded x402 v2 offer with Bazaar input and output schemas. For v1 use accepts in the JSON body.",
+                "description": "Base64-encoded x402 v2 offer with Bazaar input and output schemas. For v1 use x402_v1.accepts in the JSON body.",
                 "schema": {
                   "type": "string"
                 }
@@ -5216,7 +5216,7 @@
             "description": "Invalid prepaid key or sample requires a prepaid key."
           },
           "402": {
-            "description": "Discovery-only challenge for a bare request, or payment required for a non-empty lookup. Use WWW-Authenticate for Tempo MPP, Payment-Required for Base x402 v2 (with Bazaar schemas), accepts in the JSON body for x402 v1, or a funded prepaid key. Do not pay a response marked discovery_only.",
+            "description": "Discovery-only challenge for a bare request, or payment required for a non-empty lookup. Use WWW-Authenticate for Tempo MPP, Payment-Required for Base x402 v2 (with Bazaar schemas), x402_v1.accepts in the JSON body for x402 v1, or a funded prepaid key. Do not pay a response marked discovery_only.",
             "headers": {
               "WWW-Authenticate": {
                 "schema": {
@@ -9674,7 +9674,7 @@
                 }
               },
               "Payment-Required": {
-                "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.",
+                "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use x402_v1.accepts in the body.",
                 "schema": {
                   "type": "string"
                 }
@@ -9883,7 +9883,7 @@
                 }
               },
               "Payment-Required": {
-                "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.",
+                "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use x402_v1.accepts in the body.",
                 "schema": {
                   "type": "string"
                 }
@@ -10271,7 +10271,7 @@
                 }
               },
               "Payment-Required": {
-                "description": "Base USDC x402 v2 requirements. For v1 use accepts in the response body.",
+                "description": "Base USDC x402 v2 requirements. For v1 use x402_v1.accepts in the response body.",
                 "schema": {
                   "type": "string"
                 }
@@ -13592,7 +13592,7 @@
             }
           },
           "Payment-Required": {
-            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.",
+            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use x402_v1.accepts in the body.",
             "schema": {
               "type": "string"
             }
@@ -13658,7 +13658,7 @@
             }
           },
           "Payment-Required": {
-            "description": "Base64-encoded x402 v2 requirements. See extensions.bazaar for the method-specific schemas and examples. For x402 v1 use accepts in the body.",
+            "description": "Base64-encoded x402 v2 requirements. See extensions.bazaar for the method-specific schemas and examples. For x402 v1 use x402_v1.accepts in the body.",
             "schema": {
               "type": "string"
             }
@@ -13756,7 +13756,7 @@
             }
           },
           "Payment-Required": {
-            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.",
+            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use x402_v1.accepts in the body.",
             "schema": {
               "type": "string"
             }
@@ -13822,7 +13822,7 @@
             }
           },
           "Payment-Required": {
-            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.",
+            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use x402_v1.accepts in the body.",
             "schema": {
               "type": "string"
             }
@@ -13953,7 +13953,7 @@
             }
           },
           "Payment-Required": {
-            "description": "Base64-encoded x402 v2 requirements with Bazaar input and output schemas. For x402 v1 use accepts in the body.",
+            "description": "Base64-encoded x402 v2 requirements with Bazaar input and output schemas. For x402 v1 use x402_v1.accepts in the body.",
             "schema": {
               "type": "string"
             }
@@ -14019,7 +14019,7 @@
             }
           },
           "Payment-Required": {
-            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.",
+            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use x402_v1.accepts in the body.",
             "schema": {
               "type": "string"
             }
@@ -14085,7 +14085,7 @@
             }
           },
           "Payment-Required": {
-            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.",
+            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use x402_v1.accepts in the body.",
             "schema": {
               "type": "string"
             }
@@ -14119,7 +14119,7 @@
             }
           },
           "Payment-Required": {
-            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use accepts in the body.",
+            "description": "Base64-encoded x402 v2 requirements, with extensions.bazaar containing method-specific input and output schemas and examples. For x402 v1 use x402_v1.accepts in the body.",
             "schema": {
               "type": "string"
             }

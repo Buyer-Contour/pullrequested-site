@@ -352,7 +352,7 @@ function additionalAcceptance(route) {
     const request = { method: 'GET', url: route.url };
     const receipt = { service_slug: route.id, offer_url: route.docs_url, brief: listAuditBrief, status: 'paid', channel: 'x402' };
     return { id: route.id, request,
-      challenge: challenge(request, object({ error: literal('payment_required'), x402Version: literal(1), docs_url: literal(route.docs_url) }),
+      challenge: challenge(request, object({ error: literal('payment_required'), x402Version: literal(2), docs_url: literal(route.docs_url) }),
         { content_type: 'application/json', headers: { 'Payment-Required': { contentEncoding: 'base64' } } }),
       paid: delivery(object({ service_slug: literal(receipt.service_slug), offer_url: literal(receipt.offer_url), brief: literal(receipt.brief),
         status: literal(receipt.status), channel: literal(receipt.channel), payment_id: pattern(/^0x[0-9a-fA-F]{64}$/) }),

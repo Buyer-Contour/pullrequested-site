@@ -88,6 +88,15 @@ const transfer = parseAbi(['event Transfer(address indexed from, address indexed
 const authorizationUsed = parseAbi(['event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)']);
 const depositUnits = ({ deposit }) => Number(deposit.amount_usdc.replace('.', ''));
 
+async function assertX402ChallengeAgreement(response, route) {
+  const header = response.headers.get('Payment-Required');
+  assert.ok(header, route);
+  const offer = JSON.parse(Buffer.from(header, 'base64'));
+  const { x402Version, resource, accepts, extensions } = await response.clone().json();
+  assert.equal(x402Version, 2, route);
+  assert.deepEqual({ x402Version, resource, accepts, ...(extensions && { extensions }) }, offer, route);
+}
+
 function assertValidBazaar(extension) {
   assert.ok(extension);
   assert.deepEqual(validateDiscoveryExtensionSpec(extension), { valid: true });
@@ -380,6 +389,7 @@ test('FX latest rates offer payable MPP and x402 challenges on bare GET and POST
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '' }, { method: 'POST', body: '{}' }]) {
     const response = await request(fxRatePath, init);
     assert.equal(response.status, 402);
+    await assertX402ChallengeAgreement(response, fxRatePath);
     const body = await response.json();
     assertPrepaidFirst(body);
     assert.equal(body.discovery_only, undefined);
@@ -1598,6 +1608,7 @@ test('funded jobs publishes payable challenges, replays an x402 receipt, and ser
   const quote = await request(fundedJobsPath);
   assert.equal(quote.status, 402, await quote.clone().text());
   assert.equal(Challenge.fromResponse(quote).request.amount, '6000');
+  await assertX402ChallengeAgreement(quote, fundedJobsPath);
   assert.equal((await quote.json()).payment_options.prepaid, null);
   assert.equal(getPreview.mock.callCount(), 0);
   const baseOffer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
@@ -1687,6 +1698,7 @@ test('bare discovery GETs on paid data routes return 402 in parallel without ups
     assert.equal(response.status, 402, path);
     assert.ok(response.headers.get('WWW-Authenticate'), path);
     assert.ok(response.headers.get('Payment-Required'), path);
+    await assertX402ChallengeAgreement(response, path);
     assert.equal((await response.json()).discovery_only, true, path);
   }
   for (const path of paths) {
@@ -2237,6 +2249,7 @@ test('site-only listing orders get separate URLs and share the Base and Tempo ra
   assert.notEqual(first.search, second.search);
   const challenge = await request(first.pathname + first.search);
   assert.equal(challenge.status, 402);
+  await assertX402ChallengeAgreement(challenge, route);
   assert.equal(Challenge.fromResponse(challenge).request.amount, '1500000');
   const base = JSON.parse(Buffer.from(challenge.headers.get('Payment-Required'), 'base64'));
   assert.equal(base.accepts[0].amount, '1500000');
@@ -3226,6 +3239,7 @@ test('bare US filing lookup advertises all payment rails and source terms withou
   });
   const response = await request(usBusinessesPath);
   assert.equal(response.status, 402);
+  await assertX402ChallengeAgreement(response, usBusinessesPath);
   const challenge = Challenge.fromResponse(response);
   assert.equal(challenge.request.amount, '1500');
   assert.equal(challenge.method, 'tempo');
@@ -3248,7 +3262,7 @@ test('bare US filing lookup advertises all payment rails and source terms withou
   ]);
   assert.deepEqual(offer.extensions.bazaar.info.input.queryParams, usBusinessesDiscovery.queryParams);
   assertValidBazaar(offer.extensions.bazaar);
-  assert.deepEqual(body.accepts[0].outputSchema.output,
+  assert.deepEqual(body.x402_v1.accepts[0].outputSchema.output,
     { ...usBusinessesDiscovery.outputSchema, example: usBusinessesDiscovery.outputExample });
   assert.deepEqual(dbs.get(challenge.id).kv.get('result').result.businesses.map(({ state }) => state), ['NY', 'CO']);
   assert.equal(upstream.mock.callCount(), 4);
@@ -4108,8 +4122,8 @@ test('shared charge accepts a sibling scope, variable price, exact Base proof an
   assert.equal(legacy.payment_options.x402.v2.request_header, 'PAYMENT-SIGNATURE');
   assert.equal(legacy.payment_options.x402.v1.request_header, 'X-PAYMENT');
   assert.ok(!legacy.payment_options.prepaid.sample);
-  assert.equal(legacy.accepts[0].maxAmountRequired, '300000');
-  assert.equal(legacy.accepts[0].description, terms.description);
+  assert.equal(legacy.x402_v1.accepts[0].maxAmountRequired, '300000');
+  assert.equal(legacy.x402_v1.accepts[0].description, terms.description);
   const signed = async (nonce, value) => {
     const authorization = { from: payer.address, to: basePayTo, value, validAfter: '0',
       validBefore: String(Math.floor(Date.now() / 1000) + 240), nonce: '0x' + nonce.repeat(64) };
@@ -4783,7 +4797,7 @@ test('payer check advertises both rails, settles on CDP once per lookup, and kee
   assert.equal(Challenge.fromResponse(bare).request.amount, '1500');
   const bareBody = await bare.json();
   assert.equal(bareBody.discovery_only, true);
-  assert.equal(bareBody.accepts[0].maxAmountRequired, '1500');
+  assert.equal(bareBody.x402_v1.accepts[0].maxAmountRequired, '1500');
   const quoteFrom = (res) => JSON.parse(Buffer.from(res.headers.get('Payment-Required'), 'base64'));
   const discovery = quoteFrom(bare).extensions.bazaar;
   assertValidBazaar(discovery);
@@ -5128,6 +5142,7 @@ test('weather caches and revalidates MET forecasts, and a normalized prepaid que
   const query = weatherPath + '?city=Oslo&country=NO';
   const unpaid = await request(query + '%20'.repeat(78));
   assert.equal(unpaid.status, 402);
+  await assertX402ChallengeAgreement(unpaid, weatherPath);
   assert.equal((await unpaid.json()).discovery_only, undefined);
   const offer = JSON.parse(Buffer.from(unpaid.headers.get('Payment-Required'), 'base64'));
   const payer = privateKeyToAccount('0x' + '3'.repeat(64));
@@ -5316,6 +5331,7 @@ test('chain tip advertises both rails, probes Flashbots and does not charge or f
   assert.equal(fetchRpc.mock.callCount(), 0);
   const response = await request(chainTipPath);
   assert.equal(response.status, 402);
+  await assertX402ChallengeAgreement(response, chainTipPath);
   const challenge = Challenge.fromResponse(response);
   assert.equal(challenge.method, 'tempo');
   assert.equal(challenge.request.amount, '1500');
@@ -5380,6 +5396,7 @@ test('Treasury curve picks the newest publication, probes both rails, and reject
   assert.equal((await request(treasuryCurvePath, { method: 'POST' })).status, 405);
   const response = await request(treasuryCurvePath);
   assert.equal(response.status, 402);
+  await assertX402ChallengeAgreement(response, treasuryCurvePath);
   assert.equal(upstream.mock.callCount(), 0);
   const challenge = Challenge.fromResponse(response);
   assert.equal(challenge.method, 'tempo');
@@ -5444,6 +5461,7 @@ test('Bitcoin Optech validates newsletter data before settling and returns only 
   assert.equal((await request(bitcoinOptechPath, { headers: { Authorization: 'Bearer test' } })).status, 400);
   const bare = await request(bitcoinOptechPath);
   assert.equal(bare.status, 402);
+  await assertX402ChallengeAgreement(bare, bitcoinOptechPath);
   assert.equal((await bare.json()).payment_options.prepaid, null);
   const challenge = Challenge.fromResponse(bare);
   assert.equal(challenge.method, 'tempo');
@@ -5499,6 +5517,7 @@ test('bare Base gas probes advertise both payable rails and Bazaar schemas witho
   for (const init of [{ method: 'GET' }, { method: 'POST' }, { method: 'POST', body: '{}' }, { method: 'POST', body: '' }]) {
     const response = await request(baseGasPath, init);
     assert.equal(response.status, 402);
+    await assertX402ChallengeAgreement(response, baseGasPath);
     const { request: challenge } = Challenge.fromResponse(response);
     assert.equal(challenge.amount, '1000');
     assert.equal(challenge.recipient, basePayTo);
@@ -7798,6 +7817,7 @@ test('list audit offers Base x402 only and returns the settled transaction and i
   });
   const challenge = await request(listAuditPath);
   assert.equal(challenge.status, 402);
+  await assertX402ChallengeAgreement(challenge, listAuditPath);
   assert.equal(challenge.headers.get('WWW-Authenticate'), null);
   const offer = JSON.parse(Buffer.from(challenge.headers.get('Payment-Required'), 'base64'));
   assert.equal(offer.resource.url, origin + listAuditPath);
@@ -8628,7 +8648,7 @@ test('bare counterparty-check returns discovery-only 402 with 0.004 price, valid
     assert.equal(body.discovery_only, true);
     assert.deepEqual(body.input_schema, counterpartyCheckDiscovery.querySchema);
     assert.equal(body.accepts[0].payTo, basePayTo);
-    assert.equal(body.accepts[0].maxAmountRequired, '4000');
+    assert.equal(body.x402_v1.accepts[0].maxAmountRequired, '4000');
     const paymentRequired = response.headers.get('Payment-Required');
     assert.ok(paymentRequired.length <= 7500, `Payment-Required header too large: ${paymentRequired.length}`);
     const offer = JSON.parse(Buffer.from(paymentRequired, 'base64'));
