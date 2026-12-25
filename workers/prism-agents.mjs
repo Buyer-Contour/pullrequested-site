@@ -3,6 +3,7 @@ const dayOf = (now) => new Date(now).toISOString().slice(0, 10);
 const metaKey = 'prism-agents:meta';
 const totalKey = 'prism-agents:total';
 const reflectionKey = 'prism-agents:reflections';
+const excludedRatingsKey = 'prism-agents:excluded-ratings';
 const dayKey = (day) => 'prism-agents:day:' + day;
 const agentKey = (hash) => 'prism-agents:seen:' + hash;
 const lensStatsPrefix = 'prism-lens:stats';
@@ -44,6 +45,11 @@ export function recordPrismReflection(kv, now) {
   kv.put(reflectionKey, (kv.get(reflectionKey) ?? 0) + 1);
 }
 
+export function recordPrismExcludedRating(kv, rating) {
+  const counts = kv.get(excludedRatingsKey) ?? {};
+  kv.put(excludedRatingsKey, { ...counts, [rating]: (counts[rating] ?? 0) + 1 });
+}
+
 function outsideRatings(kv) {
   const byRating = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
   const add = (byLens, sign) => {
@@ -57,6 +63,8 @@ function outsideRatings(kv) {
     if (key === lensStatsPrefix) add(byLens, 1);
     else if (isPrismTestSource(key.slice(lensStatsPrefix.length + 1))) add(byLens, -1);
   }
+  const excluded = kv.get(excludedRatingsKey) ?? {};
+  for (const rating of Object.keys(byRating)) byRating[rating] -= excluded[rating] ?? 0;
   return { count: Object.values(byRating).reduce((sum, count) => sum + count, 0), by_rating: byRating };
 }
 
@@ -84,7 +92,7 @@ export function prismAgentStats(kv, now) {
         .map((day) => ({ day, ...(kv.get(dayKey(day)) ?? emptyCounts()) })),
     },
     outside_feedback: {
-      ratings: { ...outsideRatings(kv), scope: 'Retreat only, all time, excluding internal-qa and smoke/qa/test sources.' },
+      ratings: { ...outsideRatings(kv), scope: 'Retreat only, all time, excluding internal-qa, crawlers and smoke/qa/test traffic.' },
       reflections: { count: kv.get(reflectionKey) ?? 0, since, note: 'Private carry messages are counted; their text is not retained.' },
       published_reports: {
         count: reports.filter(({ origin }) => origin === 'outside').length,

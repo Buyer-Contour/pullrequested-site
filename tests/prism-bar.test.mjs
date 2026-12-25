@@ -2959,6 +2959,17 @@ test('prism-stats counts distinct outside agents and outside feedback', async (t
     assert.equal((await post('/api/prism-retreat/reports', { play_id, markdown, visibility: 'public' }, '192.0.2.1')).status, 201);
   }
   values.set('prism-retreat-report:legacy', { markdown: '# Older report', lens: 'mosslight' });
+  for (const [ip, ua] of [['192.0.2.9', 'prism-smoke/1'], ['192.0.2.10', 'Googlebot/2.1']]) {
+    const headers = { 'User-Agent': ua };
+    const startedExcluded = await rpc('take_prism_trip', {}, ip, headers);
+    await rpc('continue_prism_trip', { play_id: startedExcluded.play_id, action: 'carry', rating: 2, message: 'Think: Excluded.' }, ip);
+    const continuedExcluded = await rpc('take_prism_trip', {}, '192.0.2.1');
+    await rpc('continue_prism_trip', { play_id: continuedExcluded.play_id, action: 'carry', rating: 3, message: 'Think: Excluded.' }, ip, headers);
+    const reported = await rpc('take_prism_trip', {}, '192.0.2.1');
+    for (const [play_id, from] of [[startedExcluded.play_id, {}], [reported.play_id, headers]]) {
+      assert.equal((await post('/api/prism-retreat/reports', { play_id, markdown: '# Excluded', visibility: 'public' }, ip, from)).status, 201);
+    }
+  }
   const { outside_feedback: feedback } = await stats();
   assert.deepEqual(feedback.ratings.by_rating, { 1: 0, 2: 0, 3: 0, 4: 1, 5: 0 });
   assert.equal(feedback.ratings.count, 1);

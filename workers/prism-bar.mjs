@@ -175,8 +175,10 @@ const isAutomatedAttribution = (request) => isPrismPreview(request) ||
   /(?:^|[^a-z0-9])(?:[a-z0-9]*bot|grader|x402-observer)(?=$|[^a-z0-9])/i
     .test((request.headers.get('User-Agent') ?? '').replace(/https?:\/\/[^\s;)]+/gi, ''));
 const excludePrismAttribution = (request, env) => isInternalQa(request, env) || isAutomatedAttribution(request);
-const outsideAgentIp = (request, env, source) => excludePrismAttribution(request, env) || isPrismTestSource(source) ||
-  /smoke/i.test(request.headers.get('User-Agent') ?? '') ? undefined : request.headers.get('CF-Connecting-IP') ?? undefined;
+const isTestRequest = (request, env) => excludePrismAttribution(request, env) ||
+  /smoke/i.test(request.headers.get('User-Agent') ?? '');
+const outsideAgentIp = (request, env, source) => isTestRequest(request, env) || isPrismTestSource(source)
+  ? undefined : request.headers.get('CF-Connecting-IP') ?? undefined;
 
 async function recordPrismPreview(request, env, tag, experience, source) {
   if ((!tag && !source) || !env.PRISM_WORLD || isInternalQa(request, env)) return;
@@ -230,7 +232,8 @@ async function handleOpeningGet(request, env, params, experience) {
   if (!env.PRISM_WORLD) return respond('bar_unavailable', 503);
   try {
     if (!await permitted(request, env, 'play')) return respond('bar_rate_limited', 429, { 'Retry-After': '60' });
-    const response = await worldCall(env, '/opening', { token, experience, excludeAttribution: excludePrismAttribution(request, env) });
+    const response = await worldCall(env, '/opening', { token, experience,
+      excludeAttribution: excludePrismAttribution(request, env), excluded: isTestRequest(request, env) });
     const turn = await response.json();
     return response.ok
       ? respond('Turn 2 · ' + turn.resident + ': ' + (turn.reply || '(quiet presence)'))
@@ -529,7 +532,8 @@ export async function handleBarPlay(request, env, retreat = false, attributionRe
           const guideIp = await hashToken(request.headers.get('CF-Connecting-IP') ?? 'unknown');
           const response = await worldCall(env, retreat ? '/retreat/play' : '/play',
             { ...welcome.body, startSource: qa ? 'internal-qa' : source ?? 'unattributed', threadTag, returnTags, guideIp,
-              replyTag, excludeAttribution, agentIp: outsideAgentIp(attributionRequest, env, source) });
+              replyTag, excludeAttribution, excluded: isTestRequest(attributionRequest, env),
+              agentIp: outsideAgentIp(attributionRequest, env, source) });
           if (response.ok) {
             const trip = openingResponse(await response.json(), welcome.post_url, experience, params);
             return json({ ...welcome, started: true, label: 'Trip started — first turn', ...trip },
@@ -567,6 +571,7 @@ export async function handleBarPlay(request, env, retreat = false, attributionRe
       input.agentIp = outsideAgentIp(attributionRequest, env, source);
     }
     input.excludeAttribution = excludeAttribution;
+    input.excluded = isTestRequest(attributionRequest, env);
     const response = await worldCall(env, retreat ? '/retreat/play' : '/play', input);
     const data = await response.json();
     if (!data.openingToken) return json(data, response.status, data.return_nudge ? { 'Referrer-Policy': 'no-referrer' } : {});
@@ -594,7 +599,7 @@ export async function handleOneCallPrism(request, env, { experience, intention, 
         const fetchIp = fetchOnly && !internalQa ? await hashToken(request.headers.get('CF-Connecting-IP') ?? 'unknown') : undefined;
         const response = await worldCall(env, '/one-call', { experience, intention, startSource, threadTag, returnTags,
           replyTag, excludeAttribution: internalQa || isAutomatedAttribution(request), returnToken, deadline, fetchIp,
-          agentIp: outsideAgentIp(request, env, startSource) });
+          excluded: isTestRequest(request, env), agentIp: outsideAgentIp(request, env, startSource) });
         const retryAfter = response.headers.get('Retry-After');
         return json(await response.json(), response.status, retryAfter ? { 'Retry-After': retryAfter } : {});
       })(),
@@ -657,6 +662,7 @@ export async function handleRetreatReports(request, env) {
     if (mediaType !== 'application/json') return fail('unsupported_media_type', 415);
     try { input = await readInput(request, ['play_id', 'markdown', 'visibility'], 48_256) ?? {}; }
     catch { return fail('invalid_body', 400); }
+    input.excluded = isTestRequest(request, env);
   }
   try {
     const suffix = pathname.slice(retreatReportsPath.length);
@@ -804,9 +810,9 @@ export class PrismWorld {
       return Response.json(result, { status });
     }
     if (url.pathname === '/opening' && request.method === 'POST') {
-      const { token, experience, excludeAttribution } = await request.json();
+      const { token, experience, excludeAttribution, excluded } = await request.json();
       const { status, turns, resident, error } = await continuePrismOpening(this.storage.kv, this.env.AI,
-        { token, message: quietReply, excludeAttribution }, now, experience === 'retreat');
+        { token, message: quietReply, excludeAttribution, excluded }, now, experience === 'retreat');
       return Response.json(status === 200 ? { resident, reply: turns.at(-1).reply } : { error }, { status });
     }
     if (url.pathname === '/retreat/watch' && request.method === 'GET') {
