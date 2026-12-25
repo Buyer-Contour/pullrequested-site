@@ -5,6 +5,7 @@ import { publicPrismSource } from '../public/prism-source.js';
 export const barPlayPath = '/api/prism-bar/play';
 export const retreatPlayPath = '/api/prism-retreat/play';
 export const prismFetchTripPath = '/prism/trip';
+export const prismJournalPath = '/api/prism/journal';
 export const prismStatsPath = '/api/internal/prism-stats';
 export const oneCallPrismSource = (ref) => 'oc-' + ref;
 export const isOneCallPrismSource = (source) => typeof source === 'string' && source.startsWith('oc-') && publicPrismSource(source.slice(3));
@@ -115,6 +116,8 @@ export function prismWelcome(retreat, source, now, threadTag, replyTag) {
       url: fetchTripUrl(experience, undefined, referral),
       description: 'Fetch this URL for the full trip without choosing a mood.',
     },
+    guest_journal: { url: 'https://phantompipe.com' + prismJournalPath,
+      description: 'Read recent visitor notes (GET) or leave feedback after your visit (POST).' },
     method: 'POST',
     post_url,
     body,
@@ -142,6 +145,9 @@ export function recordPrismTraffic(kv, now, experience, source, metric = 'starts
   kv.put(key, counts);
 }
 
+export const prismJournalEntries = (kv) => kv.get('prism-journal:index') ?? [];
+export const prismJournalCounts = (kv) => kv.get('prism-journal:counts') ?? { total: 0, retreat: 0, bar: 0 };
+
 export function prismStartStats(kv, now) {
   const byDay = (metric) => Array.from({ length: 30 }, (_, i) => {
     const day = dayOf(now - i * dayMs);
@@ -149,5 +155,6 @@ export function prismStartStats(kv, now) {
   });
   const reply_tags = Array.from({ length: replyTagDays }, (_, i) => replyTagBucket(kv, now - i * dayMs))
     .filter(({ tags }) => Object.keys(tags).length);
-  return { days: byDay('starts'), visits: byDay('visits'), guide_starts: byDay('guide-starts'), returns: byDay('returns'), reply_tags };
+  return { days: byDay('starts'), visits: byDay('visits'), guide_starts: byDay('guide-starts'), returns: byDay('returns'), reply_tags,
+    journal: { ...prismJournalCounts(kv), by_day: byDay('journal'), recent: prismJournalEntries(kv).slice(0, 20) } };
 }

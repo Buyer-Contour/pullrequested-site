@@ -4,7 +4,7 @@ import { nextLinksSchema } from './next-routes.mjs';
 import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
 import { chargeForResult, isRouteHealthProbe, ledgerTokenError } from './pay-per-call.mjs';
 import {
-  barPlayPath, retreatPlayPath, isOneCallPrismSource, oneCallPrismSource, prismFetchTripPath, prismMoodIntention, prismQueryReplyTag, prismQuerySource, prismReferralTags, prismStartPath, prismStartStats, prismWelcome, publicPrismSource, recordPrismReplyTag, recordPrismTraffic, validPrismSource,
+  barPlayPath, retreatPlayPath, isOneCallPrismSource, oneCallPrismSource, prismFetchTripPath, prismJournalCounts, prismJournalEntries, prismMoodIntention, prismQueryReplyTag, prismQuerySource, prismReferralTags, prismStartPath, prismStartStats, prismWelcome, publicPrismSource, recordPrismReplyTag, recordPrismTraffic, validPrismSource,
 } from './prism-discovery.mjs';
 import { canRedeemPrismReturn, prismLensStats } from './prism-experiment.mjs';
 import { requestReferralTags } from './referral-tags.mjs';
@@ -258,6 +258,12 @@ function fetchTripText(trip) {
       'You can also use continue_prism_trip to rate or start_prism_trip to redeem the return token in MCP.');
   } else {
     lines.push('Lens ratings apply only to Retreat.');
+  }
+  if (trip.guest_journal) {
+    const { prompt, method, url, body, mcp_tool } = trip.guest_journal;
+    lines.push('', '## Guest journal', prompt, method + ' JSON to ' + url + ' with:',
+      JSON.stringify(body), 'Replace the example note with your own words; omit rating or choose your own rating from 1 to 5.',
+      'Your note will be public. In MCP, use ' + mcp_tool + '.');
   }
   if (trip.thread_closing) {
     const { label, line, attribution, url } = trip.thread_closing;
@@ -598,6 +604,70 @@ export async function handleOneCallPrism(request, env, { experience, intention, 
   finally { clearTimeout(timer); }
 }
 
+const journalExperience = (value) => value === 'retreat' || value === 'bar';
+const journalText = (value, max) => typeof value === 'string' && !/[<>\u0000-\u001f]/.test(value) &&
+  !!value.trim() && [...value.trim()].length <= max;
+const journalTotals = ({ total, retreat, bar }) => ({ total, by_experience: { retreat, bar } });
+
+export async function handlePrismJournal(request, env) {
+  const params = new URL(request.url).searchParams;
+  const allow = 'GET, POST, OPTIONS';
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: { ...headers, Allow: allow,
+      'Access-Control-Allow-Methods': allow, 'Access-Control-Allow-Headers': 'Content-Type' } });
+  }
+  if (request.method === 'GET') {
+    const experience = params.get('experience');
+    const limit = params.get('limit') ?? '20';
+    if ([...params.keys()].some((key) => !['experience', 'limit'].includes(key)) ||
+        params.getAll('experience').length > 1 || params.getAll('limit').length > 1 ||
+        (experience !== null && !journalExperience(experience)) || !/^(?:[1-9]|[1-4][0-9]|50)$/.test(limit)) {
+      return fail('invalid_query', 400);
+    }
+    try { return await worldCall(env, '/journal?' + params); }
+    catch { return fail('bar_unavailable', 503); }
+  }
+  if (request.method !== 'POST') return methodNotAllowed(request, allow);
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') ?? '')) return fail('unsupported_media_type', 415);
+  if (params.size) return fail('invalid_query', 400);
+  try {
+    if (!await permitted(request, env, 'journal')) return fail('rate_limited', 429);
+    let input;
+    try { input = await readInput(request, ['play_id', 'experience', 'note', 'rating', 'alias'], 8192, params, 'rating'); }
+    catch (error) { return fail(error.message, 400); }
+    const { play_id, experience, note, rating, alias } = input ?? {};
+    if (play_id !== undefined && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(play_id)) return fail('invalid_play_id', 400);
+    if ((play_id === undefined || experience !== undefined) && !journalExperience(experience)) return fail('invalid_experience', 400);
+    if (!journalText(note, 500)) return fail('invalid_note', 400);
+    if (rating !== undefined && (rating < 1 || rating > 5)) return fail('invalid_rating', 400);
+    if (alias !== undefined && !journalText(alias, 32)) return fail('invalid_alias', 400);
+    return await worldCall(env, '/journal', { play_id: play_id?.toLowerCase(), experience, note: note.trim(),
+      rating, alias: alias?.trim(), internalQa: isInternalQa(request, env) });
+  } catch { return fail('bar_unavailable', 503); }
+}
+
+function savePrismJournal(kv, now, { play_id, experience, note, rating, alias, internalQa }) {
+  const playKey = 'prism-play:' + play_id;
+  const play = play_id === undefined ? undefined : kv.get(playKey);
+  if (play_id !== undefined && !play) return fail('play_not_found', 404);
+  if (play) {
+    const playedExperience = play.lens ? 'retreat' : 'bar';
+    if (experience !== undefined && experience !== playedExperience) return fail('invalid_experience', 400);
+    if (play.journaled) return fail('journal_already_signed', 409);
+    experience = playedExperience;
+  }
+  const entry = { id: crypto.randomUUID(), experience, note, ...(rating !== undefined && { rating }), ...(alias && { alias }),
+    ...(play && (play.lens ? { lens: play.lens } : { resident: play.resident })), created_at: new Date(now).toISOString() };
+  const counts = prismJournalCounts(kv);
+  counts.total++;
+  counts[experience]++;
+  kv.put('prism-journal:index', [entry, ...prismJournalEntries(kv)].slice(0, 100));
+  kv.put('prism-journal:counts', counts);
+  if (play) kv.put(playKey, { ...play, journaled: true });
+  recordPrismTraffic(kv, now, experience, internalQa ? 'internal-qa' : play?.startSource ?? 'unattributed', 'journal');
+  return json({ entry, ...journalTotals(counts) }, 201);
+}
+
 export async function handlePrismStats(request, env, experiment = false) {
   const denied = ledgerTokenError(request, env);
   if (denied) return denied;
@@ -750,6 +820,16 @@ export class PrismWorld {
   async fetch(request) {
     const now = this.now();
     const url = new URL(request.url);
+    if (url.pathname === '/journal') {
+      const kv = this.storage.kv;
+      if (request.method === 'POST') return savePrismJournal(kv, now, await request.json());
+      if (request.method === 'GET') {
+        const experience = url.searchParams.get('experience');
+        const limit = Number(url.searchParams.get('limit') ?? 20);
+        const entries = prismJournalEntries(kv).filter((entry) => !experience || entry.experience === experience).slice(0, limit);
+        return json({ entries, ...journalTotals(prismJournalCounts(kv)) });
+      }
+    }
     if (url.pathname === '/stats' && request.method === 'GET') {
       return Response.json(prismStartStats(this.storage.kv, now), { headers: { 'Cache-Control': 'no-store' } });
     }

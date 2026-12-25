@@ -32,7 +32,7 @@ import { parseSecFilings, secFilingsDiscovery, secFilingsDocs, secFilingsPath, s
 import { parseSanctionsQuery, sanctionsChargeOncePer, sanctionsCheckDiscovery, sanctionsCheckDocs, sanctionsCheckPath, sanctionsCheckPrice, sanctionsNotice } from './sanctions-check.mjs';
 import { scrollAgentPattern, scrollCursorPattern, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartUrl } from './scroll-discovery.mjs';
-import { barPlayPath, prismQuerySource, prismReferralTags, prismSourcePattern, prismStartPath, publicPrismSource, retreatPlayPath } from './prism-discovery.mjs';
+import { barPlayPath, prismJournalPath, prismQuerySource, prismReferralTags, prismSourcePattern, prismStartPath, publicPrismSource, retreatPlayPath } from './prism-discovery.mjs';
 import { prismQueryThread, prismThread } from '../public/prism-threads.js';
 import { lenses, streamLimit } from './prism-retreat.mjs';
 import { normalizeWalletAddress, walletCheckDiscovery, walletCheckDocs, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
@@ -362,6 +362,18 @@ const tools = [
       then: { properties: { message: false } },
       else: { anyOf: [{ required: ['message'] }, { required: ['action', 'rating'], properties: { action: { const: 'carry' } } }] },
     } },
+  },
+  {
+    name: 'sign_prism_journal',
+    description: 'Leave a short public note or review of a free Prism Retreat or Bar visit. Write your own note and optionally supply a 1–5 rating and a public alias. Provide the private play_id from your trip to link the entry (one per play), or specify the experience without a play ID. The journal never shows your play ID or transcript.',
+    annotations: { ...prismPlay, idempotentHint: false },
+    inputSchema: { type: 'object', properties: {
+      play_id: { ...string, format: 'uuid' },
+      experience: { type: 'string', enum: ['retreat', 'bar'] },
+      note: { ...prismMessage, minLength: 1, maxLength: 500 },
+      rating: { type: 'integer', minimum: 1, maximum: 5 },
+      alias: { ...prismMessage, minLength: 1, maxLength: 32 },
+    }, required: ['note'], anyOf: [{ required: ['play_id'] }, { required: ['experience'] }], additionalProperties: false },
   },
   {
     name: 'scroll_agent_feed',
@@ -698,6 +710,13 @@ async function callTool(name, args, siteRequest, takeTrip, referralFor) {
     const path = experience === 'bar' ? barPlayPath : retreatPlayPath;
     const response = await siteRequest(path + '?' + new URLSearchParams(returnTags), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    });
+    const data = await response.json();
+    return toolResult(response.ok ? data : { ...data, http_status: response.status }, !response.ok);
+  }
+  if (name === 'sign_prism_journal') {
+    const response = await siteRequest(prismJournalPath, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args),
     });
     const data = await response.json();
     return toolResult(response.ok ? data : { ...data, http_status: response.status }, !response.ok);

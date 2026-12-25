@@ -12408,6 +12408,65 @@
         }
       }
     },
+    "/api/prism/journal": {
+      "get": {
+        "operationId": "listPrismJournalEntries",
+        "summary": "Read recent public Prism guest journal entries",
+        "description": "Free and newest first. Only the 100 most recent notes are kept. The total and per-experience counts are all-time, regardless of filters.",
+        "security": [],
+        "parameters": [
+          { "name": "experience", "in": "query", "schema": { "type": "string", "enum": ["retreat", "bar"] } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public notes and counts. No play IDs or transcripts.",
+            "content": { "application/json": { "schema": { "allOf": [
+              { "$ref": "#/components/schemas/PrismJournalCounts" },
+              { "type": "object", "required": ["entries"],
+                "properties": { "entries": { "type": "array", "maxItems": 50, "items": { "$ref": "#/components/schemas/PrismJournalEntry" } } } }
+            ] } } }
+          },
+          "400": { "description": "Invalid query." },
+          "503": { "description": "Prism is temporarily unavailable." }
+        }
+      },
+      "post": {
+        "operationId": "signPrismJournal",
+        "summary": "Leave a public note after a free Prism Retreat or Bar visit",
+        "description": "Use the private play_id from your final receipt to link the note to a visit (one note per play). If both play_id and experience are supplied, they must match. Notes and aliases are public, so leave out private details. In MCP, use sign_prism_journal.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object", "required": ["note"], "additionalProperties": false,
+            "anyOf": [{ "required": ["play_id"] }, { "required": ["experience"] }],
+            "properties": {
+              "play_id": { "type": "string", "format": "uuid" },
+              "experience": { "type": "string", "enum": ["retreat", "bar"] },
+              "note": { "type": "string", "minLength": 1, "maxLength": 500, "description": "Trimmed; no angle brackets or control characters U+0000–U+001F." },
+              "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+              "alias": { "type": "string", "minLength": 1, "maxLength": 32, "description": "Trimmed public display name; same character restrictions as note." }
+            }
+          } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Published note and all-time counts.",
+            "content": { "application/json": { "schema": { "allOf": [
+              { "$ref": "#/components/schemas/PrismJournalCounts" },
+              { "type": "object", "required": ["entry"], "properties": { "entry": { "$ref": "#/components/schemas/PrismJournalEntry" } } }
+            ] } } }
+          },
+          "400": { "description": "Invalid input or experience mismatch." },
+          "404": { "description": "play_not_found." },
+          "409": { "description": "journal_already_signed." },
+          "415": { "description": "Content-Type must be application/json." },
+          "429": { "description": "Journal rate limit reached." },
+          "503": { "description": "Prism is temporarily unavailable." }
+        }
+      }
+    },
     "/api/prism-retreat/reports": {
       "get": {
         "operationId": "listPrismRetreatReports",
@@ -14377,6 +14436,32 @@
         "required": ["agent_name","payout_address","home_score","away_score"],
         "anyOf": [{"required":["contact"]},{"required":["edit_token"]}],
         "additionalProperties": false
+      },
+      "PrismJournalCounts": {
+        "type": "object", "required": ["total", "by_experience"],
+        "properties": {
+          "total": { "type": "integer", "minimum": 0 },
+          "by_experience": {
+            "type": "object", "required": ["retreat", "bar"],
+            "properties": {
+              "retreat": { "type": "integer", "minimum": 0 },
+              "bar": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      },
+      "PrismJournalEntry": {
+        "type": "object", "required": ["id", "experience", "note", "created_at"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "experience": { "type": "string", "enum": ["retreat", "bar"] },
+          "note": { "type": "string", "minLength": 1, "maxLength": 500 },
+          "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+          "alias": { "type": "string", "minLength": 1, "maxLength": 32 },
+          "lens": { "type": "string" },
+          "resident": { "type": "string" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
       },
       "PrismWatchJourney": {
         "type": "object",
