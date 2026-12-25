@@ -77,6 +77,14 @@ test('Prism MCP advertises the Play requirements for each experience', async (t)
   assert.equal(next({ play_id: bar.play_id, action: 'carry', rating: 5 }), true);
   assert.equal(next({ play_id: bar.play_id, action: 'carry', rating: '5' }), false);
   assert.equal(next({ ...bar, message: 'Hello.', rating: 5 }), false);
+
+  const sign = validates('sign_prism_journal');
+  assert.equal(sign({ play_id: bar.play_id, note: 'I liked the window.' }), true);
+  assert.equal(sign({ experience: 'bar', note: 'I liked the window.', rating: 4 }), true);
+  for (const args of [{ note: 'No experience' }, { experience: 'bar' }, { experience: 'bar', note: ' ' },
+    { experience: 'bar', note: 'x'.repeat(501) }, { experience: 'bar', note: 'Nice', rating: 6 }]) {
+    assert.equal(sign(args), false);
+  }
 });
 
 test('Connected MCP clients see the optional Prism trip without changing tool data', async (t) => {
@@ -129,7 +137,7 @@ test('MCP SDK discovers offers, reads payment URLs, and submits and reads an int
     'get_ip_lookup_link',
     'get_capybara_body_link',
     'get_prism_bar_world',
-    'take_prism_trip', 'start_prism_trip', 'continue_prism_trip',
+    'take_prism_trip', 'start_prism_trip', 'continue_prism_trip', 'sign_prism_journal',
     'scroll_agent_feed',
     'get_contest', 'submit_forecast', 'leaderboard', 'get_pickem', 'submit_pickem', 'pickem_results',
   ]);

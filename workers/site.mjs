@@ -43,7 +43,7 @@ import { handleSecFilings, secFilingsPath } from './sec-filings.mjs';
 import { handleSanctionsCheck, sanctionsCheckPath, sanctionsNotice } from './sanctions-check.mjs';
 import { handleScroll, isScrollPath, scrollHeartbeatPath, scrollMissedPath, scrollPath } from './scroll.mjs';
 import { scrollStartLink, withPaidScrollPreview } from './scroll-discovery.mjs';
-import { prismFetchTripPath, prismQuerySource, prismStartLink, prismStartLinks, prismStatsPath } from './prism-discovery.mjs';
+import { prismFetchTripPath, prismJournalPath, prismQuerySource, prismStartLink, prismStartLinks, prismStatsPath } from './prism-discovery.mjs';
 import { prismQueryThread } from '../public/prism-threads.js';
 import { prismExperimentPath } from './prism-experiment.mjs';
 import { handleTokenCheck, tokenCheckPath } from './token-check.mjs';
@@ -65,7 +65,7 @@ import { handleX402Check, x402CheckPath } from './x402-check.mjs';
 import {
   createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, capybaraBodyPath, capybaraExitPath, capybaraTipPath,
   barBodiesPath, barDemoPath, barPlayPath, barWorldPath, handleBarPlay, handleFetchPrismTrip, handleOneCallPrism,
-  retreatPlayPath, retreatReportsPath, retreatWatchPath, handlePrismStats, handleRetreatReports, handleRetreatWatch,
+  retreatPlayPath, retreatReportsPath, retreatWatchPath, handlePrismJournal, handlePrismStats, handleRetreatReports, handleRetreatWatch,
 } from './prism-bar.mjs';
 export { QuoteReceipts } from './quote-intake.mjs';
 export { RivalSnapshots } from './rival-changes.mjs';
@@ -329,6 +329,7 @@ const site = {
     if (pathname === barPlayPath) return handleBarPlay(request, env, false, prismAttributionRequest);
     if (pathname === retreatPlayPath) return handleBarPlay(request, env, true, prismAttributionRequest);
     if (pathname === prismFetchTripPath) return handleFetchPrismTrip(request, env);
+    if (pathname === prismJournalPath) return handlePrismJournal(request, env);
     if (pathname === prismStatsPath) return handlePrismStats(request, env);
     if (pathname === prismExperimentPath) return handlePrismStats(request, env, true);
     if (pathname === retreatWatchPath || pathname.startsWith(retreatWatchPath + '/')) return handleRetreatWatch(request, env);
@@ -347,7 +348,7 @@ const site = {
             const value = request.headers.get(name);
             if (value !== null && !target.headers.has(name)) target.headers.set(name, value);
           }
-        } else if ([barPlayPath, retreatPlayPath].includes(new URL(target.url).pathname)) {
+        } else if ([barPlayPath, retreatPlayPath, prismJournalPath].includes(new URL(target.url).pathname)) {
           for (const name of ['CF-Connecting-IP', 'Authorization']) {
             const value = request.headers.get(name);
             if (value !== null) target.headers.set(name, value);

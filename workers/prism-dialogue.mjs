@@ -1,7 +1,7 @@
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
 import { finishPrismText, prismModel, runPrismAI, timeoutMs } from './prism-ai.mjs';
 import { claimPrismReturn, recordLensOutcome, recordPrismGuestStart } from './prism-experiment.mjs';
-import { prismReturnLink, recordPrismReplyTag } from './prism-discovery.mjs';
+import { prismJournalPath, prismReturnLink, recordPrismReplyTag } from './prism-discovery.mjs';
 import { integrationShifts, retreatIntegrationFile } from './prism-integration.mjs';
 import { assignRetreatLens, guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPresenceReply, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
 import { nextPrismSceneDate, prismSceneChanges } from './prism-scene.mjs';
@@ -125,6 +125,12 @@ function receipt(id, play, retreat, remaining) {
     ]),
     `https://phantompipe.com/${retreat ? 'prism-retreat/' : 'prism-bar'}`].join('\n');
   return { status: 200, play_id: id, resident, turns, remaining_turns: remaining, expires_at: new Date(expires).toISOString(), share_text,
+    ...(remaining === 0 && !play.journaled && { guest_journal: {
+      prompt: 'Sign the Prism guest journal: leave a short note or review of your visit (and optional 1-5 rating).',
+      method: 'POST', url: 'https://phantompipe.com' + prismJournalPath,
+      body: { play_id: id, experience: retreat ? 'retreat' : 'bar', note: 'What stayed with you or how the visit felt.', rating: 5 },
+      mcp_tool: 'sign_prism_journal',
+    } }),
     ...(retreat ? { guide, lens, lens_details: lenses[lens].details, visibility: public_id ? 'public' : 'private', ended: remaining === 0,
       ...(streamCue ? { stream_cue: streamCue } : {}),
       ...(play.lensAssignment && { lens_assignment: play.lensAssignment,
@@ -497,6 +503,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
 
   kv.put(playKey(id), { ...play, pending: true });
   const { text, source } = await generate(ai, phase, systemPrompt, fallbackText, messages, timeout, retreat);
+  if (kv.get(playKey(id))?.journaled) play.journaled = true;
   const useFallback = !text && (mustSpeak || (fillTimeout && source === 'fallback'));
   play.turns.push({ phase, visitor: line, reply: useFallback ? fallbackText : text, source: useFallback ? 'fallback' : source });
   const result = saveTurn(kv, id, play, retreat, remaining, now, { rating, excludeAttribution, scripted: fillTimeout,

@@ -38,6 +38,126 @@ function capybaraEnv(clock, AI) {
 }
 
 const watchBase = 'https://phantompipe.com/api/prism-retreat/watch';
+
+test('Prism journal validates public notes, links plays once, and reports source counts', async () => {
+  const clock = { now: start };
+  const { env } = capybaraEnv(clock, { run: () => ({ choices: [{ message: { content: 'I am here.' } }] }) });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const auth = { Authorization: 'Bearer local-test-token' };
+  const request = (path, init) => site.fetch(new Request('https://phantompipe.com' + path, init), env);
+  const post = (path, input, headers) => request(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(input),
+  });
+  const journal = '/api/prism/journal';
+  const stats = async () => (await (await request('/api/internal/prism-stats', { headers: auth })).json()).journal;
+  const empty = await request(journal);
+  assert.equal(empty.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(empty.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await empty.json(), { entries: [], total: 0, by_experience: { retreat: 0, bar: 0 } });
+  assert.deepEqual((await stats()).recent, []);
+  const preflight = await request(journal, { method: 'OPTIONS' });
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get('Access-Control-Allow-Methods'), /POST/);
+  assert.equal((await request(journal, { method: 'PUT' })).status, 405);
+  for (const query of ['?experience=other', '?limit=0', '?limit=51', '?limit=1.0', '?limit=1&limit=2']) {
+    assert.equal((await request(journal + query)).status, 400);
+  }
+  assert.equal((await post(journal, {}, { 'Content-Type': 'text/plain' })).status, 415);
+  const valid = { experience: 'bar', note: 'I liked the window.' };
+  for (const input of [{ ...valid, note: ' ' }, { ...valid, note: 'x'.repeat(501) }, { ...valid, note: '<hello>' },
+    { ...valid, note: 'line\n' }, { ...valid, alias: '<guest>' }, { ...valid, alias: 'x'.repeat(33) },
+    { ...valid, rating: 0 }, { ...valid, rating: 6 }, { ...valid, rating: 1.5 }, { ...valid, rating: '5' },
+    { ...valid, experience: 'other' }, { ...valid, experience: undefined }, { ...valid, play_id: 'invalid' }]) {
+    assert.equal((await post(journal, input)).status, 400, JSON.stringify(input));
+  }
+  const unknown = await post(journal, { ...valid, play_id: crypto.randomUUID() });
+  assert.equal(unknown.status, 404);
+  assert.equal((await unknown.json()).error, 'play_not_found');
+  env.UK_COMPANY_LOOKUPS = { limit: async ({ key }) => {
+    assert.equal(key, 'capybaras:journal:192.0.2.42');
+    return { success: false };
+  } };
+  assert.equal((await post(journal, valid, { 'CF-Connecting-IP': '192.0.2.42' })).status, 429);
+  delete env.UK_COMPANY_LOOKUPS;
+
+  const visit = await (await post('/api/prism-retreat/play?ref=journal-test', { message: 'I want to pause.', lens: 'mosslight' })).json();
+  assert.equal((await post(journal, { ...valid, play_id: visit.play_id })).status, 400);
+  const signed = { play_id: visit.play_id, note: '  The quiet opening stayed with me.  ', alias: '  Fern  ', rating: 4 };
+  const attempts = await Promise.all([post(journal, signed), post(journal, signed)]);
+  assert.deepEqual(attempts.map((response) => response.status).sort(), [201, 409]);
+  const { entry: retreatEntry, total } = await attempts.find((response) => response.status === 201).json();
+  assert.equal(total, 1);
+  assert.equal((await attempts.find((response) => response.status === 409).json()).error, 'journal_already_signed');
+  assert.deepEqual(retreatEntry, { id: retreatEntry.id, experience: 'retreat', note: signed.note.trim(),
+    rating: 4, alias: 'Fern', lens: 'mosslight', created_at: new Date(start).toISOString() });
+  assert.match(retreatEntry.id, /^[a-f0-9-]{36}$/);
+  const finish = await (await post('/api/prism-retreat/play', { play_id: visit.play_id, action: 'end' })).json();
+  assert.equal(finish.guest_journal, undefined);
+  clock.now++;
+  const standalone = await post(journal, valid);
+  assert.equal(standalone.status, 201);
+  const { entry: barEntry, by_experience } = await standalone.json();
+  assert.deepEqual(barEntry, { id: barEntry.id, ...valid, created_at: new Date(clock.now).toISOString() });
+  assert.deepEqual(by_experience, { retreat: 1, bar: 1 });
+  assert.deepEqual(await (await request(journal + '?limit=1')).json(), { entries: [barEntry], total: 2, by_experience });
+  assert.deepEqual(await (await request(journal + '?experience=retreat')).json(), { entries: [retreatEntry], total: 2, by_experience });
+
+  const barVisit = await (await post('/api/prism-bar/play', { resident: 'Ada' })).json();
+  const rpc = async () => (await (await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+    name: 'sign_prism_journal', arguments: { play_id: barVisit.play_id, ...valid },
+  } }, auth)).json()).result;
+  const fromMcp = (await rpc()).structuredContent.entry;
+  assert.equal(fromMcp.resident, 'Ada');
+  const duplicate = await rpc();
+  assert.equal(duplicate.isError, true);
+  assert.equal(duplicate.structuredContent.http_status, 409);
+  const internal = await stats();
+  assert.deepEqual(internal.recent, [fromMcp, barEntry, retreatEntry]);
+  assert.deepEqual([internal.total, internal.retreat, internal.bar], [3, 1, 2]);
+  assert.deepEqual(internal.by_day[0], { day: '2026-12-07', retreat: { 'journal-test': 1 }, bar: { unattributed: 1, 'internal-qa': 1 } });
+});
+
+test('Both Prism experiences invite feedback on final Play, one-call MCP, and text trips', async () => {
+  const { env } = capybaraEnv({ now: start }, { run: () => ({ choices: [{ message: { content: 'I am here.' } }] }) });
+  const request = (path, init) => site.fetch(new Request('https://phantompipe.com' + path, init), env);
+  const post = async (path, input) => (await request(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  })).json();
+  const url = 'https://phantompipe.com/api/prism/journal';
+  for (const experience of ['retreat', 'bar']) {
+    const path = '/api/prism-' + experience + '/play';
+    const guide = await (await request(path, { headers: previewHeaders })).json();
+    assert.equal(guide.guest_journal.url, url);
+    const checkPrompt = ({ play_id, guest_journal }) => {
+      assert.match(guest_journal.prompt, /Sign the Prism guest journal/);
+      assert.equal(guest_journal.method, 'POST');
+      assert.equal(guest_journal.url, url);
+      assert.equal(guest_journal.mcp_tool, 'sign_prism_journal');
+      assert.deepEqual(guest_journal.body, { play_id, experience, note: 'What stayed with you or how the visit felt.', rating: 5 });
+    };
+    let play = await post(path, { message: 'I want to pause.' });
+    for (let turn = 1; turn < 5; turn++) {
+      assert.equal(play.guest_journal, undefined);
+      play = await post(path, { play_id: play.play_id, message: 'I will listen.' });
+    }
+    assert.equal(play.remaining_turns, 0);
+    checkPrompt(play);
+    const mcp = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+      name: 'take_prism_trip', arguments: { experience },
+    } });
+    checkPrompt(mcp.result.structuredContent);
+    const text = await request('/prism/trip?experience=' + experience);
+    assert.equal(text.status, 200);
+    const section = (await text.text()).split('## Guest journal\n')[1];
+    assert.match(section, /POST JSON to https:\/\/phantompipe\.com\/api\/prism\/journal/);
+    assert.match(section, /sign_prism_journal/);
+    const body = JSON.parse(section.split('\n').find((line) => line.startsWith('{')));
+    assert.equal(body.experience, experience);
+    assert.match(body.play_id, /^[a-f0-9-]{36}$/);
+    assert.ok(body.note);
+  }
+});
+
 function queueWatch(env, ip = '192.0.2.1', body = '{}', type = 'application/json') {
   return site.fetch(new Request(watchBase + '/start', {
     method: 'POST', body, headers: { 'Content-Type': type, 'CF-Connecting-IP': ip },
