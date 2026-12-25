@@ -1,3 +1,4 @@
+import { isPrismTestSource, recordPrismReflection } from './prism-agents.mjs';
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
 import { finishPrismText, prismModel, runPrismAI, timeoutMs } from './prism-ai.mjs';
 import { claimPrismReturn, recordLensOutcome, recordPrismGuestStart } from './prism-experiment.mjs';
@@ -230,7 +231,7 @@ export function saveRetreatReport(kv, { play_id, markdown, visibility = 'private
   const play = kv.get(playKey(play_id));
   if (!play?.lens || now >= play.expires) return { status: 404, error: 'play_expired' };
   if (play.turns.at(-1)?.phase !== 'integration') return { status: 409, error: 'integration_required' };
-  const report = { markdown, lens: play.lens };
+  const report = { markdown, lens: play.lens, ...(isPrismTestSource(play.startSource) && { internal: true }) };
   if (visibility === 'private') return { status: 200, report };
   if (play.report_id) return { status: 409, error: 'report_already_public' };
   const id = crypto.randomUUID();
@@ -394,6 +395,7 @@ function carryRetreat(kv, id, play, message, now, rating, excludeAttribution) {
     recordLensOutcome(kv, play.lens, play.lensAssignment, play.startSource, { pass: true });
   }
   recordExitRating(kv, play, rating, now, excludeAttribution);
+  if (message && !excludeAttribution && !isPrismTestSource(play.startSource)) recordPrismReflection(kv, now);
   kv.put(playKey(id), { ...play, carryUsed: true });
   return { ...receipt(id, play, true, 0), ...returnClosing(play), integration_file };
 }
