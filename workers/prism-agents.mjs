@@ -63,10 +63,11 @@ function outsideRatings(kv) {
 function publishedReports(kv) {
   const published = new Map((kv.get(reportPrefix + 'index') ?? []).map(({ id, published_at }) => [id, published_at]));
   return [...kv.list({ prefix: reportPrefix })]
-    .filter(([key, report]) => key !== reportPrefix + 'index' && !report.internal)
-    .map(([key, { lens, markdown, published_at }]) => {
+    .filter(([key, report]) => key !== reportPrefix + 'index' && report.internal !== true)
+    .map(([key, { lens, markdown, published_at, internal }]) => {
       const id = key.slice(reportPrefix.length);
-      return { id, lens, published_at: published_at ?? published.get(id) ?? null, markdown };
+      return { id, lens, published_at: published_at ?? published.get(id) ?? null,
+        origin: internal === false ? 'outside' : 'unverified', markdown };
     });
 }
 
@@ -85,7 +86,12 @@ export function prismAgentStats(kv, now) {
     outside_feedback: {
       ratings: { ...outsideRatings(kv), scope: 'Retreat only, all time, excluding internal-qa and smoke/qa/test sources.' },
       reflections: { count: kv.get(reflectionKey) ?? 0, since, note: 'Private carry messages are counted; their text is not retained.' },
-      published_reports: { count: reports.length, note: 'Public Retreat reports. Publisher identity is not recorded.', reports },
+      published_reports: {
+        count: reports.filter(({ origin }) => origin === 'outside').length,
+        unverified_origin_count: reports.filter(({ origin }) => origin === 'unverified').length,
+        note: 'Public Retreat reports. Publisher identity is not recorded; unverified ones predate origin tracking and may be our own tests.',
+        reports,
+      },
     },
   };
 }

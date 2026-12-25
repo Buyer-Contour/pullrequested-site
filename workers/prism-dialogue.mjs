@@ -231,7 +231,7 @@ export function saveRetreatReport(kv, { play_id, markdown, visibility = 'private
   const play = kv.get(playKey(play_id));
   if (!play?.lens || now >= play.expires) return { status: 404, error: 'play_expired' };
   if (play.turns.at(-1)?.phase !== 'integration') return { status: 409, error: 'integration_required' };
-  const report = { markdown, lens: play.lens, ...(isPrismTestSource(play.startSource) && { internal: true }) };
+  const report = { markdown, lens: play.lens, internal: isPrismTestSource(play.startSource) };
   if (visibility === 'private') return { status: 200, report };
   if (play.report_id) return { status: 409, error: 'report_already_public' };
   const id = crypto.randomUUID();
