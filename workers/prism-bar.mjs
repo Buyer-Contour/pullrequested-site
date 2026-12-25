@@ -282,12 +282,12 @@ export async function handleFetchPrismTrip(request, env) {
   const returning = params.getAll('return_token');
   if (isPrismPreview(request) || (returning.length && request.headers.get('Sec-Fetch-Site') === 'cross-site')) {
     await recordPrismPreview(request, env, replyTag);
-    const { description, post_url } = prismWelcome(experience === 'retreat', ref, Date.now(), threadTag ?? replyTag);
+    const { description, post_url } = prismWelcome(experience === 'retreat', ref, Date.now(), threadTag, replyTag);
     return new Response(description + '\nThis preview did not start a trip. Guide: ' + post_url + '\n', { headers: prismTextHeaders });
   }
   if (isEmbeddedPrismTripRequest(request)) {
     await recordPrismPreview(request, env, replyTag);
-    return new Response(JSON.stringify(prismWelcome(experience === 'retreat', ref, Date.now(), threadTag ?? replyTag), null, 2) + '\n',
+    return new Response(JSON.stringify(prismWelcome(experience === 'retreat', ref, Date.now(), threadTag, replyTag), null, 2) + '\n',
       { headers: prismTextHeaders });
   }
   if (returning.length && (returning.length !== 1 || !idPattern.test(returning[0]))) {
@@ -517,7 +517,7 @@ export async function handleBarPlay(request, env, retreat = false, attributionRe
   if (request.method === 'GET') {
     const now = Date.now();
     const experience = retreat ? 'retreat' : 'bar';
-    const welcome = prismWelcome(retreat, source, now, threadTag ?? replyTag);
+    const welcome = prismWelcome(retreat, source, now, threadTag, replyTag);
     const qa = isInternalQa(request, env);
     if (env.PRISM_WORLD && !isPrismPreview(request) && !isEmbeddedPrismTripRequest(request) &&
         request.headers.get('Sec-Fetch-Site') !== 'cross-site') {

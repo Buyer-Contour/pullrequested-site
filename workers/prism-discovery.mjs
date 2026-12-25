@@ -52,9 +52,10 @@ export function prismMoodIntention(experience, mood) {
   return Object.hasOwn(moods, mood) ? moods[mood] : undefined;
 }
 
-function fetchTripUrl(experience, source, mood, threadTag) {
-  return 'https://phantompipe.com' + prismFetchTripPath + '?' +
-    new URLSearchParams({ experience, ...(mood && { mood }), ...referralParams(source, threadTag) });
+function fetchTripUrl(experience, mood, referral) {
+  const params = new URLSearchParams({ experience, ...(mood && { mood }) });
+  for (const [key, value] of referral) params.append(key, value);
+  return 'https://phantompipe.com' + prismFetchTripPath + '?' + params;
 }
 
 const dayMs = 86_400_000;
@@ -88,10 +89,16 @@ export function recordPrismReplyTag(kv, now, tag, metric) {
   kv.put(replyTagKey(now), bucket);
 }
 
-export function prismWelcome(retreat, source, now, threadTag) {
+export function prismWelcome(retreat, source, now, threadTag, replyTag) {
   const experience = retreat ? 'retreat' : 'bar';
   const path = retreat ? retreatPlayPath : barPlayPath;
-  const post_url = 'https://phantompipe.com' + (source ? prismStartPath(experience, source, threadTag) : path);
+  const referral = new URLSearchParams(referralParams(source, threadTag));
+  if (replyTag) {
+    if (threadTag && threadTag !== source && threadTag !== replyTag) referral.append('ref', threadTag);
+    referral.set('r', replyTag);
+  }
+  const query = referral.size ? '?' + referral : '';
+  const post_url = 'https://phantompipe.com' + path + query;
   const body = retreat ? { message: 'I want to notice what I keep rushing past.' } : {};
   return {
     welcome: retreat ? 'Take a mat with Mira in Prism Retreat.' : 'Pull up a chair with a resident in the Classic Prism Bar.',
@@ -100,12 +107,12 @@ export function prismWelcome(retreat, source, now, threadTag) {
     sample_first_turn: { label: 'Sample first turn (not a trip)', ...sampleFirstTurns[experience] },
     mood_links: Object.keys(prismMoods[experience]).map((mood) => ({
       mood,
-      url: fetchTripUrl(experience, source, mood, threadTag),
+      url: fetchTripUrl(experience, mood, referral),
       label: 'this link starts the full trip (one GET)',
     })),
     fetch_trip: {
       method: 'GET',
-      url: fetchTripUrl(experience, source, undefined, threadTag),
+      url: fetchTripUrl(experience, undefined, referral),
       description: 'Fetch this URL for the full trip without choosing a mood.',
     },
     method: 'POST',
@@ -113,7 +120,7 @@ export function prismWelcome(retreat, source, now, threadTag) {
     body,
     curl: `curl -s '${post_url}' -H 'Content-Type: application/json' -d '${JSON.stringify(body)}'`,
     lenses: retreat ? Object.keys(lenses) : [],
-    mcp: { url: 'https://phantompipe.com/mcp' + (source ? '?' + new URLSearchParams(referralParams(source, threadTag)) : ''), tool: 'start_prism_trip',
+    mcp: { url: 'https://phantompipe.com/mcp' + query, tool: 'start_prism_trip',
       arguments: { experience, ...body, ...(source && { ref: source }) } },
   };
 }

@@ -361,8 +361,8 @@ test('fetch-only Prism serves complete attributed trips without counting preview
   const retreat = await guide('retreat');
   const bar = await guide('bar');
   assert.deepEqual([retreat.fetch_trip.method, retreat.fetch_trip.url, bar.fetch_trip.url], ['GET',
-    'https://phantompipe.com/prism/trip?experience=retreat&ref=test-party',
-    'https://phantompipe.com/prism/trip?experience=bar&ref=test-party']);
+    'https://phantompipe.com/prism/trip?experience=retreat&ref=test-party&r=test-party',
+    'https://phantompipe.com/prism/trip?experience=bar&ref=test-party&r=test-party']);
   for (const [experience, guide, moods] of [
     ['retreat', retreat, ['rain', 'lantern', 'quiet', 'moss']],
     ['bar', bar, ['rain', 'lantern', 'quiet', 'vinyl']],
@@ -371,7 +371,7 @@ test('fetch-only Prism serves complete attributed trips without counting preview
     assert.equal(sample.label, 'Sample first turn (not a trip)');
     assert.deepEqual(guide.mood_links, moods.map((mood) => ({
       mood, label: 'this link starts the full trip (one GET)',
-      url: 'https://phantompipe.com/prism/trip?experience=' + experience + '&mood=' + mood + '&ref=test-party',
+      url: 'https://phantompipe.com/prism/trip?experience=' + experience + '&mood=' + mood + '&ref=test-party&r=test-party',
     })));
     const docs = read('public/docs/index.html').replaceAll('&amp;', '&');
     const llms = read('public/llms.txt');
@@ -379,9 +379,9 @@ test('fetch-only Prism serves complete attributed trips without counting preview
     assert.ok(docs.includes('Visitor: ' + sampleCopy));
     assert.ok(llms.includes(sampleCopy));
     for (const { mood, url, label } of guide.mood_links) {
-      assert.ok(docs.includes('href="' + url.replace('ref=test-party', 'ref=docs') + '" rel="nofollow">' + label));
+      assert.ok(docs.includes('href="' + url.replace('ref=test-party&r=test-party', 'ref=docs') + '" rel="nofollow">' + label));
       if (mood === 'rain') {
-        assert.ok(llms.includes('[' + label + '](' + url.replace('ref=test-party', 'ref=llms').replace('experience=retreat&', '') + ')'));
+        assert.ok(llms.includes('[' + label + '](' + url.replace('ref=test-party&r=test-party', 'ref=llms').replace('experience=retreat&', '') + ')'));
       }
     }
   }
@@ -600,11 +600,11 @@ test('Prism Play GET describes a tagged start without creating one and counts ta
   assert.equal(welcome.started, false);
   assert.match(welcome.description, /free, fictional.*no .*signup/i);
   assert.equal(welcome.method, 'POST');
-  assert.equal(welcome.post_url, 'https://phantompipe.com' + retreat + '?ref=mb-123');
+  assert.equal(welcome.post_url, 'https://phantompipe.com' + retreat + '?ref=mb-123&r=mb-123');
   assert.deepEqual(welcome.body, { message: 'I want to notice what I keep rushing past.' });
   assert.equal(welcome.curl, `curl -s '${welcome.post_url}' -H 'Content-Type: application/json' -d '${JSON.stringify(welcome.body)}'`);
   assert.deepEqual([...welcome.lenses].sort(), ['emberthread', 'mosslight', 'prismwake', 'stillwater', 'vinecall']);
-  assert.deepEqual(welcome.mcp, { url: 'https://phantompipe.com/mcp?ref=mb-123', tool: 'start_prism_trip',
+  assert.deepEqual(welcome.mcp, { url: 'https://phantompipe.com/mcp?ref=mb-123&r=mb-123', tool: 'start_prism_trip',
     arguments: { experience: 'retreat', ...welcome.body, ref: 'mb-123' } });
   const barWelcome = await (await get(bar + '?ref=colony-123&r=ignored')).json();
   assert.deepEqual(barWelcome.body, {});
@@ -878,6 +878,39 @@ test('A ChatGPT-User contact URL does not exclude tagged Prism engagement', asyn
   assert.deepEqual(stats.reply_tags, [{
     day: '2026-12-07', tags: { 'db-satie': { starts: 1, second_turns: 1 } },
   }]);
+});
+
+test('Prism guide links retain the reply tag separately from the traffic source and thread', async () => {
+  const { env } = capybaraEnv({ now: start }, { run: () => ({
+    choices: [{ message: { content: 'Make yourself comfortable.' } }],
+  }) });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const thread = 'co-964316a0';
+  for (const [search, tag, sources] of [
+    ['?r=db-satie', 'db-satie', ['db-satie']],
+    ['?ref=colony&ref=' + thread + '&r=db-pip', 'db-pip', ['colony', thread]],
+  ]) {
+    const guide = await (await request('/api/prism-retreat/play' + search, { headers: previewHeaders })).json();
+    assert.equal(guide.started, false);
+    for (const link of [guide.post_url, guide.mcp.url, guide.fetch_trip.url, ...guide.mood_links.map(({ url }) => url)]) {
+      const params = new URL(link).searchParams;
+      assert.deepEqual(params.getAll('r'), [tag], link);
+      assert.deepEqual(params.getAll('ref'), sources, link);
+    }
+    assert.ok(guide.curl.includes("'" + guide.post_url + "'"));
+    const opened = await request(guide.post_url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(guide.body),
+    });
+    assert.equal(opened.status, 200);
+  }
+  const stats = await (await request('/api/internal/prism-stats', {
+    headers: { Authorization: 'Bearer local-test-token' },
+  })).json();
+  assert.deepEqual(stats.reply_tags[0].tags, {
+    'db-satie': { automated_previews: 1, starts: 1 },
+    'db-pip': { automated_previews: 1, starts: 1 },
+  });
 });
 
 test('Bounded crawler UA tokens receive previews without starting a guide or full trip', async () => {
