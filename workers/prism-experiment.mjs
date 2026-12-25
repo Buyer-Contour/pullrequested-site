@@ -1,5 +1,5 @@
 import { lenses, retreatArms } from './prism-retreat.mjs';
-import { recordPrismTraffic } from './prism-discovery.mjs';
+import { recordPrismReplyTag, recordPrismTraffic } from './prism-discovery.mjs';
 
 export const prismExperimentPath = '/api/internal/prism-lens-stats';
 const statsKey = 'prism-lens:stats';
@@ -59,11 +59,12 @@ export function claimPrismReturn(kv, now, experience, source, token) {
   return previous;
 }
 
-export function recordPrismGuestStart(kv, now, experience, lens, mode, source, returnToken, claim) {
+export function recordPrismGuestStart(kv, now, experience, lens, mode, source, returnToken, claim, replyTag, excludeAttribution) {
   const previous = claim ?? (returnToken === undefined ? undefined : claimPrismReturn(kv, now, experience, source, returnToken));
   if (previous) {
     if (previous.lens) recordLensOutcome(kv, previous.lens, previous.mode, previous.source, { returned: true });
     recordPrismTraffic(kv, now, experience, previous.source ?? 'unattributed', 'returns');
+    if (!excludeAttribution) recordPrismReplyTag(kv, now, previous.replyTag, 'returns');
   }
   if (lens) recordLensOutcome(kv, lens, mode, source, { starts: 1 });
   const day = Math.floor(now / dayMs);
@@ -71,7 +72,8 @@ export function recordPrismGuestStart(kv, now, experience, lens, mode, source, r
   const bucket = kv.get(key);
   const tokens = bucket?.day === day ? bucket.tokens : {};
   const token = crypto.randomUUID();
-  tokens[token] = { ...(lens && { lens, mode }), ...(source !== undefined && { source }), expires: now + 7 * dayMs };
+  tokens[token] = { ...(lens && { lens, mode }), ...(source !== undefined && { source }),
+    ...(replyTag && { replyTag }), expires: now + 7 * dayMs };
   kv.put(key, { day, tokens });
   return token;
 }

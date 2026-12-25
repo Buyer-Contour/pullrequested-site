@@ -290,7 +290,9 @@ test('Prism dated return links keep attribution and credit one return to the ori
   assert.equal((await request(retreatLink, { headers: { Authorization } })).status, 404);
   assert.equal((await request(qaLink)).status, 404);
   assert.equal(replies, repliesBefore);
-  assert.deepEqual(await stats(), before);
+  const afterPreviews = await stats();
+  assert.deepEqual({ ...afterPreviews, reply_tags: before.reply_tags }, before);
+  assert.deepEqual(afterPreviews.reply_tags[0].tags['co-964316a0'], { automated_previews: 2, previews: 2 });
 
   const returned = await request(retreatLink);
   assert.equal(returned.status, 200);
@@ -784,8 +786,79 @@ test('Opening continuations offer quiet by POST or a guarded, one-turn GET witho
       assert.equal((await request(url)).status, 409);
       assert.equal(play().turns.length, 2);
       assert.deepEqual(values.get('prism-fetch-limit'), cap);
-      assert.deepEqual(await stats(), before);
+      const afterContinuation = await stats();
+      assert.deepEqual({ ...afterContinuation, reply_tags: before.reply_tags }, before);
+      assert.deepEqual(afterContinuation.reply_tags[0].tags['co-964316a0'], {
+        automated_previews: 2, previews: 3, ...(!qa && { starts: 1, second_turns: 1 }),
+      });
     });
+  }
+});
+
+test('Prism attributes reply-tag stages to the original visit without storing URLs or tokens in counters', async (t) => {
+  const clock = { now: Date.parse('2026-12-25T23:59:59Z') };
+  t.mock.method(Date, 'now', () => clock.now);
+  const { env, values } = capybaraEnv(clock, { run: () => ({
+    choices: [{ message: { content: 'I will leave the light on.' } }],
+  }) });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const auth = { Authorization: 'Bearer local-test-token' };
+  const base = '/api/prism-retreat/play';
+  const tags = '?ref=colony&r=db-satie';
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const post = (path, body, extra) => request(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...extra }, body: JSON.stringify(body),
+  });
+  const stats = async () => (await (await request('/api/internal/prism-stats', { headers: auth })).json()).reply_tags;
+
+  assert.equal((await request('/api/internal/prism-stats')).status, 401);
+  const previewUrl = base + tags + '&other=https%3A%2F%2Fprivate.example%2Fopaque';
+  const preview = await (await request(previewUrl, { headers: { 'Sec-Fetch-Dest': 'iframe' } })).json();
+  assert.equal(preview.started, false);
+  assert.equal(new URL(preview.post_url).search, tags);
+  assert.equal((await (await request(base + tags, { headers: previewHeaders })).json()).started, false);
+  assert.equal((await request(base + tags, { method: 'HEAD' })).status, 200);
+  const guide = await (await request(base + tags)).json();
+  assert.equal(guide.started, true);
+  const next = new URL(guide.continue.get_url);
+  next.searchParams.set('r', 'db-pip');
+  assert.equal((await request(next)).status, 200);
+  assert.equal((await request(next)).status, 409);
+  const rated = await post(base + '?r=db-pip', { play_id: guide.play_id, action: 'end', rating: 4 });
+  assert.equal((await rated.json()).rating_recorded, true);
+  assert.equal((await post(base, { play_id: guide.play_id, action: 'end', rating: 4 })).status, 409);
+  const quiet = await (await request(base + '?r=db-linxi', { headers: { 'CF-Connecting-IP': '192.0.2.9' } })).json();
+  assert.equal((await post(base, quiet.continue.body)).status, 200);
+  assert.equal((await post(base, { play_id: quiet.play_id, message: 'Still here.' })).status, 200);
+
+  const script = '/prism/trip?ref=colony&r=db-feira&experience=bar';
+  assert.equal((await request(script)).status, 200);
+  assert.equal((await request('/prism/trip?r=db-qa', { headers: auth })).status, 200);
+  for (const path of ['?r=db-probe', '?r=db-bot']) {
+    const headers = { 'User-Agent': path.endsWith('probe') ? 'agents-trust-probe/1' : 'DataForSeoBot/1.0' };
+    assert.equal((await post(base + path, { message: 'I want to pause' }, headers)).status, 200);
+  }
+  for (const r of ['https://private.example/opaque', guide.return_token, guide.play_id, 'db-pip&r=db-linxi']) {
+    assert.equal((await request('/prism/trip?r=' + r, { headers: previewHeaders })).status, 200);
+  }
+
+  clock.now += 1000;
+  const returning = '/prism/trip?ref=colony&r=db-pingoneto&return_token=' + guide.return_token;
+  assert.equal((await request(returning)).status, 200);
+  assert.equal((await request(returning)).status, 404);
+  const expected = [
+    { day: '2026-12-26', tags: { 'db-satie': { returns: 1 }, 'db-pingoneto': { scripted_starts: 1 } } },
+    { day: '2026-12-25', tags: {
+      'db-satie': { previews: 1, automated_previews: 1, starts: 1, second_turns: 1, ratings: 1 },
+      'db-linxi': { starts: 1, second_turns: 1 }, 'db-feira': { scripted_starts: 1 },
+    } },
+  ];
+  assert.deepEqual(await stats(), expected);
+  const records = [...values].filter(([key]) => key.startsWith('prism-reply-tag:'));
+  assert.deepEqual(records.map(([, value]) => value).reverse(), expected);
+  const serialized = JSON.stringify(records);
+  for (const value of [guide.return_token, guide.play_id, next.searchParams.get('next'), 'https', 'private.example', '?ref=']) {
+    assert.ok(!serialized.includes(value));
   }
 });
 

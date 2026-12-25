@@ -217,7 +217,7 @@ const site = {
   async scheduled(_event, env) {
     await Promise.all([saveRouteHealth(env), resolveContests(env), refreshFundedJobs(env)]);
   },
-  async fetch(request, env, ctx) {
+  async fetch(request, env, ctx, prismAttributionRequest) {
     const url = new URL(request.url);
     if (url.hostname === 'www.phantompipe.com') {
       url.protocol = 'https:';
@@ -249,13 +249,13 @@ const site = {
       if (tag) requestReferralTags.set(normalized, tag);
       request = normalized;
     }
-    const response = site.route(request, env, ctx, url, tag);
+    const response = site.route(request, env, ctx, url, tag, prismAttributionRequest);
     if (!pathname.startsWith('/api/mpp/')) return response;
     const result = await response;
     const previewed = isPaidRouteSample(request) ? result : await withPaidScrollPreview(result, env);
     return paymentCors ? withPaymentCors(previewed) : previewed;
   },
-  async route(request, env, ctx, url, tag) {
+  async route(request, env, ctx, url, tag, prismAttributionRequest) {
     const { pathname } = url;
     if (pathname === contestPayoutPath) return ledgerTokenError(request, env) ?? readContestPayouts(request, env);
     if (pathname === contestHouseEntryPath) return ledgerTokenError(request, env) ?? submitContestHouseEntry(request, env);
@@ -326,8 +326,8 @@ const site = {
     if (pathname === capybaraTipPath) return capybaras.tip(request, env, ctx);
     if (pathname === barWorldPath) return handleBarWorld(request, env);
     if (pathname === barDemoPath) return handleBarDemo(request, env);
-    if (pathname === barPlayPath) return handleBarPlay(request, env);
-    if (pathname === retreatPlayPath) return handleBarPlay(request, env, true);
+    if (pathname === barPlayPath) return handleBarPlay(request, env, false, prismAttributionRequest);
+    if (pathname === retreatPlayPath) return handleBarPlay(request, env, true, prismAttributionRequest);
     if (pathname === prismFetchTripPath) return handleFetchPrismTrip(request, env);
     if (pathname === prismStatsPath) return handlePrismStats(request, env);
     if (pathname === prismExperimentPath) return handlePrismStats(request, env, true);
@@ -356,7 +356,7 @@ const site = {
           const ip = request.headers.get('CF-Connecting-IP');
           if (ip) target.headers.set('CF-Connecting-IP', ip);
         }
-        return site.fetch(target, env);
+        return site.fetch(target, env, undefined, request);
       }, (input) => handleOneCallPrism(request, env, input));
       const headers = new Headers(response.headers);
       headers.append('Link', scrollStartLink('mcp'));
