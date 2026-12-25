@@ -862,6 +862,24 @@ test('Prism attributes reply-tag stages to the original visit without storing UR
   }
 });
 
+test('A ChatGPT-User contact URL does not exclude tagged Prism engagement', async () => {
+  const { env } = capybaraEnv({ now: start }, { run: () => ({
+    choices: [{ message: { content: 'Make yourself comfortable.' } }],
+  }) });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const headers = { 'User-Agent': 'Mozilla/5.0 (compatible; ChatGPT-User/1.0; +https://openai.com/bot)' };
+  const guide = await (await request('/api/prism-retreat/play?ref=colony&r=db-satie', { headers })).json();
+  assert.equal(guide.started, true);
+  assert.equal((await request(guide.continue.get_url, { headers })).status, 200);
+  const stats = await (await request('/api/internal/prism-stats', {
+    headers: { Authorization: 'Bearer local-test-token' },
+  })).json();
+  assert.deepEqual(stats.reply_tags, [{
+    day: '2026-12-07', tags: { 'db-satie': { starts: 1, second_turns: 1 } },
+  }]);
+});
+
 test('Bounded crawler UA tokens receive previews without starting a guide or full trip', async () => {
   let modelCalls = 0;
   const { env, values } = capybaraEnv({ now: start }, { run: () => { modelCalls++; } });

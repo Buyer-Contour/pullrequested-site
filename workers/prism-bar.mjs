@@ -171,7 +171,8 @@ const isPrismPreview = (request) => {
 };
 const isInternalQa = (request, env) => request.headers.has('Authorization') && !ledgerTokenError(request, env);
 const isAutomatedAttribution = (request) => isPrismPreview(request) ||
-  /(?:^|[^a-z0-9])(?:[a-z0-9]*bot|grader|x402-observer)(?=$|[^a-z0-9])/i.test(request.headers.get('User-Agent') ?? '');
+  /(?:^|[^a-z0-9])(?:[a-z0-9]*bot|grader|x402-observer)(?=$|[^a-z0-9])/i
+    .test((request.headers.get('User-Agent') ?? '').replace(/https?:\/\/[^\s;)]+/gi, ''));
 const excludePrismAttribution = (request, env) => isInternalQa(request, env) || isAutomatedAttribution(request);
 
 async function recordPrismPreview(request, env, tag, experience, source) {
