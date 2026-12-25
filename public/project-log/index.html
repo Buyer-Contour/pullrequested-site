@@ -35,11 +35,12 @@
 
     <aside aria-labelledby="payment-counts">
       <h2 id="payment-counts">Payments so far (as of <time datetime="2026-12-24T23:59:59Z">Dec 24, 2026 UTC</time>)</h2>
-      <p>Seven-day snapshot for Dec 18–24 UTC, including the overnight audit. These are not all-time totals.</p>
+      <p>Cumulative counts since <time datetime="2026-12-17">Dec 17, 2026</time> through <time datetime="2026-12-24">Dec 24, 2026</time> UTC.</p>
+      <!-- Add only newly covered days to these totals; classified ledger call details expire. -->
       <ul>
         <li><strong>Buyer payments: 1.</strong> The <a href="#first-outside-payment">accepted finding</a> was paid directly: 0.18 USDC on Base, not an API call.</li>
         <li><strong>Auditor, grader, and other test calls: 16.</strong> Includes the Settled retest, canaries, documentation examples, and route sweeps.</li>
-        <li><strong>Our own test calls: 15.</strong> Calls the ledger attributes to internal payers.</li>
+        <li><strong>Our own test calls: 18.</strong> Calls the ledger attributes to internal payers.</li>
       </ul>
       <p class="project-log-scope">Unverified outside calls count as non-buyer traffic in the second line, not as revenue.</p>
     </aside>
