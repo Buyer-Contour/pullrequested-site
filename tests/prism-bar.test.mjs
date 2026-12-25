@@ -12,6 +12,7 @@ import {
   PrismWorld, createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, hashToken, capybaraBodyDiscovery, capybaraBodyPath, capybaraBodyPrice,
   capybaraExitPath, capybaraExitPrice, capybaraTipDiscovery, capybaraTipPath,
 } from '../workers/prism-bar.mjs';
+import { prismAgentStats, recordPrismAgent } from '../workers/prism-agents.mjs';
 import site from '../workers/site.mjs';
 
 const start = Date.parse('2026-12-07T22:00:00Z');
@@ -2981,4 +2982,16 @@ test('prism-stats counts distinct outside agents and outside feedback', async (t
   assert.equal(feedback.published_reports.unverified_origin_count, 1);
   assert.deepEqual(feedback.published_reports.reports.map(({ origin, markdown }) => [origin, markdown]).sort(),
     [['outside', '# Outside report'], ['unverified', '# Older report']]);
+});
+
+test('a trip finishing after a newer day does not recount that day', async () => {
+  const values = new Map();
+  const kv = { get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)),
+    list: () => [] };
+  const before = Date.parse('2026-12-07T23:59:59Z'), after = before + 2000;
+  for (const now of [after, before, after, before]) await recordPrismAgent(kv, now, 'bar', '192.0.2.1');
+  const { all_time, days } = prismAgentStats(kv, after).distinct_agents;
+  assert.deepEqual(all_time, { retreat: 0, bar: 1, either: 1 });
+  assert.deepEqual(days.slice(0, 2), [{ day: '2026-12-08', retreat: 0, bar: 1, either: 1 },
+    { day: '2026-12-07', retreat: 0, bar: 1, either: 1 }]);
 });

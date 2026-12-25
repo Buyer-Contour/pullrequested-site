@@ -28,16 +28,17 @@ export async function recordPrismAgent(kv, now, experience, ip) {
   const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
   const day = dayOf(now);
   const seen = kv.get(agentKey(hash)) ?? {};
-  if (seen[experience] === day) return;
+  const days = seen[experience] ?? [];
+  if (days.includes(day)) return;
   const total = kv.get(totalKey) ?? emptyCounts();
   const today = kv.get(dayKey(day)) ?? emptyCounts();
   if (!seen[experience]) total[experience]++;
   if (!seen.retreat && !seen.bar) total.either++;
   today[experience]++;
-  if (seen.retreat !== day && seen.bar !== day) today.either++;
+  if (!seen.retreat?.includes(day) && !seen.bar?.includes(day)) today.either++;
   kv.put(totalKey, total);
   kv.put(dayKey(day), today);
-  kv.put(agentKey(hash), { ...seen, [experience]: day });
+  kv.put(agentKey(hash), { ...seen, [experience]: [...days, day].sort().slice(-2) });
 }
 
 export function recordPrismReflection(kv, now) {
