@@ -2958,6 +2958,8 @@ test('prism-stats counts distinct outside agents and outside feedback', async (t
   for (const [play_id, markdown] of [[trip.play_id, '# Outside report'], [qa.play_id, '# QA report']]) {
     assert.equal((await post('/api/prism-retreat/reports', { play_id, markdown, visibility: 'public' }, '192.0.2.1')).status, 201);
   }
+  const publishedAt = new Date(clock.now).toISOString();
+  values.delete('prism-retreat-report:index');
   values.set('prism-retreat-report:legacy', { markdown: '# Older report', lens: 'mosslight' });
   for (const [ip, ua] of [['192.0.2.9', 'prism-smoke/1'], ['192.0.2.10', 'Googlebot/2.1']]) {
     const headers = { 'User-Agent': ua };
@@ -2975,6 +2977,7 @@ test('prism-stats counts distinct outside agents and outside feedback', async (t
   assert.equal(feedback.ratings.count, 1);
   assert.equal(feedback.reflections.count, 1);
   assert.equal(feedback.published_reports.count, 1);
+  assert.equal(feedback.published_reports.reports.find(({ origin }) => origin === 'outside').published_at, publishedAt);
   assert.equal(feedback.published_reports.unverified_origin_count, 1);
   assert.deepEqual(feedback.published_reports.reports.map(({ origin, markdown }) => [origin, markdown]).sort(),
     [['outside', '# Outside report'], ['unverified', '# Older report']]);

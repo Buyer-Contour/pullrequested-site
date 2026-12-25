@@ -236,7 +236,7 @@ export function saveRetreatReport(kv, { play_id, markdown, visibility = 'private
   if (play.report_id) return { status: 409, error: 'report_already_public' };
   const id = crypto.randomUUID();
   const published_at = new Date(now).toISOString();
-  kv.put(reportKey(id), report);
+  kv.put(reportKey(id), { ...report, published_at });
   kv.put(reportIndexKey, [{ id, lens: report.lens, published_at }, ...(kv.get(reportIndexKey) ?? [])].slice(0, 20));
   kv.put(playKey(play_id), { ...play, report_id: id });
   return { status: 201, report, id };
