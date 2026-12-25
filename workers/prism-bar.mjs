@@ -633,7 +633,7 @@ export async function handlePrismJournal(request, env) {
   try {
     if (!await permitted(request, env, 'journal')) return fail('rate_limited', 429);
     let input;
-    try { input = await readInput(request, ['play_id', 'experience', 'note', 'rating', 'alias'], 4096, params, 'rating'); }
+    try { input = await readInput(request, ['play_id', 'experience', 'note', 'rating', 'alias'], 8192, params, 'rating'); }
     catch (error) { return fail(error.message, 400); }
     const { play_id, experience, note, rating, alias } = input ?? {};
     if (play_id !== undefined && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(play_id)) return fail('invalid_play_id', 400);

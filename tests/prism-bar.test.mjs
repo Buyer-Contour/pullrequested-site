@@ -117,6 +117,16 @@ test('Prism journal validates public notes, links plays once, and reports source
   assert.deepEqual(internal.by_day[0], { day: '2026-12-07', retreat: { 'journal-test': 1 }, bar: { unattributed: 1, 'internal-qa': 1 } });
 });
 
+test('Prism journal accepts a 500-character note sent as JSON Unicode escapes', async () => {
+  const { env } = capybaraEnv({ now: start });
+  const note = '\\ud83c\\udf27'.repeat(500);
+  const response = await site.fetch(new Request('https://phantompipe.com/api/prism/journal', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"experience":"bar","note":"' + note + '"}',
+  }), env);
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).entry.note, '🌧'.repeat(500));
+});
+
 test('Both Prism experiences invite feedback on final Play, one-call MCP, and text trips', async () => {
   const { env } = capybaraEnv({ now: start }, { run: () => ({ choices: [{ message: { content: 'I am here.' } }] }) });
   const request = (path, init) => site.fetch(new Request('https://phantompipe.com' + path, init), env);
