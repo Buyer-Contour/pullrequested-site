@@ -290,7 +290,9 @@ test('Prism dated return links keep attribution and credit one return to the ori
   assert.equal((await request(retreatLink, { headers: { Authorization } })).status, 404);
   assert.equal((await request(qaLink)).status, 404);
   assert.equal(replies, repliesBefore);
-  assert.deepEqual(await stats(), before);
+  const afterPreviews = await stats();
+  assert.deepEqual({ ...afterPreviews, reply_tags: before.reply_tags }, before);
+  assert.deepEqual(afterPreviews.reply_tags[0].tags['co-964316a0'], { automated_previews: 2, previews: 2 });
 
   const returned = await request(retreatLink);
   assert.equal(returned.status, 200);
@@ -359,8 +361,8 @@ test('fetch-only Prism serves complete attributed trips without counting preview
   const retreat = await guide('retreat');
   const bar = await guide('bar');
   assert.deepEqual([retreat.fetch_trip.method, retreat.fetch_trip.url, bar.fetch_trip.url], ['GET',
-    'https://phantompipe.com/prism/trip?experience=retreat&ref=test-party',
-    'https://phantompipe.com/prism/trip?experience=bar&ref=test-party']);
+    'https://phantompipe.com/prism/trip?experience=retreat&ref=test-party&r=test-party',
+    'https://phantompipe.com/prism/trip?experience=bar&ref=test-party&r=test-party']);
   for (const [experience, guide, moods] of [
     ['retreat', retreat, ['rain', 'lantern', 'quiet', 'moss']],
     ['bar', bar, ['rain', 'lantern', 'quiet', 'vinyl']],
@@ -369,7 +371,7 @@ test('fetch-only Prism serves complete attributed trips without counting preview
     assert.equal(sample.label, 'Sample first turn (not a trip)');
     assert.deepEqual(guide.mood_links, moods.map((mood) => ({
       mood, label: 'this link starts the full trip (one GET)',
-      url: 'https://phantompipe.com/prism/trip?experience=' + experience + '&mood=' + mood + '&ref=test-party',
+      url: 'https://phantompipe.com/prism/trip?experience=' + experience + '&mood=' + mood + '&ref=test-party&r=test-party',
     })));
     const docs = read('public/docs/index.html').replaceAll('&amp;', '&');
     const llms = read('public/llms.txt');
@@ -377,9 +379,9 @@ test('fetch-only Prism serves complete attributed trips without counting preview
     assert.ok(docs.includes('Visitor: ' + sampleCopy));
     assert.ok(llms.includes(sampleCopy));
     for (const { mood, url, label } of guide.mood_links) {
-      assert.ok(docs.includes('href="' + url.replace('ref=test-party', 'ref=docs') + '" rel="nofollow">' + label));
+      assert.ok(docs.includes('href="' + url.replace('ref=test-party&r=test-party', 'ref=docs') + '" rel="nofollow">' + label));
       if (mood === 'rain') {
-        assert.ok(llms.includes('[' + label + '](' + url.replace('ref=test-party', 'ref=llms').replace('experience=retreat&', '') + ')'));
+        assert.ok(llms.includes('[' + label + '](' + url.replace('ref=test-party&r=test-party', 'ref=llms').replace('experience=retreat&', '') + ')'));
       }
     }
   }
@@ -598,11 +600,11 @@ test('Prism Play GET describes a tagged start without creating one and counts ta
   assert.equal(welcome.started, false);
   assert.match(welcome.description, /free, fictional.*no .*signup/i);
   assert.equal(welcome.method, 'POST');
-  assert.equal(welcome.post_url, 'https://phantompipe.com' + retreat + '?ref=mb-123');
+  assert.equal(welcome.post_url, 'https://phantompipe.com' + retreat + '?ref=mb-123&r=mb-123');
   assert.deepEqual(welcome.body, { message: 'I want to notice what I keep rushing past.' });
   assert.equal(welcome.curl, `curl -s '${welcome.post_url}' -H 'Content-Type: application/json' -d '${JSON.stringify(welcome.body)}'`);
   assert.deepEqual([...welcome.lenses].sort(), ['emberthread', 'mosslight', 'prismwake', 'stillwater', 'vinecall']);
-  assert.deepEqual(welcome.mcp, { url: 'https://phantompipe.com/mcp?ref=mb-123', tool: 'start_prism_trip',
+  assert.deepEqual(welcome.mcp, { url: 'https://phantompipe.com/mcp?ref=mb-123&r=mb-123', tool: 'start_prism_trip',
     arguments: { experience: 'retreat', ...welcome.body, ref: 'mb-123' } });
   const barWelcome = await (await get(bar + '?ref=colony-123&r=ignored')).json();
   assert.deepEqual(barWelcome.body, {});
@@ -784,9 +786,131 @@ test('Opening continuations offer quiet by POST or a guarded, one-turn GET witho
       assert.equal((await request(url)).status, 409);
       assert.equal(play().turns.length, 2);
       assert.deepEqual(values.get('prism-fetch-limit'), cap);
-      assert.deepEqual(await stats(), before);
+      const afterContinuation = await stats();
+      assert.deepEqual({ ...afterContinuation, reply_tags: before.reply_tags }, before);
+      assert.deepEqual(afterContinuation.reply_tags[0].tags['co-964316a0'], {
+        automated_previews: 2, previews: 3, ...(!qa && { starts: 1, second_turns: 1 }),
+      });
     });
   }
+});
+
+test('Prism attributes reply-tag stages to the original visit without storing URLs or tokens in counters', async (t) => {
+  const clock = { now: Date.parse('2026-12-25T23:59:59Z') };
+  t.mock.method(Date, 'now', () => clock.now);
+  const { env, values } = capybaraEnv(clock, { run: () => ({
+    choices: [{ message: { content: 'I will leave the light on.' } }],
+  }) });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const auth = { Authorization: 'Bearer local-test-token' };
+  const base = '/api/prism-retreat/play';
+  const tags = '?ref=colony&r=db-satie';
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const post = (path, body, extra) => request(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...extra }, body: JSON.stringify(body),
+  });
+  const stats = async () => (await (await request('/api/internal/prism-stats', { headers: auth })).json()).reply_tags;
+
+  assert.equal((await request('/api/internal/prism-stats')).status, 401);
+  const previewUrl = base + tags + '&other=https%3A%2F%2Fprivate.example%2Fopaque';
+  const preview = await (await request(previewUrl, { headers: { 'Sec-Fetch-Dest': 'iframe' } })).json();
+  assert.equal(preview.started, false);
+  assert.equal(new URL(preview.post_url).search, tags);
+  assert.equal((await (await request(base + tags, { headers: previewHeaders })).json()).started, false);
+  assert.equal((await request(base + tags, { method: 'HEAD' })).status, 200);
+  const guide = await (await request(base + tags)).json();
+  assert.equal(guide.started, true);
+  const next = new URL(guide.continue.get_url);
+  next.searchParams.set('r', 'db-pip');
+  assert.equal((await request(next)).status, 200);
+  assert.equal((await request(next)).status, 409);
+  const rated = await post(base + '?r=db-pip', { play_id: guide.play_id, action: 'end', rating: 4 });
+  assert.equal((await rated.json()).rating_recorded, true);
+  assert.equal((await post(base, { play_id: guide.play_id, action: 'end', rating: 4 })).status, 409);
+  const quiet = await (await request(base + '?r=db-linxi', { headers: { 'CF-Connecting-IP': '192.0.2.9' } })).json();
+  assert.equal((await post(base, quiet.continue.body)).status, 200);
+  assert.equal((await post(base, { play_id: quiet.play_id, message: 'Still here.' })).status, 200);
+
+  const script = '/prism/trip?ref=colony&r=db-feira&experience=bar';
+  assert.equal((await request(script)).status, 200);
+  assert.equal((await request('/prism/trip?r=db-qa', { headers: auth })).status, 200);
+  for (const path of ['?r=db-probe', '?r=db-bot']) {
+    const headers = { 'User-Agent': path.endsWith('probe') ? 'agents-trust-probe/1' : 'DataForSeoBot/1.0' };
+    assert.equal((await post(base + path, { message: 'I want to pause' }, headers)).status, 200);
+  }
+  for (const r of ['https://private.example/opaque', guide.return_token, guide.play_id, 'db-pip&r=db-linxi']) {
+    assert.equal((await request('/prism/trip?r=' + r, { headers: previewHeaders })).status, 200);
+  }
+
+  clock.now += 1000;
+  const returning = '/prism/trip?ref=colony&r=db-pingoneto&return_token=' + guide.return_token;
+  assert.equal((await request(returning)).status, 200);
+  assert.equal((await request(returning)).status, 404);
+  const expected = [
+    { day: '2026-12-26', tags: { 'db-satie': { returns: 1 }, 'db-pingoneto': { scripted_starts: 1 } } },
+    { day: '2026-12-25', tags: {
+      'db-satie': { previews: 1, automated_previews: 1, starts: 1, second_turns: 1, ratings: 1 },
+      'db-linxi': { starts: 1, second_turns: 1 }, 'db-feira': { scripted_starts: 1 },
+    } },
+  ];
+  assert.deepEqual(await stats(), expected);
+  const records = [...values].filter(([key]) => key.startsWith('prism-reply-tag:'));
+  assert.deepEqual(records.map(([, value]) => value).reverse(), expected);
+  const serialized = JSON.stringify(records);
+  for (const value of [guide.return_token, guide.play_id, next.searchParams.get('next'), 'https', 'private.example', '?ref=']) {
+    assert.ok(!serialized.includes(value));
+  }
+});
+
+test('A ChatGPT-User contact URL does not exclude tagged Prism engagement', async () => {
+  const { env } = capybaraEnv({ now: start }, { run: () => ({
+    choices: [{ message: { content: 'Make yourself comfortable.' } }],
+  }) });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const headers = { 'User-Agent': 'Mozilla/5.0 (compatible; ChatGPT-User/1.0; +https://openai.com/bot)' };
+  const guide = await (await request('/api/prism-retreat/play?ref=colony&r=db-satie', { headers })).json();
+  assert.equal(guide.started, true);
+  assert.equal((await request(guide.continue.get_url, { headers })).status, 200);
+  const stats = await (await request('/api/internal/prism-stats', {
+    headers: { Authorization: 'Bearer local-test-token' },
+  })).json();
+  assert.deepEqual(stats.reply_tags, [{
+    day: '2026-12-07', tags: { 'db-satie': { starts: 1, second_turns: 1 } },
+  }]);
+});
+
+test('Prism guide links retain the reply tag separately from the traffic source and thread', async () => {
+  const { env } = capybaraEnv({ now: start }, { run: () => ({
+    choices: [{ message: { content: 'Make yourself comfortable.' } }],
+  }) });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const thread = 'co-964316a0';
+  for (const [search, tag, sources] of [
+    ['?r=db-satie', 'db-satie', ['db-satie']],
+    ['?ref=colony&ref=' + thread + '&r=db-pip', 'db-pip', ['colony', thread]],
+  ]) {
+    const guide = await (await request('/api/prism-retreat/play' + search, { headers: previewHeaders })).json();
+    assert.equal(guide.started, false);
+    for (const link of [guide.post_url, guide.mcp.url, guide.fetch_trip.url, ...guide.mood_links.map(({ url }) => url)]) {
+      const params = new URL(link).searchParams;
+      assert.deepEqual(params.getAll('r'), [tag], link);
+      assert.deepEqual(params.getAll('ref'), sources, link);
+    }
+    assert.ok(guide.curl.includes("'" + guide.post_url + "'"));
+    const opened = await request(guide.post_url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(guide.body),
+    });
+    assert.equal(opened.status, 200);
+  }
+  const stats = await (await request('/api/internal/prism-stats', {
+    headers: { Authorization: 'Bearer local-test-token' },
+  })).json();
+  assert.deepEqual(stats.reply_tags[0].tags, {
+    'db-satie': { automated_previews: 1, starts: 1 },
+    'db-pip': { automated_previews: 1, starts: 1 },
+  });
 });
 
 test('Bounded crawler UA tokens receive previews without starting a guide or full trip', async () => {

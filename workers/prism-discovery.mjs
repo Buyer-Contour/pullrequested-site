@@ -52,17 +52,53 @@ export function prismMoodIntention(experience, mood) {
   return Object.hasOwn(moods, mood) ? moods[mood] : undefined;
 }
 
-function fetchTripUrl(experience, source, mood, threadTag) {
-  return 'https://phantompipe.com' + prismFetchTripPath + '?' +
-    new URLSearchParams({ experience, ...(mood && { mood }), ...referralParams(source, threadTag) });
+function fetchTripUrl(experience, mood, referral) {
+  const params = new URLSearchParams({ experience, ...(mood && { mood }) });
+  for (const [key, value] of referral) params.append(key, value);
+  return 'https://phantompipe.com' + prismFetchTripPath + '?' + params;
 }
 
 const dayMs = 86_400_000;
 const dayOf = (now) => new Date(now).toISOString().slice(0, 10);
-export function prismWelcome(retreat, source, now, threadTag) {
+const replyTagDays = 30;
+const replyTagKey = (now) => 'prism-reply-tag:' + Math.floor(now / dayMs) % replyTagDays;
+const replyTagMetrics = ['previews', 'automated_previews', 'starts', 'scripted_starts', 'second_turns', 'ratings', 'returns'];
+const maxReplyTagsPerDay = 50;
+const validReplyTag = (tag) => publicPrismSource(tag) && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(tag);
+
+export function prismQueryReplyTag(params) {
+  const tags = params.getAll('r');
+  return tags.length === 1 && validReplyTag(tags[0]) ? tags[0] : undefined;
+}
+
+function replyTagBucket(kv, now) {
+  const day = dayOf(now);
+  const bucket = kv.get(replyTagKey(now));
+  return bucket?.day === day ? bucket : { day, tags: {} };
+}
+
+export function recordPrismReplyTag(kv, now, tag, metric) {
+  if (!validReplyTag(tag) || !replyTagMetrics.includes(metric)) return;
+  const bucket = replyTagBucket(kv, now);
+  if (!Object.hasOwn(bucket.tags, tag)) {
+    if (Object.keys(bucket.tags).length >= maxReplyTagsPerDay) return;
+    bucket.tags[tag] = {};
+  }
+  const counts = bucket.tags[tag];
+  counts[metric] = (counts[metric] ?? 0) + 1;
+  kv.put(replyTagKey(now), bucket);
+}
+
+export function prismWelcome(retreat, source, now, threadTag, replyTag) {
   const experience = retreat ? 'retreat' : 'bar';
   const path = retreat ? retreatPlayPath : barPlayPath;
-  const post_url = 'https://phantompipe.com' + (source ? prismStartPath(experience, source, threadTag) : path);
+  const referral = new URLSearchParams(referralParams(source, threadTag));
+  if (replyTag) {
+    if (threadTag && threadTag !== source && threadTag !== replyTag) referral.append('ref', threadTag);
+    referral.set('r', replyTag);
+  }
+  const query = referral.size ? '?' + referral : '';
+  const post_url = 'https://phantompipe.com' + path + query;
   const body = retreat ? { message: 'I want to notice what I keep rushing past.' } : {};
   return {
     welcome: retreat ? 'Take a mat with Mira in Prism Retreat.' : 'Pull up a chair with a resident in the Classic Prism Bar.',
@@ -71,12 +107,12 @@ export function prismWelcome(retreat, source, now, threadTag) {
     sample_first_turn: { label: 'Sample first turn (not a trip)', ...sampleFirstTurns[experience] },
     mood_links: Object.keys(prismMoods[experience]).map((mood) => ({
       mood,
-      url: fetchTripUrl(experience, source, mood, threadTag),
+      url: fetchTripUrl(experience, mood, referral),
       label: 'this link starts the full trip (one GET)',
     })),
     fetch_trip: {
       method: 'GET',
-      url: fetchTripUrl(experience, source, undefined, threadTag),
+      url: fetchTripUrl(experience, undefined, referral),
       description: 'Fetch this URL for the full trip without choosing a mood.',
     },
     method: 'POST',
@@ -84,7 +120,7 @@ export function prismWelcome(retreat, source, now, threadTag) {
     body,
     curl: `curl -s '${post_url}' -H 'Content-Type: application/json' -d '${JSON.stringify(body)}'`,
     lenses: retreat ? Object.keys(lenses) : [],
-    mcp: { url: 'https://phantompipe.com/mcp' + (source ? '?' + new URLSearchParams(referralParams(source, threadTag)) : ''), tool: 'start_prism_trip',
+    mcp: { url: 'https://phantompipe.com/mcp' + query, tool: 'start_prism_trip',
       arguments: { experience, ...body, ...(source && { ref: source }) } },
   };
 }
@@ -111,5 +147,7 @@ export function prismStartStats(kv, now) {
     const day = dayOf(now - i * dayMs);
     return { day, ...(kv.get(statsKey(day, metric)) ?? { retreat: {}, bar: {} }) };
   });
-  return { days: byDay('starts'), visits: byDay('visits'), guide_starts: byDay('guide-starts'), returns: byDay('returns') };
+  const reply_tags = Array.from({ length: replyTagDays }, (_, i) => replyTagBucket(kv, now - i * dayMs))
+    .filter(({ tags }) => Object.keys(tags).length);
+  return { days: byDay('starts'), visits: byDay('visits'), guide_starts: byDay('guide-starts'), returns: byDay('returns'), reply_tags };
 }
