@@ -205,7 +205,7 @@ test('bare UK companies path returns a discovery-only 402 with Bazaar metadata a
   assert.equal(tempo.request.amount, '1500');
   assert.deepEqual(offer.extensions.bazaar.info.input, { type: 'http', method: 'GET', queryParams: { sic: '62012', days: '30' } });
   const body = await discovery.json();
-  assert.equal(body.accepts[0].description, offer.resource.description);
+  assert.equal(body.x402_v1.accepts[0].description, offer.resource.description);
   assert.match(body.hint, /Discovery only/);
   const withCredential = await call('', { headers: { 'Payment-Signature': 'e30=' } });
   assert.equal(withCredential.status, 400);
@@ -246,7 +246,7 @@ test('four or ten SIC codes can receive a Base offer while extra codes fail befo
     assert.equal(offer.extensions.bazaar.info.output.type, 'json');
     assert.deepEqual(offer.extensions.bazaar.schema.properties.output.properties.example, companiesOutputSchema);
     assertMatchesSchema(offer.extensions.bazaar.info.output.example, companiesOutputSchema);
-    const { outputSchema } = (await response.json()).accepts[0];
+    const { outputSchema } = (await response.json()).x402_v1.accepts[0];
     assert.deepEqual(outputSchema.input.queryParams.sic.required, true);
     assert.deepEqual(outputSchema.output.example, offer.extensions.bazaar.info.output.example);
     const calls = upstream.mock.calls.slice(-3);
@@ -919,7 +919,7 @@ test('Base x402 verifies signatures and settles the same normalized filter and s
   const quote = await call(filter);
   assert.equal(quote.status, 402);
   assert.deepEqual(Challenge.fromResponse(quote).request.methodDetails.supportedModes, ['pull']);
-  assert.equal((await quote.json()).accepts[0].maxAmountRequired, baseAmount);
+  assert.equal((await quote.json()).x402_v1.accepts[0].maxAmountRequired, baseAmount);
   assert.equal(JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64')).accepts[0].network, baseNetwork);
   const empty = await call('?sic=62012&town=emptytown', await authHeader('0', 1));
   assert.equal(empty.status, 200);

@@ -166,7 +166,7 @@ const x402Steps = {
   currency: 'USDC', network: 'eip155:8453', scheme: 'exact',
   steps: ['Use an x402 client to sign the exact EIP-3009 authorization from the challenge, then retry the same URL. The service submits the transfer and pays Base gas.'],
   v2: { challenge_header: 'PAYMENT-REQUIRED', request_header: 'PAYMENT-SIGNATURE', receipt_header: 'PAYMENT-RESPONSE' },
-  v1: { challenge_body_field: 'accepts', request_header: 'X-PAYMENT', receipt_header: 'X-PAYMENT-RESPONSE' },
+  v1: { challenge_body_field: 'x402_v1.accepts', request_header: 'X-PAYMENT', receipt_header: 'X-PAYMENT-RESPONSE' },
 };
 const paymentRecovery = {
   ...prepaidRecovery,
@@ -208,12 +208,16 @@ async function paymentError(response, sourceAt, advertise = false, x402, source,
   if (x402) headers.set('Payment-Required', x402.header);
   return new Response(JSON.stringify({ ...(response.status === 402 && metadata?.payment_options?.prepaid !== null &&
       { prepaid: metadata?.payment_options?.prepaid ?? prepaidSteps }),
-    ...data, ...x402?.legacy, ...metadata, ...(response.status === 402 && {
+    ...data, ...(x402 && x402ChallengeBody(x402)), ...metadata, ...(response.status === 402 && {
       request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402'),
     }),
     data_source: source, source_retrieved_at: sourceAt }), {
     status: response.status, headers,
   });
+}
+
+function x402ChallengeBody(offer) {
+  return { ...offer.v2, x402_v1: offer.legacy };
 }
 
 function createPayment(env, pullOnly = false, discoveryOnly = false, prepaidTopUp = false) {
@@ -603,7 +607,7 @@ async function charge(request, env, {
     }
     if (x402Only) {
       const offer = x402Offer(resourceUrl, units, description, discovery, request.method);
-      const response = json({ error: 'payment_required', ...offer.legacy, docs_url: docsUrl }, 402, {
+      const response = json({ error: 'payment_required', ...x402ChallengeBody(offer), docs_url: docsUrl }, 402, {
         'Payment-Required': offer.header, ...(browserPaywall && { Vary: 'Accept' }),
       });
       return browserPaywall ? browserPaywall(response, offer.v2) : response;

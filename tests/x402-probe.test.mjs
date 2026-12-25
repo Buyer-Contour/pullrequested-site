@@ -89,6 +89,25 @@ test('malformed v2 header reports a problem without hiding a valid v1 fallback; 
   assert.match(broken.requirements.issues[0], /amount \(expected an integer string\), maxTimeoutSeconds, payTo/);
 });
 
+test('a matching v2 body does not duplicate the header offer or hide optional legacy requirements', async () => {
+  const probeWith = (body, headers) => probeBarePath(target, {
+    fetcher: () => Response.json(body, { status: 402, headers }),
+  });
+  const headers = { 'Payment-Required': encoded(v2) };
+  const modern = await probeWith(v2, headers);
+  assert.deepEqual(modern.requirements.offers.map(({ version }) => version), [2]);
+  assert.deepEqual(modern.requirements.issues, []);
+  const both = await probeWith({ ...v2, x402_v1: v1 }, headers);
+  assert.deepEqual(both.requirements.offers.map(({ version }) => version), [2, 1]);
+  assert.deepEqual(both.requirements.issues, []);
+  const legacyMalformed = await probeWith({ ...v2, x402_v1: null }, headers);
+  assert.deepEqual(legacyMalformed.requirements.offers.map(({ version }) => version), [2]);
+  assert.deepEqual(legacyMalformed.requirements.issues, ['x402 v1: x402Version must be 1.']);
+  const headerMissing = await probeWith(v2);
+  assert.equal(headerMissing.requirements.status, 'invalid');
+  assert.deepEqual(headerMissing.requirements.issues, ['x402 v2: missing PAYMENT-REQUIRED header.']);
+});
+
 test('exact EVM EIP-3009 requires both signing domain fields, while Permit2 does not', async () => {
   const legacy = await probeBarePath(target, { fetcher: () => Response.json({
     ...v1, accepts: [{ ...v1.accepts[0], extra: undefined }],
