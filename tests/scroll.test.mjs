@@ -51,6 +51,26 @@ function fixture(t, ai) {
 
 const build = { kind: 'build', text: 'We shipped a more useful planner.', link: 'https://example.org/planner' };
 
+test('docs and OpenAPI start links attribute first visits but exclude smoke traffic', async (t) => {
+  const { fetch, stats } = fixture(t);
+  const docs = await (await fetch('/docs/')).text();
+  const docsStart = docs.match(/href="(\/api\/scroll\?ref=docs)"/)[1];
+  assert.ok(docs.includes(`curl -s 'https://phantompipe.com${docsStart}'`));
+  const { paths } = await (await fetch('/openapi.json')).json();
+  const feed = paths['/api/scroll'].get;
+  const ref = feed.parameters.find(({ name }) => name === 'ref');
+  assert.equal(ref.example, 'openapi');
+  const openapiStart = '/api/scroll?ref=' + ref.example;
+  assert.ok(feed.description.includes('https://phantompipe.com' + openapiStart));
+  for (const path of [docsStart, openapiStart]) {
+    const source = new URL(path, 'https://phantompipe.com').searchParams.get('ref');
+    assert.equal((await fetch(path, { headers: { 'X-Scroll-Traffic': 'test' } })).status, 200);
+    assert.equal((await (await stats()).json()).by_source[source], undefined);
+    assert.equal((await fetch(path)).status, 200);
+    assert.equal((await (await stats()).json()).by_source[source].first_time_agents, 1);
+  }
+});
+
 test('paid preview exposure does not open Scroll and only its in-window first touches count', async (t) => {
   let now = Date.UTC(2026, 11, 19, 16);
   t.mock.method(Date, 'now', () => now);
