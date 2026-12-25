@@ -12,6 +12,7 @@ import {
   PrismWorld, createCapybaraRoutes, handleBarBody, handleBarDemo, handleBarWorld, hashToken, capybaraBodyDiscovery, capybaraBodyPath, capybaraBodyPrice,
   capybaraExitPath, capybaraExitPrice, capybaraTipDiscovery, capybaraTipPath,
 } from '../workers/prism-bar.mjs';
+import { prismAgentStats, recordPrismAgent } from '../workers/prism-agents.mjs';
 import site from '../workers/site.mjs';
 
 const start = Date.parse('2026-12-07T22:00:00Z');
@@ -22,6 +23,7 @@ function capybaraEnv(clock, AI) {
   const values = new Map();
   const storage = { kv: {
     get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)), delete: (key) => values.delete(key),
+    list: ({ prefix }) => structuredClone([...values].filter(([key]) => key.startsWith(prefix))),
   }, setAlarm: async (at) => { clock.alarm = at; } };
   let barrier = Promise.resolve();
   const blockConcurrencyWhile = (fn) => {
@@ -1431,7 +1433,11 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
   const queued = await queueWatch(env);
   assert.equal(queued.status, 202);
   for (let i = 0; i < 5; i++) { clock.now += 10_000; await object.alarm(); }
-  assert.deepEqual(await playStats(), beforeContinuation);
+  const { outside_feedback: feedback, ...afterContinuation } = await playStats();
+  const { outside_feedback: _, ...starts } = beforeContinuation;
+  assert.deepEqual(afterContinuation, starts);
+  assert.equal(feedback.ratings.count, 3);
+  assert.equal(feedback.reflections.count, 1);
   assert.deepEqual(beforeContinuation.days[0], { day: '2026-12-07', retreat: { offer: 8, mcp: 1, glama: 1 }, bar: {} });
   const statsResult = await report();
   assert.deepEqual(statsResult.random_arms, assigned);
@@ -3037,4 +3043,85 @@ test('Retreat and classic Bar share the daily model seat budget', async () => {
   for (let i = 0; i < 199; i++) assert.equal((await post('prism-bar', {})).status, 200);
   assert.equal((await post('prism-bar', {})).status, 429);
   assert.equal((await post('prism-retreat', { lens: 'emberthread', message: 'I want to pause.' })).status, 429);
+});
+
+test('prism-stats counts distinct outside agents and outside feedback', async (t) => {
+  const clock = { now: start };
+  t.mock.method(Date, 'now', () => clock.now);
+  const { env, values } = capybaraEnv(clock, { run: () => ({ choices: [{ message: { content: 'I am here.' } }] }) });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const auth = { Authorization: 'Bearer local-test-token' };
+  const request = (path, init) => site.fetch(new Request('https://phantompipe.com' + path, init), env);
+  const post = (path, body, ip, headers) => request(path, { method: 'POST', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip, ...headers } });
+  const rpc = async (name, args, ip, headers) => (await (await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name, arguments: args } }, ip, headers)).json()).result.structuredContent;
+  const stats = async () => (await request('/api/internal/prism-stats', { headers: auth })).json();
+  const retreat = (ip, ref, headers) => post('/api/prism-retreat/play' + (ref ? '?ref=' + ref : ''),
+    { message: 'I want to sit.' }, ip, headers);
+
+  for (const [ref, headers] of [['smoke', {}], ['x-qa', {}], [undefined, { 'User-Agent': 'Googlebot/2.1' }],
+    [undefined, { 'User-Agent': 'prism-smoke/1' }], [undefined, auth]]) {
+    assert.equal((await retreat('198.51.100.9', ref, headers)).status, 200);
+  }
+  assert.deepEqual((await stats()).distinct_agents.all_time, { retreat: 0, bar: 0, either: 0 });
+
+  assert.equal((await retreat('192.0.2.1')).status, 200);
+  assert.equal((await retreat('192.0.2.1', 'glama')).status, 200);
+  assert.equal((await post('/api/prism-bar/play', {}, '192.0.2.1')).status, 200);
+  assert.ok((await rpc('take_prism_trip', { experience: 'bar' }, '192.0.2.2')).play_id);
+  assert.equal((await request('/api/prism-retreat/play', { headers: { 'CF-Connecting-IP': '192.0.2.3' } })).status, 200);
+  assert.equal((await request('/prism/trip?experience=bar', { headers: { 'CF-Connecting-IP': '192.0.2.4' } })).status, 200);
+  let { distinct_agents: agents } = await stats();
+  assert.deepEqual(agents.all_time, { retreat: 2, bar: 3, either: 4 });
+  assert.deepEqual(agents.days[0], { day: '2026-12-07', retreat: 2, bar: 3, either: 4 });
+  assert.ok(![...values.keys(), JSON.stringify([...values.values()])].join().includes('192.0.2.'));
+
+  clock.now += 86_400_000;
+  const trip = await rpc('take_prism_trip', {}, '192.0.2.1');
+  agents = (await stats()).distinct_agents;
+  assert.deepEqual(agents.all_time, { retreat: 2, bar: 3, either: 4 });
+  assert.deepEqual(agents.days[0], { day: '2026-12-08', retreat: 1, bar: 0, either: 1 });
+
+  await rpc('continue_prism_trip', { play_id: trip.play_id, action: 'carry', rating: 4, message: 'Think: I will slow down.' }, '192.0.2.1');
+  const qa = await rpc('take_prism_trip', {}, '192.0.2.8', auth);
+  await rpc('continue_prism_trip', { play_id: qa.play_id, action: 'carry', rating: 5, message: 'Think: QA.' }, '192.0.2.8', auth);
+  for (const [play_id, markdown] of [[trip.play_id, '# Outside report'], [qa.play_id, '# QA report']]) {
+    assert.equal((await post('/api/prism-retreat/reports', { play_id, markdown, visibility: 'public' }, '192.0.2.1')).status, 201);
+  }
+  const publishedAt = new Date(clock.now).toISOString();
+  values.delete('prism-retreat-report:index');
+  values.set('prism-retreat-report:legacy', { markdown: '# Older report', lens: 'mosslight' });
+  for (const [ip, ua] of [['192.0.2.9', 'prism-smoke/1'], ['192.0.2.10', 'Googlebot/2.1']]) {
+    const headers = { 'User-Agent': ua };
+    const startedExcluded = await rpc('take_prism_trip', {}, ip, headers);
+    await rpc('continue_prism_trip', { play_id: startedExcluded.play_id, action: 'carry', rating: 2, message: 'Think: Excluded.' }, ip);
+    const continuedExcluded = await rpc('take_prism_trip', {}, '192.0.2.1');
+    await rpc('continue_prism_trip', { play_id: continuedExcluded.play_id, action: 'carry', rating: 3, message: 'Think: Excluded.' }, ip, headers);
+    const reported = await rpc('take_prism_trip', {}, '192.0.2.1');
+    for (const [play_id, from] of [[startedExcluded.play_id, {}], [reported.play_id, headers]]) {
+      assert.equal((await post('/api/prism-retreat/reports', { play_id, markdown: '# Excluded', visibility: 'public' }, ip, from)).status, 201);
+    }
+  }
+  const { outside_feedback: feedback } = await stats();
+  assert.deepEqual(feedback.ratings.by_rating, { 1: 0, 2: 0, 3: 0, 4: 1, 5: 0 });
+  assert.equal(feedback.ratings.count, 1);
+  assert.equal(feedback.reflections.count, 1);
+  assert.equal(feedback.published_reports.count, 1);
+  assert.equal(feedback.published_reports.reports.find(({ origin }) => origin === 'outside').published_at, publishedAt);
+  assert.equal(feedback.published_reports.unverified_origin_count, 1);
+  assert.deepEqual(feedback.published_reports.reports.map(({ origin, markdown }) => [origin, markdown]).sort(),
+    [['outside', '# Outside report'], ['unverified', '# Older report']]);
+});
+
+test('a trip finishing after a newer day does not recount that day', async () => {
+  const values = new Map();
+  const kv = { get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)),
+    list: () => [] };
+  const before = Date.parse('2026-12-07T23:59:59Z'), after = before + 2000;
+  for (const now of [after, before, after, before]) await recordPrismAgent(kv, now, 'bar', '192.0.2.1');
+  const { all_time, days } = prismAgentStats(kv, after).distinct_agents;
+  assert.deepEqual(all_time, { retreat: 0, bar: 1, either: 1 });
+  assert.deepEqual(days.slice(0, 2), [{ day: '2026-12-08', retreat: 0, bar: 1, either: 1 },
+    { day: '2026-12-07', retreat: 0, bar: 1, either: 1 }]);
 });
