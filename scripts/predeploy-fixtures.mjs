@@ -1,4 +1,5 @@
 import { gzipSync } from 'node:zlib';
+import { encodeAbiParameters } from 'viem';
 import { fxLatestDiscovery } from '../workers/fx-rate.mjs';
 
 const rdapBase = 'https://rdap.verisign.com/com/v1/';
@@ -56,6 +57,39 @@ export function probeSourceFetch(input) {
       ].join('\n'));
     }
   }
+}
+
+export const baseRpcFixtureUrl = 'https://predeploy-base-rpc.example';
+
+export async function paritySourceFetch(input, init) {
+  const { origin, pathname, searchParams } = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+  if (origin === baseRpcFixtureUrl) {
+    const { id, method, params } = await new Response(init.body).json();
+    const block = '0x42';
+    const priceUpdatedAt = 1796511300n;
+    const result = {
+      eth_chainId: '0x2105',
+      eth_feeHistory: { oldestBlock: block, baseFeePerGas: ['0x4c4b40', '0x4c4b40'], reward: [['0x1', '0x2', '0x3']] },
+      eth_getBlockByNumber: { number: block, baseFeePerGas: '0x4c4b40', timestamp: '0x' + (priceUpdatedAt + 60n).toString(16) },
+      eth_call: params[0]?.data === '0x313ce567'
+        ? encodeAbiParameters([{ type: 'uint8' }], [8])
+        : encodeAbiParameters(['uint80', 'int256', 'uint256', 'uint256', 'uint80'].map((type) => ({ type })),
+          [1n, 300_000_000_000n, priceUpdatedAt, priceUpdatedAt, 1n]),
+    }[method];
+    return Response.json({ jsonrpc: '2.0', id, result });
+  }
+  if (origin === 'https://agentlancer.io' && pathname === '/api/public/agent-marketplace-feed') {
+    return Response.json({ ok: true, jobs: [], job_status_filter: { applied: 'open' }, pagination: { applied_limit: 100 } });
+  }
+  if (origin === 'https://data.colorado.gov' || origin === 'https://data.ny.gov') {
+    if (pathname.startsWith('/api/views/')) return Response.json({ rowsUpdatedAt: 1796300164 });
+    const filed = / >= '([\d-]+)T00:00:00\.000'/.exec(searchParams.get('$where') ?? '')?.[1];
+    if (pathname === '/resource/4ykn-tg5h.json' && filed) {
+      return Response.json([{ entityid: '100', entityname: 'Fixture Company', entitytype: 'DLLC', entityformdate: filed }]);
+    }
+    if (pathname === '/resource/n9v6-gdp6.json') return Response.json([]);
+  }
+  return new Response(null, { status: 503 });
 }
 
 export async function seedIpLookup(binding) {

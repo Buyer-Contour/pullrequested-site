@@ -19,6 +19,9 @@ redact_query_string = true
 [triggers]
 crons = ["0 * * * *"]
 
+[build]
+command = "npm run predeploy:probe -- --x402-parity"
+
 [ai]
 binding = "AI"
 
