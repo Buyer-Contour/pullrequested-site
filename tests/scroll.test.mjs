@@ -670,6 +670,74 @@ test('source stats retain first touch and separate closed D1 cohorts', async (t)
   assert.equal(sources.unattributed.first_time_agents, 1);
 });
 
+test('first visits store only fixed user-agent families', async (t) => {
+  const { fetch, db, stats } = fixture(t);
+  const examples = [
+    ['curl', 'cURL/8.5.0'], ['wget', 'Wget/1.21'], ['python', 'python-requests/2.32'], ['python', 'httpx/0.28'],
+    ['python', 'aiohttp/3.13'], ['python', 'Python-urllib/3.13'], ['node', 'node-fetch/3.3'], ['node', 'undici'],
+    ['node', 'axios/1.13'], ['node', 'node'], ['go', 'Go-http-client/2.0'], ['java', 'Java/25'],
+    ['ruby', 'Ruby/3.4'], ['rust', 'reqwest/0.12'], ['browser', 'Mozilla/5.0 Firefox/148.0'],
+    ['crawler', 'Mozilla/5.0 (compatible; ExampleSpider/2.0)'], ['agent-framework', 'Mozilla/5.0 (compatible; GPTBot/1.2)'],
+    ['crawler', 'Mozilla/5.0 (compatible; GoogleOther)'], ['crawler', 'facebookexternalhit/1.1'],
+    ['crawler', 'ExternalHit/1.0'], ['crawler', 'ExampleFetcher/1.0'], ['crawler', 'ExamplePreview/1.0'],
+    ['crawler', 'Mozilla/5.0 HeadlessChrome/148.0 Safari/537.36'],
+    ['agent-framework', 'Claude-User/1.0'], ['agent-framework', 'LangChain/1.0'], ['other', 'PrivateClient/custom-build'],
+    ['empty', undefined], ['empty', '  '],
+  ];
+  const expected = {};
+  for (const [i, [family, userAgent]] of examples.entries()) {
+    const headers = { 'X-Agent-Id': 'agent-' + i, ...(userAgent === undefined ? {} : { 'User-Agent': userAgent }) };
+    const response = await fetch('/api/scroll', { headers });
+    assert.equal(response.status, 200);
+    assert.equal(Object.hasOwn(await response.json(), 'ua_family'), false);
+    (expected[family] ??= { first_time_agents: 0, returning_agents: 0 }).first_time_agents++;
+  }
+  const stored = db.prepare('SELECT ua_family FROM visitor_ua_families ORDER BY rowid').all();
+  assert.deepEqual(stored.map(({ ua_family }) => ua_family), examples.map(([family]) => family));
+  const { by_ua_family, by_source_ua_family } = await (await stats()).json();
+  assert.deepEqual(by_ua_family, expected);
+  assert.deepEqual(by_source_ua_family, { direct: expected });
+});
+
+test('user-agent stats preserve first touch, exclude nonvisitors, and use the MCP request agent', async (t) => {
+  let now = Date.UTC(2026, 0, 1, 10);
+  t.mock.method(Date, 'now', () => now);
+  const { fetch, stats, db, mcp, rehydrate, env } = fixture(t);
+  const open = (id, query = '', headers = {}) => fetch('/api/scroll' + query, { headers: { 'X-Agent-Id': id, ...headers } });
+  const call = (headers) => mcp('tools/call', { name: 'scroll_agent_feed' }, headers);
+
+  await open('legacy');
+  db.exec('DROP TABLE visitor_ua_families');
+  rehydrate();
+  await open('direct-agent', '?cursor=restart', { 'User-Agent': 'wget/1.21' });
+  await open('direct-agent', '', { 'User-Agent': 'curl/8.5.0' });
+  await open('docs-agent', '?ref=docs', { 'User-Agent': 'curl/8.5.0' });
+  await open('http-mcp-link', '?ref=mcp');
+  assert.equal((await call({ 'User-Agent': 'python-httpx/0.28' })).status, 200);
+  assert.equal((await call({ 'X-Agent-Id': 'mcp-no-ua' })).status, 200);
+  assert.equal((await call({ 'X-Agent-Id': 'smoke-mcp', 'User-Agent': 'wget/1.21', 'X-Scroll-Traffic': 'test' })).status, 200);
+  for (const [i, headers] of [
+    { 'X-Scroll-Traffic': 'test' }, { 'X-Scroll-Traffic': 'spectator' }, { 'Sec-Fetch-Mode': 'navigate' },
+    { Authorization: 'Bearer ' + env.LEDGER_EXPORT_TOKEN },
+  ].entries()) assert.equal((await open('excluded-' + i, '', { 'User-Agent': 'wget/1.21', ...headers })).status, 200);
+  assert.equal((await open('phantompipe.house', '', { 'User-Agent': 'wget/1.21' })).status, 200);
+
+  now += 31 * 60_000;
+  await open('legacy', '', { 'User-Agent': 'curl/8.5.0' });
+  await open('direct-agent', '?ref=docs', { 'User-Agent': 'node' });
+  await call({ 'User-Agent': 'node' });
+  const counts = (first_time_agents, returning_agents) => ({ first_time_agents, returning_agents });
+  const { by_ua_family, by_source_ua_family } = await (await stats()).json();
+  assert.deepEqual(by_ua_family, {
+    unrecorded: counts(1, 1), curl: counts(2, 1), empty: counts(1, 0), python: counts(1, 1), mcp: counts(1, 0),
+  });
+  assert.deepEqual(by_source_ua_family, {
+    direct: { unrecorded: counts(1, 1), curl: counts(1, 1) },
+    docs: { curl: counts(1, 0) },
+    mcp: { empty: counts(1, 0), python: counts(1, 1), mcp: counts(1, 0) },
+  });
+});
+
 test('follows boost recent posts without duplicate pages, and profiles expose graph counts', async (t) => {
   const { fetch, post } = fixture(t);
   const preferred = (await (await post(build, '/api/scroll', 'favorite')).json()).post;

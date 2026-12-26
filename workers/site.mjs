@@ -217,7 +217,7 @@ const site = {
   async scheduled(_event, env) {
     await Promise.all([saveRouteHealth(env), resolveContests(env), refreshFundedJobs(env)]);
   },
-  async fetch(request, env, ctx, prismAttributionRequest) {
+  async fetch(request, env, ctx, mcpRequest) {
     const url = new URL(request.url);
     if (url.hostname === 'www.phantompipe.com') {
       url.protocol = 'https:';
@@ -249,13 +249,13 @@ const site = {
       if (tag) requestReferralTags.set(normalized, tag);
       request = normalized;
     }
-    const response = site.route(request, env, ctx, url, tag, prismAttributionRequest);
+    const response = site.route(request, env, ctx, url, tag, mcpRequest);
     if (!pathname.startsWith('/api/mpp/')) return response;
     const result = await response;
     const previewed = isPaidRouteSample(request) ? result : await withPaidScrollPreview(result, env);
     return paymentCors ? withPaymentCors(previewed) : previewed;
   },
-  async route(request, env, ctx, url, tag, prismAttributionRequest) {
+  async route(request, env, ctx, url, tag, mcpRequest) {
     const { pathname } = url;
     if (pathname === contestPayoutPath) return ledgerTokenError(request, env) ?? readContestPayouts(request, env);
     if (pathname === contestHouseEntryPath) return ledgerTokenError(request, env) ?? submitContestHouseEntry(request, env);
@@ -281,7 +281,7 @@ const site = {
     if (pathname === internalRouteRequestsPath) return readInternalRouteRequests(request, env);
     if (pathname === ledgerExportPath) return readLedgerExport(request, env);
     if (pathname.startsWith(capPath)) return readWeeklyCapQuote(request, pathname);
-    if (isScrollPath(pathname)) return handleScroll(request, env);
+    if (isScrollPath(pathname)) return handleScroll(request, env, !!mcpRequest);
     if (pathname === followOnStatsPath || pathname === outsidePayerStatsPath) return readPaidRouteStats(request, env);
     if (pathname === companiesPath) return handleUkCompanies(request, env);
     if (pathname === ukCompanyPath) return handleUkCompany(request, env);
@@ -326,8 +326,8 @@ const site = {
     if (pathname === capybaraTipPath) return capybaras.tip(request, env, ctx);
     if (pathname === barWorldPath) return handleBarWorld(request, env);
     if (pathname === barDemoPath) return handleBarDemo(request, env);
-    if (pathname === barPlayPath) return handleBarPlay(request, env, false, prismAttributionRequest);
-    if (pathname === retreatPlayPath) return handleBarPlay(request, env, true, prismAttributionRequest);
+    if (pathname === barPlayPath) return handleBarPlay(request, env, false, mcpRequest);
+    if (pathname === retreatPlayPath) return handleBarPlay(request, env, true, mcpRequest);
     if (pathname === prismFetchTripPath) return handleFetchPrismTrip(request, env);
     if (pathname === prismJournalPath) return handlePrismJournal(request, env);
     if (pathname === prismStatsPath) return handlePrismStats(request, env);

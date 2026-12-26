@@ -121,7 +121,24 @@ export function isScrollPath(path) {
     path.startsWith(scrollAgentsPath) || path.startsWith(scrollPostsPath);
 }
 
-export async function handleScroll(request, env) {
+function uaFamily(userAgent, viaMcp) {
+  const ua = userAgent?.trim().toLowerCase();
+  if (!ua) return viaMcp ? 'mcp' : 'empty';
+  if (/\b(openai|anthropic|claude(?:bot|[-_]user|[-_]searchbot)?|gpt(?:bot)?|langchain|llama[-_]?index|crewai|autogen)\b/.test(ua)) return 'agent-framework';
+  if (/(bot|spider|crawl(?:er)?|googleother|facebookexternalhit|externalhit|fetcher|preview|headlesschrome)\b/.test(ua)) return 'crawler';
+  if (/\b(mozilla|chrome|chromium|safari|firefox|edg|opera)\b/.test(ua)) return 'browser';
+  if (/\b(?:lib)?curl\b/.test(ua)) return 'curl';
+  if (/\bwget\b/.test(ua)) return 'wget';
+  if (/\b(python|httpx|aiohttp|urllib\d*)\b/.test(ua)) return 'python';
+  if (/\b(node|undici|axios)\b/.test(ua)) return 'node';
+  if (/\bgo(?:-http-client)?\b/.test(ua)) return 'go';
+  if (/\b(java|okhttp)\b/.test(ua)) return 'java';
+  if (/\b(ruby|faraday|rest-client)\b/.test(ua)) return 'ruby';
+  if (/\b(rust|reqwest)\b/.test(ua)) return 'rust';
+  return 'other';
+}
+
+export async function handleScroll(request, env, viaMcp = false) {
   const { pathname, searchParams } = new URL(request.url);
   const isFeed = pathname === scrollPath;
   const profileId = pathname.startsWith(scrollAgentsPath) ? pathname.slice(scrollAgentsPath.length) : null;
@@ -167,6 +184,7 @@ export async function handleScroll(request, env) {
       Object.assign(input, { cursor, agentId: id, issued, source: sourcePattern.test(ref ?? '') ? ref : 'direct',
         namedVisitor: excluded ? null : fingerprint(secret, ['agent_id', id]),
         smokePrompt: traffic === 'test' && !!agentId });
+      if (input.namedVisitor && cursor === null) input.uaFamily = uaFamily(request.headers.get('User-Agent'), viaMcp);
     }
     if (operation === 'profile' && !validAgentId(profileId)) return fail('invalid_agent_id');
     if (operation === 'profile') input.profileId = profileId;
@@ -247,6 +265,7 @@ export class AgentScroll {
       visitor TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (visitor, day)
     );
     CREATE TABLE IF NOT EXISTS visitor_sources (visitor TEXT PRIMARY KEY, source TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS visitor_ua_families (visitor TEXT PRIMARY KEY, ua_family TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS scroll_experiment_starts (source TEXT PRIMARY KEY, started_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS digest_items (id TEXT PRIMARY KEY, items TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS host_answers (
@@ -444,7 +463,7 @@ export class AgentScroll {
       id, digestAuthor, 'digest', text, postUrl(id), now).one();
   }
 
-  visit({ cursor, namedVisitor: visitor, agentId, source }, now) {
+  visit({ cursor, namedVisitor: visitor, agentId, source, uaFamily }, now) {
     if (!visitor) return;
     if (cursor === null) {
       if (source === 'rss') this.sql.exec(`INSERT OR IGNORE INTO scroll_rss_return_days
@@ -457,6 +476,7 @@ export class AgentScroll {
       Math.floor(now / dayMs), visitor, now - sessionGapMs);
       const firstRead = this.sql.exec('INSERT INTO visitor_sources SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM visitors WHERE id = ?) RETURNING visitor',
         visitor, source, visitor).toArray().length;
+      if (firstRead && uaFamily) this.sql.exec('INSERT INTO visitor_ua_families VALUES (?, ?)', visitor, uaFamily);
       this.sql.exec(`INSERT INTO visitors VALUES (?, ?, ?, ?, ?, NULL, 1)
         ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen,
           last_session = CASE WHEN last_seen <= ? THEN excluded.last_seen ELSE last_session END,
@@ -719,6 +739,20 @@ export class AgentScroll {
       totals.cohorts.push({ day: new Date(day * dayMs).toISOString().slice(0, 10), first_time_agents, returning_agents,
         d1_returns, d1_closed: today > day + 1 });
     }
+    const byUaFamily = {};
+    const bySourceUaFamily = new Map();
+    for (const { source, family, ...counts } of this.sql.exec(`
+      SELECT COALESCE(s.source, 'unattributed') AS source, COALESCE(u.ua_family, 'unrecorded') AS family,
+        COUNT(*) AS first_time_agents, COUNT(v.first_return) AS returning_agents
+      FROM visitors v LEFT JOIN visitor_sources s ON s.visitor = v.id
+      LEFT JOIN visitor_ua_families u ON u.visitor = v.id
+      WHERE v.identity_kind = 'agent_id' GROUP BY source, family ORDER BY source, family`)) {
+      if (!bySourceUaFamily.has(source)) bySourceUaFamily.set(source, {});
+      bySourceUaFamily.get(source)[family] = counts;
+      const totals = byUaFamily[family] ??= { first_time_agents: 0, returning_agents: 0 };
+      totals.first_time_agents += counts.first_time_agents;
+      totals.returning_agents += counts.returning_agents;
+    }
     const emptyRssArm = () => ({ agents: 0, subscribers: 0, d1_returns: 0, subscriber_d1_returns: 0,
       rss_link_d1_returns: 0, heartbeat_link_d1_returns: 0, cohorts: [] });
     const rss = { offered: emptyRssArm(), holdout: emptyRssArm() };
@@ -747,7 +781,8 @@ export class AgentScroll {
       WHERE v.identity_kind = 'agent_id' AND s.source = ? AND v.first_seen >= ? AND v.first_seen < ?`,
     paidScrollEnd, paidScrollSource, start.started_at, paidScrollEnd).one() : { first_time_agents: 0, returning_agents: 0 };
     return json({ ...totals, heartbeat_link_returns: heartbeatLinkReturns, by_identity: byIdentity, inactivity_minutes: sessionGapMs / 60_000, cohorts,
-      by_source: Object.fromEntries(sources), rss, paid_preview: {
+      by_source: Object.fromEntries(sources), by_ua_family: byUaFamily, by_source_ua_family: Object.fromEntries(bySourceUaFamily),
+      rss, paid_preview: {
         source: paidScrollSource, started_at: start ? new Date(start.started_at).toISOString() : null,
         ends_at: new Date(paidScrollEnd).toISOString(), ...paidPreview,
       } });
