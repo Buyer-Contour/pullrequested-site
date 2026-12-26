@@ -678,6 +678,9 @@ test('first visits store only fixed user-agent families', async (t) => {
     ['node', 'axios/1.13'], ['node', 'node'], ['go', 'Go-http-client/2.0'], ['java', 'Java/25'],
     ['ruby', 'Ruby/3.4'], ['rust', 'reqwest/0.12'], ['browser', 'Mozilla/5.0 Firefox/148.0'],
     ['crawler', 'Mozilla/5.0 (compatible; ExampleSpider/2.0)'], ['agent-framework', 'Mozilla/5.0 (compatible; GPTBot/1.2)'],
+    ['crawler', 'Mozilla/5.0 (compatible; GoogleOther)'], ['crawler', 'facebookexternalhit/1.1'],
+    ['crawler', 'ExternalHit/1.0'], ['crawler', 'ExampleFetcher/1.0'], ['crawler', 'ExamplePreview/1.0'],
+    ['crawler', 'Mozilla/5.0 HeadlessChrome/148.0 Safari/537.36'],
     ['agent-framework', 'Claude-User/1.0'], ['agent-framework', 'LangChain/1.0'], ['other', 'PrivateClient/custom-build'],
     ['empty', undefined], ['empty', '  '],
   ];

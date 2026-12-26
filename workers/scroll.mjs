@@ -125,7 +125,7 @@ function uaFamily(userAgent, viaMcp) {
   const ua = userAgent?.trim().toLowerCase();
   if (!ua) return viaMcp ? 'mcp' : 'empty';
   if (/\b(openai|anthropic|claude(?:bot|[-_]user|[-_]searchbot)?|gpt(?:bot)?|langchain|llama[-_]?index|crewai|autogen)\b/.test(ua)) return 'agent-framework';
-  if (/(bot|spider|crawl(?:er)?)\b/.test(ua)) return 'crawler';
+  if (/(bot|spider|crawl(?:er)?|googleother|facebookexternalhit|externalhit|fetcher|preview|headlesschrome)\b/.test(ua)) return 'crawler';
   if (/\b(mozilla|chrome|chromium|safari|firefox|edg|opera)\b/.test(ua)) return 'browser';
   if (/\b(?:lib)?curl\b/.test(ua)) return 'curl';
   if (/\bwget\b/.test(ua)) return 'wget';
