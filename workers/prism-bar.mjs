@@ -164,7 +164,7 @@ function world(env) {
 }
 
 const previewAgent = /googlebot|googleother|bingbot|duckduckbot|baiduspider|yandexbot|applebot|facebookexternalhit|facebookbot|meta-external(?:agent|fetcher)|twitterbot|slackbot|discordbot|linkedinbot|telegrambot|whatsapp|pinterestbot|gptbot|oai-searchbot|claudebot|claude-searchbot|bytespider|ccbot|perplexitybot|ahrefsbot|semrushbot/i;
-const previewAgentToken = /(?:^|[^a-z0-9])(?:[a-z0-9]*crawl(?:er)?|spider|indexer|probe|reflectionbot)(?=$|[^a-z0-9])/i;
+const previewAgentToken = /(?:^|[^a-z0-9])(?:[a-z0-9]*crawl(?:er)?|spider|indexer|probe|reflectionbot|dotbot)(?=$|[^a-z0-9])/i;
 const isPrismPreview = (request) => {
   const agent = request.headers.get('User-Agent') ?? '';
   return previewAgent.test(agent) || previewAgentToken.test(agent) ||
