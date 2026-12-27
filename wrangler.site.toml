@@ -149,6 +149,14 @@ class_name = "FundedJobsSnapshots"
 tag = "funded-jobs-v1"
 new_sqlite_classes = ["FundedJobsSnapshots"]
 
+[[durable_objects.bindings]]
+name = "JOB_BOARD_AUDIT_STATS"
+class_name = "JobBoardAuditStats"
+
+[[migrations]]
+tag = "job-board-audit-v1"
+new_sqlite_classes = ["JobBoardAuditStats"]
+
 [[ratelimits]]
 name = "FORECAST_ENTRY_LIMIT"
 namespace_id = "1002"
