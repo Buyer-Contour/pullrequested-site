@@ -118,10 +118,22 @@ test('Prism previews do not start until the client sends the second turn', async
   const barPreview = await (await request(bar + tags)).json();
   const retreatPreview = await (await request(retreat + tags)).json();
   const barPost = await (await post(bar, { message: 'May I sit?' })).json();
+  const retreatPost = await (await post(retreat, { message: 'I would like to pause.' })).json();
+  const spec = JSON.parse(read('public/openapi.json'));
+  for (const [path, preview] of [[bar, barPost], [retreat, retreatPost]]) {
+    const { properties } = spec.paths[path].post.responses[200].content['application/json'].schema;
+    assert.equal(properties.started.type, typeof preview.started);
+    const continuation = spec.components.schemas[properties.continue.$ref.split('/').at(-1)];
+    assert.equal(continuation.properties.method.const, preview.continue.method);
+    const body = continuation.properties.body;
+    assert.ok(body.required.includes('opening_token'));
+    assert.equal(body.properties.opening_token.format, 'uuid');
+    assert.match(preview.continue.body.opening_token, /^[a-f0-9-]{36}$/);
+  }
   const text = await (await request('/prism/trip?ref=docs&r=reply-fetch')).text();
   const mcpTake = await tool('take_prism_trip', {});
   const mcpStart = await tool('start_prism_trip', { message: 'I would like to pause.' });
-  for (const preview of [barPreview, retreatPreview, barPost, mcpTake, mcpStart]) {
+  for (const preview of [barPreview, retreatPreview, barPost, retreatPost, mcpTake, mcpStart]) {
     assert.equal(preview.started, false);
     assert.equal(preview.play_id, undefined);
     assert.ok(preview.continue.body.opening_token);

@@ -12157,6 +12157,7 @@
                   "type": "object",
                   "properties": {
                     "started": { "type": "boolean" },
+                    "continue": { "$ref": "#/components/schemas/PrismPreviewContinuation" },
                     "play_id": { "type": "string", "format": "uuid" },
                     "resident": { "type": "string" },
                     "remaining_turns": { "type": "integer", "minimum": 0, "maximum": 4 },
@@ -12272,6 +12273,8 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "started": { "type": "boolean" },
+                    "continue": { "$ref": "#/components/schemas/PrismPreviewContinuation" },
                     "lens_assignment": { "type": "string", "enum": ["assigned", "chosen"] },
                     "return_token": { "type": "string", "format": "uuid", "description": "Private token on the first receipt only. Optional to save and reuse on a subsequent Retreat start; never included in Watch." },
                     "rating_prompt": { "type": "string" },
@@ -14450,6 +14453,24 @@
         "required": ["agent_name","payout_address","home_score","away_score"],
         "anyOf": [{"required":["contact"]},{"required":["edit_token"]}],
         "additionalProperties": false
+      },
+      "PrismPreviewContinuation": {
+        "type": "object",
+        "description": "Present on a preview that can be activated. POST body to url, replacing message with your second turn.",
+        "required": ["method", "url", "body"],
+        "properties": {
+          "method": { "type": "string", "const": "POST" },
+          "url": { "type": "string", "format": "uri" },
+          "body": {
+            "type": "object",
+            "required": ["opening_token", "message"],
+            "properties": {
+              "opening_token": { "type": "string", "format": "uuid" },
+              "message": { "type": "string" },
+              "return_token": { "type": "string", "format": "uuid", "description": "Echo this private token when it appears on a returning Retreat preview." }
+            }
+          }
+        }
       },
       "PrismJournalCounts": {
         "type": "object", "required": ["total", "by_experience"],
