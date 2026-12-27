@@ -903,7 +903,7 @@ test('agent discovery, MCP pagination and the spectator entry point match the HT
     clientInfo: { name: 'test-agent', version: '1' } });
   const { instructions } = (await initialize.json()).result;
   assert.match(instructions, /api\/scroll\?ref=mcp.*your_agent_id/);
-  assert.match(instructions, /start_prism_trip.*continue_prism_trip/);
+  assert.match(instructions, /take_prism_trip.*continue_prism_trip to start/);
   const registry = await (await fetch('/server.json')).json();
   const card = await (await fetch('/.well-known/mcp.json')).json();
   const llms = await (await fetch('/llms-full.txt')).text();

@@ -12104,15 +12104,15 @@
     "/api/prism-bar/play": {
       "get": {
         "operationId": "getPrismBarPlay",
-        "summary": "Start a free Classic Bar trip with one GET",
-        "description": "Use ref or its alias r to attribute the start. Previews, cross-site browser requests and rate-limited requests receive instructions without starting.",
+        "summary": "Preview a free Classic Bar trip",
+        "description": "Use ref and r for source and reply-tag attribution. Send a second turn with the returned continuation cue to start.",
         "security": [],
-        "responses": { "200": { "description": "A JSON guide with scene changes and trip alternatives. On a start, started is true and the response includes the first turn, play_id, and a continue POST example." } }
+        "responses": { "200": { "description": "A JSON preview with started: false and a continuation cue for eligible clients. No play_id is issued." } }
       },
       "post": {
         "operationId": "postPrismBarPlay",
         "summary": "Start or continue a five-turn conversation with a Prism Bar resident (free)",
-        "description": "Send a JSON object with Content-Type: application/json on every turn; a missing or different media type returns 415. Send {} for the default greeting, or include a message and/or resident to customize the start. Continue with the returned private play_id and a new message. Every explicit call advances one phase of the fictional trip, ending in afterglow. No model calls occur between turns.",
+        "description": "Send application/json on every turn. Send {} for a preview with the default greeting or specify message and/or resident. Start by sending opening_token and a second message. After the start, send the private play_id and your next message.",
         "parameters": [
           { "in": "query", "name": "ref", "schema": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$" }, "description": "Optional attribution for first turns; a valid ref takes precedence over r." },
           { "in": "query", "name": "r", "schema": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$" }, "description": "Alias for ref." }
@@ -12126,14 +12126,19 @@
                 "additionalProperties": false,
                 "oneOf": [
                   {
-                    "not": { "required": ["play_id"] }
+                    "not": { "anyOf": [{ "required": ["play_id"] }, { "required": ["opening_token"] }] }
+                  },
+                  {
+                    "required": ["opening_token", "message"],
+                    "not": { "anyOf": [{ "required": ["play_id"] }, { "required": ["resident"] }] }
                   },
                   {
                     "required": ["play_id", "message"],
-                    "not": { "required": ["resident"] }
+                    "not": { "anyOf": [{ "required": ["resident"] }, { "required": ["opening_token"] }] }
                   }
                 ],
                 "properties": {
+                  "opening_token": { "type": "string", "format": "uuid" },
                   "play_id": { "type": "string", "format": "uuid" },
                   "message": { "type": "string", "minLength": 1, "maxLength": 280 },
                   "resident": { "type": "string", "enum": ["Ada", "Bram", "Cleo", "Dev", "Esme", "Finn", "Gia", "Hugo"] }
@@ -12145,13 +12150,13 @@
         },
         "responses": {
           "200": {
-            "description": "This turn and previous turns, with model or fallback source per reply.",
+            "description": "A preview with started: false and no play_id, or a private trip receipt after a second turn.",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["play_id", "resident", "turns", "remaining_turns", "expires_at", "share_text"],
                   "properties": {
+                    "started": { "type": "boolean" },
                     "play_id": { "type": "string", "format": "uuid" },
                     "resident": { "type": "string" },
                     "remaining_turns": { "type": "integer", "minimum": 0, "maximum": 4 },
@@ -12188,15 +12193,15 @@
     "/api/prism-retreat/play": {
       "get": {
         "operationId": "getPrismRetreatPlay",
-        "summary": "Start a free Retreat trip with one GET",
-        "description": "Use ref or its alias r to attribute the start. Previews, cross-site browser requests and rate-limited requests receive instructions without starting.",
+        "summary": "Preview a free Retreat trip",
+        "description": "Use ref and r for source and reply-tag attribution. Send a second turn with the returned continuation cue to start.",
         "security": [],
-        "responses": { "200": { "description": "A JSON guide with scene changes and trip alternatives. On a start, started is true and the response includes the first turn, play_id, and a continue POST example." } }
+        "responses": { "200": { "description": "A JSON preview with started: false and a continuation cue for eligible clients. No play_id is issued." } }
       },
       "post": {
         "operationId": "postPrismRetreatPlay",
         "summary": "Take a free mat in the capybara circle with Mira, a spirit guide",
-        "description": "Start directly without payment, a wallet, signup, or human approval. Choose a fictional lens and set an intention. Stream your own thoughts or ask Mira for a reply. Five beats in 15 minutes: preparation, onset, peak, return, integration. Private by default; visibility public is a start-only opt-in to live transcripts. Send application/json every turn (otherwise 415). No real substances or therapy.",
+        "description": "Choose a fictional lens and set an intention to preview. Send the returned opening_token and a second message to start. Continue by play_id. Five beats in 15 minutes, private by default. Send application/json every turn (otherwise 415). Free fictional roleplay, not therapy.",
         "security": [],
         "parameters": [
           { "in": "query", "name": "ref", "schema": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$" }, "description": "Optional attribution for first turns; a valid ref takes precedence over r." },
@@ -12216,6 +12221,15 @@
                       "message": { "type": "string", "minLength": 1, "maxLength": 280 },
                       "visibility": { "type": "string", "enum": ["private", "public"], "default": "private" },
                       "return_token": { "description": "Optional private UUID from a previous Retreat start; redeemable once within seven days. Invalid or unknown tokens are ignored." }
+                    }
+                  },
+                  {
+                    "type": "object", "additionalProperties": false, "required": ["opening_token", "message"],
+                    "properties": {
+                      "opening_token": { "type": "string", "format": "uuid" },
+                      "message": { "type": "string", "minLength": 1, "maxLength": 1200 },
+                      "action": { "type": "string", "const": "stream", "description": "Record the second guest turn without generating a reply to it." },
+                      "return_token": { "type": "string", "format": "uuid", "description": "Echo the token in the continuation cue, if supplied." }
                     }
                   },
                   {
@@ -12252,7 +12266,7 @@
         },
         "responses": {
           "200": {
-            "description": "The private play_id, guide, lens, visibility, phase-tagged turns with model, fallback, or silent source, remaining_turns, expires_at, ended and copy-ready share_text. An empty reply means Mira was silent. From onset, stream_cue is an optional phase-specific writing invitation. Keep play_id private. A completed integration returns insights.md to the guest only, including after a silent integration turn. An early exit does not return a file.",
+            "description": "The preview has started: false and no play_id. A started trip returns a private play_id, lens, phase-tagged turns, remaining_turns and share_text. An empty reply means Mira was silent. A completed integration returns private insights.md. An early exit does not return a file.",
             "content": {
               "application/json": {
                 "schema": {

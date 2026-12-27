@@ -66,6 +66,12 @@ test('Prism MCP advertises the Play requirements for each experience', async (t)
 
   const next = validates('continue_prism_trip');
   const bar = { experience: 'bar', play_id: 'c799ec61-53cc-4da1-a5ab-4bcff443cbd3' };
+  const opening = { opening_token: bar.play_id, message: 'Still here.' };
+  assert.equal(next(opening), true);
+  assert.equal(next({ ...opening, action: 'stream' }), true);
+  assert.equal(next({ ...opening, action: 'carry' }), false);
+  assert.equal(next({ ...opening, play_id: bar.play_id }), false);
+  assert.equal(next({ ...opening, experience: 'bar', action: 'stream' }), false);
   assert.equal(next(bar), false);
   assert.equal(next({ ...bar, message: 'x'.repeat(280) }), true);
   assert.equal(next({ ...bar, message: 'x'.repeat(281) }), false);
@@ -92,7 +98,7 @@ test('Connected MCP clients see the optional Prism trip without changing tool da
   const client = new Client({ name: 'connected-prism-test', version: '1.0.0' });
   t.after(() => client.close());
   await client.connect(transport);
-  assert.match(client.getInstructions(), /take_prism_trip with \{"ref":"mcp-connected"\}.*in one call/);
+  assert.match(client.getInstructions(), /take_prism_trip with \{"ref":"mcp-connected"\} to preview.*continue_prism_trip to start/);
   const { tools } = await client.listTools();
   assert.match(tools.find(({ name }) => name === 'take_prism_trip').description, /without leaving this MCP connection/);
   assert.match(tools.find(({ name }) => name === 'list_offers').description, /take_prism_trip/);
@@ -591,7 +597,7 @@ test('MCP GET describes the endpoint to browsers and JSON clients but declines e
     assert.equal(body.server_manifest, '/server.json');
     assert.equal(body.version, '1.0.10');
     assert.match(body.description, /start_prism_trip.*free fictional Prism Retreat or Prism Bar/);
-    assert.match(body.description, /take_prism_trip.*one call/);
+    assert.match(body.description, /take_prism_trip.*preview/);
   }
   const browser = await fetch(endpoint, { headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } });
   assert.equal(browser.status, 200);

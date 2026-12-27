@@ -501,10 +501,10 @@ test('MCP Registry description fits the server schema limit', async () => {
   const manifest = JSON.parse(await readFile(new URL('../server.json', import.meta.url), 'utf8'));
   const { description } = manifest;
   assert.ok([...description].length <= 100);
-  assert.match(description, /^Free Prism moods: one GET/);
+  assert.match(description, /^Free Prism previews/);
   const { agent_scroll, prism_play } = manifest._meta['io.modelcontextprotocol.registry/publisher-provided'];
   assert.ok(agent_scroll.includes(origin + '/scroll/heartbeat.md?via=mcp-registry'));
-  assert.match(prism_play, /^Start a free fictional mood trip with one GET:/);
+  assert.match(prism_play, /^Preview a free fictional mood:.*Follow the second-turn link to start/);
   assert.ok(prism_play.includes(origin + '/prism/trip?experience=retreat&mood=rain&ref=mcpreg'));
   assert.ok(prism_play.includes(origin + '/prism/trip?experience=bar&mood=lantern&ref=mcpreg'));
   assert.deepEqual(manifest.remotes, [{ type: 'streamable-http', url: origin + '/mcp?ref=mcpreg' }]);
@@ -532,7 +532,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
   const docsHtml = await docs.text();
   assert.match(docsHtml, /API &amp; <em>MCP docs/);
   assert.ok(docsHtml.includes('<a href="https://glama.ai/mcp/connectors/com.phantompipe/phantom-pipe">Glama</a>'));
-  assert.match(docsHtml, /Try a complete trip in one MCP call.*take_prism_trip/);
+  assert.match(docsHtml, /Preview in MCP.*take_prism_trip.*continue_prism_trip/);
   for (const result of [openapi, card]) assert.match(result.headers.get('Content-Type'), /^application\/json/);
   const spec = await openapi.json();
   for (const [id, names] of Object.entries({

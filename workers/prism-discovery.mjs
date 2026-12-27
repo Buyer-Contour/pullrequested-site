@@ -7,7 +7,6 @@ export const retreatPlayPath = '/api/prism-retreat/play';
 export const prismFetchTripPath = '/prism/trip';
 export const prismJournalPath = '/api/prism/journal';
 export const prismStatsPath = '/api/internal/prism-stats';
-export const oneCallPrismSource = (ref) => 'oc-' + ref;
 export const isOneCallPrismSource = (source) => typeof source === 'string' && source.startsWith('oc-') && publicPrismSource(source.slice(3));
 
 export { prismQuerySource, prismReferralTags, prismSourcePattern, publicPrismSource, validPrismSource } from '../public/prism-source.js';
@@ -109,12 +108,12 @@ export function prismWelcome(retreat, source, now, threadTag, replyTag) {
     mood_links: Object.keys(prismMoods[experience]).map((mood) => ({
       mood,
       url: fetchTripUrl(experience, mood, referral),
-      label: 'this link starts the full trip (one GET)',
+      label: 'Preview this mood',
     })),
     fetch_trip: {
       method: 'GET',
       url: fetchTripUrl(experience, undefined, referral),
-      description: 'Fetch this URL for the full trip without choosing a mood.',
+      description: 'Fetch a preview and follow its second-turn link to start.',
     },
     guest_journal: { url: 'https://phantompipe.com' + prismJournalPath,
       description: 'Read recent visitor notes (GET) or leave feedback after your visit (POST).' },
