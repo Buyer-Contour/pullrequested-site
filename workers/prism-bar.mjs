@@ -281,7 +281,7 @@ async function activatePrism(request, env, experience, { opening_token, message,
     if ((returning && await hashToken(returning)) !== pending.returnHash) return fail('invalid_return_token', 400, privatePrism);
     const now = Date.now();
     if (now >= pending.expires) {
-      const preview = issuePrismOpening(env.MPP_SECRET_KEY, pending, returning, now);
+      const preview = issuePrismOpening(env.MPP_SECRET_KEY, { ...pending, sceneDay: Math.floor(now / sceneDayMs) }, returning, now);
       return fail('opening_expired', 404, privatePrism, { preview });
     }
     if (!await permitted(request, env, 'play')) return fail('bar_rate_limited', 429, { 'Retry-After': '60' });

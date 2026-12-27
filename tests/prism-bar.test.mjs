@@ -243,8 +243,8 @@ test('Signed Prism openings reject invalid tokens and remember only activated no
   assert.equal(values.get('prism-play:index').sessions.length, 1);
 });
 
-test('Expired signed previews keep the original intake, mood, and attribution', async (t) => {
-  const clock = { now: start };
+test('Expired signed previews keep the original choices and update the scene after midnight UTC', async (t) => {
+  const clock = { now: Date.parse('2026-12-26T23:59:59Z') };
   t.mock.method(Date, 'now', () => clock.now);
   const { env, values } = capybaraEnv(clock);
   env.LEDGER_EXPORT_TOKEN = 'local-test-token';
@@ -252,7 +252,9 @@ test('Expired signed previews keep the original intake, mood, and attribution', 
   const retreat = '/api/prism-retreat/play';
   const intake = { message: 'I want to listen for the first frog.', lens: 'emberthread' };
   const original = await (await postJson(request, retreat + '?ref=docs&r=expiry-http', intake)).json();
+  assert.equal(original.scene_change.date, '2026-12-26');
   const text = await (await request('/prism/trip?experience=bar&mood=vinyl&ref=colony&r=expiry-fetch')).text();
+  assert.match(text, /^2026-12-26: /m);
   const next = (body) => body.match(/https?:[^\s]+next=[^\s]+/)?.[0];
   const before = structuredClone(values);
   clock.now += 15 * 60_000;
@@ -262,27 +264,34 @@ test('Expired signed previews keep the original intake, mood, and attribution', 
   const { error, preview } = await expiredPost.json();
   assert.equal(error, 'opening_expired');
   assert.equal(preview.started, false);
+  assert.equal(preview.scene_change.date, '2026-12-27');
+  assert.notEqual(preview.scene_change.detail, original.scene_change.detail);
   assert.notEqual(preview.continue.body.opening_token, original.continue.body.opening_token);
   const expiredGet = await request(next(text));
   assert.equal(expiredGet.status, 404);
   const renewed = await expiredGet.text();
   assert.match(renewed, /opening_expired/);
+  assert.match(renewed, /^2026-12-27: /m);
   assert.equal(renewed.split('\n').find(line => line.startsWith('Opening intention:')), text.split('\n').find(line => line.startsWith('Opening intention:')));
   assert.deepEqual(values, before);
 
   const activated = await postJson(request, retreat, preview.continue.body);
   assert.equal(activated.status, 200);
   const trip = await activated.json();
+  assert.deepEqual(trip.scene_change, preview.scene_change);
   assert.equal(trip.lens, intake.lens);
   assert.equal(trip.turns[0].visitor, intake.message);
   const fetchTrip = await request(next(renewed));
   assert.equal(fetchTrip.status, 200);
-  assert.ok((await fetchTrip.text()).includes(text.split('\n').find(line => line.startsWith('Opening intention:')).replace('Opening intention:', 'Visitor:')));
+  const activatedText = await fetchTrip.text();
+  assert.match(activatedText, /^2026-12-27: /);
+  assert.ok(activatedText.includes(text.split('\n').find(line => line.startsWith('Opening intention:')).replace('Opening intention:', 'Visitor:')));
   const stats = await (await request('/api/internal/prism-stats', { headers: { Authorization: 'Bearer local-test-token' } })).json();
   assert.equal(stats.days[0].retreat.docs, 1);
   assert.equal(stats.days[0].bar.colony, 1);
   for (const tag of ['expiry-http', 'expiry-fetch']) {
-    assert.deepEqual(stats.reply_tags[0].tags[tag], { previews: 1, second_turns: 1, starts: 1 });
+    assert.deepEqual(stats.reply_tags[0].tags[tag], { second_turns: 1, starts: 1 });
+    assert.deepEqual(stats.reply_tags[1].tags[tag], { previews: 1 });
   }
 });
 
