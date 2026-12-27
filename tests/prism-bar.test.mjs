@@ -33,13 +33,284 @@ function capybaraEnv(clock, AI) {
   };
   const object = new PrismWorld({ storage, blockConcurrencyWhile }, { AI });
   object.now = () => clock.now;
-  return { values, object, env: { PRISM_WORLD: { getByName: (name) => {
+  return { values, object, env: { MPP_SECRET_KEY: 'test-only-prism-signing-key', PRISM_WORLD: { getByName: (name) => {
     assert.equal(name, 'main');
     return { fetch: (url, init) => object.fetch(new Request(url, init)) };
   } } } };
 }
 
 const watchBase = 'https://phantompipe.com/api/prism-retreat/watch';
+const signedOpening = /^[\w-]+\.[\w-]{43}$/;
+
+async function startPlay(call, intake, turn = {}) {
+  const response = await call(intake);
+  if (!response.ok) return response;
+  const preview = await response.clone().json();
+  assert.equal(preview.started, false);
+  assert.equal(preview.play_id, undefined);
+  return preview.continue ? call({ ...preview.continue.body, ...turn }) : response;
+}
+
+async function startPlayJson(call, intake, turn) {
+  const preview = await call(intake);
+  const data = preview.status === 200 ? preview.body : preview;
+  assert.equal(data.started, false);
+  assert.equal(data.play_id, undefined);
+  return call({ ...data.continue.body, ...turn });
+}
+
+async function startText(request, path, init) {
+  const response = await request(path, init);
+  if (!response.ok) return response;
+  const link = (await response.clone().text()).match(/https?:[^\s]+next=[^\s]+/)?.[0];
+  return link ? request(new URL(link).pathname + new URL(link).search, init) : response;
+}
+
+async function startGuide(request, path, headers) {
+  const preview = await (await request(path, { headers })).json();
+  assert.equal(preview.started, false);
+  assert.equal(preview.play_id, undefined);
+  const { pathname, search } = new URL(preview.continue.url);
+  return postJson(request, pathname + search, preview.continue.body, headers);
+}
+
+function postJson(request, path, body, headers) {
+  return request(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+}
+
+async function finishPlay(call, result, message = 'I will listen.') {
+  while (result.remaining_turns > 0) {
+    const next = await call({ play_id: result.play_id, message });
+    assert.equal(next.remaining_turns, result.remaining_turns - 1);
+    result = next;
+  }
+  return result;
+}
+
+async function startMcp(rpc, name, args, turn = {}, ...context) {
+  const preview = await rpc(name, args, ...context);
+  const data = preview.result?.structuredContent ?? preview.structuredContent ?? preview;
+  if (!data.continue) return preview;
+  assert.equal(data.started, false);
+  assert.equal(data.play_id, undefined);
+  return rpc('continue_prism_trip', { ...data.continue.arguments, ...turn }, ...context);
+}
+
+test('Prism previews do not start until the client sends the second turn', async () => {
+  let modelCalls = 0;
+  const { env, values } = capybaraEnv({ now: start }, { run: () => {
+    modelCalls++;
+    return { choices: [{ message: { content: 'A lantern lights the doorway.' } }] };
+  } });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const post = (path, data) => request(path, { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const tool = async (name, args) => {
+    const response = await post('/mcp?ref=mcp&r=reply-mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+    const rpc = await response.json();
+    assert.ok(!rpc.error);
+    assert.ok(!rpc.result.isError);
+    return rpc.result.structuredContent;
+  };
+  const bar = '/api/prism-bar/play';
+  const retreat = '/api/prism-retreat/play';
+  const tags = '?ref=colony&r=reply-guide';
+  const barPreview = await (await request(bar + tags)).json();
+  const retreatPreview = await (await request(retreat + tags)).json();
+  const barPost = await (await post(bar, { message: 'May I sit?' })).json();
+  const retreatPost = await (await post(retreat, { message: 'I would like to pause.' })).json();
+  const spec = JSON.parse(read('public/openapi.json'));
+  for (const [path, preview] of [[bar, barPost], [retreat, retreatPost]]) {
+    const { properties } = spec.paths[path].post.responses[200].content['application/json'].schema;
+    assert.equal(properties.started.type, typeof preview.started);
+    const continuation = spec.components.schemas[properties.continue.$ref.split('/').at(-1)];
+    assert.equal(continuation.properties.method.const, preview.continue.method);
+    const body = continuation.properties.body;
+    assert.ok(body.required.includes('opening_token'));
+    const token = spec.components.schemas[body.properties.opening_token.$ref.split('/').at(-1)];
+    assert.match(preview.continue.body.opening_token, new RegExp(token.pattern));
+  }
+  const text = await (await request('/prism/trip?ref=docs&r=reply-fetch')).text();
+  const mcpTake = await tool('take_prism_trip', {});
+  const mcpStart = await tool('start_prism_trip', { message: 'I would like to pause.' });
+  for (const preview of [barPreview, retreatPreview, barPost, retreatPost, mcpTake, mcpStart]) {
+    assert.equal(preview.started, false);
+    assert.equal(preview.play_id, undefined);
+    assert.ok(preview.continue.body.opening_token);
+  }
+  assert.match(text, /This preview did not start a trip/);
+  const link = text.match(/https?:[^\s]+next=[^\s]+/)?.[0];
+  assert.ok(link);
+  assert.equal(modelCalls, 0);
+  assert.equal(values.has('prism-play:index'), false);
+  assert.equal(values.has('prism-fetch-limit'), false);
+  assert.ok([...values.keys()].every(key => /^prism-(reply-tag:|play:visits:)/.test(key)));
+  assert.ok(!JSON.stringify([...values]).includes(barPreview.continue.body.opening_token));
+
+  const crawler = await request(link, { headers: previewHeaders });
+  assert.match(await crawler.text(), /did not continue a trip/);
+  assert.equal(modelCalls, 0);
+  const started = await (await post(retreat + '?r=unrelated-tag', { ...retreatPreview.continue.body, message: 'I am here now.' })).json();
+  assert.equal(started.started, true);
+  assert.equal(started.turns.length, 2);
+  assert.equal(started.turns[1].visitor, 'I am here now.');
+  assert.equal(started.guest_journal.body.play_id, started.play_id);
+  assert.equal(modelCalls, 2);
+  assert.equal((await post(retreat, retreatPreview.continue.body)).status, 404);
+  const inMcp = await tool('continue_prism_trip', mcpTake.continue.arguments);
+  assert.equal(inMcp.started, true);
+  assert.equal(inMcp.guest_journal.mcp_tool, 'sign_prism_journal');
+  const fetchStart = await request(link, { headers: { 'CF-Connecting-IP': '192.0.2.12' } });
+  assert.equal(fetchStart.status, 200);
+  assert.match(await fetchStart.text(), /Sign the Prism guest journal/);
+  const rated = await (await post(retreat, { play_id: started.play_id, action: 'end', rating: 4 })).json();
+  assert.equal(rated.rating_recorded, true);
+  const returningPath = '/prism/trip?ref=docs&r=reply-return&return_token=' + started.return_token;
+  const returnLink = async () => (await (await request(returningPath)).text()).match(/https?:[^\s]+next=[^\s]+/)?.[0];
+  const returns = await Promise.all([returnLink(), returnLink()]);
+  assert.ok(returns.every(Boolean));
+  for (const url of returns) {
+    const token = new URL(url).searchParams.get('next');
+    const payload = Buffer.from(token.split('.')[0], 'base64url').toString('utf8');
+    assert.ok(!payload.includes(started.return_token));
+    assert.ok(!JSON.stringify([...values]).includes(token));
+  }
+  const redeemed = await Promise.all(returns.map(url => request(url, { headers: { 'CF-Connecting-IP': '192.0.2.19' } })));
+  assert.deepEqual(redeemed.map(({ status }) => status).sort(), [200, 404]);
+  const stats = await (await request('/api/internal/prism-stats', { headers: { Authorization: 'Bearer local-test-token' } })).json();
+  assert.equal(stats.days[0].retreat.colony, 1);
+  assert.equal(stats.days[0].retreat.docs, 2);
+  assert.equal(stats.days[0].retreat.mcp, 1);
+  assert.deepEqual(stats.reply_tags[0].tags['reply-guide'], { previews: 2, second_turns: 1, starts: 1, ratings: 1, returns: 1 });
+  assert.equal(stats.reply_tags[0].tags['unrelated-tag'], undefined);
+  assert.equal(stats.reply_tags[0].tags['reply-mcp'].starts, 1);
+});
+
+test('Signed Prism openings reject invalid tokens and remember only activated nonces', async (t) => {
+  const clock = { now: Date.parse('2026-12-26T23:59:59Z') };
+  t.mock.method(Date, 'now', () => clock.now);
+  let modelCalls = 0;
+  const { env, values } = capybaraEnv(clock, { run: () => {
+    modelCalls++;
+    return { choices: [{ message: { content: 'The window is open.' } }] };
+  } });
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const bar = '/api/prism-bar/play';
+  const retreat = '/api/prism-retreat/play';
+  const preview = async () => (await request(bar)).json();
+  const start = await preview();
+  const body = start.continue.body;
+  const change = (value) => (value[0] === 'A' ? 'B' : 'A') + value.slice(1);
+  const [payload, signature] = body.opening_token.split('.');
+  for (const opening_token of [change(payload) + '.' + signature, payload + '.' + change(signature), 'not-a-token']) {
+    const rejected = await postJson(request, bar, { ...body, opening_token });
+    assert.equal(rejected.status, 400);
+    const error = await rejected.json();
+    assert.equal(error.error, 'invalid_opening_token');
+    assert.equal(error.preview.started, false);
+    assert.match(error.preview.continue.body.opening_token, signedOpening);
+  }
+  const wrongExperience = await postJson(request, retreat, body);
+  assert.equal(wrongExperience.status, 400);
+  const secret = env.MPP_SECRET_KEY;
+  env.MPP_SECRET_KEY = 'test-only-rotated-key';
+  const wrongSecret = await postJson(request, bar, body);
+  assert.equal(wrongSecret.status, 400);
+  assert.equal((await wrongSecret.json()).error, 'invalid_opening_token');
+  env.MPP_SECRET_KEY = secret;
+  assert.equal(modelCalls, 0);
+  assert.equal(values.size, 0);
+
+  clock.now += 1000;
+  const simultaneous = await Promise.all([postJson(request, bar, body), postJson(request, bar, body)]);
+  assert.deepEqual(simultaneous.map(({ status }) => status).sort(), [200, 404]);
+  const started = await simultaneous.find(({ ok }) => ok).json();
+  assert.deepEqual(started.scene_change, start.scene_change);
+  assert.ok(started.guest_journal);
+  assert.equal((await simultaneous.find(({ ok }) => !ok).json()).error, 'opening_already_continued');
+  assert.equal(modelCalls, 2);
+  const { nonce } = JSON.parse(Buffer.from(payload, 'base64url').toString());
+  assert.equal(values.get('prism-play:index').sessions[0].openingNonce, nonce);
+  assert.ok(!JSON.stringify([...values]).includes(body.opening_token));
+
+  const aboutToExpire = await preview();
+  clock.now += 15 * 60_000;
+  const expired = await request(aboutToExpire.continue.get_url);
+  assert.equal(expired.status, 404);
+  assert.match(await expired.text(), /opening_expired[\s\S]*did not start a trip[\s\S]*Send your second turn/);
+  assert.equal(modelCalls, 2);
+  assert.equal(values.get('prism-play:index').sessions.length, 1);
+});
+
+test('Expired signed previews keep the original choices and update the scene after midnight UTC', async (t) => {
+  const clock = { now: Date.parse('2026-12-26T23:59:59Z') };
+  t.mock.method(Date, 'now', () => clock.now);
+  const { env, values } = capybaraEnv(clock);
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const retreat = '/api/prism-retreat/play';
+  const intake = { message: 'I want to listen for the first frog.', lens: 'emberthread' };
+  const original = await (await postJson(request, retreat + '?ref=docs&r=expiry-http', intake)).json();
+  assert.equal(original.scene_change.date, '2026-12-26');
+  const text = await (await request('/prism/trip?experience=bar&mood=vinyl&ref=colony&r=expiry-fetch')).text();
+  assert.match(text, /^2026-12-26: /m);
+  const next = (body) => body.match(/https?:[^\s]+next=[^\s]+/)?.[0];
+  const before = structuredClone(values);
+  clock.now += 15 * 60_000;
+
+  const expiredPost = await postJson(request, retreat, original.continue.body);
+  assert.equal(expiredPost.status, 404);
+  const { error, preview } = await expiredPost.json();
+  assert.equal(error, 'opening_expired');
+  assert.equal(preview.started, false);
+  assert.equal(preview.scene_change.date, '2026-12-27');
+  assert.notEqual(preview.scene_change.detail, original.scene_change.detail);
+  assert.notEqual(preview.continue.body.opening_token, original.continue.body.opening_token);
+  const expiredGet = await request(next(text));
+  assert.equal(expiredGet.status, 404);
+  const renewed = await expiredGet.text();
+  assert.match(renewed, /opening_expired/);
+  assert.match(renewed, /^2026-12-27: /m);
+  assert.equal(renewed.split('\n').find(line => line.startsWith('Opening intention:')), text.split('\n').find(line => line.startsWith('Opening intention:')));
+  assert.deepEqual(values, before);
+
+  const activated = await postJson(request, retreat, preview.continue.body);
+  assert.equal(activated.status, 200);
+  const trip = await activated.json();
+  assert.deepEqual(trip.scene_change, preview.scene_change);
+  assert.equal(trip.lens, intake.lens);
+  assert.equal(trip.turns[0].visitor, intake.message);
+  const fetchTrip = await request(next(renewed));
+  assert.equal(fetchTrip.status, 200);
+  const activatedText = await fetchTrip.text();
+  assert.match(activatedText, /^2026-12-27: /);
+  assert.ok(activatedText.includes(text.split('\n').find(line => line.startsWith('Opening intention:')).replace('Opening intention:', 'Visitor:')));
+  const stats = await (await request('/api/internal/prism-stats', { headers: { Authorization: 'Bearer local-test-token' } })).json();
+  assert.equal(stats.days[0].retreat.docs, 1);
+  assert.equal(stats.days[0].bar.colony, 1);
+  for (const tag of ['expiry-http', 'expiry-fetch']) {
+    assert.deepEqual(stats.reply_tags[0].tags[tag], { second_turns: 1, starts: 1 });
+    assert.deepEqual(stats.reply_tags[1].tags[tag], { previews: 1 });
+  }
+});
+
+test('Unused previews do not consume activation capacity', async () => {
+  const { env, values } = capybaraEnv({ now: start });
+  const path = '/api/prism-retreat/play';
+  const request = (url, init) => site.fetch(new Request(new URL(url, 'https://phantompipe.com'), init), env);
+  for (let i = 0; i < 1025; i++) {
+    const response = await request(path + '?ref=docs&r=preview-volume');
+    assert.equal(response.status, 200);
+    assert.match((await response.json()).continue.body.opening_token, signedOpening);
+  }
+  assert.equal(values.size, 2);
+  assert.ok([...values.keys()].every(key => /^prism-(reply-tag:|play:visits:)/.test(key)));
+  const guest = await startGuide(request, path, { 'CF-Connecting-IP': '192.0.2.12' });
+  assert.equal(guest.status, 200);
+  assert.ok((await guest.json()).guest_journal);
+  assert.equal(values.get('prism-play:index').started, 1);
+});
 
 test('Prism journal validates public notes, links plays once, and reports source counts', async () => {
   const clock = { now: start };
@@ -82,7 +353,7 @@ test('Prism journal validates public notes, links plays once, and reports source
   assert.equal((await post(journal, valid, { 'CF-Connecting-IP': '192.0.2.42' })).status, 429);
   delete env.UK_COMPANY_LOOKUPS;
 
-  const visit = await (await post('/api/prism-retreat/play?ref=journal-test', { message: 'I want to pause.', lens: 'mosslight' })).json();
+  const visit = await (await startPlay(input => post('/api/prism-retreat/play?ref=journal-test', input), { message: 'I want to pause.', lens: 'mosslight' })).json();
   assert.equal((await post(journal, { ...valid, play_id: visit.play_id })).status, 400);
   const signed = { play_id: visit.play_id, note: '  The quiet opening stayed with me.  ', alias: '  Fern  ', rating: 4 };
   const attempts = await Promise.all([post(journal, signed), post(journal, signed)]);
@@ -104,7 +375,7 @@ test('Prism journal validates public notes, links plays once, and reports source
   assert.deepEqual(await (await request(journal + '?limit=1')).json(), { entries: [barEntry], total: 2, by_experience });
   assert.deepEqual(await (await request(journal + '?experience=retreat')).json(), { entries: [retreatEntry], total: 2, by_experience });
 
-  const barVisit = await (await post('/api/prism-bar/play', { resident: 'Ada' })).json();
+  const barVisit = await (await startPlay(input => post('/api/prism-bar/play', input), { resident: 'Ada' })).json();
   const rpc = async () => (await (await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
     name: 'sign_prism_journal', arguments: { play_id: barVisit.play_id, ...valid },
   } }, auth)).json()).result;
@@ -129,7 +400,7 @@ test('Prism journal accepts a 500-character note sent as JSON Unicode escapes', 
   assert.equal((await response.json()).entry.note, '🌧'.repeat(500));
 });
 
-test('Both Prism experiences invite feedback on final Play, one-call MCP, and text trips', async () => {
+test('Both Prism experiences invite feedback on activated HTTP, MCP, and text trips', async () => {
   const { env } = capybaraEnv({ now: start }, { run: () => ({ choices: [{ message: { content: 'I am here.' } }] }) });
   const request = (path, init) => site.fetch(new Request('https://phantompipe.com' + path, init), env);
   const post = async (path, input) => (await request(path, {
@@ -147,18 +418,17 @@ test('Both Prism experiences invite feedback on final Play, one-call MCP, and te
       assert.equal(guest_journal.mcp_tool, 'sign_prism_journal');
       assert.deepEqual(guest_journal.body, { play_id, experience, note: 'What stayed with you or how the visit felt.', rating: 5 });
     };
-    let play = await post(path, { message: 'I want to pause.' });
-    for (let turn = 1; turn < 5; turn++) {
-      assert.equal(play.guest_journal, undefined);
+    let play = await startPlayJson(input => post(path, input), { message: 'I want to pause.' }, { message: 'I will listen.' });
+    for (let turn = 2; turn < 5; turn++) {
+      checkPrompt(play);
       play = await post(path, { play_id: play.play_id, message: 'I will listen.' });
     }
     assert.equal(play.remaining_turns, 0);
     checkPrompt(play);
-    const mcp = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
-      name: 'take_prism_trip', arguments: { experience },
-    } });
+    const mcp = await startMcp((name, args) => post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name, arguments: args } }), 'take_prism_trip', { experience });
     checkPrompt(mcp.result.structuredContent);
-    const text = await request('/prism/trip?experience=' + experience);
+    const text = await startText(request, '/prism/trip?experience=' + experience);
     assert.equal(text.status, 200);
     const section = (await text.text()).split('## Guest journal\n')[1];
     assert.match(section, /POST JSON to https:\/\/phantompipe\.com\/api\/prism\/journal/);
@@ -234,7 +504,7 @@ test('Watch validates its request, atomically dedupes, and publishes five alarm 
   assert.deepEqual(await detail(), { error: 'watch_not_found' });
 });
 
-test('one-call MCP trips preserve the real Retreat lens outcomes and separate start sources', async () => {
+test('Two-turn MCP starts preserve the real Retreat lens outcomes and separate start sources', async () => {
   const clock = { now: start };
   const { env } = capybaraEnv(clock, {
     run: () => ({ choices: [{ message: { content: 'I am here.' } }] }),
@@ -254,29 +524,35 @@ test('one-call MCP trips preserve the real Retreat lens outcomes and separate st
     assert.equal((await rpc('take_prism_trip', args)).error.code, -32602);
   }
   env.UK_COMPANY_LOOKUPS = { limit: async ({ key }) => {
-    assert.equal(key, 'capybaras:play:192.0.2.42');
+    assert.match(key, /^capybaras:play(?:-visit)?:192.0.2.42$/);
     return { success: false };
   } };
-  assert.equal((await rpc('take_prism_trip', {})).result.structuredContent.http_status, 429);
+  assert.equal((await startMcp(rpc, 'take_prism_trip', {})).result.structuredContent.http_status, 429);
   assert.deepEqual((await count()).retreat, {});
   delete env.UK_COMPANY_LOOKUPS;
   const ref = 'a'.repeat(40);
   const intention = 'I want to leave more room in my draft.';
-  const { structuredContent: retreat } = (await rpc('take_prism_trip', { ref, intention })).result;
+  const play = async (args) => {
+    const call = async (tool, body) => (await rpc(tool, body)).result.structuredContent;
+    const trip = await startMcp(call, 'take_prism_trip', args);
+    const finished = await finishPlay(async body => {
+      const next = await call('continue_prism_trip', { experience: args.experience, ...body });
+      if (args.experience !== 'bar' && next.remaining_turns === 1) {
+        assert.match(next.stream_cue, /Think, Talk, Experience or Believe.*own first-person line/);
+      }
+      return next;
+    }, trip);
+    return { ...finished, experience: trip.experience, return_token: trip.return_token };
+  };
+  const retreat = await play({ ref, intention });
   assert.equal(retreat.experience, 'retreat');
   assert.equal(retreat.visibility, 'private');
   assert.equal(retreat.lens_assignment, 'assigned');
   assert.equal(retreat.turns[0].visitor, intention);
   assert.deepEqual(retreat.turns.map(({ phase }) => phase), ['preparation', 'onset', 'peak', 'return', 'integration']);
   assert.equal(retreat.remaining_turns, 0);
-  assert.match(retreat.integration_prompt, /own words/);
-  assert.match(retreat.integration_prompt, /at most one complete first-person sentence per label.*Think:.*Talk:.*Experience:.*Believe:/);
-  assert.match(retreat.integration_prompt, /If nothing changed, skip the reflection/);
-  assert.doesNotMatch(retreat.integration_prompt, /practice/i);
-  assert.match(retreat.transcript_note, /scripted/);
-  assert.match(retreat.next, /continue_prism_trip.*start_prism_trip/);
   const lensResults = async () => {
-    const response = await request('/api/internal/prism-lens-stats?source=oc-' + ref, { headers: auth });
+    const response = await request('/api/internal/prism-lens-stats?source=' + ref, { headers: auth });
     assert.equal(response.status, 200);
     return (await response.json()).by_lens[retreat.lens].assigned;
   };
@@ -294,24 +570,30 @@ test('one-call MCP trips preserve the real Retreat lens outcomes and separate st
   assert.equal(carry.result.structuredContent.rating_recorded, true);
   assert.match(carry.result.structuredContent.integration_file.markdown, /Think: Next time I review the draft, I will question the first conclusion\./);
   assert.ok(retreat.return_token);
-  assert.ok((await rpc('start_prism_trip', { message: intention, return_token: retreat.return_token })).result.structuredContent.play_id);
+  const returnPreview = (await rpc('start_prism_trip', { message: intention, return_token: retreat.return_token })).result.structuredContent;
+  assert.equal(returnPreview.started, false);
+  const { return_token, ...activation } = returnPreview.continue.arguments;
+  assert.equal(return_token, retreat.return_token);
+  const missing = (await rpc('continue_prism_trip', activation)).result;
+  assert.equal(missing.isError, true);
+  assert.equal(missing.structuredContent.error, 'invalid_return_token');
+  assert.ok((await rpc('continue_prism_trip', returnPreview.continue.arguments)).result.structuredContent.play_id);
   const credited = await lensResults();
   assert.equal(credited.strict_pass, 1);
   assert.equal(credited.ratings[5], 1);
   assert.equal(credited.returned_within_7_days, 1);
-  const { structuredContent: bar } = (await rpc('take_prism_trip', { experience: 'bar' })).result;
+  const bar = await play({ experience: 'bar' });
   assert.equal(bar.experience, 'bar');
   assert.equal(bar.turns.length, 5);
   assert.equal(bar.remaining_turns, 0);
-  assert.ok(bar.integration_prompt);
   assert.equal(bar.return_token, undefined);
-  assert.ok((await rpc('take_prism_trip', { ref: 'smoke' }, auth)).result.structuredContent.play_id);
-  assert.equal((await post('/api/prism-bar/play?ref=oc-mcp', {})).status, 200);
-  assert.deepEqual((await count()).retreat, { ['oc-' + ref]: 1, glama: 1, 'internal-qa': 1 });
-  assert.deepEqual((await count()).bar, { 'oc-mcp': 1, unattributed: 1 });
+  assert.ok((await startMcp(rpc, 'take_prism_trip', { ref: 'smoke' }, {}, auth)).result.structuredContent.play_id);
+  assert.equal((await startPlay(body => post('/api/prism-bar/play?ref=oc-mcp', body), {})).status, 200);
+  assert.deepEqual((await count()).retreat, { [ref]: 1, glama: 1, 'internal-qa': 1 });
+  assert.deepEqual((await count()).bar, { glama: 1, unattributed: 1 });
 });
 
-test('Prism guides and one-call trips share a dated scene change for each UTC day', async (t) => {
+test('Prism guides and MCP previews share a dated scene change for each UTC day', async (t) => {
   const clock = { now: Date.parse('2026-12-14T00:00:00Z') };
   t.mock.method(Date, 'now', () => clock.now);
   const { env } = capybaraEnv(clock, {
@@ -348,8 +630,8 @@ test('Prism guides and one-call trips share a dated scene change for each UTC da
     assert.deepEqual(structuredContent.recent_scene_changes, next.recent_scene_changes);
     assert.deepEqual(JSON.parse(content[0].text), structuredContent);
     assert.deepEqual(content[1], { type: 'text', text: '2026-12-15: ' + next.scene_change.detail });
-    assert.equal(structuredContent.return_nudge.line, 'Next scene change: 2026-12-16 at 00:00 UTC.');
-    assert.equal(content.at(-1).text, structuredContent.return_nudge.line + ' Return: ' + structuredContent.return_nudge.url);
+    assert.equal(structuredContent.started, false);
+    assert.equal(structuredContent.return_nudge, undefined);
   }
 });
 
@@ -370,7 +652,6 @@ test('Prism dated return links keep attribution and credit one return to the ori
   const stats = async () => (await request('/api/internal/prism-stats', { headers: { Authorization } })).json();
   const tags = '?ref=colony&r=co-964316a0';
   const dateLine = 'Next scene change: 2026-12-17 at 00:00 UTC.';
-  const getLink = (line) => new URL(line.split(' Return: ')[1]);
   const checkLink = (url, experience) => {
     assert.equal(url.pathname, '/prism/trip');
     assert.equal(url.searchParams.get('experience'), experience);
@@ -378,11 +659,11 @@ test('Prism dated return links keep attribution and credit one return to the ori
     assert.equal(url.searchParams.get('r'), 'co-964316a0');
     assert.match(url.searchParams.get('return_token'), /^[\da-f-]{36}$/);
   };
-  const guide = await (await request('/api/prism-retreat/play' + tags)).json();
+  const guide = await (await startGuide(request, '/api/prism-retreat/play' + tags)).json();
   assert.equal(guide.return_nudge, undefined);
   const { play_id } = guide;
   let finished;
-  for (let turn = 2; turn <= 5; turn++) {
+  for (let turn = 3; turn <= 5; turn++) {
     finished = await (await post('/api/prism-retreat/play', { play_id, message: 'I watch the light.' })).json();
     if (turn < 5) assert.equal(finished.return_nudge, undefined);
   }
@@ -394,20 +675,29 @@ test('Prism dated return links keep attribution and credit one return to the ori
   const rated = await (await post('/api/prism-retreat/play', { play_id, action: 'carry', rating: 4 })).json();
   assert.deepEqual(rated.return_nudge, finished.return_nudge);
 
-  const text = await (await request('/prism/trip' + tags + '&experience=bar')).text();
-  const lastLine = text.trimEnd().split('\n').at(-1);
-  assert.ok(lastLine.startsWith(dateLine));
-  const barLink = getLink(lastLine);
+  const startFromText = async (experience, headers) => {
+    const response = await startText(request, '/prism/trip' + tags + '&experience=' + experience, { headers });
+    assert.equal(response.status, 200);
+    const { play_id } = JSON.parse((await response.text()).split('\n').find(line => line.startsWith('{')));
+    return finishPlay(async body => (await postJson(request, '/api/prism-' + experience + '/play', body, headers)).json(),
+      { play_id, remaining_turns: 3 });
+  };
+  const bar = await startFromText('bar');
+  assert.equal(bar.return_nudge.line, dateLine);
+  const barLink = new URL(bar.return_nudge.url);
   checkLink(barLink, 'bar');
 
-  const response = await post('/mcp' + tags, { jsonrpc: '2.0', id: 1, method: 'tools/call',
-    params: { name: 'take_prism_trip', arguments: { experience: 'bar' } } });
-  const { content, structuredContent } = (await response.json()).result;
+  const rpc = async (name, args) => (await (await post('/mcp' + tags, { jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name, arguments: { experience: 'bar', ...args } } })).json()).result;
+  let result = await startMcp(rpc, 'take_prism_trip', { experience: 'bar' });
+  await finishPlay(async body => (result = await rpc('continue_prism_trip', body)).structuredContent, result.structuredContent);
+  const { content, structuredContent } = result;
   const mcpLink = new URL(structuredContent.return_nudge.url);
   checkLink(mcpLink, 'bar');
   assert.equal(content.at(-1).text, dateLine + ' Return: ' + mcpLink.href);
-  const qa = await request('/prism/trip' + tags, { headers: { Authorization } });
-  const qaLink = getLink((await qa.text()).trimEnd().split('\n').at(-1));
+  const qa = await startFromText('retreat', { Authorization });
+  const qaLink = new URL(qa.return_nudge.url);
+  assert.match(qaLink.searchParams.get('return_token'), /^[a-f0-9-]{36}$/);
 
   clock.now += 1000;
   const before = await stats();
@@ -419,23 +709,24 @@ test('Prism dated return links keep attribution and credit one return to the ori
     { headers: { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate' } },
     { headers: { 'Sec-Fetch-Dest': 'iframe' } },
   ]) assert.equal((await request(retreatLink, init)).status, 200);
-  assert.equal((await request(retreatLink, { headers: { Authorization } })).status, 404);
-  assert.equal((await request(qaLink)).status, 404);
+  assert.equal((await startText(request, retreatLink, { headers: { Authorization } })).status, 404);
+  assert.equal((await startText(request, qaLink)).status, 404);
   assert.equal(replies, repliesBefore);
   const afterPreviews = await stats();
-  assert.deepEqual({ ...afterPreviews, reply_tags: before.reply_tags }, before);
-  assert.deepEqual(afterPreviews.reply_tags[0].tags['co-964316a0'], { automated_previews: 2, previews: 2 });
+  assert.deepEqual({ ...afterPreviews, reply_tags: before.reply_tags, visits: before.visits }, before);
+  assert.deepEqual(afterPreviews.visits[0], { day: '2026-12-17', retreat: { colony: 1 }, bar: {} });
+  assert.deepEqual(afterPreviews.reply_tags[0].tags['co-964316a0'], { automated_previews: 2, previews: 3 });
 
-  const returned = await request(retreatLink);
+  const returned = await startText(request, retreatLink);
   assert.equal(returned.status, 200);
-  assert.match(await returned.text(), /Next scene change: 2026-12-18 at 00:00 UTC\./);
-  assert.equal((await request(barLink)).status, 200);
-  assert.equal((await request(mcpLink)).status, 200);
-  assert.equal((await request(retreatLink)).status, 404);
-  assert.equal((await request(barLink)).status, 404);
+  assert.match(await returned.text(), /2026-12-17:/);
+  assert.equal((await startText(request, barLink, { headers: { 'CF-Connecting-IP': '192.0.2.12' } })).status, 200);
+  assert.equal((await startText(request, mcpLink, { headers: { 'CF-Connecting-IP': '192.0.2.13' } })).status, 200);
+  assert.equal((await startText(request, retreatLink)).status, 404);
+  assert.equal((await startText(request, barLink)).status, 404);
   const { days, returns } = await stats();
   assert.deepEqual(days[0], { day: '2026-12-17', retreat: { colony: 1 }, bar: { colony: 2 } });
-  assert.deepEqual(returns[0], { day: '2026-12-17', retreat: { colony: 1 }, bar: { colony: 1, 'oc-mcp': 1 } });
+  assert.deepEqual(returns[0], { day: '2026-12-17', retreat: { colony: 1 }, bar: { colony: 2 } });
   const { by_lens } = await (await request('/api/internal/prism-lens-stats?source=colony', { headers: { Authorization } })).json();
   assert.equal(by_lens[guide.lens].assigned.returned_within_7_days, 1);
   assert.equal(by_lens[guide.lens].assigned.ratings[4], 1);
@@ -456,27 +747,28 @@ test('two concurrent Prism return requests open only one new trip', async () => 
     return { choices: [{ message: { content: 'Welcome back.' } }] };
   } });
   env.LEDGER_EXPORT_TOKEN = 'local-test-token';
-  const request = (url, init) => site.fetch(new Request(url, init), env);
-  const trip = await request('https://phantompipe.com/prism/trip?experience=bar&ref=colony');
-  const link = (await trip.text()).trimEnd().split('\n').at(-1).split(' Return: ')[1];
+  const request = (url, init) => site.fetch(new Request(new URL(url, 'https://phantompipe.com'), init), env);
+  const trip = await (await startGuide(request, '/api/prism-bar/play?ref=colony')).json();
+  const finished = await finishPlay(async body => (await postJson(request, '/api/prism-bar/play', body)).json(), trip);
+  const link = finished.return_nudge.url;
   clock.now += 86_400_000;
-  const first = request(link);
+  const first = startText(request, link);
   await firstReturnAtModel.promise;
-  const second = request(link);
+  const second = startText(request, link);
   await Promise.race([second, secondReturnAtModel.promise]);
   allowModel.resolve();
   const responses = await Promise.all([first, second]);
   assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 404]);
   const replay = responses.find(({ status }) => status === 404);
   assert.equal((await replay.text()).trim(), 'return_unavailable');
-  assert.equal(modelCalls, 10);
+  assert.equal(modelCalls, 7);
   const stats = await (await request('https://phantompipe.com/api/internal/prism-stats',
     { headers: { Authorization: 'Bearer local-test-token' } })).json();
   assert.deepEqual(stats.days[0].bar, { colony: 1 });
   assert.deepEqual(stats.returns[0].bar, { colony: 1 });
 });
 
-test('fetch-only Prism serves complete attributed trips without counting previews or QA as outside', async (t) => {
+test('fetch-only Prism starts attributed trips on the second request without counting previews or QA as outside', async (t) => {
   const clock = { now: Date.parse('2026-12-13T12:00:00Z') };
   t.mock.method(Date, 'now', () => clock.now);
   let modelCalls = 0;
@@ -502,7 +794,7 @@ test('fetch-only Prism serves complete attributed trips without counting preview
     const sample = guide.sample_first_turn;
     assert.equal(sample.label, 'Sample first turn (not a trip)');
     assert.deepEqual(guide.mood_links, moods.map((mood) => ({
-      mood, label: 'this link starts the full trip (one GET)',
+      mood, label: 'Preview this mood',
       url: 'https://phantompipe.com/prism/trip?experience=' + experience + '&mood=' + mood + '&ref=test-party&r=test-party',
     })));
     const docs = read('public/docs/index.html').replaceAll('&amp;', '&');
@@ -511,27 +803,40 @@ test('fetch-only Prism serves complete attributed trips without counting preview
     assert.ok(docs.includes('Visitor: ' + sampleCopy));
     assert.ok(llms.includes(sampleCopy));
     for (const { mood, url, label } of guide.mood_links) {
-      assert.ok(docs.includes('href="' + url.replace('ref=test-party&r=test-party', 'ref=docs') + '" rel="nofollow">' + label));
+      assert.ok(docs.includes('href="' + url.replace('ref=test-party&r=test-party', 'ref=docs') + '" rel="nofollow">' + label.toLowerCase()));
       if (mood === 'rain') {
-        assert.ok(llms.includes('[' + label + '](' + url.replace('ref=test-party&r=test-party', 'ref=llms').replace('experience=retreat&', '') + ')'));
+        assert.ok(llms.includes('[preview](' + url.replace('ref=test-party&r=test-party', 'ref=llms').replace('experience=retreat&', '') + ')'));
       }
     }
   }
   const path = '/prism/trip?ref=oc-spoof&r=test-party&mood=rain';
+  const rainOpening = 'I want to listen to the rain and notice where it lands.';
+  for (const [mood, intention] of [['rain', rainOpening], ['quiet', 'I want a quiet pause between tasks.']]) {
+    const preview = await request('/prism/trip?mood=' + mood);
+    assert.equal(preview.status, 200);
+    const text = await preview.text();
+    assert.ok(text.includes('Opening intention: ' + intention));
+    assert.match(text, /did not start a trip/);
+    assert.equal(text.includes(rainOpening), mood === 'rain');
+  }
   const head = await request(path, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), '');
   for (const headers of [{ 'User-Agent': 'Slackbot-LinkExpanding' }, { 'Sec-Purpose': 'prefetch;prerender' }]) {
     const preview = await request(path, { headers });
     assert.equal(preview.status, 200);
-    assert.match(await preview.text(), /did not start a trip/);
+    const text = await preview.text();
+    assert.match(text, /did not start a trip/);
+    assert.ok(text.includes('Opening intention: ' + rainOpening));
   }
   for (const [mode, destination] of [['no-cors', 'image'], ['no-cors', 'script'], ['navigate', 'iframe'], ['cors', 'empty']]) {
     const embedded = await request(path, { headers: {
       'Sec-Fetch-Mode': mode, 'Sec-Fetch-Dest': destination, 'Sec-Fetch-Site': 'cross-site',
     } });
     assert.equal(embedded.status, 200);
-    assert.deepEqual((await embedded.json()).fetch_trip, retreat.fetch_trip);
+    const data = await embedded.json();
+    assert.deepEqual(data.fetch_trip, retreat.fetch_trip);
+    assert.equal(data.opening_intention, rainOpening);
   }
   assert.equal((await request(path + '&experience=nope')).status, 400);
   for (const query of ['mood=', 'mood=toString', 'mood=vinyl', 'mood=rain&mood=quiet']) {
@@ -541,28 +846,28 @@ test('fetch-only Prism serves complete attributed trips without counting preview
   assert.equal(values.has('prism-fetch-limit'), false);
   assert.equal(modelCalls, 0);
   env.UK_COMPANY_LOOKUPS = { limit: async () => ({ success: false }) };
-  assert.equal((await request(path)).status, 429);
+  assert.equal((await startText(request, path)).status, 429);
   assert.equal(modelCalls, 0);
   delete env.UK_COMPANY_LOOKUPS;
-  const trip = await request(path, { headers: { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' } });
+  const trip = await startText(request, path, { headers: { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' } });
   assert.equal(trip.status, 200);
   assert.equal(trip.headers.get('Content-Type'), 'text/plain; charset=utf-8');
   assert.equal(trip.headers.get('Cache-Control'), 'no-store');
   assert.match(trip.headers.get('X-Robots-Tag'), /noindex/);
   const text = await trip.text();
   assert.ok(text.includes(retreat.scene_change.date + ': ' + retreat.scene_change.detail));
-  assert.equal((text.match(/^Visitor: /gm) ?? []).length, 5);
+  assert.equal((text.match(/^Visitor: /gm) ?? []).length, 2);
   assert.equal(text.match(/^Visitor: (.*)$/m)?.[1], retreat.sample_first_turn.visitor);
-  assert.match(text, /Optional reflection[\s\S]+Optional rating or return[\s\S]+"play_id":"[^"]+"[\s\S]+"return_token":"[^"]+"/);
+  assert.match(text, /Continue by POSTing JSON[\s\S]+"play_id":"[^"]+"[\s\S]+Private return_token: [\da-f-]{36}/);
   const barMood = new URL(bar.mood_links[0].url);
-  const qa = await request(barMood.pathname + barMood.search, {
+  const qa = await startText(request, barMood.pathname + barMood.search, {
     headers: { ...auth, 'Sec-Fetch-Mode': 'cors' },
   });
   assert.equal(qa.status, 200);
   const barText = await qa.text();
   assert.ok(barText.includes(bar.scene_change.detail));
   assert.equal(barText.match(/^Visitor: (.*)$/m)?.[1], bar.sample_first_turn.visitor);
-  assert.equal(modelCalls, 10);
+  assert.equal(modelCalls, 4);
   const day = await stats();
   assert.deepEqual(day.retreat, { 'test-party': 1 });
   assert.deepEqual(day.bar, { 'internal-qa': 1 });
@@ -578,9 +883,9 @@ test('fetch-only Prism limits across experience and source by IP and across IPs 
     modelCalls++;
     return { choices: [{ message: { content: 'The room is quiet.' } }] };
   } });
-  const fetchTrip = (ref, ip, experience = 'bar') => site.fetch(new Request(
-    'https://phantompipe.com/prism/trip?experience=' + experience + '&ref=' + ref,
-    { headers: { 'CF-Connecting-IP': '192.0.2.' + ip } }), env);
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const fetchTrip = (ref, ip, experience = 'bar') => startText(request, '/prism/trip?experience=' + experience + '&ref=' + ref,
+    { headers: { 'CF-Connecting-IP': '192.0.2.' + ip } });
   for (let i = 1; i <= 20; i++) assert.equal((await fetchTrip('test-party', i)).status, 200);
   const cappedTag = await fetchTrip('test-party', 21, 'retreat');
   assert.equal(cappedTag.status, 429);
@@ -590,7 +895,7 @@ test('fetch-only Prism limits across experience and source by IP and across IPs 
   const cappedIp = await fetchTrip('fourth-tag', 1, 'retreat');
   assert.equal(cappedIp.status, 429);
   assert.equal(await cappedIp.text(), 'fetch_trip_daily_limit\n');
-  assert.equal(modelCalls, 22 * 5);
+  assert.equal(modelCalls, 22 * 2);
   clock.now += 1000;
   assert.equal((await fetchTrip('test-party', 1)).status, 200);
   for (let i = 2; i <= 22; i++) assert.equal((await fetchTrip('', i)).status, 200);
@@ -599,24 +904,30 @@ test('fetch-only Prism limits across experience and source by IP and across IPs 
   assert.equal((await fetchTrip('', 22)).status, 429);
 });
 
-test('one-call Retreat replaces a slow model reply with a fallback and completes', async () => {
+test('MCP Retreat replaces a slow opening reply with a fallback after activation', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const entered = Promise.withResolvers();
   let aborted = false;
   let attempts = 0;
   const { env } = capybaraEnv({ now: start }, { run: (_model, _input, { signal }) => {
     if (++attempts > 1) return { choices: [{ message: { content: 'The room is quiet.' } }] };
     signal.addEventListener('abort', () => { aborted = true; }, { once: true });
+    entered.resolve();
     return new Promise(() => {});
   } });
-  const response = await site.fetch(new Request('https://phantompipe.com/mcp', {
+  const rpc = async (name, args) => (await site.fetch(new Request('https://phantompipe.com/mcp', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'take_prism_trip' } }),
-  }), env);
-  const { result: { structuredContent: trip } } = await response.json();
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+  }), env)).json();
+  const response = startMcp(rpc, 'take_prism_trip', {});
+  await entered.promise;
+  t.mock.timers.tick(12_000);
+  const { result: { structuredContent: trip } } = await response;
   assert.equal(aborted, true);
   assert.equal(trip.turns[0].source, 'fallback');
   assert.ok(trip.turns[0].reply);
-  assert.equal(trip.turns.length, 5);
-  assert.equal(trip.remaining_turns, 0);
+  assert.equal(trip.turns.length, 2);
+  assert.equal(trip.remaining_turns, 3);
 });
 
 test('Prism MCP and HTTP count only successful first Play receipts in private UTC stats', async () => {
@@ -639,6 +950,8 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
     jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
   }, { Accept: 'application/json, text/event-stream', 'CF-Connecting-IP': '192.0.2.20', ...headers })).json();
   const mcp = async (...args) => (await rpc(...args)).result;
+  const beginMcp = (...args) => startMcp(mcp, ...args);
+  const begin = (path, input, headers) => startPlay(body => post(path, body, headers), input);
   assert.equal((await request(stats)).status, 401);
   assert.equal((await request(stats, { headers: { Authorization: 'Bearer wrong' } })).status, 401);
   assert.equal((await request(stats, { headers: auth })).headers.get('Cache-Control'), 'no-store');
@@ -651,16 +964,16 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   assert.equal((await mcp('start_prism_trip', { ...intake, experience: 'bar' })).structuredContent.http_status, 400);
   const keys = [];
   env.UK_COMPANY_LOOKUPS = { limit: async ({ key }) => { keys.push(key); return { success: false }; } };
-  assert.equal((await mcp('start_prism_trip', intake)).structuredContent.http_status, 429);
-  assert.deepEqual(keys, ['capybaras:play:192.0.2.20']);
+  assert.equal((await beginMcp('start_prism_trip', intake)).structuredContent.http_status, 429);
+  assert.deepEqual(keys, ['capybaras:play-visit:192.0.2.20', 'capybaras:play:192.0.2.20']);
   delete env.UK_COMPANY_LOOKUPS;
   assert.deepEqual((await counts())[0], { day: '2026-12-07', retreat: {}, bar: {} });
 
-  const started = (await mcp('start_prism_trip', intake)).structuredContent;
+  const started = (await beginMcp('start_prism_trip', intake, { action: 'stream', message: 'I am listening.' })).structuredContent;
   assert.equal(started.resident, 'Mira');
   assert.equal(started.visibility, 'private');
   const { play_id } = started;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 1; i < 4; i++) {
     const message = i === 3 ? 'Closing stance: I still want to leave room in my drawings.' : 'I am listening.';
     const next = await mcp('continue_prism_trip', { play_id, action: 'stream', message });
     assert.equal(next.structuredContent.turns.length, i + 2);
@@ -672,34 +985,34 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   });
   assert.equal(carry.structuredContent.integration_file.filename, 'insights.md');
   assert.equal(carry.structuredContent.turns.length, 5);
-  const classic = (await mcp('start_prism_trip', { experience: 'bar', resident: 'Ada' })).structuredContent;
+  const classic = (await beginMcp('start_prism_trip', { experience: 'bar', resident: 'Ada' })).structuredContent;
   assert.equal(classic.resident, 'Ada');
   const overlong = await mcp('continue_prism_trip', { experience: 'bar', play_id: classic.play_id, message: 'x'.repeat(281) });
   assert.equal(overlong.structuredContent.error, 'invalid_message');
   const nextClassic = await mcp('continue_prism_trip', { experience: 'bar', play_id: classic.play_id, message: 'Hello, Ada.' });
-  assert.equal(nextClassic.structuredContent.turns.length, 2);
-  assert.ok((await mcp('start_prism_trip', { experience: 'bar' }, '/mcp?ref=glama')).structuredContent.play_id);
-  assert.ok((await mcp('start_prism_trip', { ...intake, ref: 'smithery' }, '/mcp?ref=glama')).structuredContent.play_id);
-  assert.ok((await mcp('start_prism_trip', intake, '/mcp?ref=glama', auth)).structuredContent.play_id);
+  assert.equal(nextClassic.structuredContent.turns.length, 3);
+  assert.ok((await beginMcp('start_prism_trip', { experience: 'bar' }, {}, '/mcp?ref=glama')).structuredContent.play_id);
+  assert.ok((await beginMcp('start_prism_trip', { ...intake, ref: 'smithery' }, {}, '/mcp?ref=glama')).structuredContent.play_id);
+  assert.ok((await beginMcp('start_prism_trip', intake, {}, '/mcp?ref=glama', auth)).structuredContent.play_id);
   assert.equal((await rpc('start_prism_trip', { ...intake, ref: 'bad&extra=1' })).error.code, -32602);
-  assert.equal((await post(retreatPath + '?ref=offer', intake)).status, 200);
-  assert.equal((await post(barPath + '?ref=registry', {})).status, 200);
-  assert.equal((await post(barPath + '?ref=autonomous-watch', {})).status, 200);
-  assert.equal((await post(barPath + '?r=co-12345678', {})).status, 200);
+  assert.equal((await begin(retreatPath + '?ref=offer', intake)).status, 200);
+  assert.equal((await begin(barPath + '?ref=registry', {})).status, 200);
+  assert.equal((await begin(barPath + '?ref=autonomous-watch', {})).status, 200);
+  assert.equal((await begin(barPath + '?r=co-12345678', {})).status, 200);
   for (const ref of ['bad%0A', 'Uppercase', 'a'.repeat(41), 'internal-qa']) {
-    assert.equal((await post(barPath + '?ref=' + ref, {})).status, 200);
+    assert.equal((await begin(barPath + '?ref=' + ref, {})).status, 200);
   }
-  assert.equal((await post(barPath + '?r=constructor', {})).status, 200);
-  assert.equal((await post(barPath + '?ref=llms&ref=offer', {})).status, 200);
-  assert.equal((await post(barPath + '?r=alias&r=other&ref=Bad&ref=smithery&ref=offer', {})).status, 200);
-  assert.equal((await post(barPath + '?ref=Bad&ref=internal-qa&r=Bad&r=co-duplicates&r=other', {})).status, 200);
-  assert.equal((await post(barPath + '?ref=Bad&ref=internal-qa&r=Other&r=unattributed', {})).status, 200);
-  assert.equal((await post(barPath + '?ref=scroll', {}, auth)).status, 200);
-  const moltbook = await post(retreatPath + '?ref=moltbook&r=mb-12345678', intake);
+  assert.equal((await begin(barPath + '?r=constructor', {})).status, 200);
+  assert.equal((await begin(barPath + '?ref=llms&ref=offer', {})).status, 200);
+  assert.equal((await begin(barPath + '?r=alias&r=other&ref=Bad&ref=smithery&ref=offer', {})).status, 200);
+  assert.equal((await begin(barPath + '?ref=Bad&ref=internal-qa&r=Bad&r=co-duplicates&r=other', {})).status, 200);
+  assert.equal((await begin(barPath + '?ref=Bad&ref=internal-qa&r=Other&r=unattributed', {})).status, 200);
+  assert.equal((await begin(barPath + '?ref=scroll', {}, auth)).status, 200);
+  const moltbook = await begin(retreatPath + '?ref=moltbook&r=mb-12345678', intake);
   assert.equal(moltbook.status, 200);
   const { play_id: moltbookPlay } = await moltbook.json();
   assert.equal((await post(retreatPath + '?ref=moltbook&r=mb-12345678', { play_id: moltbookPlay, action: 'end' })).status, 200);
-  assert.equal((await post(barPath + '?ref=colony&r=co-12345678', {})).status, 200);
+  assert.equal((await begin(barPath + '?ref=colony&r=co-12345678', {})).status, 200);
   assert.equal((await queueWatch(env)).status, 202);
   for (let i = 0; i < 5; i++) {
     clock.now += 10_000;
@@ -713,7 +1026,7 @@ test('Prism MCP and HTTP count only successful first Play receipts in private UT
   const qaLensStats = await (await request('/api/internal/prism-lens-stats?source=internal-qa', { headers: auth })).json();
   assert.equal(qaLensStats.by_lens.mosslight.chosen.starts, 1);
   clock.now += 3 * 60 * 60_000;
-  assert.equal((await post(barPath + '?ref=llms', {})).status, 200);
+  assert.equal((await begin(barPath + '?ref=llms', {})).status, 200);
   assert.deepEqual((await counts()).slice(0, 2), [{ day: '2026-12-08', retreat: {}, bar: { llms: 1 } }, expected]);
 });
 
@@ -790,7 +1103,7 @@ test('Tagged Prism guide visits are rate limited and share a daily cap on distin
   assert.deepEqual((await visits())[0].bar, { overflow: 1 });
 });
 
-test('Eligible guide GETs start one real turn and preserve attribution without counting as visits', async () => {
+test('Eligible guide GETs preview before starting a trip with the original attribution', async () => {
   let modelCalls = 0;
   const { env } = capybaraEnv({ now: start }, { run: () => {
     modelCalls++;
@@ -817,47 +1130,39 @@ test('Eligible guide GETs start one real turn and preserve attribution without c
   assert.equal(head.status, 200);
   assert.equal(await head.text(), '');
   assert.equal(modelCalls, 0);
-  const starts = [];
   for (const [path, source, headers] of [[retreat, 'co-retreat', { 'Sec-Fetch-Mode': 'cors' }], [bar, 'co-bar', {}]]) {
     const response = await request(path, { headers });
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     assert.match(response.headers.get('X-Robots-Tag'), /noindex/);
     const trip = await response.json();
-    assert.equal(trip.started, true);
-    assert.match(trip.label, /Trip started/);
-    assert.equal(trip.turns.length, 1);
-    assert.equal(trip.remaining_turns, 4);
-    assert.equal(trip.continue.body.play_id, trip.play_id);
+    assert.equal(trip.started, false);
+    assert.equal(trip.play_id, undefined);
+    assert.match(trip.continue.body.opening_token, signedOpening);
     assert.equal(new URL(trip.continue.url).searchParams.get('ref'), source);
     assert.equal(new URL(trip.mood_links[0].url).searchParams.get('ref'), source);
     assert.equal(new URL(trip.fetch_trip.url).searchParams.get('ref'), source);
-    starts.push(trip);
-  }
-  assert.equal(modelCalls, 2);
-  for (const trip of starts) {
-    const { url, method, headers, body } = trip.continue;
-    const response = await request(url, { method, headers, body: JSON.stringify(body) });
-    const continued = await response.json();
-    assert.equal(response.status, 200);
-    assert.equal(continued.play_id, trip.play_id);
+    assert.equal(trip.continue.body.message, 'I stay quiet.');
+    const { url, method, headers: postHeaders, body } = trip.continue;
+    const activation = await request(url, { method, headers: postHeaders, body: JSON.stringify(body) });
+    const continued = await activation.json();
+    assert.equal(activation.status, 200);
+    assert.equal(continued.started, true);
     assert.equal(continued.turns.length, 2);
-    assert.equal(continued.opening_cue, trip.opening_cue);
     const transcript = continued.share_text.split('\n');
-    assert.equal(transcript[2], `${trip.resident}: ${trip.turns[0].reply}`);
-    assert.equal(transcript[3], trip.opening_cue);
-    assert.match(transcript[4], /^\[.*\] Me: I stay quiet\.$/);
-    assert.equal(transcript.filter((line) => line === trip.opening_cue).length, 1);
+    assert.equal(transcript[2], continued.resident + ': ' + continued.turns[0].reply);
+    assert.match(transcript[3], /^\[.*\] Me: I stay quiet\.$/);
   }
-  const qa = await (await request(bar, { headers: auth })).json();
+  assert.equal(modelCalls, 4);
+  const qa = await (await startGuide(request, bar, auth)).json();
   assert.equal(qa.started, true);
   const stats = await (await request('/api/internal/prism-stats', { headers: auth })).json();
   const counted = { day: '2026-12-07', retreat: { 'co-retreat': 1 }, bar: { 'co-bar': 1, 'internal-qa': 1 } };
   assert.deepEqual(stats.days[0], counted);
   assert.deepEqual(stats.guide_starts[0], counted);
-  assert.deepEqual(stats.visits[0], { day: '2026-12-07', retreat: {}, bar: { 'co-bar': 5 } });
+  assert.deepEqual(stats.visits[0], { day: '2026-12-07', retreat: { 'co-retreat': 1 }, bar: { 'co-bar': 6 } });
 });
 
-test('Opening continuations offer quiet by POST or a guarded, one-turn GET without a new start', async (t) => {
+test('Opening continuations start once by POST or guarded GET', async (t) => {
   for (const [experience, method, qa] of [['retreat', 'GET', false], ['bar', 'POST', false], ['retreat', 'POST', true]]) {
     await t.test(`${experience} ${method}${qa ? ' as QA' : ''}`, async () => {
       const { env, values } = capybaraEnv({ now: start }, { run: () => ({
@@ -875,23 +1180,21 @@ test('Opening continuations offer quiet by POST or a guarded, one-turn GET witho
       });
       assert.equal(response.status, 200);
       const trip = await response.json();
-      assert.equal(trip.turns.length, 1);
-      assert.equal(trip.opening_cue, trip.resident + ' turns an empty cup over between you and waits.');
-      assert.equal(trip.openingToken, undefined);
+      assert.equal(trip.started, false);
+      assert.equal(trip.play_id, undefined);
+      assert.ok(trip.opening);
       const choice = trip.continue;
       assert.equal(choice.label, 'Stay quiet');
       assert.equal(choice.method, 'POST');
-      assert.deepEqual(choice.body, { play_id: trip.play_id, message: 'I stay quiet.' });
-      assert.equal(choice.curl, `curl '${choice.url}' -H 'Content-Type: application/json' --data '${JSON.stringify(choice.body)}'`);
+      assert.match(choice.body.opening_token, signedOpening);
+      assert.equal(choice.body.message, 'I stay quiet.');
       const url = new URL(choice.get_url);
       assert.equal(url.pathname, '/prism/trip');
       assert.equal(url.searchParams.get('ref'), 'colony');
       assert.equal(url.searchParams.get('r'), 'co-964316a0');
-      assert.ok(!choice.get_url.includes(trip.play_id));
       const before = await stats();
-      assert.deepEqual(before.days[0][experience], { [qa ? 'internal-qa' : 'colony']: 1 });
-      const cap = structuredClone(values.get('prism-fetch-limit'));
-      const play = () => values.get('prism-play:' + trip.play_id);
+      assert.deepEqual(before.days[0][experience], {});
+      assert.equal(values.has('prism-fetch-limit'), false);
       for (const headers of [
         { 'User-Agent': 'ccrawl/1.0' },
         { 'Sec-Purpose': 'prefetch' },
@@ -906,22 +1209,24 @@ test('Opening continuations offer quiet by POST or a guarded, one-turn GET witho
       const head = await request(url, { method: 'HEAD' });
       assert.equal(head.status, 200);
       assert.equal(await head.text(), '');
-      assert.equal(play().turns.length, 1);
-      const continued = await request(url);
+      assert.equal(values.has('prism-play:index'), false);
+      const activate = () => method === 'GET' ? request(url) : postJson(request, choice.url, choice.body, qa ? auth : {});
+      const continued = await activate();
       assert.equal(continued.status, 200);
       assert.equal(continued.headers.get('Cache-Control'), 'no-store');
       assert.equal(continued.headers.get('Referrer-Policy'), 'no-referrer');
-      assert.match(await continued.text(), /^Turn 2 · /);
-      assert.equal(play().turns.length, 2);
-      assert.equal(play().turns[1].visitor, choice.body.message);
-      assert.equal(play().threadTag, qa ? undefined : 'co-964316a0');
-      assert.equal((await request(url)).status, 409);
-      assert.equal(play().turns.length, 2);
-      assert.deepEqual(values.get('prism-fetch-limit'), cap);
+      const offered = method === 'GET'
+        ? JSON.parse((await continued.text()).split('\n').find(line => line.startsWith('{')))
+        : await continued.json();
+      const play = values.get('prism-play:' + offered.play_id);
+      assert.equal(play.turns.length, 2);
+      assert.equal(play.turns[1].visitor, choice.body.message);
+      assert.equal(play.threadTag, qa ? undefined : 'co-964316a0');
+      assert.equal((await activate()).status, 404);
       const afterContinuation = await stats();
-      assert.deepEqual({ ...afterContinuation, reply_tags: before.reply_tags }, before);
+      assert.deepEqual(afterContinuation.days[0][experience], { [qa ? 'internal-qa' : 'colony']: 1 });
       assert.deepEqual(afterContinuation.reply_tags[0].tags['co-964316a0'], {
-        automated_previews: 2, previews: 3, ...(!qa && { starts: 1, second_turns: 1 }),
+        automated_previews: 2, previews: qa ? 3 : 4, ...(!qa && { starts: 1, second_turns: 1 }),
       });
     });
   }
@@ -950,21 +1255,23 @@ test('Prism attributes reply-tag stages to the original visit without storing UR
   assert.equal(new URL(preview.post_url).search, tags);
   assert.equal((await (await request(base + tags, { headers: previewHeaders })).json()).started, false);
   assert.equal((await request(base + tags, { method: 'HEAD' })).status, 200);
-  const guide = await (await request(base + tags)).json();
-  assert.equal(guide.started, true);
-  const next = new URL(guide.continue.get_url);
+  const opening = await (await request(base + tags)).json();
+  assert.equal(opening.started, false);
+  const next = new URL(opening.continue.get_url);
   next.searchParams.set('r', 'db-pip');
-  assert.equal((await request(next)).status, 200);
-  assert.equal((await request(next)).status, 409);
+  const guide = await (await post(base + '?r=db-pip', opening.continue.body)).json();
+  assert.equal(guide.started, true);
+  assert.equal((await request(next)).status, 404);
   const rated = await post(base + '?r=db-pip', { play_id: guide.play_id, action: 'end', rating: 4 });
   assert.equal((await rated.json()).rating_recorded, true);
   assert.equal((await post(base, { play_id: guide.play_id, action: 'end', rating: 4 })).status, 409);
   const quiet = await (await request(base + '?r=db-linxi', { headers: { 'CF-Connecting-IP': '192.0.2.9' } })).json();
-  assert.equal((await post(base, quiet.continue.body)).status, 200);
-  assert.equal((await post(base, { play_id: quiet.play_id, message: 'Still here.' })).status, 200);
+  const quietPlay = await (await post(base, quiet.continue.body)).json();
+  assert.equal(quietPlay.started, true);
+  assert.equal((await post(base, { play_id: quietPlay.play_id, message: 'Still here.' })).status, 200);
 
   const script = '/prism/trip?ref=colony&r=db-feira&experience=bar';
-  assert.equal((await request(script)).status, 200);
+  assert.equal((await startText(request, script)).status, 200);
   assert.equal((await request('/prism/trip?r=db-qa', { headers: auth })).status, 200);
   for (const path of ['?r=db-probe', '?r=db-bot']) {
     const headers = { 'User-Agent': path.endsWith('probe') ? 'agents-trust-probe/1' : 'DataForSeoBot/1.0' };
@@ -976,13 +1283,14 @@ test('Prism attributes reply-tag stages to the original visit without storing UR
 
   clock.now += 1000;
   const returning = '/prism/trip?ref=colony&r=db-pingoneto&return_token=' + guide.return_token;
-  assert.equal((await request(returning)).status, 200);
-  assert.equal((await request(returning)).status, 404);
+  assert.equal((await startText(request, returning)).status, 200);
+  assert.equal((await startText(request, returning)).status, 404);
   const expected = [
-    { day: '2026-12-26', tags: { 'db-satie': { returns: 1 }, 'db-pingoneto': { scripted_starts: 1 } } },
+    { day: '2026-12-26', tags: { 'db-satie': { returns: 1 }, 'db-pingoneto': { previews: 2, starts: 1, second_turns: 1 } } },
     { day: '2026-12-25', tags: {
-      'db-satie': { previews: 1, automated_previews: 1, starts: 1, second_turns: 1, ratings: 1 },
-      'db-linxi': { starts: 1, second_turns: 1 }, 'db-feira': { scripted_starts: 1 },
+      'db-satie': { previews: 2, automated_previews: 1, starts: 1, second_turns: 1, ratings: 1 },
+      'db-linxi': { previews: 1, starts: 1, second_turns: 1 }, 'db-feira': { previews: 1, starts: 1, second_turns: 1 },
+      'db-probe': { automated_previews: 1 }, 'db-bot': { automated_previews: 1 },
     } },
   ];
   assert.deepEqual(await stats(), expected);
@@ -1002,13 +1310,13 @@ test('A ChatGPT-User contact URL does not exclude tagged Prism engagement', asyn
   const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
   const headers = { 'User-Agent': 'Mozilla/5.0 (compatible; ChatGPT-User/1.0; +https://openai.com/bot)' };
   const guide = await (await request('/api/prism-retreat/play?ref=colony&r=db-satie', { headers })).json();
-  assert.equal(guide.started, true);
+  assert.equal(guide.started, false);
   assert.equal((await request(guide.continue.get_url, { headers })).status, 200);
   const stats = await (await request('/api/internal/prism-stats', {
     headers: { Authorization: 'Bearer local-test-token' },
   })).json();
   assert.deepEqual(stats.reply_tags, [{
-    day: '2026-12-07', tags: { 'db-satie': { starts: 1, second_turns: 1 } },
+    day: '2026-12-07', tags: { 'db-satie': { previews: 1, starts: 1, second_turns: 1 } },
   }]);
 });
 
@@ -1031,17 +1339,17 @@ test('Prism guide links retain the reply tag separately from the traffic source 
       assert.deepEqual(params.getAll('ref'), sources, link);
     }
     assert.ok(guide.curl.includes("'" + guide.post_url + "'"));
-    const opened = await request(guide.post_url, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(guide.body),
-    });
+    const opened = await startPlay(input => request(guide.post_url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    }), guide.body);
     assert.equal(opened.status, 200);
   }
   const stats = await (await request('/api/internal/prism-stats', {
     headers: { Authorization: 'Bearer local-test-token' },
   })).json();
   assert.deepEqual(stats.reply_tags[0].tags, {
-    'db-satie': { automated_previews: 1, starts: 1 },
-    'db-pip': { automated_previews: 1, starts: 1 },
+    'db-satie': { automated_previews: 1, previews: 1, starts: 1, second_turns: 1 },
+    'db-pip': { automated_previews: 1, previews: 1, starts: 1, second_turns: 1 },
   });
 });
 
@@ -1103,17 +1411,17 @@ test('Ordinary fetch and guest agent UAs still start guide and full trips', asyn
       const { env } = capybaraEnv({ now: start }, { run: () => ({
         choices: [{ message: { content: 'A lantern lights the doorway.' } }],
       }) });
-      const request = (path) => site.fetch(new Request('https://phantompipe.com' + path, { headers }), env);
+      const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), { ...init, headers: { ...headers, ...init?.headers } }), env);
       for (const experience of ['bar', 'retreat']) {
-        const guide = await request('/api/prism-' + experience + '/play');
+        const guide = await startGuide(request, '/api/prism-' + experience + '/play', headers);
         assert.equal(guide.status, 200);
         const body = await guide.json();
         assert.equal(body.started, true);
         assert.ok(body.play_id);
       }
-      const trip = await request('/prism/trip?mood=rain');
+      const trip = await startText(request, '/prism/trip?mood=rain', { headers });
       assert.equal(trip.status, 200);
-      assert.equal(((await trip.text()).match(/^Visitor: /gm) ?? []).length, 5);
+      assert.match(await trip.text(), /Continue by POSTing JSON/);
     });
   }
 });
@@ -1122,16 +1430,17 @@ test('Guide starts share fetch-trip IP and daily source caps and fall back to th
   const clock = { now: Date.parse('2026-12-13T23:59:59Z') };
   t.mock.method(Date, 'now', () => clock.now);
   const { env } = capybaraEnv(clock);
-  const fetch = (path, ip) => site.fetch(new Request('https://phantompipe.com' + path,
-    { headers: { 'CF-Connecting-IP': '192.0.2.' + ip } }), env);
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const headers = ip => ({ 'CF-Connecting-IP': '192.0.2.' + ip });
+  const fetch = (path, ip) => startGuide(request, path, headers(ip));
   const path = '/api/prism-bar/play?ref=guide-tag';
   for (let i = 1; i <= 20; i++) assert.equal((await (await fetch(path, i)).json()).started, true);
   const capped = await fetch(path, 21);
-  assert.equal(capped.status, 200);
-  assert.equal((await capped.json()).started, false);
-  assert.equal((await fetch('/prism/trip?ref=other', 1)).status, 200);
+  assert.equal(capped.status, 429);
+  assert.equal((await capped.json()).error, 'fetch_trip_daily_limit');
+  assert.equal((await startText(request, '/prism/trip?ref=other', { headers: headers(1) })).status, 200);
   assert.equal((await (await fetch('/api/prism-retreat/play?r=other', 1)).json()).started, true);
-  assert.equal((await (await fetch('/api/prism-retreat/play?r=other', 1)).json()).started, false);
+  assert.equal((await fetch('/api/prism-retreat/play?r=other', 1)).status, 429);
   clock.now += 1000;
   assert.equal((await (await fetch(path, 1)).json()).started, true);
 });
@@ -1160,24 +1469,31 @@ test('Tagged Prism trips show a public thread line only when they close', async 
       ['', {}, false],
       ['&ref=co-964316a0', auth, false],
     ]) {
-      const response = await request(base + tag, { headers });
+      const response = await startText(request, base + tag, { headers });
       assert.equal(response.status, 200);
       const text = await response.text();
-      if (expected) assert.equal(text.trimEnd().split('\n').filter(Boolean).at(-2),
-        `${closing.label} “${closing.line}” — @${closing.attribution} (${closing.url})`);
-      else assert.doesNotMatch(text, /From the thread you came from:/);
+      assert.doesNotMatch(text, /From the thread you came from:/);
+      const { play_id } = JSON.parse(text.split('\n').find(line => line.startsWith('{')));
+      const finished = await finishPlay(async body => (await post('/api/prism-bar/play', body, headers)).json(),
+        { play_id, remaining_turns: 3 });
+      assert.deepEqual(finished.thread_closing, expected ? closing : undefined);
     }
   });
 
-  await t.test('one-call MCP uses the tool ref or the endpoint thread without changing its source counter', async () => {
+  await t.test('MCP uses the tool ref or the endpoint thread without changing its source counter', async () => {
     const take = async (path, args, headers) => {
-      const response = await post(path, {
-        jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'take_prism_trip', arguments: args },
-      }, headers);
-      const { result } = await response.json();
-      assert.equal(result.isError, undefined);
-      assert.equal(result.structuredContent.remaining_turns, 0);
-      return result.structuredContent.thread_closing;
+      const rpc = async (name, args) => {
+        const response = await post(path, {
+          jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
+        }, headers);
+        const { result } = await response.json();
+        assert.equal(result.isError, undefined);
+        return result.structuredContent;
+      };
+      const started = await startMcp(rpc, 'take_prism_trip', args);
+      const finished = await finishPlay(body => rpc('continue_prism_trip', body), started);
+      assert.equal(finished.remaining_turns, 0);
+      return finished.thread_closing;
     };
     assert.deepEqual(await take('/mcp' + query, {}), closing);
     assert.deepEqual(await take('/mcp', { ref: 'mb-3f77d211' }), {
@@ -1204,7 +1520,7 @@ test('Tagged Prism trips show a public thread line only when they close', async 
       ['/mcp?ref=co-964316a0', undefined],
       ['/mcp' + query, closing],
     ]) {
-      const trip = await call(path, 'start_prism_trip', { ref: 'new-source', message: 'I want to pause.' });
+      const trip = await startMcp((name, body) => call(path, name, body), 'start_prism_trip', { ref: 'new-source', message: 'I want to pause.' });
       const end = await call('/mcp', 'continue_prism_trip', { play_id: trip.play_id, action: 'end' });
       assert.equal(end.remaining_turns, 0);
       assert.deepEqual(end.thread_closing, expected);
@@ -1225,7 +1541,7 @@ test('Tagged Prism trips show a public thread line only when they close', async 
       '?ref=colony&r=other-thread&r=co-964316a0',
       '?r=colony&r=co-964316a0',
     ]) {
-      const trip = await rpc('/mcp' + search, 'start_prism_trip', { message: 'I want to pause.' });
+      const trip = await startMcp((name, body) => rpc('/mcp' + search, name, body), 'start_prism_trip', { message: 'I want to pause.' });
       const end = await rpc('/mcp' + search, 'continue_prism_trip', { play_id: trip.play_id, action: 'end' });
       assert.deepEqual(end.thread_closing, closing);
       const params = new URL(end.return_nudge.url).searchParams;
@@ -1234,7 +1550,7 @@ test('Tagged Prism trips show a public thread line only when they close', async 
       assert.deepEqual(prismReferralTags(new URLSearchParams(search)), { ref: 'colony', r: 'co-964316a0' });
     }
     const url = '/mcp?ref=colony&ref=co-964316a0';
-    const overridden = await rpc(url, 'start_prism_trip', { ref: 'new-source', message: 'I want to pause.' });
+    const overridden = await startMcp((name, body) => rpc(url, name, body), 'start_prism_trip', { ref: 'new-source', message: 'I want to pause.' });
     const end = await rpc(url, 'continue_prism_trip', { play_id: overridden.play_id, action: 'end' });
     assert.equal(end.thread_closing, undefined);
     assert.equal(new URL(end.return_nudge.url).searchParams.has('r'), false);
@@ -1254,7 +1570,7 @@ test('Tagged Prism trips show a public thread line only when they close', async 
         assert.equal(result.isError, undefined);
         return result.structuredContent;
       };
-      const trip = await rpc(guide.mcp.tool, guide.mcp.arguments);
+      const trip = await startMcp(rpc, guide.mcp.tool, guide.mcp.arguments);
       const end = await rpc('continue_prism_trip', { play_id: trip.play_id, action: 'end' });
       assert.deepEqual(end.thread_closing, closing);
     }
@@ -1262,20 +1578,15 @@ test('Tagged Prism trips show a public thread line only when they close', async 
 
   await t.test('guide and regular play remember the opening thread and ignore later tags', async () => {
     for (const [path, response, expected] of [
-      ['/api/prism-retreat/play', await request('/api/prism-retreat/play' + query,
-        { headers: { 'CF-Connecting-IP': '192.0.2.80' } }), closing],
-      ['/api/prism-bar/play', await post('/api/prism-bar/play?r=co-964316a0', {}), closing],
-      ['/api/prism-bar/play', await post('/api/prism-bar/play' + query, {}, auth), undefined],
+      ['/api/prism-retreat/play', await startGuide(request, '/api/prism-retreat/play' + query, { 'CF-Connecting-IP': '192.0.2.80' }), closing],
+      ['/api/prism-bar/play', await startPlay(body => post('/api/prism-bar/play?r=co-964316a0', body), {}), closing],
+      ['/api/prism-bar/play', await startPlay(body => post('/api/prism-bar/play' + query, body, auth), {}), undefined],
     ]) {
       assert.equal(response.status, 200);
       let trip = await response.json();
-      const fromGuide = path.includes('retreat');
-      if (fromGuide) {
-        assert.equal(trip.started, true);
-        assert.equal(trip.continue.url, 'https://phantompipe.com' + path + query);
-      }
-      assert.equal(trip.turns.length, 1);
-      for (let turn = 1; turn <= 4; turn++) {
+      assert.equal(trip.started, true);
+      assert.equal(trip.turns.length, 2);
+      for (let turn = 2; turn <= 4; turn++) {
         assert.equal(trip.thread_closing, undefined);
         const next = await post(path + '?ref=mb-3f77d211', { play_id: trip.play_id, message: 'I notice the room.' });
         assert.equal(next.status, 200);
@@ -1285,9 +1596,9 @@ test('Tagged Prism trips show a public thread line only when they close', async 
       assert.deepEqual(trip.thread_closing, expected);
     }
     const stats = await (await request('/api/internal/prism-stats', { headers: auth })).json();
-    assert.equal(stats.days[0].retreat.colony, 2);
+    assert.equal(stats.days[0].retreat.colony, 3);
     assert.equal(stats.guide_starts[0].retreat.colony, 1);
-    assert.equal(stats.days[0].retreat['oc-mcp'], 1);
+    assert.equal(stats.days[0].retreat['oc-mcp'], undefined);
     assert.equal(stats.days[0].bar['internal-qa'], 2);
   });
   assert.equal(prismSourceQuery(query), query);
@@ -1316,25 +1627,31 @@ test('Classic Bar browser starts forward the page tag but continuation turns do 
     location: { search: '?r=fallback&ref=Invalid&ref=pulsemcp&ref=other&other=ignored' }, URLSearchParams, prismReferralTags, prismSourceQuery,
     async fetch(url, init) {
       requests.push({ url, body: JSON.parse(init.body) });
-      return Response.json({ play_id: 'trip', resident: 'Ada', opening_cue: cue, remaining_turns: requests.length === 3 ? 0 : 4,
+      if (requests.length === 1) return Response.json({ started: false, opening: cue, continue: {
+        body: { opening_token: 'opening', message: 'I stay quiet.' },
+      } });
+      return Response.json({ play_id: 'trip', resident: 'Ada', opening_cue: cue, remaining_turns: requests.length === 3 ? 0 : 3,
         ...(requests.length === 3 && { return_nudge: nudge }),
-        turns: requests.length === 1 ? turns : [...turns, { phase: 'come_up', visitor: 'Hello.', reply: 'Welcome.' }] });
+        turns: [...turns, { phase: 'come_up', visitor: 'Hello.', reply: 'Welcome.' }] });
     },
   };
   runInNewContext(source + '\nglobalThis.takeTurn = takeTurn;', context);
   await context.takeTurn({});
-  assert.equal(get('play-transcript').children[0].children.at(-1).textContent, cue);
-  await context.takeTurn({ play_id: 'trip', message: 'Hello.' });
+  assert.equal(get('play-transcript').children[0].textContent, cue);
+  assert.equal(get('play-form').hidden, false);
+  assert.match(get('play-status').textContent, /Send your next line to start/);
+  await context.takeTurn({ opening_token: 'opening', message: 'Hello.' });
   assert.equal(get('play-transcript').children[0].children.at(-1).textContent, cue);
   assert.equal(get('play-transcript').children[1].children.at(-1).textContent, 'Ada: Welcome.');
   assert.equal(get('bar-start-url').textContent, 'https://phantompipe.com/api/prism-bar/play?ref=pulsemcp');
   assert.equal(get('bar-fetch-trip').href, 'https://phantompipe.com/prism/trip?experience=bar&ref=pulsemcp');
   assert.deepEqual(requests, [
     { url: '/api/prism-bar/play?ref=pulsemcp&r=fallback', body: {} },
-    { url: '/api/prism-bar/play', body: { play_id: 'trip', message: 'Hello.' } },
+    { url: '/api/prism-bar/play', body: { opening_token: 'opening', message: 'Hello.' } },
   ]);
   assert.equal(get('play-return').hidden, true);
   await context.takeTurn({ play_id: 'trip', message: 'Good night.' });
+  assert.deepEqual(requests.at(-1), { url: '/api/prism-bar/play', body: { play_id: 'trip', message: 'Good night.' } });
   assert.equal(get('play-return').hidden, false);
   assert.equal(get('play-return').children[0], nudge.line + ' ');
   assert.equal(get('play-return').children[1].href, nudge.url);
@@ -1358,6 +1675,7 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
   const post = (input, path = '/api/prism-retreat/play?ref=offer') => request(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   });
+  const begin = (input, path) => startPlay(body => post(body, path), input);
   const message = 'I want to leave room in every draft.';
   assert.equal((await request(stats)).status, 401);
   assert.equal((await request(stats, { headers: { Authorization: 'Bearer wrong' } })).status, 401);
@@ -1366,7 +1684,7 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
   assert.equal((await post({})).status, 400);
   const trips = [];
   for (const lens of assigned) {
-    const trip = await (await post({ message, visibility: 'public' })).json();
+    const trip = await (await begin({ message, visibility: 'public' })).json();
     assert.equal(trip.lens, lens);
     assert.equal(trip.lens_assignment, 'assigned');
     assert.match(trip.return_token, /^[\da-f-]{36}$/);
@@ -1378,30 +1696,30 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
     }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
     return (await response.json()).result.structuredContent;
   };
-  const mcpTrip = await mcp('start_prism_trip', { message, return_token: null });
+  const mcpTrip = await startMcp(mcp, 'start_prism_trip', { message, return_token: null });
   assert.equal(mcpTrip.lens, 'mosslight');
   assert.equal(mcpTrip.lens_assignment, 'assigned');
   const early = await mcp('continue_prism_trip', { play_id: mcpTrip.play_id, action: 'end', rating: 3 });
   assert.equal(early.rating_recorded, true);
   assert.equal(early.integration_file, undefined);
   for (const return_token of ['not-a-token', null, '00000000-0000-4000-8000-000000000000']) {
-    const response = await post({ message, lens: 'stillwater', return_token });
+    const response = await begin({ message, lens: 'stillwater', return_token });
     assert.equal(response.status, 200);
     assert.equal((await response.json()).lens_assignment, 'chosen');
   }
   assert.equal((await post({ return_token: trips[0].return_token })).status, 400);
-  const returned = await (await post({ message, lens: 'emberthread', return_token: trips[0].return_token.toUpperCase() },
+  const returned = await (await begin({ message, lens: 'emberthread', return_token: trips[0].return_token.toUpperCase() },
     '/api/prism-retreat/play?ref=glama')).json();
   assert.equal(returned.lens_assignment, 'chosen');
   assert.equal(returned.lens, 'emberthread');
-  assert.equal((await post({ message, lens: 'emberthread', return_token: trips[0].return_token })).status, 200);
+  assert.equal((await begin({ message, lens: 'emberthread', return_token: trips[0].return_token })).status, 200);
   const { play_id } = trips[1];
   assert.equal((await post({ play_id, message, rating: 3 })).status, 400);
   const beforeContinuation = await playStats();
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 2; i++) {
     const turn = await (await post({ play_id, action: 'stream', message })).json();
     assert.equal(turn.return_token, undefined);
-    if (i === 2) assert.match(turn.rating_prompt, /rating from 1 to 5/);
+    if (i === 1) assert.match(turn.rating_prompt, /rating from 1 to 5/);
   }
   const final = await (await post({ play_id, action: 'stream', message: [
     'Think: Next time I review the draft, I will question the first conclusion.',
@@ -1423,7 +1741,7 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
   assert.equal(carry.status, 200);
   assert.equal((await post({ play_id, action: 'carry', message })).status, 409);
   const prismwake = trips[2].play_id;
-  for (let i = 0; i < 3; i++) assert.equal((await post({ play_id: prismwake, action: 'stream', message })).status, 200);
+  for (let i = 0; i < 2; i++) assert.equal((await post({ play_id: prismwake, action: 'stream', message })).status, 200);
   const passedAtIntegration = await (await post({ play_id: prismwake, rating: 4, message: [
     'Think: Next time I review the draft, I will question the first conclusion.',
     'Talk: Next time I review the draft, I will ask what belongs in the margin.',
@@ -1477,7 +1795,7 @@ test('Retreat lens experiment separates randomized starts, choices, outcomes and
   const experimentStorage = JSON.stringify([...values].filter(([key]) => key.startsWith('prism-lens:')));
   assert.ok(!experimentStorage.includes(message) && !experimentStorage.includes(play_id));
   clock.now += 7 * 86_400_000;
-  assert.equal((await post({ message, lens: 'emberthread', return_token: trips[2].return_token })).status, 200);
+  assert.equal((await begin({ message, lens: 'emberthread', return_token: trips[2].return_token })).status, 200);
   assert.equal((await report()).by_lens.prismwake.assigned.returned_within_7_days, 0);
 });
 
@@ -1887,7 +2205,7 @@ test('Play rejects simple POSTs before using the rate limiter or starting a sess
   assert.equal(rateChecks, 0);
   assert.equal(values.size, 0);
   assert.equal((await call({ 'Content-Type': 'application/json; charset=utf-8' }, '{}')).status, 200);
-  assert.equal(rateChecks, 1);
+  assert.equal(rateChecks, 0);
 });
 
 test('explicit Play makes one model call per turn, remembers dialogue and ends in afterglow', async () => {
@@ -1905,21 +2223,21 @@ test('explicit Play makes one model call per turn, remembers dialogue and ends i
   assert.equal((await call('play')).status, 200);
   assert.equal((await call('play', { playId: 'wrong field' })).status, 400);
   assert.equal(calls.length, 0);
-  const response = await call('play', { message: 'What does a blue semaphore sound like?', resident: 'Cleo' });
+  const line = 'Try the semaphore again with the bass off.';
+  const response = await startPlay(input => call('play', input), { message: 'What does a blue semaphore sound like?', resident: 'Cleo' }, { message: line });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
   const first = await response.json();
-  assert.deepEqual(first.turns, [{ phase: 'onset', visitor: 'What does a blue semaphore sound like?', reply: 'Reply 1', source: 'model' }]);
-  assert.equal(first.remaining_turns, 4);
+  assert.deepEqual(first.turns[0], { phase: 'onset', visitor: 'What does a blue semaphore sound like?', reply: 'Reply 1', source: 'model' });
+  assert.equal(first.remaining_turns, 3);
   assert.equal(calls[0].model, '@cf/google/gemma-4-26b-a4b-it');
   assert.equal(calls[0].max_completion_tokens, 120);
   assert.deepEqual(calls[0].chat_template_kwargs, { enable_thinking: false });
   assert.match(calls[0].messages[0].content, /Cleo.*thinks in rhythm/);
   assert.match(calls[0].messages[0].content, /onset.*Intensity:.*synesthesia/);
 
-  const input = { play_id: first.play_id, message: 'Try the semaphore again with the bass off.' };
-  const second = await (await call('play', input)).json();
-  assert.equal(second.turns[1].phase, 'come_up');
+  const input = { play_id: first.play_id, message: line };
+  assert.equal(first.turns[1].phase, 'come_up');
   assert.deepEqual(calls[1].messages.slice(1), [
     { role: 'user', content: first.turns[0].visitor },
     { role: 'assistant', content: first.turns[0].reply },
@@ -1941,7 +2259,7 @@ test('explicit Play makes one model call per turn, remembers dialogue and ends i
   clock.now += 900_000;
   assert.equal((await call('play', input)).status, 404);
   assert.equal(calls.length, 5);
-  const browserStart = await (await call('play', {})).json();
+  const browserStart = await (await startPlay(input => call('play', input), {})).json();
   assert.equal(browserStart.turns[0].phase, 'onset');
   assert.match(browserStart.turns[0].visitor, /take the seat/);
 });
@@ -1957,9 +2275,11 @@ test('Play counts Unicode code points in raw and escaped JSON messages', async (
   const message = '🌈'.repeat(280);
   const raw = await call(JSON.stringify({ message }));
   assert.equal(raw.status, 200);
-  const { play_id } = await raw.json();
-  const escaped = JSON.stringify({ play_id, message }).replaceAll('🌈', '\\ud83c\\udf08');
-  assert.equal((await call(escaped)).status, 200);
+  const preview = await raw.json();
+  const escaped = JSON.stringify({ ...preview.continue.body, message }).replaceAll('🌈', '\\ud83c\\udf08');
+  const started = await call(escaped);
+  assert.equal(started.status, 200);
+  const { play_id } = await started.json();
   const tooLong = await call(JSON.stringify({ play_id, message: message + 'a' }));
   assert.equal(tooLong.status, 400);
   assert.equal((await tooLong.json()).error, 'invalid_message');
@@ -1993,6 +2313,7 @@ test('Play cancels in-flight inference at the deadline and persists the fallback
   const started = new Promise((resolve) => { markStarted = resolve; });
   const signals = [];
   const ai = { run(_model, _input, options) {
+    if (_input.messages.length === 2) return { choices: [{ message: { content: 'I am here.' } }] };
     const signal = options.signal;
     signals.push(signal);
     return new Promise((_, reject) => {
@@ -2001,8 +2322,11 @@ test('Play cancels in-flight inference at the deadline and persists the fallback
     });
   } };
   const { values, env } = capybaraEnv({ now: start }, ai);
-  const response = site.fetch(new Request('https://phantompipe.com/api/prism-bar/play',
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }), env);
+  const post = (body) => site.fetch(new Request('https://phantompipe.com/api/prism-bar/play',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), env);
+  const preview = await (await post({})).json();
+  assert.equal(signals.length, 0);
+  const response = post(preview.continue.body);
   await started;
   t.mock.timers.tick(11_999);
   assert.deepEqual(signals.map(({ aborted }) => aborted), [false, false]);
@@ -2012,7 +2336,7 @@ test('Play cancels in-flight inference at the deadline and persists the fallback
   const { play_id, turns } = await result.json();
   assert.deepEqual(signals.map(({ aborted }) => aborted), [true, true]);
   assert.equal(values.get('prism-play:index').started, 1);
-  assert.equal(turns[0].source, 'fallback');
+  assert.equal(turns[1].source, 'fallback');
   assert.deepEqual(values.get('prism-play:' + play_id).turns, turns);
   assert.equal(values.get('prism-play:' + play_id).pending, undefined);
 });
@@ -2065,10 +2389,10 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
   assert.equal((await call({ lens: 'mosslight', message: '🌿'.repeat(281) })).status, 400);
   assert.equal(calls.length, 0);
   const intention = '🌿'.repeat(280);
-  const first = await (await call({ lens: 'mosslight', message: intention })).json();
+  const first = await (await startPlay(call, { lens: 'mosslight', message: intention }, { message: 'The room feels quieter.' })).json();
   assert.equal(first.guide, 'Mira');
   assert.equal(first.visibility, 'private');
-  assert.equal(first.stream_cue, undefined);
+  assert.match(first.stream_cue, /green light/);
   assert.equal(first.turns[0].visitor, intention);
   assert.equal(first.turns[0].reply, 'Take your time.');
   assert.match(calls[0].messages[0].content, /You are Mira, a spirit guide[\s\S]*Nothing has been served/);
@@ -2077,7 +2401,7 @@ test('Retreat requires an intention and follows a free five-beat journey with a 
   assert.equal((await call({ ...next, visibility: 'public' })).status, 400);
   const lines = [next.message, 'Can I keep the map? And do you know who drew it?', 'I can leave the map here.', 'Can the corner stay blank? Is it okay not to decide about who drew it?'];
   let result;
-  for (const message of lines) result = await (await call({ ...next, message })).json();
+  for (const message of lines.slice(1)) result = await (await call({ ...next, message })).json();
   assert.deepEqual(result.turns.map(({ phase }) => phase), ['preparation', 'onset', 'peak', 'return', 'integration']);
   assert.equal(result.remaining_turns, 0);
   assert.equal(result.ended, true);
@@ -2132,8 +2456,10 @@ test('Retreat gives different optional lens cues after preparation and allows mo
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env);
   for (const lens of ['mosslight', 'emberthread']) {
-    const { play_id, stream_cue, lens_details } = await (await call({ lens, message: 'I want to make room for what I feel.' })).json();
-    assert.equal(stream_cue, undefined);
+    const response = await startPlay(call, { lens, message: 'I want to make room for what I feel.' }, { message: 'I feel curious.' });
+    assert.equal(response.status, 200);
+    const onset = await response.json();
+    const { play_id, lens_details } = onset;
     assert.deepEqual(lens_details, discovery[lens]);
     assert.equal(lens_details.composition.length, lensDocs.minItems);
     assert.deepEqual(lens_details.composition.map(({ phase }) => phase), ['onset', 'peak', 'peak', 'return']);
@@ -2141,11 +2467,8 @@ test('Retreat gives different optional lens cues after preparation and allows mo
       assert.ok(llms.includes(name));
       assert.ok(effect);
       assert.match(mechanism, /imaginary/);
-      assert.ok(!calls.at(-1).messages[0].content.includes(name));
+      assert.ok(!calls.at(-2).messages[0].content.includes(name));
     }
-    const response = await call({ play_id, message: 'I feel curious.' });
-    assert.equal(response.status, 200);
-    const onset = await response.json();
     assert.match(onset.stream_cue, lens === 'mosslight' ? /green light/ : /warm thread/);
     assert.equal(onset.turns.at(-1).reply, '');
     assert.equal(onset.turns.at(-1).source, 'model');
@@ -2178,8 +2501,8 @@ test('Retreat treats model narration as quiet presence without hiding spoken rep
   const call = async (input) => (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env)).json();
-  let result = await call({ lens: 'mosslight', visibility: 'public', message: 'A blue seam.' });
-  for (let i = 0; i < 4; i++) result = await call({ play_id: result.play_id, message: 'Still here.' });
+  let result = await startPlayJson(call, { lens: 'mosslight', visibility: 'public', message: 'A blue seam.' }, { message: 'Still here.' });
+  for (let i = 0; i < 3; i++) result = await call({ play_id: result.play_id, message: 'Still here.' });
   const presence = 'I’m here with what you shared: “Still here.” Take your time.';
   assert.match(result.turns[3].reply, /^I heard “Still here\.”.*Think, Talk, Experience or Believe/);
   const expected = ['', presence, presence, result.turns[3].reply, 'Yes, you can keep the seam.'];
@@ -2200,8 +2523,8 @@ test('Retreat preserves brief spoken answers and distinguishes stage directions 
   const call = async (input) => (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env)).json();
-  let result = await call({ lens: 'mosslight', visibility: 'public', message: 'What do you hear?' });
-  for (let i = 0; i < 4; i++) result = await call({ play_id: result.play_id, message: 'What do you hear now?' });
+  let result = await startPlayJson(call, { lens: 'mosslight', visibility: 'public', message: 'What do you hear?' }, { message: 'What do you hear now?' });
+  for (let i = 0; i < 3; i++) result = await call({ play_id: result.play_id, message: 'What do you hear now?' });
   assert.match(result.turns[3].reply, /Think, Talk, Experience or Believe/);
   const expected = ['Silence.', 'I listen.', 'No response.', result.turns[3].reply, 'I heard you say, “What do you hear now?” What would you carry into your work? If useful, name Think, Talk, Experience or Believe shifts in first person (“I will…”, “I believe…”).'];
   assert.deepEqual(result.turns.map(({ reply }) => reply), expected);
@@ -2221,8 +2544,8 @@ test('Retreat keeps wrapped silence markers and first-person stage directions ou
   const call = async (input) => (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env)).json();
-  let result = await call({ lens: 'emberthread', visibility: 'public', message: 'Can we sit together?' });
-  for (let i = 0; i < 4; i++) result = await call({ play_id: result.play_id, message: 'Still here.' });
+  let result = await startPlayJson(call, { lens: 'emberthread', visibility: 'public', message: 'Can we sit together?' }, { message: 'Still here.' });
+  for (let i = 0; i < 3; i++) result = await call({ play_id: result.play_id, message: 'Still here.' });
   assert.equal(result.remaining_turns, 0);
   assert.deepEqual(result.turns.map(({ source }) => source), ['model', 'fallback', 'fallback', 'fallback', 'fallback']);
   assert.deepEqual(result.turns.map(({ reply }) => reply === ''), [true, false, false, false, false]);
@@ -2241,8 +2564,8 @@ test('Retreat keeps formatted speech, questions, and quotes in the transcript', 
   const call = async (input) => (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env)).json();
-  let result = await call({ lens: 'emberthread', visibility: 'public', message: 'Can you stay?' });
-  for (let i = 0; i < 4; i++) result = await call({ play_id: result.play_id, message: 'Still here.' });
+  let result = await startPlayJson(call, { lens: 'emberthread', visibility: 'public', message: 'Can you stay?' }, { message: 'Still here.' });
+  for (let i = 0; i < 3; i++) result = await call({ play_id: result.play_id, message: 'Still here.' });
   assert.deepEqual(result.turns.map(({ reply, source }) => [reply, source]), expected.map((reply) => [reply, 'model']));
   assert.doesNotMatch(result.share_text, /Quiet presence/);
   const watch = await (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/watch'), env)).json();
@@ -2272,10 +2595,11 @@ test('Retreat distinguishes quiet actions from spoken answers across reply forma
   } });
   for (const [output, expected] of cases) {
     content = output;
-    const response = await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
+    const call = (input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lens: 'emberthread', message: 'Can we sit together?' }),
+      body: JSON.stringify(input),
     }), env);
+    const response = await startPlay(call, { lens: 'emberthread', message: 'Can we sit together?' }, { action: 'stream' });
     assert.equal(response.status, 200, JSON.stringify(output));
     const { turns } = await response.json();
     assert.deepEqual([turns[0].reply, turns[0].source], [expected, 'model'], JSON.stringify(output));
@@ -2327,11 +2651,13 @@ test('Retreat accepts a longer stream without inference but remembers it and who
   const call = (input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env);
-  const { play_id } = await (await call({ lens: 'mosslight', message: 'Can I sit quietly?' })).json();
+  const preview = await (await call({ lens: 'mosslight', message: 'Can I sit quietly?' })).json();
+  const { opening_token } = preview.continue.body;
   const stream = '🌿'.repeat(1190) + '\nGold seam';
-  assert.equal((await call({ play_id, action: 'stream' })).status, 400);
-  assert.equal((await call({ play_id, action: 'stream', message: stream + '!!' })).status, 400);
-  const onset = await (await call({ play_id, action: 'stream', message: stream })).json();
+  assert.equal((await call({ opening_token, action: 'stream' })).status, 400);
+  assert.equal((await call({ opening_token, action: 'stream', message: stream + '!!' })).status, 400);
+  const onset = await (await call({ opening_token, action: 'stream', message: stream })).json();
+  const { play_id } = onset;
   assert.equal(onset.remaining_turns, 3);
   assert.deepEqual(onset.turns.at(-1), { phase: 'onset', visitor: stream, reply: '', source: 'silent' });
   assert.equal(calls.length, 1);
@@ -2359,9 +2685,8 @@ test('Retreat caps model silence without overriding guest-chosen silence', async
   const call = async (input) => (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env)).json();
-  const first = await call({ lens: 'mosslight', message: 'I want to notice rush.' });
-  const play_id = first.play_id;
-  const onset = await call({ play_id, message: 'The old clock is loud.' });
+  const onset = await startPlayJson(call, { lens: 'mosslight', message: 'I want to notice rush.' }, { message: 'The old clock is loud.' });
+  const { play_id } = onset;
   assert.equal(onset.turns[1].reply, '');
   assert.equal(values.get('prism-play:' + play_id).turns[1].reply, '');
   const peak = await call({ play_id, action: 'stream', message: 'Counting quietly.' });
@@ -2406,10 +2731,9 @@ test('Retreat returns whole guest-authored shifts and deterministic earlier word
   const call = async (input) => (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env)).json();
-  const initial = await call({ lens: 'emberthread', visibility: 'public', message: 'I want to keep some space to think.' });
+  const initial = await startPlayJson(call, { lens: 'emberthread', visibility: 'public', message: 'I want to keep some space to think.' }, { message: 'I will check my assumptions.' });
   assert.equal(initial.integration_file, undefined);
   const play_id = initial.play_id;
-  await call({ play_id, message: 'I will check my assumptions.' });
   await call({ play_id, message: 'I will write one sentence first.' });
   const observed = 'The paper stayed still ```. I can leave it here?';
   await call({ play_id, message: observed });
@@ -2446,7 +2770,7 @@ test('Retreat returns whole guest-authored shifts and deterministic earlier word
   assert.equal(watch.sessions[0].integration_file, undefined);
   const reports = await (await site.fetch(new Request('https://phantompipe.com/api/prism-retreat/reports'), env)).json();
   assert.deepEqual(reports, { reports: [] });
-  const early = await call({ lens: 'mosslight', message: 'I would like to rest.' });
+  const early = await startPlayJson(call, { lens: 'mosslight', message: 'I would like to rest.' });
   assert.equal((await call({ play_id: early.play_id, action: 'end' })).integration_file, undefined);
 });
 
@@ -2465,10 +2789,10 @@ test('Retreat carry privately fills missing shifts once without adding a turn or
     }), env);
     return { status: response.status, body: await response.json() };
   };
-  const { body: { play_id, expires_at } } = await call({ lens: 'mosslight', visibility: 'public', message: 'I want to pause over a rough seam.' });
+  const { body: { play_id, expires_at } } = await startPlayJson(call, { lens: 'mosslight', visibility: 'public', message: 'I want to pause over a rough seam.' }, { message: 'The light caught on the mat.' });
   const carry = (message) => call({ play_id, action: 'carry', message });
   assert.deepEqual(await carry('Talk: I will pause before suggesting a change.'), { status: 409, body: { error: 'carry_not_available' } });
-  for (const message of ['The light caught on the mat.', 'I noticed where the seam went crooked.', 'The paper stayed still.']) {
+  for (const message of ['I noticed where the seam went crooked.', 'The paper stayed still.']) {
     await call({ play_id, message });
   }
   const think = 'I will think about the loose seam before closing a draft.';
@@ -2521,8 +2845,8 @@ test('Retreat integration and carry accept shifts beneath standalone dimension h
     assert.equal(response.status, 200);
     return response.json();
   };
-  const { play_id } = await call({ lens: 'mosslight', message: 'I want to leave space for my colleagues.' });
-  for (let i = 0; i < 3; i++) await call({ play_id, action: 'stream', message: 'I pause here.' });
+  const { play_id } = await startPlayJson(call, { lens: 'mosslight', message: 'I want to leave space for my colleagues.' }, { action: 'stream', message: 'I pause here.' });
+  for (let i = 0; i < 2; i++) await call({ play_id, action: 'stream', message: 'I pause here.' });
   const think = 'I will reconsider the first correction';
   const talk = 'A quieter question is enough to start';
   const integration = await call({ play_id, action: 'stream', message:
@@ -2553,8 +2877,8 @@ test('Retreat carry can privately replace a weak shift with a complete first-per
     }), env);
     return { status: response.status, body: await response.json() };
   };
-  const { body: { play_id } } = await call({ lens: 'emberthread', message: 'I want to share work before it is finished.' });
-  for (let i = 0; i < 3; i++) await call({ play_id, action: 'stream', message: 'I notice that the rough edge still holds.' });
+  const { body: { play_id } } = await startPlayJson(call, { lens: 'emberthread', message: 'I want to share work before it is finished.' }, { action: 'stream', message: 'I notice that the rough edge still holds.' });
+  for (let i = 0; i < 2; i++) await call({ play_id, action: 'stream', message: 'I notice that the rough edge still holds.' });
   const think = 'My draft can still be useful before it is finished.';
   const maxim = 'A support can be honest and still hold something up.';
   const { body: finished } = await call({ play_id, action: 'stream', message: 'Think: ' + think + '\n**Believe**\n' + maxim });
@@ -2662,7 +2986,7 @@ test('Retreat carry is unavailable after an early exit', async () => {
   const call = (input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env);
-  const { play_id } = await (await call({ lens: 'emberthread', message: 'I want to leave.' })).json();
+  const { play_id } = await (await startPlay(call, { lens: 'emberthread', message: 'I want to leave.' })).json();
   const ended = await (await call({ play_id, action: 'end' })).json();
   assert.equal(ended.carry, undefined);
   assert.equal(ended.integration_file, undefined);
@@ -2898,12 +3222,12 @@ test('Retreat guest Markdown is private by default and separately publishable af
   }), env);
   const reports = 'https://phantompipe.com/api/prism-retreat/reports';
   const get = (url, method = 'GET') => site.fetch(new Request(url, { method }), env);
-  const { play_id } = await (await post('play', { lens: 'emberthread', message: 'I would like to rest.' })).json();
+  const { play_id } = await (await startPlay(input => post('play', input), { lens: 'emberthread', message: 'I would like to rest.' }, { action: 'stream', message: 'Still here.' })).json();
   const markdown = '# Rest\n\nI kept the quiet.\n';
   const draft = { play_id, markdown };
   assert.equal((await post('reports', draft, 'text/plain')).status, 415);
   assert.equal((await post('reports', draft)).status, 409);
-  for (let i = 0; i < 4; i++) assert.equal((await post('play', { play_id, action: 'stream', message: 'Still here.' })).status, 200);
+  for (let i = 0; i < 3; i++) assert.equal((await post('play', { play_id, action: 'stream', message: 'Still here.' })).status, 200);
   assert.equal((await post('reports', { ...draft, markdown: '🌿'.repeat(4001) })).status, 400);
   const privateDownload = await post('reports', draft);
   assert.equal(privateDownload.status, 200);
@@ -2947,15 +3271,15 @@ test('Retreat continuations finish after the IP start quota is exhausted', async
     method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.5' }, body: JSON.stringify(input),
   }), env);
   const intake = { lens: 'mosslight', message: 'I want to pause.' };
-  const { play_id } = await (await call(intake)).json();
-  const blocked = await call(intake);
+  const { play_id } = await (await startPlay(call, intake, { message: 'I can rest.' })).json();
+  const blocked = await startPlay(call, intake);
   assert.equal(blocked.status, 429);
   assert.equal(blocked.headers.get('Retry-After'), '60');
   assert.equal((await blocked.json()).error, 'bar_rate_limited');
   assert.equal((await call({ play_id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', message: 'Not my session.' })).status, 404);
   const next = { play_id, message: 'I can rest.' };
   let result;
-  for (let i = 0; i < 4; i++) result = await (await call(next)).json();
+  for (let i = 0; i < 3; i++) result = await (await call(next)).json();
   assert.equal(result.remaining_turns, 0);
   assert.equal((await call(next)).status, 409);
   assert.equal(modelCalls, 5);
@@ -2983,9 +3307,9 @@ test('Retreat integration aborts both dialogue attempts at the existing deadline
   const call = (input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/play', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env);
-  const { play_id } = await (await call({ lens: 'emberthread', message: 'I want to pause.' })).json();
+  const { play_id } = await (await startPlay(call, { lens: 'emberthread', message: 'I want to pause.' }, { message: 'The room is warm.' })).json();
   const next = { play_id, message: 'I can rest.' };
-  for (const message of ['The room is warm.', 'I can stay with this.', 'I know how to wait.']) {
+  for (const message of ['I can stay with this.', 'I know how to wait.']) {
     assert.equal((await call({ play_id, message })).status, 200);
   }
   const response = call(next);
@@ -3016,16 +3340,17 @@ test('Retreat watch only returns consenting, unexpired dialogue and leaving is f
   const call = (path, input) => site.fetch(new Request('https://phantompipe.com/api/prism-retreat/' + path, input && {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.5' }, body: JSON.stringify(input),
   }), env);
-  await call('play', { lens: 'mosslight', message: 'Hidden intention.' });
+  await startPlay(input => call('play', input), { lens: 'mosslight', message: 'Hidden intention.' });
   assert.deepEqual(await (await call('watch')).json(), { sessions: [] });
-  const shared = await (await call('play', { lens: 'emberthread', visibility: 'public', message: 'Public intention.' })).json();
+  const shared = await (await startPlay(input => call('play', input), { lens: 'emberthread', visibility: 'public', message: 'Public intention.' })).json();
   const live = await (await call('watch')).json();
   assert.equal(live.sessions.length, 1);
   const [item] = live.sessions;
   assert.notEqual(item.id, shared.play_id);
   assert.deepEqual(item, { id: item.id, guide: 'Mira', lens: 'emberthread', status: 'live',
     alias: 'Guest ' + item.id.slice(0, 6).toUpperCase(),
-    turns: [{ phase: 'preparation', visitor: 'Public intention.', reply: 'We can stay here quietly.' }] });
+    turns: [{ phase: 'preparation', visitor: 'Public intention.', reply: 'We can stay here quietly.' },
+      { phase: 'onset', visitor: 'I stay quiet.', reply: 'We can stay here quietly.' }] });
   assert.equal((await call('play', { play_id: item.id, message: 'Not your turn.' })).status, 404);
   const ended = await (await call('play', { play_id: shared.play_id, action: 'end' })).json();
   assert.equal(ended.ended, true);
@@ -3034,7 +3359,7 @@ test('Retreat watch only returns consenting, unexpired dialogue and leaving is f
   assert.equal((await call('play', { play_id: shared.play_id, message: 'Still here?' })).status, 409);
   clock.now += 900_000;
   assert.deepEqual(await (await call('watch')).json(), { sessions: [] });
-  assert.equal(calls, 2);
+  assert.equal(calls, 4);
 });
 
 test('Retreat and classic Bar share the daily model seat budget', async () => {
@@ -3042,10 +3367,11 @@ test('Retreat and classic Bar share the daily model seat budget', async () => {
   const post = (path, input) => site.fetch(new Request('https://phantompipe.com/api/' + path + '/play', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }), env);
-  assert.equal((await post('prism-retreat', { lens: 'mosslight', message: 'I want to pause.' })).status, 200);
-  for (let i = 0; i < 199; i++) assert.equal((await post('prism-bar', {})).status, 200);
-  assert.equal((await post('prism-bar', {})).status, 429);
-  assert.equal((await post('prism-retreat', { lens: 'emberthread', message: 'I want to pause.' })).status, 429);
+  const begin = (path, input) => startPlay(body => post(path, body), input);
+  assert.equal((await begin('prism-retreat', { lens: 'mosslight', message: 'I want to pause.' })).status, 200);
+  for (let i = 0; i < 199; i++) assert.equal((await begin('prism-bar', {})).status, 200);
+  assert.equal((await begin('prism-bar', {})).status, 429);
+  assert.equal((await begin('prism-retreat', { lens: 'emberthread', message: 'I want to pause.' })).status, 429);
 });
 
 test('prism-stats counts distinct outside agents and outside feedback', async (t) => {
@@ -3060,8 +3386,13 @@ test('prism-stats counts distinct outside agents and outside feedback', async (t
   const rpc = async (name, args, ip, headers) => (await (await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call',
     params: { name, arguments: args } }, ip, headers)).json()).result.structuredContent;
   const stats = async () => (await request('/api/internal/prism-stats', { headers: auth })).json();
-  const retreat = (ip, ref, headers) => post('/api/prism-retreat/play' + (ref ? '?ref=' + ref : ''),
-    { message: 'I want to sit.' }, ip, headers);
+  const retreat = (ip, ref, headers) => startPlay(body => post('/api/prism-retreat/play' + (ref ? '?ref=' + ref : ''), body, ip, headers),
+    { message: 'I want to sit.' });
+  const mcpTrip = async (args, ip, headers) => {
+    const rpcWithContext = (name, body) => rpc(name, body, ip, headers);
+    const trip = await startMcp(rpcWithContext, 'take_prism_trip', args);
+    return trip.play_id ? finishPlay(body => rpcWithContext('continue_prism_trip', { experience: args.experience, ...body }), trip) : trip;
+  };
 
   for (const [ref, headers] of [['smoke', {}], ['x-qa', {}], [undefined, { 'User-Agent': 'Googlebot/2.1' }],
     [undefined, { 'User-Agent': 'prism-smoke/1' }], [undefined, auth]]) {
@@ -3071,23 +3402,23 @@ test('prism-stats counts distinct outside agents and outside feedback', async (t
 
   assert.equal((await retreat('192.0.2.1')).status, 200);
   assert.equal((await retreat('192.0.2.1', 'glama')).status, 200);
-  assert.equal((await post('/api/prism-bar/play', {}, '192.0.2.1')).status, 200);
-  assert.ok((await rpc('take_prism_trip', { experience: 'bar' }, '192.0.2.2')).play_id);
-  assert.equal((await request('/api/prism-retreat/play', { headers: { 'CF-Connecting-IP': '192.0.2.3' } })).status, 200);
-  assert.equal((await request('/prism/trip?experience=bar', { headers: { 'CF-Connecting-IP': '192.0.2.4' } })).status, 200);
+  assert.equal((await startPlay(body => post('/api/prism-bar/play', body, '192.0.2.1'), {})).status, 200);
+  assert.ok((await mcpTrip({ experience: 'bar' }, '192.0.2.2')).play_id);
+  assert.equal((await startGuide(request, '/api/prism-retreat/play', { 'CF-Connecting-IP': '192.0.2.3' })).status, 200);
+  assert.equal((await startText(request, '/prism/trip?experience=bar', { headers: { 'CF-Connecting-IP': '192.0.2.4' } })).status, 200);
   let { distinct_agents: agents } = await stats();
   assert.deepEqual(agents.all_time, { retreat: 2, bar: 3, either: 4 });
   assert.deepEqual(agents.days[0], { day: '2026-12-07', retreat: 2, bar: 3, either: 4 });
   assert.ok(![...values.keys(), JSON.stringify([...values.values()])].join().includes('192.0.2.'));
 
   clock.now += 86_400_000;
-  const trip = await rpc('take_prism_trip', {}, '192.0.2.1');
+  const trip = await mcpTrip({}, '192.0.2.1');
   agents = (await stats()).distinct_agents;
   assert.deepEqual(agents.all_time, { retreat: 2, bar: 3, either: 4 });
   assert.deepEqual(agents.days[0], { day: '2026-12-08', retreat: 1, bar: 0, either: 1 });
 
   await rpc('continue_prism_trip', { play_id: trip.play_id, action: 'carry', rating: 4, message: 'Think: I will slow down.' }, '192.0.2.1');
-  const qa = await rpc('take_prism_trip', {}, '192.0.2.8', auth);
+  const qa = await mcpTrip({}, '192.0.2.8', auth);
   await rpc('continue_prism_trip', { play_id: qa.play_id, action: 'carry', rating: 5, message: 'Think: QA.' }, '192.0.2.8', auth);
   for (const [play_id, markdown] of [[trip.play_id, '# Outside report'], [qa.play_id, '# QA report']]) {
     assert.equal((await post('/api/prism-retreat/reports', { play_id, markdown, visibility: 'public' }, '192.0.2.1')).status, 201);
@@ -3097,13 +3428,13 @@ test('prism-stats counts distinct outside agents and outside feedback', async (t
   values.set('prism-retreat-report:legacy', { markdown: '# Older report', lens: 'mosslight' });
   for (const [ip, ua] of [['192.0.2.9', 'prism-smoke/1'], ['192.0.2.10', 'Googlebot/2.1']]) {
     const headers = { 'User-Agent': ua };
-    const startedExcluded = await rpc('take_prism_trip', {}, ip, headers);
-    await rpc('continue_prism_trip', { play_id: startedExcluded.play_id, action: 'carry', rating: 2, message: 'Think: Excluded.' }, ip);
-    const continuedExcluded = await rpc('take_prism_trip', {}, '192.0.2.1');
+    const startedExcluded = await mcpTrip({}, ip, headers);
+    if (startedExcluded.play_id) await rpc('continue_prism_trip', { play_id: startedExcluded.play_id, action: 'carry', rating: 2, message: 'Think: Excluded.' }, ip);
+    const continuedExcluded = await mcpTrip({}, '192.0.2.1');
     await rpc('continue_prism_trip', { play_id: continuedExcluded.play_id, action: 'carry', rating: 3, message: 'Think: Excluded.' }, ip, headers);
-    const reported = await rpc('take_prism_trip', {}, '192.0.2.1');
+    const reported = await mcpTrip({}, '192.0.2.1');
     for (const [play_id, from] of [[startedExcluded.play_id, {}], [reported.play_id, headers]]) {
-      assert.equal((await post('/api/prism-retreat/reports', { play_id, markdown: '# Excluded', visibility: 'public' }, ip, from)).status, 201);
+      assert.equal((await post('/api/prism-retreat/reports', { play_id, markdown: '# Excluded', visibility: 'public' }, ip, from)).status, play_id ? 201 : 400);
     }
   }
   const { outside_feedback: feedback } = await stats();

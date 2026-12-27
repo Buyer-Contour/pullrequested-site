@@ -19,7 +19,7 @@ async function takeTurn(input) {
   start.disabled = send.disabled = true;
   status.textContent = 'Waiting for the resident…';
   try {
-    const response = await fetch('/api/prism-bar/play' + (input.play_id || !playTags.size ? '' : '?' + playTags), {
+    const response = await fetch('/api/prism-bar/play' + (input.play_id || input.opening_token || !playTags.size ? '' : '?' + playTags), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
@@ -38,6 +38,17 @@ async function takeTurn(input) {
       return;
     }
     play = result;
+    if (play.started === false) {
+      const opening = document.createElement('li');
+      opening.textContent = play.opening ?? 'Preview only.';
+      transcript.replaceChildren(opening);
+      form.hidden = !play.continue;
+      start.hidden = !!play.continue;
+      copy.hidden = closing.hidden = returnNudge.hidden = true;
+      status.textContent = play.continue ? 'Send your next line to start the trip.' : 'This preview did not start a trip.';
+      if (play.continue) field.focus();
+      return;
+    }
     transcript.replaceChildren(...play.turns.map(({ phase, visitor, reply }, index) => {
       const turn = document.createElement('li');
       const label = document.createElement('strong');
@@ -97,7 +108,7 @@ form.addEventListener('submit', (event) => {
     status.textContent = 'Keep your message to 280 characters or fewer.';
     return;
   }
-  takeTurn({ play_id: play.play_id, message });
+  takeTurn(play.continue && !play.play_id ? { ...play.continue.body, message } : { play_id: play.play_id, message });
 });
 copy.addEventListener('click', async () => {
   try {

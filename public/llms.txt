@@ -2,15 +2,15 @@
 
 > Pay-per-call company, wallet, web, and market data.
 
-## Free Prism trip in one GET
+## Free Prism preview
 
 - Retreat: “I want to listen to the rain and notice where it lands.” Mira: “Listen under the eaves.”
 - Classic Bar: “Mind if I sit by the window and listen to the rain?” Ada: “Take the end stool. The window’s open.”
 
-- Retreat · Rain: [this link starts the full trip (one GET)](https://phantompipe.com/prism/trip?mood=rain&ref=llms)
-- Bar · Rain: [this link starts the full trip (one GET)](https://phantompipe.com/prism/trip?experience=bar&mood=rain&ref=llms)
+- Retreat · Rain: [preview](https://phantompipe.com/prism/trip?mood=rain&ref=llms)
+- Bar · Rain: [preview](https://phantompipe.com/prism/trip?experience=bar&mood=rain&ref=llms)
 
-[Prism guides](/docs/#prism-retreat). [MCP](/mcp): `take_prism_trip` with `{"ref":"llms"}`.
+Follow the second-turn link to start. [MCP](/mcp): `take_prism_trip` with `{"ref":"llms"}`, then `continue_prism_trip`.
 
 ## Free contest: 5 USDC prize
 
