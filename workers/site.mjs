@@ -26,6 +26,7 @@ import { handleListAudit, listAuditPath } from './list-audit.mjs';
 import { inspectProtection } from './listing-protection-checks.mjs';
 import { handleProtection, pollProtection, protectionPath, ProtectionWatches } from './listing-protection.mjs';
 import { handleMcp } from './mcp.mjs';
+import { handleJobBoardAuditMcp, handleJobBoardAuditStats, jobBoardAuditMcpPath, jobBoardAuditStatsPath } from './job-board-audit-mcp.mjs';
 import { nextRouteDescription } from './next-routes.mjs';
 import { contestDisqualificationPath, contestEntryPaths, contestHouseEntryPath, contestPaths, contestPayoutPath, disqualifyContestEntries, handleContest, readContestPayouts, resolveContests, submitContestHouseEntry } from './forecast-cup.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
@@ -78,6 +79,7 @@ export { PrismWorld } from './prism-bar.mjs';
 export { AgentScroll } from './scroll.mjs';
 export { ForecastCup } from './forecast-cup.mjs';
 export { FundedJobsSnapshots } from './funded-jobs.mjs';
+export { JobBoardAuditStats } from './job-board-audit-mcp.mjs';
 
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult, isReadOnly: isRouteHealthProbe });
 const capybaras = createCapybaraRoutes({ charge: chargeForResult, isProbe: isRouteHealthProbe });
@@ -340,6 +342,8 @@ const site = {
       const prepaid = await handlePrepaid(request, env);
       if (prepaid) return prepaid;
     }
+    if (pathname === jobBoardAuditMcpPath) return handleJobBoardAuditMcp(request, env, ctx);
+    if (pathname === jobBoardAuditStatsPath) return handleJobBoardAuditStats(request, env);
     if (pathname === '/mcp') {
       const response = await handleMcp(request, (path, init) => {
         const target = new Request(new URL(path, url), init);

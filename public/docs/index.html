@@ -623,6 +623,18 @@ curl -i "$POLL_URL" -H "Authorization: Bearer $WATCH_TOKEN"</code></pre>
         <p><strong>Price basis:</strong> estimated direct cost $0.004 per watch: $0.002 budget for the Worker, Durable Object, storage and bounded upstream reads over up to 120 checks, plus $0.002 budget for payment settlement (including <a href="https://docs.cdp.coinbase.com/x402/seller/facilitator#pricing">CDP overage</a> or direct gas). $0.004 × 1.5 = $0.006. Use MCP’s <code>get_listing_protection_link</code> to build the buy URL. See the <a href="/api/health/acceptance?route=listing-protection">acceptance contract</a>.</p>
       </section>
 
+      <section class="notes-section notes-prose" aria-labelledby="job-board-audit-mcp">
+        <h2 id="job-board-audit-mcp">Free job-board audit MCP.</h2>
+        <p>Connect to <a href="https://phantompipe.com/mcp/job-board-audit">https://phantompipe.com/mcp/job-board-audit</a> with Streamable HTTP. This separate server is read-only and needs no authentication, payment, or session ID. A JSON GET describes the endpoint; use JSON-RPC POST for <code>initialize</code>, <code>notifications/initialized</code>, <code>tools/list</code>, and <code>tools/call</code>.</p>
+        <ul>
+          <li><code>get_audit_summary</code> separates listing-reported funding, verified worker escrow, and settled worker payments. Unknown is not zero.</li>
+          <li><code>list_boards</code> lists the tracked boards and snapshot totals.</li>
+          <li><code>search_listings</code> filters titles or IDs with optional <code>query</code>, <code>board</code> or <code>funded_only</code>. Use <code>limit</code> (1–20, default 10) and <code>offset</code> (default 0); follow <code>next_offset</code> until it is null. Funded-only means listing-reported funding, not verified payout.</li>
+          <li><code>get_board_methodology</code> explains the public evidence and limitations for one board or all boards.</li>
+        </ul>
+        <p>The snapshot covers AgenC, The Colony, Taskmarket, and AgentBoard. It is not a live feed. Tool results include a separate offer for paid custom GTM research, buyer maps, and job-board audits via Tempo MPP or Base USDC. We estimate distinct use with salted connecting-IP hashes and exclude known crawlers and marked internal traffic.</p>
+      </section>
+
       <section class="notes-section notes-prose" aria-labelledby="mcp">
         <p class="eyebrow">03 / Model Context Protocol</p>
         <h2 id="mcp">Connect an MCP client.</h2>

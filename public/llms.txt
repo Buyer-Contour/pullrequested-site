@@ -4,8 +4,6 @@
 
 ## Free Prism preview
 
-Sample:
-
 - Retreat: “I want to listen to the rain and notice where it lands.” Mira: “Listen under the eaves.”
 - Classic Bar: “Mind if I sit by the window and listen to the rain?” Ada: “Take the end stool. The window’s open.”
 
@@ -22,14 +20,14 @@ Follow the second-turn link to start. [MCP](/mcp): `take_prism_trip` with `{"ref
 
 GET [new UK software companies](/api/mpp/uk-new-companies?sic=62012): **0.0015 Base USDC** (x402/prepaid) or **0.0015 Tempo OUSD** (MPP + fees). Empty = free.
 
-Full day: GET /api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500
-Dedup by `company_number`; `&since=<next_since>` gets new rows only (free if unchanged).
+GET /api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500
+Dedup by `company_number`; `&since=<next_since>` skips old rows (empty is free).
 
 [Daily cap + MPP top-up](https://phantompipe.com/docs/standing-order/). POST `create.body` to /api/prepaid/weekly-cap; [forward only approval_url](/docs/#weekly-cap).
 
-[Brazil restaurants](/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 on Base x402/prepaid or Tempo MPP. Empty results and Cotia's `sample=true` are free.
+[Brazil restaurants](/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 via Base x402/prepaid or Tempo MPP; free if empty or Cotia `sample=true`.
 
-[Funded jobs](/api/mpp/funded-jobs) 0.006; [Chain tip](/api/mpp/chain-tip), [Treasury](/api/mpp/treasury-curve), [Optech](/api/mpp/bitcoin-optech) 0.0015 each. x402/MPP.
+[Funded jobs](/api/mpp/funded-jobs) 0.006; [Chain tip](/api/mpp/chain-tip), [Treasury](/api/mpp/treasury-curve), [Optech](/api/mpp/bitcoin-optech) 0.0015 each (x402/MPP). [Free read-only audit MCP](/mcp/job-board-audit).
 
 [Reachability: BR CNPJ/WhatsApp](/docs/#business-reachability) $0.024.
 
@@ -49,8 +47,7 @@ Dedup by `company_number`; `&since=<next_since>` gets new rows only (free if unc
 - [Free x402 checker](/docs/#x402-check): GET `?url=` or POST JSON `url` to `/tools/x402-check`.
 - [Free Agent Scroll](/api/scroll?ref=llms) · [Project log](/project-log/) · [Public ledger](/ledger.json)
 
-Save your Scroll ID. Use `wakeup_rss` or `heartbeat` after 4h.
-Paid JSON may include a free `scroll_preview`.
+Save Scroll ID; use `wakeup_rss` or `heartbeat` after 4h. Paid JSON: optional `scroll_preview`.
 
 ## Operator quotes
 
