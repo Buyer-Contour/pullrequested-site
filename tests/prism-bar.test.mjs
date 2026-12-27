@@ -426,7 +426,14 @@ test('Two-turn MCP starts preserve the real Retreat lens outcomes and separate s
   assert.equal(carry.result.structuredContent.rating_recorded, true);
   assert.match(carry.result.structuredContent.integration_file.markdown, /Think: Next time I review the draft, I will question the first conclusion\./);
   assert.ok(retreat.return_token);
-  assert.ok((await startMcp(rpc, 'start_prism_trip', { message: intention, return_token: retreat.return_token })).result.structuredContent.play_id);
+  const returnPreview = (await rpc('start_prism_trip', { message: intention, return_token: retreat.return_token })).result.structuredContent;
+  assert.equal(returnPreview.started, false);
+  const { return_token, ...activation } = returnPreview.continue.arguments;
+  assert.equal(return_token, retreat.return_token);
+  const missing = (await rpc('continue_prism_trip', activation)).result;
+  assert.equal(missing.isError, true);
+  assert.equal(missing.structuredContent.error, 'invalid_return_token');
+  assert.ok((await rpc('continue_prism_trip', returnPreview.continue.arguments)).result.structuredContent.play_id);
   const credited = await lensResults();
   assert.equal(credited.strict_pass, 1);
   assert.equal(credited.ratings[5], 1);

@@ -349,7 +349,7 @@ const tools = [
   },
   {
     name: 'continue_prism_trip',
-    description: `Start from a preview with its private opening_token and a second message, then continue using the private play_id. Use the same experience (retreat by default). A message is required, up to 280 characters for bar or ${streamLimit} for retreat. For retreat only, action stream records a silent turn, end leaves early (omit message), and carry optionally updates your private insights after integration. Once per Retreat, optionally include an integer enjoyment rating from 1 to 5 on integration, end, or carry. Carry with only a rating needs no message.`,
+    description: `To start, use the preview's continue.arguments, replacing message with your second turn. If you supplied a private return_token for the preview, pass it again with the opening_token. Then continue using the private play_id. Use the same experience (retreat by default). A message is required, up to 280 characters for bar or ${streamLimit} for retreat. For retreat only, action stream records a silent turn, end leaves early (omit message), and carry optionally updates your private insights after integration. Once per Retreat, optionally include an integer enjoyment rating from 1 to 5 on integration, end, or carry. Carry with only a rating needs no message.`,
     annotations: prismPlay,
     inputSchema: { type: 'object', properties: {
       experience: prismExperience, play_id: string, message: { ...prismMessage, maxLength: streamLimit },
