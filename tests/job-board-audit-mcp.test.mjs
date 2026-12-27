@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import site from '../workers/site.mjs';
+import { boardSummaries, listings } from '../workers/job-board-audit-data.mjs';
+import { JobBoardAuditStats, jobBoardAuditMcpPath, jobBoardAuditStatsPath } from '../workers/job-board-audit-mcp.mjs';
+
+const origin = 'https://phantompipe.com';
+const endpoint = origin + jobBoardAuditMcpPath;
+const statsEndpoint = origin + jobBoardAuditStatsPath;
+const boardNames = ['agenc', 'colony', 'taskmarket', 'agentboard'];
+const toolNames = ['get_audit_summary', 'list_boards', 'search_listings', 'get_board_methodology'];
+const auth = { Authorization: 'Bearer test-only-token' };
+const outside = { 'CF-Connecting-IP': '192.0.2.1', 'User-Agent': 'Audit integration/1.0' };
+
+function harness() {
+  const data = new Map();
+  const clone = (value) => structuredClone(value);
+  const kv = {
+    get: (key) => clone(data.get(key)),
+    put: (key, value) => data.set(key, clone(value)),
+    list: ({ prefix }) => new Map([...data].filter(([key]) => key.startsWith(prefix))),
+  };
+  const stats = new JobBoardAuditStats({ storage: { kv } });
+  const env = { LEDGER_EXPORT_TOKEN: 'test-only-token', JOB_BOARD_AUDIT_STATS: {
+    getByName: () => ({ fetch: (input, init) => stats.fetch(new Request(input, init)) }),
+  } };
+  return { data, request: (input, init) => site.fetch(new Request(input, init), env) };
+}
+
+function post(request, method, params, { id = 1, headers = {} } = {}) {
+  return request(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ jsonrpc: '2.0', method, ...(id !== null && { id }), params }) });
+}
+
+async function call(request, name, args, options) {
+  const response = await post(request, 'tools/call', { name, arguments: args }, options);
+  assert.equal(response.status, 200);
+  const { result } = await response.json();
+  assert.equal(result.content[0].type, 'text');
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+  assert.deepEqual(result.structuredContent.custom_research, {
+    offer: 'Phantom Pipe offers paid custom GTM research, buyer maps, and job-board audits.',
+    payment_methods: ['Tempo MPP', 'Base USDC'],
+    docs_url: origin + '/docs/',
+  });
+  assert.doesNotMatch(result.content[0].text.match(/"custom_research":(.*)/)[1], /stripe/i);
+  return result;
+}
+
+test('audit discovery, CORS, initialization, notification and ping are stateless', async () => {
+  const { request } = harness();
+  assert.equal((await (await request(endpoint)).json()).endpoint, endpoint);
+  const preflight = await request(endpoint, { method: 'OPTIONS', headers: { Origin: 'https://client.example' } });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.match(preflight.headers.get('Access-Control-Allow-Methods'), /POST/);
+  for (const protocolVersion of ['2025-03-26', '2025-06-18', '2025-11-25']) {
+    const response = await post(request, 'initialize', { protocolVersion, capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Mcp-Session-Id'), null);
+    assert.equal((await response.json()).result.protocolVersion, protocolVersion);
+  }
+  const notification = await post(request, 'notifications/initialized', undefined, { id: null });
+  assert.equal(notification.status, 202);
+  assert.equal(await notification.text(), '');
+  assert.deepEqual((await (await post(request, 'ping')).json()).result, {});
+  assert.equal((await request(endpoint, { headers: { Accept: 'text/event-stream' } })).status, 405);
+});
+
+test('the standard MCP client discovers four read-only tools and calls the audit', async () => {
+  const { request } = harness();
+  const client = new Client({ name: 'audit-test', version: '1' });
+  const transport = new StreamableHTTPClientTransport(new URL(endpoint), { fetch: request });
+  try {
+    await client.connect(transport);
+    const { tools } = await client.listTools();
+    assert.deepEqual(tools.map(({ name }) => name), toolNames);
+    for (const tool of tools) {
+      assert.equal(tool.inputSchema.additionalProperties, false);
+      assert.deepEqual(tool.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    }
+    const result = await client.callTool({ name: 'list_boards' });
+    assert.deepEqual(result.structuredContent.boards.map(({ board }) => board), boardNames);
+  } finally {
+    await client.close();
+  }
+});
+
+test('audit summary and methodology keep reported funding, verified escrow and settlement separate', async () => {
+  const { request } = harness();
+  const { structuredContent: summary } = await call(request, 'get_audit_summary');
+  assert.equal(summary.total_listings, listings.length);
+  assert.equal(summary.gtm_buyer_jobs, 0);
+  assert.deepEqual(summary.boards, boardSummaries);
+  for (const row of summary.boards) {
+    assert.equal(row.gtm_buyer_jobs, 0);
+    assert.deepEqual(row.worker_payout_escrow, { verified_count: null, unknown: row.total_listings });
+    assert.deepEqual(row.settled_worker_payments, { verified_count: null, unknown: row.total_listings });
+  }
+  const counts = Object.fromEntries(summary.boards.map(({ board, listing_funding }) => [board, listing_funding]));
+  assert.equal(counts.colony.reported_funded_share, null);
+  assert.equal(counts.agenc.reported_funded_share, null);
+  assert.equal(counts.taskmarket.reported_funded_share, 1);
+  assert.equal(counts.agentboard.reported_funded_share, 0);
+  assert.equal((await call(request, 'list_boards')).structuredContent.boards.length, 4);
+  const { structuredContent: methods } = await call(request, 'get_board_methodology');
+  assert.deepEqual(methods.boards.map(({ board }) => board), boardNames);
+  const { structuredContent: one } = await call(request, 'get_board_methodology', { board: 'taskmarket' });
+  assert.equal(one.boards.length, 1);
+  assert.match(one.boards[0].method, /not independently checked/);
+});
+
+test('listing search paginates, filters, and returns empty pages without inventing data', async () => {
+  const { request } = harness();
+  const { structuredContent: defaults } = await call(request, 'search_listings');
+  assert.equal(defaults.listings.length, 10);
+  const { structuredContent: first } = await call(request, 'search_listings', { board: 'taskmarket', funded_only: true, limit: 1 });
+  assert.equal(first.next_offset, 1);
+  assert.equal(first.listings[0].funding_status, 'reported_funded');
+  assert.deepEqual(Object.keys(first.listings[0]).sort(), [
+    'board', 'category', 'first_seen_at', 'funding_status', 'id', 'reward_summary', 'status', 'title', 'url',
+  ]);
+  const { structuredContent: second } = await call(request, 'search_listings', { board: 'taskmarket', funded_only: true, limit: 1, offset: 1 });
+  assert.notEqual(first.listings[0].id, second.listings[0].id);
+  const { structuredContent: byId } = await call(request, 'search_listings', { query: first.listings[0].id.toLowerCase(), board: 'taskmarket' });
+  assert.equal(byId.listings[0].id, first.listings[0].id);
+  const { structuredContent: unfunded } = await call(request, 'search_listings', { board: 'agentboard', funded_only: true });
+  assert.equal(unfunded.total, 0);
+  const { structuredContent: emptyPage } = await call(request, 'search_listings', { offset: defaults.total });
+  assert.deepEqual(emptyPage.listings, []);
+  assert.equal(emptyPage.next_offset, null);
+});
+
+test('invalid RPC and invalid tool calls are rejected without counting as successful', async () => {
+  const { request } = harness();
+  for (const args of [{ limit: 0 }, { limit: 21 }, { offset: -1 }, { offset: 1.1 }, { query: 1 },
+    { funded_only: 'true' }, { board: 'invalid' }, { extra: true }, null]) {
+    assert.equal((await call(request, 'search_listings', args, { headers: outside })).isError, true);
+  }
+  assert.equal((await call(request, 'missing_tool', {})).isError, true);
+  const invalid = await request(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' });
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json()).error.code, -32700);
+  assert.equal((await (await request(statsEndpoint, { headers: auth })).json()).total_calls, 0);
+});
+
+test('protected stats deduplicate outside IP hashes and exclude crawler, internal and missing-IP traffic', async () => {
+  const { data, request } = harness();
+  assert.equal((await request(statsEndpoint)).status, 401);
+  assert.equal((await request(statsEndpoint, { method: 'POST', headers: auth })).status, 405);
+  await post(request, 'initialize', { protocolVersion: '2025-03-26' }, { headers: outside });
+  await post(request, 'tools/list', {}, { headers: { ...outside, 'CF-Connecting-IP': '192.0.2.2' } });
+  await call(request, 'get_audit_summary', {}, { headers: outside });
+  await call(request, 'list_boards', {}, { headers: { ...outside, 'User-Agent': 'Another MCP client' } });
+  for (const agent of ['Googlebot', 'Bingbot', 'AhrefsBot', 'SemrushBot', 'GPTBot', 'ClaudeBot', 'UptimeRobot']) {
+    await call(request, 'list_boards', {}, { headers: { ...outside, 'User-Agent': agent } });
+  }
+  for (const header of ['X-Phantompipe-Internal', 'X-Internal-Smoke']) {
+    await call(request, 'list_boards', {}, { headers: { ...outside, [header]: '1' } });
+  }
+  await call(request, 'list_boards', {});
+  const response = await request(statsEndpoint, { headers: auth });
+  assert.equal(response.status, 200);
+  const stats = await response.json();
+  assert.equal(stats.total_calls, 14);
+  assert.equal(stats.total_tool_calls, 12);
+  assert.equal(stats.outside_calls, 4);
+  assert.deepEqual(stats.by_tool, { get_audit_summary: 1, list_boards: 1 });
+  assert.deepEqual(stats.by_method, { initialize: 1, 'tools/list': 1 });
+  assert.deepEqual(stats.excluded, { internal: 2, crawler: 7, missing_ip: 1 });
+  assert.equal(stats.distinct_outside_callers, 2);
+  assert.equal(stats.distinct_outside_tool_callers, 1);
+  for (const hash of stats.distinct_outside_caller_hashes) assert.match(hash, /^[0-9a-f]{64}$/);
+  assert.doesNotMatch(JSON.stringify([...data]), /192\.0\.2\.|Googlebot/);
+  assert.ok([...data.values()].some((v) => v.user_agent === 'Another MCP client' && !Number.isNaN(Date.parse(v.at))));
+});
