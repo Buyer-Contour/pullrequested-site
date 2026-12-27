@@ -317,21 +317,24 @@ export async function handleFetchPrismTrip(request, env) {
   const threadTag = prismQueryThread(params);
   const replyTag = prismQueryReplyTag(params);
   const returning = params.getAll('return_token');
+  const moods = params.getAll('mood');
+  const intention = moods.length === 1 ? prismMoodIntention(experience, moods[0]) : undefined;
+  const moodPreview = intention && 'Opening intention: ' + intention;
   if (isPrismPreview(request) || (returning.length && request.headers.get('Sec-Fetch-Site') === 'cross-site')) {
     await recordPrismPreview(request, env, replyTag);
     const { description, post_url } = prismWelcome(experience === 'retreat', ref, Date.now(), threadTag, replyTag);
-    return new Response(description + '\nThis preview did not start a trip. Guide: ' + post_url + '\n', { headers: prismTextHeaders });
+    return new Response([description, moodPreview, 'This preview did not start a trip. Guide: ' + post_url]
+      .filter(Boolean).join('\n') + '\n', { headers: prismTextHeaders });
   }
   if (isEmbeddedPrismTripRequest(request)) {
     await recordPrismPreview(request, env, replyTag);
-    return new Response(JSON.stringify(prismWelcome(experience === 'retreat', ref, Date.now(), threadTag, replyTag), null, 2) + '\n',
+    const welcome = prismWelcome(experience === 'retreat', ref, Date.now(), threadTag, replyTag);
+    return new Response(JSON.stringify({ ...welcome, ...(intention && { opening_intention: intention }) }, null, 2) + '\n',
       { headers: prismTextHeaders });
   }
   if (returning.length && (returning.length !== 1 || !idPattern.test(returning[0]))) {
     return new Response('invalid_return_token\n', { status: 400, headers: prismTextHeaders });
   }
-  const moods = params.getAll('mood');
-  const intention = moods.length === 1 ? prismMoodIntention(experience, moods[0]) : undefined;
   if (moods.length && !intention) {
     return new Response('Choose one mood from the ' + experience + ' guide: ' + site +
       (experience === 'retreat' ? retreatPlayPath : barPlayPath) + '\n', { status: 400, headers: prismTextHeaders });
@@ -340,7 +343,7 @@ export async function handleFetchPrismTrip(request, env) {
     returnTags: prismReferralTags(params), input: { message: intention ?? (experience === 'retreat'
       ? 'I want to take a quiet pause between tasks.' : 'Mind if I take the seat next to you?'), return_token: returning[0] }, fetchOnly: true });
   const data = await response.json();
-  const body = response.ok ? [data.description, data.scene_change && data.scene_change.date + ': ' + data.scene_change.detail, data.opening,
+  const body = response.ok ? [data.description, data.scene_change && data.scene_change.date + ': ' + data.scene_change.detail, moodPreview, data.opening,
     'This preview did not start a trip.', data.continue && 'Send your second turn to start: ' + data.continue.get_url]
     .filter(Boolean).join('\n') : data.error;
   return new Response(body + '\n', { status: response.status, headers: { ...prismTextHeaders, 'Cache-Control': 'no-store' } });

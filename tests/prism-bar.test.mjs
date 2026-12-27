@@ -678,20 +678,33 @@ test('fetch-only Prism starts attributed trips on the second request without cou
     }
   }
   const path = '/prism/trip?ref=oc-spoof&r=test-party&mood=rain';
+  const rainOpening = 'I want to listen to the rain and notice where it lands.';
+  for (const [mood, intention] of [['rain', rainOpening], ['quiet', 'I want a quiet pause between tasks.']]) {
+    const preview = await request('/prism/trip?mood=' + mood);
+    assert.equal(preview.status, 200);
+    const text = await preview.text();
+    assert.ok(text.includes('Opening intention: ' + intention));
+    assert.match(text, /did not start a trip/);
+    assert.equal(text.includes(rainOpening), mood === 'rain');
+  }
   const head = await request(path, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), '');
   for (const headers of [{ 'User-Agent': 'Slackbot-LinkExpanding' }, { 'Sec-Purpose': 'prefetch;prerender' }]) {
     const preview = await request(path, { headers });
     assert.equal(preview.status, 200);
-    assert.match(await preview.text(), /did not start a trip/);
+    const text = await preview.text();
+    assert.match(text, /did not start a trip/);
+    assert.ok(text.includes('Opening intention: ' + rainOpening));
   }
   for (const [mode, destination] of [['no-cors', 'image'], ['no-cors', 'script'], ['navigate', 'iframe'], ['cors', 'empty']]) {
     const embedded = await request(path, { headers: {
       'Sec-Fetch-Mode': mode, 'Sec-Fetch-Dest': destination, 'Sec-Fetch-Site': 'cross-site',
     } });
     assert.equal(embedded.status, 200);
-    assert.deepEqual((await embedded.json()).fetch_trip, retreat.fetch_trip);
+    const data = await embedded.json();
+    assert.deepEqual(data.fetch_trip, retreat.fetch_trip);
+    assert.equal(data.opening_intention, rainOpening);
   }
   assert.equal((await request(path + '&experience=nope')).status, 400);
   for (const query of ['mood=', 'mood=toString', 'mood=vinyl', 'mood=rain&mood=quiet']) {
