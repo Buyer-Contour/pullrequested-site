@@ -243,6 +243,49 @@ test('Signed Prism openings reject invalid tokens and remember only activated no
   assert.equal(values.get('prism-play:index').sessions.length, 1);
 });
 
+test('Expired signed previews keep the original intake, mood, and attribution', async (t) => {
+  const clock = { now: start };
+  t.mock.method(Date, 'now', () => clock.now);
+  const { env, values } = capybaraEnv(clock);
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const retreat = '/api/prism-retreat/play';
+  const intake = { message: 'I want to listen for the first frog.', lens: 'emberthread' };
+  const original = await (await postJson(request, retreat + '?ref=docs&r=expiry-http', intake)).json();
+  const text = await (await request('/prism/trip?experience=bar&mood=vinyl&ref=colony&r=expiry-fetch')).text();
+  const next = (body) => body.match(/https?:[^\s]+next=[^\s]+/)?.[0];
+  const before = structuredClone(values);
+  clock.now += 15 * 60_000;
+
+  const expiredPost = await postJson(request, retreat, original.continue.body);
+  assert.equal(expiredPost.status, 404);
+  const { error, preview } = await expiredPost.json();
+  assert.equal(error, 'opening_expired');
+  assert.equal(preview.started, false);
+  assert.notEqual(preview.continue.body.opening_token, original.continue.body.opening_token);
+  const expiredGet = await request(next(text));
+  assert.equal(expiredGet.status, 404);
+  const renewed = await expiredGet.text();
+  assert.match(renewed, /opening_expired/);
+  assert.equal(renewed.split('\n').find(line => line.startsWith('Opening intention:')), text.split('\n').find(line => line.startsWith('Opening intention:')));
+  assert.deepEqual(values, before);
+
+  const activated = await postJson(request, retreat, preview.continue.body);
+  assert.equal(activated.status, 200);
+  const trip = await activated.json();
+  assert.equal(trip.lens, intake.lens);
+  assert.equal(trip.turns[0].visitor, intake.message);
+  const fetchTrip = await request(next(renewed));
+  assert.equal(fetchTrip.status, 200);
+  assert.ok((await fetchTrip.text()).includes(text.split('\n').find(line => line.startsWith('Opening intention:')).replace('Opening intention:', 'Visitor:')));
+  const stats = await (await request('/api/internal/prism-stats', { headers: { Authorization: 'Bearer local-test-token' } })).json();
+  assert.equal(stats.days[0].retreat.docs, 1);
+  assert.equal(stats.days[0].bar.colony, 1);
+  for (const tag of ['expiry-http', 'expiry-fetch']) {
+    assert.deepEqual(stats.reply_tags[0].tags[tag], { previews: 1, second_turns: 1, starts: 1 });
+  }
+});
+
 test('Unused previews do not consume activation capacity', async () => {
   const { env, values } = capybaraEnv({ now: start });
   const path = '/api/prism-retreat/play';

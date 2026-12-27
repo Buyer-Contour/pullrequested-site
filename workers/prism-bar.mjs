@@ -217,36 +217,46 @@ function readOpening(secret, token) {
   return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
 }
 
-async function previewPrism(request, env, { experience, input, source, threadTag, returnTags, replyTag, fetchOnly, guide, countPreview = true }) {
+function issuePrismOpening(secret, claims, returning, now) {
+  const { experience, source, sceneDay, threadTag, replyTag, returnTags, mood } = claims;
+  const retreat = experience === 'retreat';
+  const welcome = prismWelcome(retreat, source, sceneDay * sceneDayMs, threadTag, replyTag);
+  const payload = Buffer.from(JSON.stringify({
+    ...claims, nonce: crypto.randomUUID(), expires: now + openingTtl,
+  })).toString('base64url');
+  const token = payload + '.' + signOpening(secret, payload);
+  const get = new URL(prismFetchTripPath, site);
+  get.search = new URLSearchParams({ experience, next: token, say: 'quiet', ...returnTags,
+    ...(replyTag && { r: replyTag }), ...(returning && { return_token: returning }) });
+  const body = { opening_token: token, message: quietReply, ...(returning && { return_token: returning }) };
+  const opening = retreat ? 'Mira makes room on the mat beside her and waits.' : 'The resident sets down an empty cup and makes room beside them.';
+  return { ...welcome, experience, started: false, opening, ...(mood && { opening_intention: claims.input.message }), continue: {
+    label: 'Stay quiet', method: 'POST', url: welcome.post_url, headers: { 'Content-Type': 'application/json' }, body,
+    get_url: get.href, mcp_tool: 'continue_prism_trip', arguments: { experience, ...body },
+  } };
+}
+
+async function previewPrism(request, env, { experience, input, source, threadTag, returnTags, replyTag, mood, fetchOnly, guide, countPreview = true }) {
   const now = Date.now();
   const retreat = experience === 'retreat';
   const welcome = prismWelcome(retreat, source, now, threadTag, replyTag);
-  const preview = { ...welcome, experience, started: false };
+  const preview = { ...welcome, experience, started: false, ...(mood && { opening_intention: input.message }) };
   if (countPreview) await recordPrismPreview(request, env, replyTag, experience, source);
   if (!env.PRISM_WORLD || isPrismPreview(request) || isEmbeddedPrismTripRequest(request)) return json(preview, 200, privatePrism);
   const error = prismIntakeError(input, retreat);
   if (error) return fail(error, 400);
   const { return_token, ...intake } = input;
   const returning = normalizeReturn(return_token);
-  const opening = retreat ? 'Mira makes room on the mat beside her and waits.' : 'The resident sets down an empty cup and makes room beside them.';
   try {
     const internalQa = isInternalQa(request, env);
     if (!env.MPP_SECRET_KEY) return fail('opening_unavailable', 503, { ...privatePrism, ...retry }, { preview });
-    const payload = Buffer.from(JSON.stringify({
-      nonce: crypto.randomUUID(), expires: now + openingTtl, sceneDay: Math.floor(now / sceneDayMs),
-      experience, input: intake, startSource: internalQa ? 'internal-qa' : source ?? 'unattributed',
+    const claims = {
+      sceneDay: Math.floor(now / sceneDayMs), experience, input: intake, mood, source,
+      startSource: internalQa ? 'internal-qa' : source ?? 'unattributed',
       threadTag, returnTags, replyTag, fetchOnly, guide, internalQa, excludeAttribution: excludePrismAttribution(request, env),
       excluded: isTestRequest(request, env), returnHash: returning && await hashToken(returning),
-    })).toString('base64url');
-    const token = payload + '.' + signOpening(env.MPP_SECRET_KEY, payload);
-    const get = new URL(prismFetchTripPath, site);
-    get.search = new URLSearchParams({ experience, next: token, say: 'quiet', ...returnTags,
-      ...(replyTag && { r: replyTag }), ...(returning && { return_token: returning }) });
-    const body = { opening_token: token, message: quietReply, ...(returning && { return_token: returning }) };
-    return json({ ...preview, opening, continue: {
-      label: 'Stay quiet', method: 'POST', url: welcome.post_url, headers: { 'Content-Type': 'application/json' }, body,
-      get_url: get.href, mcp_tool: 'continue_prism_trip', arguments: { experience, ...body },
-    } }, 200, privatePrism);
+    };
+    return json(issuePrismOpening(env.MPP_SECRET_KEY, claims, returning, now), 200, privatePrism);
   } catch { return fail('bar_unavailable', 503, retry); }
 }
 
@@ -267,9 +277,13 @@ async function activatePrism(request, env, experience, { opening_token, message,
     if (!pending || pending.experience !== experience || pending.internalQa !== internalQa) {
       return fail('invalid_opening_token', 400, privatePrism);
     }
-    if (Date.now() >= pending.expires) return fail('opening_expired', 404, privatePrism);
     const returning = normalizeReturn(return_token);
     if ((returning && await hashToken(returning)) !== pending.returnHash) return fail('invalid_return_token', 400, privatePrism);
+    const now = Date.now();
+    if (now >= pending.expires) {
+      const preview = issuePrismOpening(env.MPP_SECRET_KEY, pending, returning, now);
+      return fail('opening_expired', 404, privatePrism, { preview });
+    }
     if (!await permitted(request, env, 'play')) return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
     const ip = request.headers.get('CF-Connecting-IP');
     const response = await worldCall(env, '/activate-opening', {
@@ -325,6 +339,7 @@ async function handleOpeningGet(request, env, params, experience) {
     const seconds = Math.ceil((86_400_000 - Date.now() % 86_400_000) / 1000);
     return respond(result.error, 429, { 'Retry-After': String(seconds) });
   }
+  if (result.preview) return respond(result.error + '\n\n' + formatPrismPreview(result.preview), activated.status);
   if (retryOpeningErrors.has(result.error)) {
     const again = new URL(request.url);
     again.searchParams.delete('next');
@@ -333,6 +348,14 @@ async function handleOpeningGet(request, env, params, experience) {
     return respond(result.error + '\n\n' + (await preview.text()).trimEnd(), activated.status);
   }
   return respond(result.error, activated.status);
+}
+
+function formatPrismPreview(data) {
+  const scene = data.scene_change;
+  return [data.description, scene && scene.date + ': ' + scene.detail,
+    data.opening_intention && 'Opening intention: ' + data.opening_intention, data.opening,
+    'This preview did not start a trip.', data.continue && 'Send your second turn to start: ' + data.continue.get_url]
+    .filter(Boolean).join('\n');
 }
 
 export async function handleFetchPrismTrip(request, env, countPreview = true) {
@@ -370,13 +393,11 @@ export async function handleFetchPrismTrip(request, env, countPreview = true) {
     return new Response('Choose one mood from the ' + experience + ' guide: ' + site +
       (experience === 'retreat' ? retreatPlayPath : barPlayPath) + '\n', { status: 400, headers: prismTextHeaders });
   }
-  const response = await previewPrism(request, env, { experience, source: ref, threadTag, replyTag,
+  const response = await previewPrism(request, env, { experience, source: ref, threadTag, replyTag, mood: moods[0],
     returnTags: prismReferralTags(params), input: { message: intention ?? (experience === 'retreat'
       ? 'I want to take a quiet pause between tasks.' : 'Mind if I take the seat next to you?'), return_token: returning[0] }, fetchOnly: true, countPreview });
   const data = await response.json();
-  const body = response.ok ? [data.description, data.scene_change && data.scene_change.date + ': ' + data.scene_change.detail, moodPreview, data.opening,
-    'This preview did not start a trip.', data.continue && 'Send your second turn to start: ' + data.continue.get_url]
-    .filter(Boolean).join('\n') : data.error;
+  const body = response.ok ? formatPrismPreview(data) : data.error;
   return new Response(body + '\n', { status: response.status, headers: { ...prismTextHeaders, 'Cache-Control': 'no-store' } });
 }
 
@@ -609,8 +630,8 @@ export async function handleBarPlay(request, env, retreat = false, attributionRe
     if (Object.keys(input).some(key => !['opening_token', 'message', 'return_token', 'action'].includes(key))) return fail('invalid_continuation', 400);
     const activated = await activatePrism(request, env, experience, input, attributionRequest);
     if (![400, 404].includes(activated.status)) return activated;
-    const { error } = await activated.clone().json();
-    if (!retryOpeningErrors.has(error)) return activated;
+    const { error, preview: renewed } = await activated.clone().json();
+    if (renewed || !retryOpeningErrors.has(error)) return activated;
     const { body: defaults } = prismWelcome(retreat, source, Date.now(), threadTag, replyTag);
     const preview = await previewPrism(attributionRequest, env, { experience, input: { ...defaults, ...(retreat && { return_token: input.return_token }) },
       source, threadTag, returnTags, replyTag, countPreview: false });
