@@ -44,8 +44,9 @@ const headers = {
   'Cache-Control': 'no-store',
 };
 const json = (value, status = 200) => Response.json(value, { status, headers });
-const rpc = (id, result) => json({ jsonrpc: '2.0', id, result });
-const error = (id, code, message, status = 200) => json({ jsonrpc: '2.0', id, error: { code, message } }, status);
+const rpc = (id, result) => ({ jsonrpc: '2.0', id, result });
+const error = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
+const accepted = () => new Response(null, { status: 202, headers });
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const validId = (id) => typeof id === 'string' || typeof id === 'number' && Number.isFinite(id);
 const validArgs = (args, { properties }) => object(args) && Object.entries(args).every(([key, value]) => {
@@ -104,9 +105,8 @@ async function readMessage(request) {
 
 export async function handleJobBoardAuditMcp(request, env, ctx) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
-  const accept = request.headers.get('Accept');
-  if (request.method === 'GET' && accept?.includes('text/event-stream') &&
-      !accept.includes('application/json') && !accept.includes('*/*')) {
+  const accept = request.headers.get('Accept')?.toLowerCase().split(',') ?? [];
+  if (request.method === 'GET' && accept.some((type) => type.split(';')[0].trim() === 'text/event-stream')) {
     return new Response(null, { status: 405, headers: { ...headers, Allow: 'POST, OPTIONS' } });
   }
   if (request.method === 'GET') return json({
@@ -119,21 +119,37 @@ export async function handleJobBoardAuditMcp(request, env, ctx) {
     return new Response(null, { status: 405, headers: { ...headers, Allow: 'GET, POST, OPTIONS' } });
   }
   if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-    return error(null, -32600, 'Content-Type must be application/json.', 415);
+    return json(error(null, -32600, 'Content-Type must be application/json.'), 415);
   }
   const version = request.headers.get('MCP-Protocol-Version');
-  if (version && !versions.includes(version)) return error(null, -32600, 'Unsupported protocol version.', 400);
+  if (version && !versions.includes(version)) return json(error(null, -32600, 'Unsupported protocol version.'), 400);
   let parsed;
   try { parsed = await readMessage(request); }
-  catch { return error(null, -32700, 'Parse error.', 400); }
-  if (parsed.tooLarge) return error(null, -32600, 'Request body is too large.', 413);
+  catch { return json(error(null, -32700, 'Parse error.'), 400); }
+  if (parsed.tooLarge) return json(error(null, -32600, 'Request body is too large.'), 413);
   const { message } = parsed;
+  if (Array.isArray(message)) {
+    if (!message.length || (version && version !== '2025-03-26')) {
+      return json(error(null, -32600, 'Invalid request.'), 400);
+    }
+    const replies = [];
+    for (const entry of message) {
+      const reply = await dispatch(entry, request, env, ctx);
+      if (reply) replies.push(reply);
+    }
+    return replies.length ? json(replies) : accepted();
+  }
+  const reply = await dispatch(message, request, env, ctx);
+  return reply ? json(reply, reply.error?.code === -32600 ? 400 : 200) : accepted();
+}
+
+async function dispatch(message, request, env, ctx) {
   if (!object(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string' ||
       (Object.hasOwn(message, 'id') && !validId(message.id))) {
-    return error(null, -32600, 'Invalid request.', 400);
+    return error(null, -32600, 'Invalid request.');
   }
   const { id, method, params } = message;
-  if (id === undefined) return new Response(null, { status: 202, headers });
+  if (id === undefined) return;
   if (params !== undefined && !object(params)) {
     return method === 'tools/call' ? toolResult(id, { error: 'Invalid tool parameters.' }, true) :
       error(id, -32602, 'Invalid params.');

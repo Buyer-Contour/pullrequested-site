@@ -69,6 +69,47 @@ test('audit discovery, CORS, initialization, notification and ping are stateless
   assert.equal((await request(endpoint, { headers: { Accept: 'text/event-stream' } })).status, 405);
 });
 
+test('GET declines SSE even when the client also accepts JSON', async () => {
+  const { request } = harness();
+  for (const Accept of ['text/event-stream', 'application/json, text/event-stream', '*/*, Text/Event-Stream; q=0.8']) {
+    const response = await request(endpoint, { headers: { Accept } });
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get('Allow'), 'POST, OPTIONS');
+    assert.equal(await response.text(), '');
+  }
+  assert.equal((await request(endpoint, { headers: { Accept: 'application/json' } })).status, 200);
+});
+
+test('legacy JSON-RPC batches dispatch calls in order, skipping notifications', async () => {
+  const { request } = harness();
+  const headers = { 'MCP-Protocol-Version': '2025-03-26' };
+  const init = await post(request, 'initialize', { protocolVersion: '2025-03-26' });
+  assert.equal((await init.json()).result.protocolVersion, headers['MCP-Protocol-Version']);
+  const batch = (messages, version = headers['MCP-Protocol-Version']) => request(endpoint, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'MCP-Protocol-Version': version },
+    body: JSON.stringify(messages),
+  });
+  const message = (method, fields) => ({ jsonrpc: '2.0', method, ...fields });
+  const initialized = message('notifications/initialized');
+  const ping = message('ping', { id: 1 });
+  const mixed = await batch([initialized, ping, null,
+    message('tools/call', { id: 2, params: { name: 'list_boards' } })]);
+  assert.equal(mixed.status, 200);
+  const replies = await mixed.json();
+  assert.equal(replies.length, 3);
+  assert.deepEqual(replies[0], { jsonrpc: '2.0', id: 1, result: {} });
+  assert.deepEqual(replies[1], { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request.' } });
+  assert.equal(replies[2].id, 2);
+  assert.deepEqual(replies[2].result.structuredContent.boards.map(({ board }) => board), boardNames);
+  const notifications = await batch([initialized]);
+  assert.equal(notifications.status, 202);
+  assert.equal(await notifications.text(), '');
+  const empty = await batch([]);
+  assert.equal(empty.status, 400);
+  assert.equal((await empty.json()).error.code, -32600);
+  assert.equal((await batch([ping], '2025-11-25')).status, 400);
+});
+
 test('the standard MCP client discovers four read-only tools and calls the audit', async () => {
   const { request } = harness();
   const client = new Client({ name: 'audit-test', version: '1' });
