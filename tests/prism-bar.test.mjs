@@ -33,13 +33,14 @@ function capybaraEnv(clock, AI) {
   };
   const object = new PrismWorld({ storage, blockConcurrencyWhile }, { AI });
   object.now = () => clock.now;
-  return { values, object, env: { PRISM_WORLD: { getByName: (name) => {
+  return { values, object, env: { MPP_SECRET_KEY: 'test-only-prism-signing-key', PRISM_WORLD: { getByName: (name) => {
     assert.equal(name, 'main');
     return { fetch: (url, init) => object.fetch(new Request(url, init)) };
   } } } };
 }
 
 const watchBase = 'https://phantompipe.com/api/prism-retreat/watch';
+const signedOpening = /^[\w-]+\.[\w-]{43}$/;
 
 async function startPlay(call, intake, turn = {}) {
   const response = await call(intake);
@@ -127,8 +128,8 @@ test('Prism previews do not start until the client sends the second turn', async
     assert.equal(continuation.properties.method.const, preview.continue.method);
     const body = continuation.properties.body;
     assert.ok(body.required.includes('opening_token'));
-    assert.equal(body.properties.opening_token.format, 'uuid');
-    assert.match(preview.continue.body.opening_token, /^[a-f0-9-]{36}$/);
+    const token = spec.components.schemas[body.properties.opening_token.$ref.split('/').at(-1)];
+    assert.match(preview.continue.body.opening_token, new RegExp(token.pattern));
   }
   const text = await (await request('/prism/trip?ref=docs&r=reply-fetch')).text();
   const mcpTake = await tool('take_prism_trip', {});
@@ -144,7 +145,8 @@ test('Prism previews do not start until the client sends the second turn', async
   assert.equal(modelCalls, 0);
   assert.equal(values.has('prism-play:index'), false);
   assert.equal(values.has('prism-fetch-limit'), false);
-  assert.doesNotMatch(JSON.stringify([...values]), new RegExp(barPreview.continue.body.opening_token));
+  assert.ok([...values.keys()].every(key => /^prism-(reply-tag:|play:visits:)/.test(key)));
+  assert.ok(!JSON.stringify([...values]).includes(barPreview.continue.body.opening_token));
 
   const crawler = await request(link, { headers: previewHeaders });
   assert.match(await crawler.text(), /did not continue a trip/);
@@ -168,7 +170,12 @@ test('Prism previews do not start until the client sends the second turn', async
   const returnLink = async () => (await (await request(returningPath)).text()).match(/https?:[^\s]+next=[^\s]+/)?.[0];
   const returns = await Promise.all([returnLink(), returnLink()]);
   assert.ok(returns.every(Boolean));
-  assert.doesNotMatch(JSON.stringify(values.get('prism-preview:openings')), new RegExp(started.return_token));
+  for (const url of returns) {
+    const token = new URL(url).searchParams.get('next');
+    const payload = Buffer.from(token.split('.')[0], 'base64url').toString('utf8');
+    assert.ok(!payload.includes(started.return_token));
+    assert.ok(!JSON.stringify([...values]).includes(token));
+  }
   const redeemed = await Promise.all(returns.map(url => request(url, { headers: { 'CF-Connecting-IP': '192.0.2.19' } })));
   assert.deepEqual(redeemed.map(({ status }) => status).sort(), [200, 404]);
   const stats = await (await request('/api/internal/prism-stats', { headers: { Authorization: 'Bearer local-test-token' } })).json();
@@ -178,6 +185,79 @@ test('Prism previews do not start until the client sends the second turn', async
   assert.deepEqual(stats.reply_tags[0].tags['reply-guide'], { previews: 2, second_turns: 1, starts: 1, ratings: 1, returns: 1 });
   assert.equal(stats.reply_tags[0].tags['unrelated-tag'], undefined);
   assert.equal(stats.reply_tags[0].tags['reply-mcp'].starts, 1);
+});
+
+test('Signed Prism openings reject invalid tokens and remember only activated nonces', async (t) => {
+  const clock = { now: Date.parse('2026-12-26T23:59:59Z') };
+  t.mock.method(Date, 'now', () => clock.now);
+  let modelCalls = 0;
+  const { env, values } = capybaraEnv(clock, { run: () => {
+    modelCalls++;
+    return { choices: [{ message: { content: 'The window is open.' } }] };
+  } });
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const bar = '/api/prism-bar/play';
+  const retreat = '/api/prism-retreat/play';
+  const preview = async () => (await request(bar)).json();
+  const start = await preview();
+  const body = start.continue.body;
+  const change = (value) => (value[0] === 'A' ? 'B' : 'A') + value.slice(1);
+  const [payload, signature] = body.opening_token.split('.');
+  for (const opening_token of [change(payload) + '.' + signature, payload + '.' + change(signature), 'not-a-token']) {
+    const rejected = await postJson(request, bar, { ...body, opening_token });
+    assert.equal(rejected.status, 400);
+    const error = await rejected.json();
+    assert.equal(error.error, 'invalid_opening_token');
+    assert.equal(error.preview.started, false);
+    assert.match(error.preview.continue.body.opening_token, signedOpening);
+  }
+  const wrongExperience = await postJson(request, retreat, body);
+  assert.equal(wrongExperience.status, 400);
+  const secret = env.MPP_SECRET_KEY;
+  env.MPP_SECRET_KEY = 'test-only-rotated-key';
+  const wrongSecret = await postJson(request, bar, body);
+  assert.equal(wrongSecret.status, 400);
+  assert.equal((await wrongSecret.json()).error, 'invalid_opening_token');
+  env.MPP_SECRET_KEY = secret;
+  assert.equal(modelCalls, 0);
+  assert.equal(values.size, 0);
+
+  clock.now += 1000;
+  const simultaneous = await Promise.all([postJson(request, bar, body), postJson(request, bar, body)]);
+  assert.deepEqual(simultaneous.map(({ status }) => status).sort(), [200, 404]);
+  const started = await simultaneous.find(({ ok }) => ok).json();
+  assert.deepEqual(started.scene_change, start.scene_change);
+  assert.ok(started.guest_journal);
+  assert.equal((await simultaneous.find(({ ok }) => !ok).json()).error, 'opening_already_continued');
+  assert.equal(modelCalls, 2);
+  const { nonce } = JSON.parse(Buffer.from(payload, 'base64url').toString());
+  assert.equal(values.get('prism-play:index').sessions[0].openingNonce, nonce);
+  assert.ok(!JSON.stringify([...values]).includes(body.opening_token));
+
+  const aboutToExpire = await preview();
+  clock.now += 15 * 60_000;
+  const expired = await request(aboutToExpire.continue.get_url);
+  assert.equal(expired.status, 404);
+  assert.match(await expired.text(), /opening_expired[\s\S]*did not start a trip[\s\S]*Send your second turn/);
+  assert.equal(modelCalls, 2);
+  assert.equal(values.get('prism-play:index').sessions.length, 1);
+});
+
+test('Unused previews do not consume activation capacity', async () => {
+  const { env, values } = capybaraEnv({ now: start });
+  const path = '/api/prism-retreat/play';
+  const request = (url, init) => site.fetch(new Request(new URL(url, 'https://phantompipe.com'), init), env);
+  for (let i = 0; i < 1025; i++) {
+    const response = await request(path + '?ref=docs&r=preview-volume');
+    assert.equal(response.status, 200);
+    assert.match((await response.json()).continue.body.opening_token, signedOpening);
+  }
+  assert.equal(values.size, 2);
+  assert.ok([...values.keys()].every(key => /^prism-(reply-tag:|play:visits:)/.test(key)));
+  const guest = await startGuide(request, path, { 'CF-Connecting-IP': '192.0.2.12' });
+  assert.equal(guest.status, 200);
+  assert.ok((await guest.json()).guest_journal);
+  assert.equal(values.get('prism-play:index').started, 1);
 });
 
 test('Prism journal validates public notes, links plays once, and reports source counts', async () => {
@@ -1005,7 +1085,7 @@ test('Eligible guide GETs preview before starting a trip with the original attri
     const trip = await response.json();
     assert.equal(trip.started, false);
     assert.equal(trip.play_id, undefined);
-    assert.match(trip.continue.body.opening_token, /^[a-f0-9-]{36}$/);
+    assert.match(trip.continue.body.opening_token, signedOpening);
     assert.equal(new URL(trip.continue.url).searchParams.get('ref'), source);
     assert.equal(new URL(trip.mood_links[0].url).searchParams.get('ref'), source);
     assert.equal(new URL(trip.fetch_trip.url).searchParams.get('ref'), source);
@@ -1054,7 +1134,7 @@ test('Opening continuations start once by POST or guarded GET', async (t) => {
       const choice = trip.continue;
       assert.equal(choice.label, 'Stay quiet');
       assert.equal(choice.method, 'POST');
-      assert.match(choice.body.opening_token, /^[a-f0-9-]{36}$/);
+      assert.match(choice.body.opening_token, signedOpening);
       assert.equal(choice.body.message, 'I stay quiet.');
       const url = new URL(choice.get_url);
       assert.equal(url.pathname, '/prism/trip');

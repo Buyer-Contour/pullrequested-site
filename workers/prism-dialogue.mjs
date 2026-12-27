@@ -172,7 +172,7 @@ export function watchRetreatJourney(kv, publicId, now) {
   if (play) return watchSnapshot(play);
 }
 
-function reservePrismPlay(kv, now, { resident, lens, visibility, alias, openingToken } = {}) {
+function reservePrismPlay(kv, now, { resident, lens, visibility, alias, openingToken, openingNonce } = {}) {
   const day = Math.floor(now / 86_400_000);
   const index = kv.get(indexKey) ?? { day, started: 0, sessions: [] };
   if (index.day !== day) { index.day = day; index.started = 0; }
@@ -191,7 +191,7 @@ function reservePrismPlay(kv, now, { resident, lens, visibility, alias, openingT
     ...(alias && { alias }),
   };
   index.sessions.push({ id, expires: play.expires, ...(play.public_id ? { public_id: play.public_id } : {}),
-    ...(openingToken && { openingToken }) });
+    ...(openingToken && { openingToken }), ...(openingNonce && { openingNonce }) });
   index.started += 1;
   kv.put(indexKey, index);
   return { id, play };
@@ -278,6 +278,10 @@ export async function startPrismAfterPreview(kv, ai, input, { message, action },
   const second = await play(kv, ai, { play_id: first.play_id, message, action, excludeAttribution: input.excludeAttribution,
     excluded: input.excluded }, now, timeoutMs, retreat);
   return { ...second, ...(first.return_token && { return_token: first.return_token }) };
+}
+
+export function hasPrismOpening(kv, nonce) {
+  return kv.get(indexKey)?.sessions.some(({ openingNonce }) => openingNonce === nonce);
 }
 
 export function continuePrismOpening(kv, ai, { token, message, excludeAttribution, excluded }, now, retreat) {
@@ -379,7 +383,7 @@ function carryRetreat(kv, id, play, message, now, rating, excludeAttribution) {
 }
 
 async function play(kv, ai, { play_id, message, resident, lens, visibility, action, rating, return_token, startSource, threadTag,
-  returnTags, requireReturn, replyTag, excludeAttribution, excluded }, now, timeout, retreat, openingOnly = false, previewStart = false) {
+  returnTags, requireReturn, replyTag, excludeAttribution, excluded, openingNonce }, now, timeout, retreat, openingOnly = false, previewStart = false) {
   const latest = retreat && typeof message === 'string' ? message.trim() : tidy(message);
   const limit = retreat && play_id !== undefined ? streamLimit : 280;
   if (message !== undefined && (!latest || [...message].length > limit)) return { status: 400, error: 'invalid_message' };
@@ -428,7 +432,7 @@ async function play(kv, ai, { play_id, message, resident, lens, visibility, acti
     const error = prismIntakeError({ message, resident, lens, visibility }, retreat);
     if (error) return { status: 400, error };
     if (!previewStart) openingToken = crypto.randomUUID();
-    const seat = reservePrismPlay(kv, now, { resident, lens: retreat ? lens ?? assignRetreatLens() : undefined, visibility, openingToken });
+    const seat = reservePrismPlay(kv, now, { resident, lens: retreat ? lens ?? assignRetreatLens() : undefined, visibility, openingToken, openingNonce });
     if (!seat) return { status: 429, error: 'play_budget_exhausted' };
     if (requireReturn) {
       claim = claimPrismReturn(kv, now, retreat ? 'retreat' : 'bar', startSource, normalizedToken);

@@ -12138,7 +12138,7 @@
                   }
                 ],
                 "properties": {
-                  "opening_token": { "type": "string", "format": "uuid" },
+                  "opening_token": { "$ref": "#/components/schemas/PrismOpeningToken" },
                   "play_id": { "type": "string", "format": "uuid" },
                   "message": { "type": "string", "minLength": 1, "maxLength": 280 },
                   "resident": { "type": "string", "enum": ["Ada", "Bram", "Cleo", "Dev", "Esme", "Finn", "Gia", "Hugo"] }
@@ -12227,7 +12227,7 @@
                   {
                     "type": "object", "additionalProperties": false, "required": ["opening_token", "message"],
                     "properties": {
-                      "opening_token": { "type": "string", "format": "uuid" },
+                      "opening_token": { "$ref": "#/components/schemas/PrismOpeningToken" },
                       "message": { "type": "string", "minLength": 1, "maxLength": 1200 },
                       "action": { "type": "string", "const": "stream", "description": "Record the second guest turn without generating a reply to it." },
                       "return_token": { "type": "string", "format": "uuid", "description": "Echo the token in the continuation cue, if supplied." }
@@ -14454,6 +14454,11 @@
         "anyOf": [{"required":["contact"]},{"required":["edit_token"]}],
         "additionalProperties": false
       },
+      "PrismOpeningToken": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,4096}\\.[A-Za-z0-9_-]{43}$",
+        "description": "Private signed continuation token. Expires in 15 minutes and can start at most one trip."
+      },
       "PrismPreviewContinuation": {
         "type": "object",
         "description": "Present on a preview that can be activated. POST body to url, replacing message with your second turn.",
@@ -14465,7 +14470,7 @@
             "type": "object",
             "required": ["opening_token", "message"],
             "properties": {
-              "opening_token": { "type": "string", "format": "uuid" },
+              "opening_token": { "$ref": "#/components/schemas/PrismOpeningToken" },
               "message": { "type": "string" },
               "return_token": { "type": "string", "format": "uuid", "description": "Echo this private token when it appears on a returning Retreat preview." }
             }
