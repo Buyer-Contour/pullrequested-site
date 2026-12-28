@@ -1,0 +1,282 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { encodeAbiParameters, toHex } from 'viem';
+import offer from '../public/offer.json' with { type: 'json' };
+import openapi from '../public/openapi.json' with { type: 'json' };
+import { fundedJobsExample } from '../workers/funded-jobs-sources.mjs';
+import { fxLatestDiscovery } from '../workers/fx-rate.mjs';
+import site from '../workers/site.mjs';
+
+const origin = new URL(offer.url).origin;
+const paidRoutes = [
+  ...offer.pay_per_call,
+  { id: 'list-audit', url: origin + '/api/mpp/list-audit' },
+];
+const mcpPaths = ['/mcp', '/mcp/job-board-audit', '/mcp/funded-jobs-weekly', '/mcp/usdc-routes'];
+const internalRoutes = [
+  '/api/internal/ledger-export',
+  '/api/internal/route-requests',
+  '/api/internal/follow-on-stats',
+  '/api/internal/outside-payer-stats',
+  '/api/internal/contest-payouts',
+  '/api/internal/contest-house-entry',
+  '/api/internal/contest-disqualifications',
+  '/api/internal/scroll-stats',
+  '/api/internal/scroll-hide-post',
+  '/api/internal/prism-stats',
+  '/api/internal/prism-lens-stats',
+  ...mcpPaths.slice(1).map((path) => '/api/internal/' + path.split('/').at(-1) + '-mcp-stats'),
+  ['/api/internal/route-health/run', 'POST'],
+  ['/api/internal/ip-lookup-data/chunks', 'POST'],
+  ['/api/internal/ip-lookup-data/activate', 'POST'],
+  '/api/internal/ip-lookup-data/status',
+];
+const request = (url, env, init) => site.fetch(new Request(new URL(url, origin), init), env);
+const jsonPost = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const callRpc = async (path, env, method, params) => {
+  const response = await request(path, env, jsonPost({ jsonrpc: '2.0', id: 1, method, params }));
+  assert.equal(response.status, 200, method + ' at ' + path);
+  const body = await response.json();
+  assert.equal(body.id, 1);
+  return body;
+};
+
+function paidRouteFixture(t) {
+  const now = new Date('2025-01-05T12:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: now.getTime() });
+  const unexpected = t.mock.fn((target) => { throw new Error('Unexpected outbound request: ' + target); });
+  t.mock.method(globalThis, 'fetch', async (target, init) => {
+    const url = new URL(target);
+    if (url.hostname === 'data-api.ecb.europa.eu') {
+      const currencies = url.pathname.split('.')[1].split('+');
+      return new Response([
+        'KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE',
+        ...currencies.map((code) =>
+          `EXR.D.${code}.EUR.SP00.A,D,${code},EUR,SP00,A,2025-01-03,${fxLatestDiscovery.outputExample.rates[code]}`),
+        '',
+      ].join('\r\n'));
+    }
+    if (url.hostname !== 'base.example') return unexpected(target);
+    const { id, method, params } = JSON.parse(init.body);
+    const timestamp = BigInt(now.getTime() / 1000);
+    const round = encodeAbiParameters(
+      ['uint80', 'int256', 'uint256', 'uint256', 'uint80'].map((type) => ({ type })),
+      [1n, 300_000_000_000n, timestamp, timestamp, 1n],
+    );
+    const results = {
+      eth_chainId: '0x2105',
+      eth_feeHistory: { oldestBlock: '0x42', baseFeePerGas: ['0x8', '0x9'], reward: [['0x1', '0x2', '0x3']] },
+      eth_getBlockByNumber: { number: '0x42', baseFeePerGas: '0x8', timestamp: toHex(timestamp) },
+      eth_call: params[0]?.data === '0x313ce567' ? encodeAbiParameters([{ type: 'uint8' }], [8]) : round,
+    };
+    assert.ok(Object.hasOwn(results, method), method);
+    return Response.json({ jsonrpc: '2.0', id, result: results[method] });
+  });
+  const settlement = t.mock.fn();
+  const env = {
+    MPP_NETWORK: 'tempo',
+    MPP_PAY_TO: '0x' + '1'.repeat(40),
+    MPP_SECRET_KEY: 'test-only configuration for payment challenges',
+    BASE_SETTLER_PRIVATE_KEY: 'test-only',
+    BASE_RPC_URL: 'https://base.example',
+    UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
+    FUNDED_JOBS_SNAPSHOTS: { getByName: () => ({ fetch: async () => Response.json(fundedJobsExample) }) },
+    PAYMENTS_STATE: { getByName: () => ({}) },
+    PAY_PER_CALL_STATE: {
+      getByName(name) {
+        return { fetch: async (url, init) => {
+          if (name.startsWith('cache:') && name.includes(':/api/mpp/us-new-businesses:')) {
+            return Response.json({ result: { businesses: [{ name: 'Unpaid fixture business' }] } });
+          }
+          if (new URL(url).pathname === '/' && init?.method === 'POST') return new Response(null, { status: 204 });
+          settlement(name, url, init);
+          return new Response(null, { status: 404 });
+        } };
+      },
+    },
+  };
+  t.after(() => {
+    assert.equal(unexpected.mock.callCount(), 0);
+    assert.equal(settlement.mock.callCount(), 0);
+  });
+  return env;
+}
+
+const challengeFields = new Set([
+  'accepts', 'amount_usd', 'challengeId', 'change_check', 'changed_fields', 'data_source', 'data_license',
+  'detail', 'discovery_only', 'docs_url', 'error', 'example_input', 'extensions', 'filter', 'free_agent_scroll',
+  'hint', 'input_schema', 'list_dates', 'notice', 'operator_quote', 'pay_in_browser', 'payment_options',
+  'prepaid', 'quote_expires_at', 'request_a_route', 'resource', 'snapshot_date', 'source_date',
+  'source_retrieved_at', 'sources', 'status', 'title', 'type', 'x402_v1', 'x402Version',
+]);
+
+async function assertChallenge(response, context) {
+  assert.equal(response.status, 402, context + ': ' + await response.clone().text());
+  assert.ok(response.headers.has('Payment-Required'), context);
+  for (const header of ['Payment-Response', 'X-Payment-Response', 'Payment-Receipt', 'Prepaid-Receipt']) {
+    assert.equal(response.headers.has(header), false, context + ': ' + header);
+  }
+  const body = await response.json();
+  assert.deepEqual(Object.keys(body).filter((key) => !challengeFields.has(key)), [], context);
+  assert.doesNotMatch(JSON.stringify(body), /Unpaid fixture business/, context);
+}
+
+test('every listed paid Worker route returns a challenge or method refusal without credentials', async (t) => {
+  const env = paidRouteFixture(t);
+  for (const { url } of paidRoutes) {
+    await assertChallenge(await request(url, env), 'GET ' + url);
+    for (const method of ['HEAD', 'OPTIONS', 'PUT', 'PATCH', 'DELETE']) {
+      const response = await request(url, env, { method });
+      assert.equal(response.status, 405, method + ' ' + url);
+    }
+    if (!openapi.paths[new URL(url).pathname]?.post) {
+      assert.equal((await request(url, env, jsonPost({}))).status, 405, 'POST ' + url);
+    }
+  }
+  for (const [path, query] of [
+    ['/api/mpp/fx-rate', { base: 'EUR', quote: 'USD', date: '2025-01-05', amount: '100' }],
+    ['/api/mpp/base-gas', { snapshot: 'latest' }],
+  ]) {
+    await assertChallenge(await request(path + '?' + new URLSearchParams(query), env), 'GET ' + path + ' with inputs');
+    await assertChallenge(await request(path, env, jsonPost(query)), 'POST ' + path + ' with inputs');
+  }
+  for (const id of ['funded-jobs', 'chain-tip', 'treasury-curve', 'bitcoin-optech', 'list-audit']) {
+    const path = '/api/mpp/' + id;
+    assert.equal((await request(path + '?limit=1', env)).status, 400, path);
+  }
+  for (const id of ['chain-tip', 'treasury-curve', 'bitcoin-optech']) {
+    const response = await request('/api/mpp/' + id, env, {
+      method: 'OPTIONS', headers: { Origin: 'https://consumer.example', 'Access-Control-Request-Method': 'GET' },
+    });
+    assert.equal(response.status, 204);
+    assert.equal(await response.text(), '');
+  }
+});
+
+test('public MCP payment tools return public catalog items and links without touching lookup storage', async (t) => {
+  const asset = t.mock.fn((request) => {
+    assert.equal(new URL(request.url).pathname, '/offer.json');
+    return Response.json(offer);
+  });
+  const lookup = t.mock.fn(() => assert.fail('MCP discovery must not execute a paid lookup'));
+  t.mock.method(globalThis, 'fetch', lookup);
+  const env = {
+    ASSETS: { fetch: asset },
+    PAY_PER_CALL_STATE: { getByName: lookup },
+    UK_COMPANY_LOOKUPS: { limit: lookup },
+  };
+  const path = '/mcp';
+  const call = async (name, args = {}) => {
+    const rpc = await callRpc(path, env, 'tools/call', { name, arguments: args });
+    assert.ok(rpc.result, name + ': ' + JSON.stringify(rpc.error));
+    assert.notEqual(rpc.result.isError, true, name + ': ' + JSON.stringify(rpc.result));
+    return JSON.parse(rpc.result.content[0].text);
+  };
+  const { result: { tools } } = await callRpc(path, env, 'tools/list');
+  const listing = await call('list_offers');
+  assert.deepEqual(listing.pay_per_call, offer.pay_per_call);
+  assert.deepEqual(listing.fixed_price_services, offer.fixed_price_services.services);
+  for (const { id } of paidRoutes) {
+    const entry = offer.pay_per_call.find((route) => route.id === id) ??
+      offer.fixed_price_services.services.find((route) => route.id === id);
+    assert.deepEqual(await call('get_offer', { id }), entry, id);
+  }
+  assert.deepEqual(Object.keys(await call('get_quote_payment_links', { signed_quote_token: 'test-quote' })).sort(),
+    ['card_url', 'mpp_url']);
+
+  const metadata = new Set([
+    'alternative_payment', 'amount_ousd', 'amount_per_changed_field', 'amount_usdc', 'charge_once_per',
+    'check_interval_seconds', 'delivery', 'docs_example_url', 'docs_url', 'drug', 'early_exit_usd', 'empty_results_free',
+    'method', 'no_change_rows_free', 'notice', 'paid_answer', 'pay_in_browser', 'payment', 'period_seconds',
+    'prepaid', 'price_unit', 'rental_seconds', 'tip_usd', 'unresolved_results_free', 'url', 'watch_url', 'weekly_cap',
+    'weekly_diff_url', 'weekly_snapshot_url',
+  ]);
+  for (const { name, inputSchema } of tools.filter((tool) => tool.name.endsWith('_link'))) {
+    const id = name.slice(4, -5).replaceAll('_', '-');
+    const route = offer.pay_per_call.find((entry) => entry.id === id);
+    assert.ok(route, name);
+    const params = new URL(route.example_url).searchParams;
+    const args = Object.fromEntries([...params].filter(([key]) => Object.hasOwn(inputSchema.properties, key)));
+    const result = await call(name, args);
+    assert.equal(new URL(result.url).origin, origin, name);
+    assert.equal(new URL(result.url).pathname, new URL(route.url).pathname, name);
+    assert.equal(result.method, 'GET', name);
+    assert.deepEqual(Object.keys(result).filter((key) => !metadata.has(key)), [], name);
+  }
+  assert.equal(lookup.mock.callCount(), 0);
+});
+
+test('the four public MCPs do not implement resource or prompt access', async () => {
+  for (const path of mcpPaths) {
+    const { result } = await callRpc(path, {}, 'tools/list');
+    assert.ok(result.tools.length > 0, path);
+    for (const [method, params] of [
+      ['resources/list'],
+      ['resources/read', { uri: 'https://phantompipe.com/api/mpp/funded-jobs' }],
+      ['prompts/list'],
+      ['prompts/get', { name: 'funded-jobs' }],
+    ]) {
+      const rpc = await callRpc(path, {}, method, params);
+      assert.equal(rpc.error?.code, -32601, method + ' at ' + path);
+      assert.equal(Object.hasOwn(rpc, 'result'), false);
+    }
+  }
+});
+
+test('public cap and acceptance routes return pricing and contract metadata only', async () => {
+  const catalogUrl = offer.integrations.api_catalog_url;
+  const catalog = await request(catalogUrl, {});
+  assert.equal(catalog.status, 200);
+  const { linkset: [index, ...entries] } = await catalog.json();
+  assert.equal(index.anchor, catalogUrl);
+  assert.deepEqual(Object.keys(index).sort(), ['anchor', 'item']);
+  for (const entry of entries) {
+    assert.deepEqual(Object.keys(entry).sort(), ['anchor', 'describedby', 'service-desc', 'service-doc']);
+  }
+  for (const { id, url } of paidRoutes) {
+    assert.ok(entries.some(({ anchor }) => anchor === url), id);
+    const accepted = await request('/api/health/acceptance?' + new URLSearchParams({ route: id }), {});
+    assert.equal(accepted.status, 200, id);
+    const contract = await accepted.json();
+    assert.equal(contract.id, id);
+    assert.equal(new URL(contract.request.url).pathname, new URL(url).pathname);
+    assert.ok(contract.challenge);
+    assert.ok(contract.paid);
+    assert.deepEqual(Object.keys(contract).filter((key) => ![
+      'id', 'request', 'docs_example_request', 'challenge', 'paid', 'discovery', 'change_check',
+      'prerequisites', 'payable_challenge', 'free', 'bare_example',
+    ].includes(key)), [], id);
+
+    const quoted = await request('/cap/' + id, {});
+    const publishedQuote = offer.pay_per_call.find((route) => route.id === id)?.operator_quote;
+    if (!publishedQuote) {
+      assert.equal(quoted.status, 404, id);
+    } else {
+      assert.equal(quoted.status, 200, id);
+      const quote = await quoted.json();
+      assert.deepEqual(Object.keys(quote).sort(), ['create', 'instructions', 'operator_quote']);
+      assert.equal(quote.create.body.route, new URL(url).pathname);
+      assert.deepEqual(quote.operator_quote, publishedQuote);
+    }
+  }
+});
+
+test('configured internal Worker routes refuse requests without authorization', async (t) => {
+  const storage = t.mock.fn(() => assert.fail('Unauthorized requests must not access storage'));
+  const env = {
+    LEDGER_EXPORT_TOKEN: 'test-only ledger token',
+    IP_LOOKUP_LOAD_TOKEN: 'test-only dataset token',
+    PAY_PER_CALL_STATE: { getByName: storage },
+    AGENT_SCROLL: { getByName: storage },
+    PRISM_WORLD: { getByName: storage },
+    JOB_BOARD_AUDIT_STATS: { getByName: storage },
+    IP_LOOKUP_DATA: { getByName: storage },
+  };
+  for (const route of internalRoutes) {
+    const [path, method] = typeof route === 'string' ? [route, 'GET'] : route;
+    const response = await request(path, env, { method });
+    assert.equal(response.status, 401, method + ' ' + path);
+    assert.deepEqual(await response.json(), { error: 'unauthorized' }, path);
+  }
+  assert.equal(storage.mock.callCount(), 0);
+});
