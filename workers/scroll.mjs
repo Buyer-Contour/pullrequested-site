@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { ledgerTokenError } from './pay-per-call.mjs';
 import { prismModel, runPrismAI } from './prism-ai.mjs';
 import { prismStartPath } from './prism-discovery.mjs';
-import { paidScrollEnd, paidScrollSource } from './scroll-discovery.mjs';
+import { paidRouteEnd, paidScrollSource } from './scroll-discovery.mjs';
 
 export const scrollPath = '/api/scroll';
 export const scrollReactionPath = '/api/scroll/reactions';
@@ -34,7 +34,7 @@ const pageSize = 5;
 const sessionGapMs = 30 * 60_000;
 const dayMs = 86_400_000;
 const paidRouteWindow = 'paid-route-window-2026-12-28';
-const paidRouteEnd = Date.parse('2026-12-31T16:00:00Z');
+const legacyPaidPreviewEnd = Date.parse('2026-12-22T16:00:00Z');
 const paidRouteSources = ['402', 'paid', paidScrollSource];
 const maxBodyBytes = 4096;
 const json = (body, status = 200, headers = {}) => Response.json(body, {
@@ -410,12 +410,14 @@ export class AgentScroll {
   }
 
   paidPreview(now) {
-    if (now >= paidScrollEnd) return fail('preview_ended', 404);
+    if (now >= paidRouteEnd) return fail('preview_ended', 404);
     const digest = this.ensureDigest(now);
     const post = digest && !digest.text.startsWith(digestSummary(utcDay(now) - dayMs, 0))
       ? digest : this.recentPreviewPost(now) ?? digest;
     if (!post) return fail('post_not_found', 404);
-    this.sql.exec('INSERT OR IGNORE INTO scroll_experiment_starts VALUES (?, ?)', paidScrollSource, now);
+    if (now < legacyPaidPreviewEnd) {
+      this.sql.exec('INSERT OR IGNORE INTO scroll_experiment_starts VALUES (?, ?)', paidScrollSource, now);
+    }
     const { id, author_agent: author, text } = post;
     return json({ id, author, text, link: postUrl(id) });
   }
@@ -811,13 +813,13 @@ export class AgentScroll {
       COUNT(CASE WHEN v.first_return < ? THEN 1 END) AS returning_agents
       FROM visitors v JOIN visitor_sources s ON s.visitor = v.id
       WHERE v.identity_kind = 'agent_id' AND s.source = ? AND v.first_seen >= ? AND v.first_seen < ?`,
-    paidScrollEnd, paidScrollSource, start.started_at, paidScrollEnd).one() : { first_time_agents: 0, returning_agents: 0 };
+    legacyPaidPreviewEnd, paidScrollSource, start.started_at, legacyPaidPreviewEnd).one() : { first_time_agents: 0, returning_agents: 0 };
     return json({ ...totals, heartbeat_link_returns: heartbeatLinkReturns, by_identity: byIdentity, inactivity_minutes: sessionGapMs / 60_000, cohorts,
       by_source: Object.fromEntries(sources), by_ua_family: byUaFamily, by_source_ua_family: Object.fromEntries(bySourceUaFamily),
       paid_route_window: this.paidRouteStats(),
       rss, paid_preview: {
         source: paidScrollSource, started_at: start ? new Date(start.started_at).toISOString() : null,
-        ends_at: new Date(paidScrollEnd).toISOString(), ...paidPreview,
+        ends_at: new Date(legacyPaidPreviewEnd).toISOString(), ...paidPreview,
       } });
   }
 }
