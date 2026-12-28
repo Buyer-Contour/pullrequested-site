@@ -192,6 +192,21 @@ test('browser clients can read challenges and preflight the documented paid rout
   assert.match(topUp.headers.get('Access-Control-Allow-Headers'), /\bPayment-Authorization\b/);
 });
 
+test('browser buyers can preflight watch purchase recovery headers', async () => {
+  for (const [path, recoveryHeaders] of [
+    ['/api/mpp/wallet-watch', ['wallet-watch-token', 'wallet-watch-baseline-date']],
+    ['/api/mpp/listing-protection', ['protection-token', 'protection-retry-id']],
+  ]) {
+    const preflight = await request(path, {}, { method: 'OPTIONS', headers: {
+      Origin: 'https://consumer.example', 'Access-Control-Request-Method': 'GET',
+      'Access-Control-Request-Headers': ['authorization', ...recoveryHeaders].join(','),
+    } });
+    assert.equal(preflight.status, 204, path);
+    const allowed = preflight.headers.get('Access-Control-Allow-Headers').toLowerCase().split(', ');
+    for (const header of recoveryHeaders) assert.ok(allowed.includes(header), header);
+  }
+});
+
 test('browser buyers can preflight and read watch polls and rental actions', async () => {
   const id = '00000000-0000-4000-8000-000000000000';
   const authorization = 'Bearer ' + 'a'.repeat(43);

@@ -5852,10 +5852,11 @@ test('listing protection publishes small dual-rail discovery and only activates 
   const payer = privateKeyToAccount('0x' + '2'.repeat(64));
   const auth = await signX402V2(payer, terms, 'a', '6000', { includeExtensions: true });
   assert.ok(auth['Payment-Signature'].length < 16 * 1024);
-  const settling = await request(path, { headers: auth });
+  const settling = await request(path, { headers: { ...auth, Origin: 'https://consumer.example' } });
   assert.equal(settling.status, 503);
   assert.equal((await settling.json()).error, 'company_receipt_pending');
   assert.equal(settling.headers.get('Retry-After'), '5');
+  assert.ok(settling.headers.get('Access-Control-Expose-Headers').split(', ').includes('Protection-Token'));
   const settlingToken = settling.headers.get('Protection-Token');
   assert.match(settlingToken, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(store.alarmAt, null);
@@ -5899,10 +5900,11 @@ test('a capped prepaid listing watch retries activation after midnight without a
   let available = false;
   const activate = t.mock.fn((url, init) => available ? new Response(null) : new Response(null, { status: 503 }));
   env.LISTING_PROTECTION = { getByName: () => ({ fetch: activate }) };
-  const pending = await request(path, { headers: auth });
+  const pending = await request(path, { headers: { ...auth, Origin: 'https://consumer.example' } });
   assert.equal(pending.status, 503, await pending.clone().text());
   const { watch_id } = await pending.json();
   assert.equal(pending.headers.get('Protection-Retry-Id'), watch_id);
+  assert.ok(pending.headers.get('Access-Control-Expose-Headers').split(', ').includes('Protection-Retry-Id'));
   assert.equal(kv.get(accountKey).balanceUnits, '6000');
   assert.equal(activate.mock.callCount(), 1);
 
