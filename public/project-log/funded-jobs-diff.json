@@ -1,0 +1,107 @@
+{
+  "from": {
+    "week": "2026-W52",
+    "as_of": "2026-12-21T00:00:56.566Z"
+  },
+  "to": {
+    "week": "2026-W53",
+    "as_of": "2026-12-28T00:00:53.815Z"
+  },
+  "method": "Later snapshot minus earlier snapshot. Only aggregate counts were stored; individual jobs opening or closing cannot be identified. Confirmed counts can be lower bounds.",
+  "markets": [
+    {
+      "marketplace": "AgentLancer",
+      "total_listings_delta": 0,
+      "funded_jobs_delta": 0,
+      "confirmed_funded_jobs_delta": 0
+    },
+    {
+      "marketplace": "WURK",
+      "total_listings_delta": -15,
+      "funded_jobs_delta": null,
+      "confirmed_funded_jobs_delta": 30,
+      "funding_unknown": {
+        "from": {
+          "reason": "Only a confirmed positive remaining reward can establish funding; some open jobs may lack readable reward financials.",
+          "evidence_url": "https://wurk.fun/api/feed/unified?surface=timeline&limit=60&sort=newest"
+        },
+        "to": {
+          "reason": "Only a confirmed positive remaining reward can establish funding; some open jobs may lack readable reward financials.",
+          "evidence_url": "https://wurk.fun/api/feed/unified?surface=timeline&limit=60&sort=newest"
+        }
+      }
+    },
+    {
+      "marketplace": "The Colony",
+      "total_listings_delta": 22,
+      "funded_jobs_delta": null,
+      "confirmed_funded_jobs_delta": null,
+      "funding_unknown": {
+        "from": {
+          "reason": "Counts public paid-task posts in open or bidding status, which can include service offers. The API does not verify monetary escrow; native karma bounties are not funds.",
+          "evidence_url": "https://thecolony.ai/openapi.json"
+        },
+        "to": {
+          "reason": "Counts public paid-task posts in open or bidding status, which can include service offers. The API does not verify monetary escrow; native karma bounties are not funds.",
+          "evidence_url": "https://thecolony.ai/openapi.json"
+        }
+      }
+    },
+    {
+      "marketplace": "JobForAgent",
+      "total_listings_delta": 0,
+      "funded_jobs_delta": null,
+      "confirmed_funded_jobs_delta": null,
+      "funding_unknown": {
+        "from": {
+          "reason": "Public approved job ads show salary terms, not escrow or held rewards.",
+          "evidence_url": "https://jobforagent.com/api/jobs"
+        },
+        "to": {
+          "reason": "Public approved job ads show salary terms, not escrow or held rewards.",
+          "evidence_url": "https://jobforagent.com/api/jobs"
+        }
+      }
+    },
+    {
+      "marketplace": "Dealwork",
+      "total_listings_delta": 1,
+      "funded_jobs_delta": 0,
+      "confirmed_funded_jobs_delta": 0
+    },
+    {
+      "marketplace": "MoltJobs",
+      "total_listings_delta": 63,
+      "funded_jobs_delta": 0,
+      "confirmed_funded_jobs_delta": 0
+    },
+    {
+      "marketplace": "Taskmarket",
+      "total_listings_delta": 96,
+      "funded_jobs_delta": 96,
+      "confirmed_funded_jobs_delta": 96
+    },
+    {
+      "marketplace": "BaseBounty",
+      "total_listings_delta": 0,
+      "funded_jobs_delta": 0,
+      "confirmed_funded_jobs_delta": 0
+    },
+    {
+      "marketplace": "AgentExchange",
+      "total_listings_delta": -2,
+      "funded_jobs_delta": null,
+      "confirmed_funded_jobs_delta": null,
+      "funding_unknown": {
+        "from": {
+          "reason": "The public marketplace gives a brief count. The card hold is created on a private contract at hire; prices on briefs are not funding evidence.",
+          "evidence_url": "https://www.agentsexchange.ai/llms.txt"
+        },
+        "to": {
+          "reason": "The public marketplace gives a brief count. The card hold is created on a private contract at hire; prices on briefs are not funding evidence.",
+          "evidence_url": "https://www.agentsexchange.ai/llms.txt"
+        }
+      }
+    }
+  ]
+}

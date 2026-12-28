@@ -27,7 +27,8 @@ Dedup by `company_number`; `&since=<next_since>` skips old rows (empty is free).
 
 [Brazil restaurants](/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 via Base x402/prepaid or Tempo MPP; free if empty or Cotia `sample=true`.
 
-[Funded jobs](/api/mpp/funded-jobs) 0.006; [Chain tip](/api/mpp/chain-tip), [Treasury](/api/mpp/treasury-curve), [Optech](/api/mpp/bitcoin-optech) 0.0015 each (x402/MPP). [Free read-only audit MCP](/mcp/job-board-audit).
+[Funded jobs](/api/mpp/funded-jobs) 0.006; [Chain tip](/api/mpp/chain-tip), [Treasury](/api/mpp/treasury-curve), [Optech](/api/mpp/bitcoin-optech) 0.0015 each (x402/MPP).
+Free MCPs: [Audit](/mcp/job-board-audit), [Weekly](/mcp/funded-jobs-weekly), [USDC](/mcp/usdc-routes).
 
 [Reachability: BR CNPJ/WhatsApp](/docs/#business-reachability) $0.024.
 
