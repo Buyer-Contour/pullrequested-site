@@ -1,6 +1,7 @@
 import serverManifest from '../server.json' with { type: 'json' };
 import publicLedger from '../public/ledger.json' with { type: 'json' };
 import x402Manifest from '../public/.well-known/x402.json' with { type: 'json' };
+import { paymentPreflight, withPaymentCors } from '../lib/payments/payment-cors.mjs';
 import { projectLogAsset, projectLogFeedTypes, renderProjectLogFeed } from '../lib/project-log-feed.mjs';
 import { withVariant } from '../lib/variants.mjs';
 import { apiCatalogLink, apiCatalogPath, readApiCatalog } from './api-catalog.mjs';
@@ -177,16 +178,15 @@ function asset(request, env, path, personalized) {
   return env.ASSETS.fetch(assetRequest);
 }
 
-const paymentCorsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Expose-Headers': 'Payment-Required, Payment-Response, X-Payment-Response, WWW-Authenticate, Payment-Receipt, Retry-After',
-};
-
-function withPaymentCors(response) {
-  const headers = new Headers(response.headers);
-  for (const [name, value] of Object.entries(paymentCorsHeaders)) headers.set(name, value);
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
-}
+const paidPaths = new Set([
+  ...x402Manifest.resources.map(({ path }) => path).filter((path) => path.startsWith('/api/mpp/')),
+  listAuditPath, listingOrderPath, prepaidMppTopUpPath,
+]);
+const getOnlyPaidPaths = new Set([
+  companiesPath, usBusinessesPath, brRestaurantsPath, businessReachabilityPath, fundedJobsPath, payerCheckPath,
+  chainTipPath, treasuryCurvePath, bitcoinOptechPath, weatherPath, companyCardPath, listingCheckPath, protectionPath,
+  listAuditPath, listingOrderPath,
+]);
 
 function taggedPage(response, url) {
   const rewriter = new HTMLRewriter();
@@ -229,16 +229,11 @@ const site = {
       return Response.redirect(url, 308);
     }
     const { pathname } = url;
-    const paymentCors = pathname === chainTipPath || pathname === treasuryCurvePath || pathname === bitcoinOptechPath;
-    if (paymentCors && (pathname !== bitcoinOptechPath || !url.searchParams.size) &&
-        request.method === 'OPTIONS' && request.headers.has('Origin') &&
-        request.headers.get('Access-Control-Request-Method') === 'GET') {
-      return new Response(null, { status: 204, headers: {
-        'Access-Control-Allow-Origin': paymentCorsHeaders['Access-Control-Allow-Origin'],
-        'Access-Control-Allow-Methods': 'GET',
-        'Access-Control-Allow-Headers': 'Accept-Payment, Authorization, Payment-Signature, X-Payment, Access-Control-Expose-Headers',
-        'Cache-Control': 'no-store',
-      } });
+    const paymentCors = paidPaths.has(pathname);
+    if (paymentCors) {
+      const methods = pathname === prepaidMppTopUpPath ? ['POST'] : getOnlyPaidPaths.has(pathname) ? ['GET'] : ['GET', 'POST'];
+      const preflight = paymentPreflight(request, methods);
+      if (preflight) return preflight;
     }
     const tag = referralTag(url);
     const removeReferral = pathname.startsWith('/api/') && pathname !== barPlayPath && pathname !== retreatPlayPath && pathname !== bitcoinOptechPath &&
@@ -253,7 +248,7 @@ const site = {
       request = normalized;
     }
     const response = site.route(request, env, ctx, url, tag, mcpRequest);
-    if (!pathname.startsWith('/api/mpp/')) return response;
+    if (!pathname.startsWith('/api/mpp/')) return paymentCors ? withPaymentCors(await response) : response;
     const result = await response;
     const previewed = isPaidRouteSample(request) ? result : await withPaidScrollPreview(result, env);
     return paymentCors ? withPaymentCors(previewed) : previewed;

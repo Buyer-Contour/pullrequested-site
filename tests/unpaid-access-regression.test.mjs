@@ -88,7 +88,11 @@ function paidRouteFixture(t) {
           if (name.startsWith('cache:') && name.includes(':/api/mpp/us-new-businesses:')) {
             return Response.json({ result: { businesses: [{ name: 'Unpaid fixture business' }] } });
           }
-          if (new URL(url).pathname === '/' && init?.method === 'POST') return new Response(null, { status: 204 });
+          const target = new URL(url);
+          if (target.pathname === '/' && init?.method === 'POST') return new Response(null, { status: 204 });
+          if (target.pathname === '/paid-order' && target.searchParams.get('scope')?.startsWith('/api/mpp/listing-order:')) {
+            return new Response(null, { status: 404 });
+          }
           settlement(name, url, init);
           return new Response(null, { status: 404 });
         } };
@@ -155,6 +159,37 @@ test('every listed paid Worker route returns a challenge or method refusal witho
     assert.equal(response.status, 204);
     assert.equal(await response.text(), '');
   }
+});
+
+test('browser clients can read challenges and preflight the documented paid route methods', async (t) => {
+  const env = paidRouteFixture(t);
+  const headers = { Origin: 'https://consumer.example' };
+  const listing = await request('/api/mpp/listing-order', env, { headers });
+  assert.equal(listing.status, 303);
+  assert.equal(listing.headers.get('Access-Control-Allow-Origin'), '*');
+  for (const url of [...paidRoutes.map(({ url }) => url), listing.headers.get('Location')]) {
+    const methods = openapi.paths[new URL(url).pathname]?.post?.responses?.['402'] ? ['GET', 'POST'] : ['GET'];
+    const quote = await request(url, env, { headers });
+    assert.equal(quote.status, 402, url);
+    assert.equal(quote.headers.get('Access-Control-Allow-Origin'), '*', url);
+    assert.match(quote.headers.get('Access-Control-Expose-Headers'), /\bPayment-Required\b/, url);
+    assert.match(quote.headers.get('Access-Control-Expose-Headers'), /\bWWW-Authenticate\b/, url);
+    for (const method of methods) {
+      const preflight = await request(url, env, { method: 'OPTIONS', headers: {
+        ...headers, 'Access-Control-Request-Method': method,
+        'Access-Control-Request-Headers': 'accept-payment,authorization,content-type,payment-signature,x-payment',
+      } });
+      assert.equal(preflight.status, 204, url + ' ' + method);
+      assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), '*', url);
+      assert.ok(preflight.headers.get('Access-Control-Allow-Methods').split(', ').includes(method), url);
+      assert.match(preflight.headers.get('Access-Control-Allow-Headers'), /\bPayment-Signature\b/, url);
+    }
+  }
+  const topUp = await request('/api/prepaid/top-up/mpp?amount=0.01', env, { method: 'OPTIONS', headers: {
+    ...headers, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization,payment-authorization',
+  } });
+  assert.equal(topUp.status, 204);
+  assert.match(topUp.headers.get('Access-Control-Allow-Headers'), /\bPayment-Authorization\b/);
 });
 
 test('alternate paid route spellings do not resolve to paid answers', async (t) => {

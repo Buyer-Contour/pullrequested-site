@@ -2290,6 +2290,40 @@ test('a listing order returns the original receipt across wallets and UTC dates'
   assert.equal(transfers, 1);
 });
 
+test('a v2 x402 retry at the listing-order start URL pays the order selected by its challenge', async () => {
+  let transfers = 0;
+  const { request } = fixture({
+    authorizationUsed: async () => false,
+    canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => { transfers++; return { status: 'paid', hash: tx }; },
+  });
+  const path = '/api/mpp/listing-order';
+  const start = await request(path + '?r=browser');
+  const order = new URL(start.headers.get('Location'));
+  const finalPath = order.pathname + order.search;
+  const offer = JSON.parse(Buffer.from((await request(finalPath)).headers.get('Payment-Required'), 'base64'));
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  for (const url of [
+    'https://elsewhere.example' + finalPath, order.href + '&order=' + order.searchParams.get('order'),
+    new URL('/api/mpp/list-audit' + order.search, order).href,
+  ]) {
+    const headers = await signX402V2(payer, { ...offer, resource: { url } }, 'a', '1500000');
+    const failure = await request(path, { headers });
+    assert.equal(failure.status, 400);
+    assert.equal((await failure.json()).error, 'order_required');
+  }
+  assert.equal(transfers, 0);
+  const headers = await signX402V2(payer, offer, 'a', '1500000');
+  const paid = await request(path + '?r=browser', { headers });
+  assert.equal(paid.status, 200);
+  assert.equal((await paid.json()).order_id, order.searchParams.get('order'));
+  assert.ok(paid.headers.has('Payment-Response'));
+  const replay = await request(finalPath, { headers });
+  assert.equal(replay.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
+  assert.equal(transfers, 1);
+});
+
 test('a funded prepaid key can pay for a listing order after an unpaid Tempo attempt expires', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-04T23:50:00Z') });
   const { dbs, request } = fixture();
