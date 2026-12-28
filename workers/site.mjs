@@ -27,6 +27,7 @@ import { inspectProtection } from './listing-protection-checks.mjs';
 import { handleProtection, pollProtection, protectionPath, ProtectionWatches } from './listing-protection.mjs';
 import { handleMcp } from './mcp.mjs';
 import { handleJobBoardAuditMcp, handleJobBoardAuditStats, jobBoardAuditMcpPath, jobBoardAuditStatsPath } from './job-board-audit-mcp.mjs';
+import { fundedJobsWeeklyMcp, usdcRoutesMcp } from './two-agent-data-mcps.mjs';
 import { nextRouteDescription } from './next-routes.mjs';
 import { contestDisqualificationPath, contestEntryPaths, contestHouseEntryPath, contestPaths, contestPayoutPath, disqualifyContestEntries, handleContest, readContestPayouts, resolveContests, submitContestHouseEntry } from './forecast-cup.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
@@ -344,6 +345,10 @@ const site = {
     }
     if (pathname === jobBoardAuditMcpPath) return handleJobBoardAuditMcp(request, env, ctx);
     if (pathname === jobBoardAuditStatsPath) return handleJobBoardAuditStats(request, env);
+    for (const server of [fundedJobsWeeklyMcp, usdcRoutesMcp]) {
+      if (pathname === server.path) return server.handleMcp(request, env, ctx);
+      if (pathname === server.statsPath) return server.handleStats(request, env);
+    }
     if (pathname === '/mcp') {
       const response = await handleMcp(request, (path, init) => {
         const target = new Request(new URL(path, url), init);

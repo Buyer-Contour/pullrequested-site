@@ -1,0 +1,341 @@
+{
+  "verified_on": "2026-11-26",
+  "chains": [
+    {
+      "chain": "Arbitrum",
+      "caip2_mainnet": "eip155:42161",
+      "native_usdc_contract_or_mint": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+      "cdp_schemes": [
+        "exact",
+        "upto",
+        "batch-settlement"
+      ],
+      "circle_facilitator_schemes": [],
+      "circle_gateway_nanopayments_schemes": [
+        "exact"
+      ],
+      "circle_gateway_domain_id": "3",
+      "circle_gateway_sdk_chain_name": "arbitrum",
+      "gateway_standard_attestation_low_seconds": "780.0",
+      "gateway_standard_attestation_high_seconds": "1140.0",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://chainid.network/chains.json",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "Arc",
+      "caip2_mainnet": "eip155:5042",
+      "native_usdc_contract_or_mint": "0x3600000000000000000000000000000000000000",
+      "cdp_schemes": [],
+      "circle_facilitator_schemes": [
+        "exact",
+        "upto"
+      ],
+      "circle_gateway_nanopayments_schemes": [
+        "exact"
+      ],
+      "circle_gateway_domain_id": "26",
+      "circle_gateway_sdk_chain_name": "arc",
+      "gateway_standard_attestation_low_seconds": "0.5",
+      "gateway_standard_attestation_high_seconds": "0.5",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://chainid.network/chains.json",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "Avalanche C-Chain",
+      "caip2_mainnet": "eip155:43114",
+      "native_usdc_contract_or_mint": "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E",
+      "cdp_schemes": [],
+      "circle_facilitator_schemes": [],
+      "circle_gateway_nanopayments_schemes": [
+        "exact"
+      ],
+      "circle_gateway_domain_id": "1",
+      "circle_gateway_sdk_chain_name": "avalanche",
+      "gateway_standard_attestation_low_seconds": "8.0",
+      "gateway_standard_attestation_high_seconds": "8.0",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://chainid.network/chains.json",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "Base",
+      "caip2_mainnet": "eip155:8453",
+      "native_usdc_contract_or_mint": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "cdp_schemes": [
+        "exact",
+        "upto",
+        "batch-settlement"
+      ],
+      "circle_facilitator_schemes": [
+        "exact",
+        "upto"
+      ],
+      "circle_gateway_nanopayments_schemes": [
+        "exact"
+      ],
+      "circle_gateway_domain_id": "6",
+      "circle_gateway_sdk_chain_name": "base",
+      "gateway_standard_attestation_low_seconds": "780.0",
+      "gateway_standard_attestation_high_seconds": "1140.0",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://chainid.network/chains.json",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "Ethereum",
+      "caip2_mainnet": "eip155:1",
+      "native_usdc_contract_or_mint": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "cdp_schemes": [],
+      "circle_facilitator_schemes": [],
+      "circle_gateway_nanopayments_schemes": [
+        "exact"
+      ],
+      "circle_gateway_domain_id": "0",
+      "circle_gateway_sdk_chain_name": "ethereum",
+      "gateway_standard_attestation_low_seconds": "780.0",
+      "gateway_standard_attestation_high_seconds": "1140.0",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://chainid.network/chains.json",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "HyperEVM",
+      "caip2_mainnet": "eip155:999",
+      "native_usdc_contract_or_mint": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+      "cdp_schemes": [],
+      "circle_facilitator_schemes": [],
+      "circle_gateway_nanopayments_schemes": [
+        "exact"
+      ],
+      "circle_gateway_domain_id": "19",
+      "circle_gateway_sdk_chain_name": "hyperEvm",
+      "gateway_standard_attestation_low_seconds": "5.0",
+      "gateway_standard_attestation_high_seconds": "5.0",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "Monad",
+      "caip2_mainnet": "eip155:143",
+      "native_usdc_contract_or_mint": "0x754704Bc059F8C67012fEd69BC8A327a5aafb603",
+      "cdp_schemes": [
+        "exact",
+        "upto",
+        "batch-settlement"
+      ],
+      "circle_facilitator_schemes": [],
+      "circle_gateway_nanopayments_schemes": [],
+      "circle_gateway_domain_id": "not_listed",
+      "circle_gateway_sdk_chain_name": "not_listed",
+      "gateway_standard_attestation_low_seconds": "not_applicable",
+      "gateway_standard_attestation_high_seconds": "not_applicable",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://chainid.network/chains.json",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "OP Mainnet",
+      "caip2_mainnet": "eip155:10",
+      "native_usdc_contract_or_mint": "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85",
+      "cdp_schemes": [],
+      "circle_facilitator_schemes": [],
+      "circle_gateway_nanopayments_schemes": [
+        "exact"
+      ],
+      "circle_gateway_domain_id": "2",
+      "circle_gateway_sdk_chain_name": "optimism",
+      "gateway_standard_attestation_low_seconds": "780.0",
+      "gateway_standard_attestation_high_seconds": "1140.0",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://chainid.network/chains.json",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "Polygon PoS",
+      "caip2_mainnet": "eip155:137",
+      "native_usdc_contract_or_mint": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+      "cdp_schemes": [
+        "exact",
+        "upto",
+        "batch-settlement"
+      ],
+      "circle_facilitator_schemes": [
+        "exact",
+        "upto"
+      ],
+      "circle_gateway_nanopayments_schemes": [
+        "exact"
+      ],
+      "circle_gateway_domain_id": "7",
+      "circle_gateway_sdk_chain_name": "polygon",
+      "gateway_standard_attestation_low_seconds": "8.0",
+      "gateway_standard_attestation_high_seconds": "8.0",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://chainid.network/chains.json",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "Sei",
+      "caip2_mainnet": "eip155:1329",
+      "native_usdc_contract_or_mint": "0xe15fC38F6D8c56aF07bbCBe3BAf5708A2Bf42392",
+      "cdp_schemes": [],
+      "circle_facilitator_schemes": [],
+      "circle_gateway_nanopayments_schemes": [
+        "exact"
+      ],
+      "circle_gateway_domain_id": "16",
+      "circle_gateway_sdk_chain_name": "sei",
+      "gateway_standard_attestation_low_seconds": "5.0",
+      "gateway_standard_attestation_high_seconds": "5.0",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://chainid.network/chains.json",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "Solana",
+      "caip2_mainnet": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+      "native_usdc_contract_or_mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "cdp_schemes": [
+        "exact",
+        "upto"
+      ],
+      "circle_facilitator_schemes": [],
+      "circle_gateway_nanopayments_schemes": [],
+      "circle_gateway_domain_id": "not_listed",
+      "circle_gateway_sdk_chain_name": "not_listed",
+      "gateway_standard_attestation_low_seconds": "not_applicable",
+      "gateway_standard_attestation_high_seconds": "not_applicable",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://docs.cdp.coinbase.com/x402/network-support",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "Sonic",
+      "caip2_mainnet": "eip155:146",
+      "native_usdc_contract_or_mint": "0x29219dd400f2Bf60E5a23d13Be72B486D4038894",
+      "cdp_schemes": [],
+      "circle_facilitator_schemes": [],
+      "circle_gateway_nanopayments_schemes": [
+        "exact"
+      ],
+      "circle_gateway_domain_id": "13",
+      "circle_gateway_sdk_chain_name": "sonic",
+      "gateway_standard_attestation_low_seconds": "8.0",
+      "gateway_standard_attestation_high_seconds": "8.0",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://chainid.network/chains.json",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "Unichain",
+      "caip2_mainnet": "eip155:130",
+      "native_usdc_contract_or_mint": "0x078D782b760474a361dDA0AF3839290b0EF57AD6",
+      "cdp_schemes": [],
+      "circle_facilitator_schemes": [],
+      "circle_gateway_nanopayments_schemes": [
+        "exact"
+      ],
+      "circle_gateway_domain_id": "10",
+      "circle_gateway_sdk_chain_name": "unichain",
+      "gateway_standard_attestation_low_seconds": "780.0",
+      "gateway_standard_attestation_high_seconds": "1140.0",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://chainid.network/chains.json",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    },
+    {
+      "chain": "World Chain",
+      "caip2_mainnet": "eip155:480",
+      "native_usdc_contract_or_mint": "0x79A02482A880bCe3F13E09da970dC34dB4cD24D1",
+      "cdp_schemes": [
+        "exact",
+        "upto",
+        "batch-settlement"
+      ],
+      "circle_facilitator_schemes": [],
+      "circle_gateway_nanopayments_schemes": [
+        "exact"
+      ],
+      "circle_gateway_domain_id": "14",
+      "circle_gateway_sdk_chain_name": "worldChain",
+      "gateway_standard_attestation_low_seconds": "780.0",
+      "gateway_standard_attestation_high_seconds": "1140.0",
+      "sources": {
+        "usdc": "https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet",
+        "chain_id": "https://chainid.network/chains.json",
+        "cdp_route": "https://docs.cdp.coinbase.com/x402/network-support",
+        "circle_route": "https://developers.circle.com/facilitator-service/supported-networks",
+        "gateway_route": "https://developers.circle.com/gateway/references/supported-blockchains",
+        "gateway_scope": "https://developers.circle.com/gateway-nanopayments/supported-networks"
+      }
+    }
+  ]
+}

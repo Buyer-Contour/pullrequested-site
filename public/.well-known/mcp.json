@@ -22,6 +22,18 @@
         "description": "Separate free, unauthenticated, read-only server for the four-board job audit snapshot.",
         "docs_url": "https://phantompipe.com/docs/#job-board-audit-mcp"
       },
+      "funded_jobs_weekly": {
+        "url": "https://phantompipe.com/mcp/funded-jobs-weekly",
+        "transport": "streamable-http",
+        "description": "Free, unauthenticated, read-only server for nine-board funding counts and weekly comparisons.",
+        "docs_url": "https://phantompipe.com/docs/#funded-jobs-weekly-mcp"
+      },
+      "usdc_routes": {
+        "url": "https://phantompipe.com/mcp/usdc-routes",
+        "transport": "streamable-http",
+        "description": "Free, unauthenticated, read-only server for dated mainnet USDC facilitator compatibility.",
+        "docs_url": "https://phantompipe.com/docs/#usdc-routes-mcp"
+      },
       "chain_tip": "get_chain_tip_link builds the Ethereum mainnet block freshness URL; 0.0015 per call via Base x402 or Tempo MPP: https://phantompipe.com/docs/#chain-tip",
       "treasury_curve": "get_treasury_curve_link builds the U.S. Treasury par yield curve URL; 0.0015 per call via Base x402 or Tempo MPP: https://phantompipe.com/docs/#treasury-curve",
       "bitcoin_optech": "get_bitcoin_optech_link builds the Bitcoin Optech newsletter snapshot URL; 0.0015 per call via Base x402 or Tempo MPP: https://phantompipe.com/docs/#bitcoin-optech",
