@@ -110,12 +110,16 @@ const challengeFields = new Set([
   'source_retrieved_at', 'sources', 'status', 'title', 'type', 'x402_v1', 'x402Version',
 ]);
 
-async function assertChallenge(response, context) {
-  assert.equal(response.status, 402, context + ': ' + await response.clone().text());
-  assert.ok(response.headers.has('Payment-Required'), context);
+function assertNoReceipt(response, context) {
   for (const header of ['Payment-Response', 'X-Payment-Response', 'Payment-Receipt', 'Prepaid-Receipt']) {
     assert.equal(response.headers.has(header), false, context + ': ' + header);
   }
+}
+
+async function assertChallenge(response, context) {
+  assert.equal(response.status, 402, context + ': ' + await response.clone().text());
+  assert.ok(response.headers.has('Payment-Required'), context);
+  assertNoReceipt(response, context);
   const body = await response.json();
   assert.deepEqual(Object.keys(body).filter((key) => !challengeFields.has(key)), [], context);
   assert.doesNotMatch(JSON.stringify(body), /Unpaid fixture business/, context);
@@ -150,6 +154,52 @@ test('every listed paid Worker route returns a challenge or method refusal witho
     });
     assert.equal(response.status, 204);
     assert.equal(await response.text(), '');
+  }
+});
+
+test('alternate paid route spellings do not resolve to paid answers', async (t) => {
+  const env = {
+    ...paidRouteFixture(t),
+    ASSETS: { fetch: () => new Response(null, { status: 404 }) },
+  };
+  for (const { url } of paidRoutes) {
+    const { pathname } = new URL(url);
+    const slug = pathname.split('/').at(-1);
+    for (const path of [pathname + '/', '/' + pathname, '/API/MPP/' + slug, '/api/mpp/' + slug.toUpperCase()]) {
+      const response = await request(origin + path, env);
+      assert.equal(response.status, 404, path);
+      if (path === '/api/mpp/wallet-watch/' || path === '/api/mpp/listing-protection/') {
+        const body = await response.json();
+        assert.equal(body.error, 'watch_not_found', path);
+        const errorFields = ['error', 'data_license', 'source_date', 'data_source', 'source_retrieved_at'];
+        assert.deepEqual(Object.keys(body).filter((key) => !errorFields.includes(key)), [], path);
+      } else {
+        assert.equal(await response.text(), '', path);
+      }
+      assertNoReceipt(response, path);
+    }
+  }
+});
+
+test('malformed x402, MPP, and prepaid credentials return only validation errors', async (t) => {
+  const env = paidRouteFixture(t);
+  const credentials = [
+    ['Payment-Signature', 'invalid-forged-signature', 400, 'invalid_x402_credential'],
+    ['X-Payment', 'invalid-forged-payment', 400, 'invalid_x402_credential'],
+    ['Authorization', 'Payment invalid-forged-mpp', 400, 'invalid_payment_credential'],
+    ['Authorization', 'Bearer pp_forged_invalid_key_123456', 401, 'invalid_prepaid_key'],
+  ];
+  const errorFields = ['error', 'next_step', 'data_source', 'source_retrieved_at'];
+  for (const path of ['/api/mpp/base-gas', '/api/mpp/fx-rate']) {
+    for (const [header, value, status, error] of credentials) {
+      const context = path + ' with ' + header + ': ' + value;
+      const response = await request(path, env, { headers: { [header]: value } });
+      assert.equal(response.status, status, context);
+      assertNoReceipt(response, context);
+      const body = await response.json();
+      assert.equal(body.error, error, context);
+      assert.deepEqual(Object.keys(body).filter((key) => !errorFields.includes(key)), [], context);
+    }
   }
 });
 
