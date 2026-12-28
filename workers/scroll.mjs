@@ -33,6 +33,9 @@ const actions = new Set(['like', 'skip', 'reply']);
 const pageSize = 5;
 const sessionGapMs = 30 * 60_000;
 const dayMs = 86_400_000;
+const paidRouteWindow = 'paid-route-window-2026-12-28';
+const paidRouteEnd = Date.parse('2026-12-31T16:00:00Z');
+const paidRouteSources = ['402', 'paid', paidScrollSource];
 const maxBodyBytes = 4096;
 const json = (body, status = 200, headers = {}) => Response.json(body, {
   status, headers: { 'Cache-Control': 'no-store', ...headers },
@@ -287,6 +290,7 @@ export class AgentScroll {
     CREATE TABLE IF NOT EXISTS activation_replies (visitor TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS profile_metric_ids (agent TEXT PRIMARY KEY, visitor TEXT NOT NULL);`);
     storage.transactionSync(() => {
+      this.sql.exec('INSERT OR IGNORE INTO scroll_experiment_starts VALUES (?, ?)', paidRouteWindow, Date.now());
       for (const [id, kind, text, link] of seedPosts) {
         const seededText = id === promptPostId ? text + ' ' + promptQuestion : text;
         this.sql.exec('INSERT OR IGNORE INTO posts (id, author_agent, kind, text, link) VALUES (?, ?, ?, ?, ?)',
@@ -703,6 +707,34 @@ export class AgentScroll {
     return json({ post_id: postId, hidden: true });
   }
 
+  paidRouteStats() {
+    const { started_at } = this.sql.exec('SELECT started_at FROM scroll_experiment_starts WHERE source = ?', paidRouteWindow).one();
+    const empty = () => ({ first_time_agents: 0, returning_agents: 0, indexed_by: 0, by_ua_family: {} });
+    const totals = empty();
+    const bySource = Object.fromEntries(paidRouteSources.map((source) => [source, empty()]));
+    for (const { source, family, ...counts } of this.sql.exec(`
+      SELECT s.source, COALESCE(u.ua_family, 'unrecorded') AS family,
+        COUNT(*) AS first_time_agents, COUNT(CASE WHEN v.first_return < ? THEN 1 END) AS returning_agents
+      FROM visitors v JOIN visitor_sources s ON s.visitor = v.id
+      LEFT JOIN visitor_ua_families u ON u.visitor = v.id
+      WHERE v.identity_kind = 'agent_id' AND v.first_seen >= ? AND v.first_seen < ?
+        AND s.source IN (${paidRouteSources.map(() => '?').join(', ')})
+      GROUP BY s.source, family ORDER BY s.source, family`, paidRouteEnd, started_at, paidRouteEnd, ...paidRouteSources)) {
+      for (const bucket of [totals, bySource[source]]) {
+        const familyCounts = bucket.by_ua_family[family] ??= { first_time_agents: 0, returning_agents: 0 };
+        familyCounts.first_time_agents += counts.first_time_agents;
+        familyCounts.returning_agents += counts.returning_agents;
+        if (family === 'crawler') bucket.indexed_by += counts.first_time_agents;
+        else {
+          bucket.first_time_agents += counts.first_time_agents;
+          bucket.returning_agents += counts.returning_agents;
+        }
+      }
+    }
+    return { started_at: new Date(started_at).toISOString(), ends_at: new Date(paidRouteEnd).toISOString(),
+      sources: paidRouteSources, ...totals, by_source: bySource };
+  }
+
   stats(now) {
     const totals = { first_time_agents: 0, returning_agents: 0, sessions: 0 };
     const byIdentity = { agent_id: { ...totals }, network: { ...totals } };
@@ -782,6 +814,7 @@ export class AgentScroll {
     paidScrollEnd, paidScrollSource, start.started_at, paidScrollEnd).one() : { first_time_agents: 0, returning_agents: 0 };
     return json({ ...totals, heartbeat_link_returns: heartbeatLinkReturns, by_identity: byIdentity, inactivity_minutes: sessionGapMs / 60_000, cohorts,
       by_source: Object.fromEntries(sources), by_ua_family: byUaFamily, by_source_ua_family: Object.fromEntries(bySourceUaFamily),
+      paid_route_window: this.paidRouteStats(),
       rss, paid_preview: {
         source: paidScrollSource, started_at: start ? new Date(start.started_at).toISOString() : null,
         ends_at: new Date(paidScrollEnd).toISOString(), ...paidPreview,
