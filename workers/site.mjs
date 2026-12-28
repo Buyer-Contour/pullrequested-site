@@ -188,6 +188,19 @@ const getOnlyPaidPaths = new Set([
   listAuditPath, listingOrderPath,
 ]);
 
+function paymentCorsMethods(pathname) {
+  if (pathname === prepaidMppTopUpPath) return ['POST'];
+  if (paidPaths.has(pathname)) return getOnlyPaidPaths.has(pathname) ? ['GET'] : ['GET', 'POST'];
+  for (const path of [walletWatchPath, protectionPath, barBodiesPath]) {
+    if (!pathname.startsWith(path + '/')) continue;
+    const [id, action, extra] = pathname.slice(path.length + 1).split('/');
+    if (!id || extra !== undefined) return null;
+    if (action === undefined) return ['GET'];
+    if (path === barBodiesPath && (action === 'act' || action === 'dose')) return ['POST'];
+  }
+  return null;
+}
+
 function taggedPage(response, url) {
   const rewriter = new HTMLRewriter();
   if (url.pathname === '/') {
@@ -229,9 +242,8 @@ const site = {
       return Response.redirect(url, 308);
     }
     const { pathname } = url;
-    const paymentCors = paidPaths.has(pathname);
-    if (paymentCors) {
-      const methods = pathname === prepaidMppTopUpPath ? ['POST'] : getOnlyPaidPaths.has(pathname) ? ['GET'] : ['GET', 'POST'];
+    const methods = paymentCorsMethods(pathname);
+    if (methods) {
       const preflight = paymentPreflight(request, methods);
       if (preflight) return preflight;
     }
@@ -248,10 +260,10 @@ const site = {
       request = normalized;
     }
     const response = site.route(request, env, ctx, url, tag, mcpRequest);
-    if (!pathname.startsWith('/api/mpp/')) return paymentCors ? withPaymentCors(await response) : response;
+    if (!pathname.startsWith('/api/mpp/')) return methods ? withPaymentCors(await response) : response;
     const result = await response;
     const previewed = isPaidRouteSample(request) ? result : await withPaidScrollPreview(result, env);
-    return paymentCors ? withPaymentCors(previewed) : previewed;
+    return methods ? withPaymentCors(previewed) : previewed;
   },
   async route(request, env, ctx, url, tag, mcpRequest) {
     const { pathname } = url;

@@ -192,6 +192,48 @@ test('browser clients can read challenges and preflight the documented paid rout
   assert.match(topUp.headers.get('Access-Control-Allow-Headers'), /\bPayment-Authorization\b/);
 });
 
+test('browser buyers can preflight and read watch polls and rental actions', async () => {
+  const id = '00000000-0000-4000-8000-000000000000';
+  const authorization = 'Bearer ' + 'a'.repeat(43);
+  const poll = { getByName: (name) => ({ fetch: (_url, init) => {
+    assert.equal(name, id);
+    assert.equal(init.headers.Authorization, authorization);
+    return Response.json({ ok: true });
+  } }) };
+  const env = {
+    UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
+    LISTING_PROTECTION: poll,
+    WALLET_WATCHES: poll,
+    PRISM_WORLD: { getByName: () => ({ fetch: (_url, init) => {
+      assert.equal(JSON.parse(init.body).rental_id, id);
+      return Response.json({ ok: true });
+    } }) },
+  };
+  const rental = '/api/prism-bar/bodies/' + id;
+  const headers = { Origin: 'https://consumer.example' };
+  for (const [url, method] of [
+    ['/api/mpp/listing-protection/' + id, 'GET'],
+    ['/api/mpp/wallet-watch/' + id, 'GET'],
+    [rental, 'GET'],
+    [rental + '/act', 'POST'],
+    [rental + '/dose', 'POST'],
+  ]) {
+    const preflight = await request(url, env, { method: 'OPTIONS', headers: {
+      ...headers, 'Access-Control-Request-Method': method, 'Access-Control-Request-Headers': 'authorization,content-type',
+    } });
+    assert.equal(preflight.status, 204, url);
+    assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), '*', url);
+    assert.equal(preflight.headers.get('Access-Control-Allow-Methods'), method, url);
+    assert.match(preflight.headers.get('Access-Control-Allow-Headers'), /\bAuthorization\b/, url);
+    const response = await request(url, env, { method, headers: {
+      ...headers, Authorization: authorization, 'Content-Type': 'application/json',
+    }, body: method === 'POST' ? '{}' : undefined });
+    assert.equal(response.status, 200, url);
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*', url);
+    assert.deepEqual(await response.json(), { ok: true }, url);
+  }
+});
+
 test('alternate paid route spellings do not resolve to paid answers', async (t) => {
   const env = {
     ...paidRouteFixture(t),
