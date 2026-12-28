@@ -118,9 +118,18 @@ test('the Worker quote page renders with Tempo configured and no Stripe credenti
   const mppQuote = new URL(taggedMpp.headers.get('Location'), env.PAYMENTS_ORIGIN);
   assert.equal(mppQuote.searchParams.get('v'), 'media-1');
   assert.equal(stats.listVariants().length, 3);
+  const preflight = await worker.fetch(new Request(mppQuote, { method: 'OPTIONS', headers: {
+    Origin: 'https://consumer.example', 'Access-Control-Request-Method': 'GET',
+    'Access-Control-Request-Headers': 'authorization,accept-payment',
+  } }), env);
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.match(preflight.headers.get('Access-Control-Allow-Headers'), /\bAuthorization\b/);
   for (const response of await Promise.all([1, 2].map(() => worker.fetch(new Request(mppQuote), env)))) {
     assert.equal(response.status, 402);
     assert.match(response.headers.get('WWW-Authenticate'), /^Payment /);
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.match(response.headers.get('Access-Control-Expose-Headers'), /\bWWW-Authenticate\b/);
     const { request } = Challenge.fromResponse(response);
     assert.equal(request.recipient, basePayTo);
     assert.equal(request.amount, '1600000');
