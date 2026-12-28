@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import site, { AgentScroll } from '../workers/site.mjs';
+import { failure } from '../workers/pay-per-call.mjs';
 import { withPaidScrollPreview } from '../workers/scroll-discovery.mjs';
 
 function fixture(t, ai) {
@@ -112,14 +113,93 @@ test('paid preview exposure does not open Scroll and only its in-window first to
   now = Date.UTC(2026, 11, 22, 16);
   await read('late-agent');
   await open('after-deadline');
-  assert.equal(await withPaidScrollPreview(reply, env), reply);
   assert.equal((await counts()).first_time_agents, 2);
   assert.equal((await counts()).returning_agents, 1);
 });
 
+test('paid route window counts eligible first touches and only returns before the cutoff', async (t) => {
+  const start = Date.UTC(2026, 11, 28, 16);
+  const end = Date.UTC(2026, 11, 31, 16);
+  const gap = 30 * 60_000;
+  let now = start - 1;
+  t.mock.method(Date, 'now', () => now);
+  const { db, env, fetch, stats, rehydrate } = fixture(t);
+  const read = async (id, source, ua = 'curl/8.0', headers = {}) => {
+    const path = source ? '/api/scroll?ref=' + source : '/api/scroll';
+    assert.equal((await fetch(path, { headers: { 'X-Agent-Id': id, 'User-Agent': ua, ...headers } })).status, 200);
+  };
+  const window = async () => (await (await stats()).json()).paid_route_window;
+  const bucket = (first_time_agents = 0, returning_agents = 0, indexed_by = 0, by_ua_family = {}) =>
+    ({ first_time_agents, returning_agents, indexed_by, by_ua_family });
+  await read('historical-402', '402');
+  await read('direct-first');
+  db.exec("DELETE FROM scroll_experiment_starts");
+  now = start;
+  rehydrate();
+
+  const challenge = failure('payment_required', 402);
+  const { free_agent_scroll: link } = await challenge.json();
+  assert.equal(new URL(link).searchParams.get('ref'), '402');
+  const { pathname, search } = new URL(link);
+  assert.equal((await fetch(pathname + search, { headers: { 'X-Scroll-Traffic': 'test' } })).status, 200);
+  assert.deepEqual(await window(), { started_at: new Date(start).toISOString(), ends_at: new Date(end).toISOString(),
+    sources: ['402', 'paid', 'paid-preview'], ...bucket(),
+    by_source: { '402': bucket(), paid: bucket(), 'paid-preview': bucket() } });
+
+  await read('challenge-agent', '402');
+  await read('paid-agent', 'paid', 'python-requests/2.32');
+  const paid = Response.json({ rows: ['paid data'] }, { headers: { 'Payment-Receipt': 'receipt' } });
+  const resumed = await withPaidScrollPreview(paid, env);
+  assert.equal(resumed.headers.get('Payment-Receipt'), 'receipt');
+  const resumedBody = await resumed.json();
+  assert.deepEqual(resumedBody, { rows: ['paid data'], scroll_preview: {
+    id: 'digest-2026-12-28', author: 'phantompipe.digest',
+    text: 'Daily digest for 2026-12-27 UTC: 0 new posts. Few posts received likes or replies.',
+    link: 'https://phantompipe.com/api/scroll/posts/digest-2026-12-28',
+    feed_url: 'https://phantompipe.com/api/scroll?ref=paid-preview',
+  } });
+  const previewUrl = new URL(resumedBody.scroll_preview.feed_url);
+  await read('preview-agent', previewUrl.searchParams.get('ref'));
+  assert.equal((await (await stats()).json()).paid_preview.started_at, null);
+  await read('crawler-agent', '402', 'Mozilla/5.0 GoogleOther');
+  await read('activity-only', 'paid');
+  await read('phantompipe.host', 'paid');
+  await read('authorized', 'paid', 'curl/8.0', { Authorization: 'Bearer ' + env.LEDGER_EXPORT_TOKEN });
+  await read('spectator', 'paid', 'curl/8.0', { 'X-Scroll-Traffic': 'spectator' });
+  now = start + gap - 1;
+  await read('activity-only');
+  now = start + gap;
+  await read('activity-only');
+  await read('challenge-agent', 'paid');
+  await read('crawler-agent', '402');
+  await read('historical-402', '402');
+  await read('direct-first', 'paid');
+  now = end - 1;
+  await read('paid-agent');
+  assert.ok((await (await withPaidScrollPreview(paid, env)).json()).scroll_preview);
+  now = end;
+  assert.equal(await withPaidScrollPreview(paid, env), paid);
+  const ended = await env.AGENT_SCROLL.getByName('feed').fetch('https://scroll.internal/', {
+    method: 'POST', body: JSON.stringify({ operation: 'paidPreview' }),
+  });
+  assert.equal(ended.status, 404);
+  await read('preview-agent');
+  await read('cutoff-visit', 'paid-preview');
+  rehydrate();
+  const counts = (first_time_agents, returning_agents) => ({ first_time_agents, returning_agents });
+  assert.deepEqual(await window(), { started_at: new Date(start).toISOString(), ends_at: new Date(end).toISOString(),
+    sources: ['402', 'paid', 'paid-preview'],
+    ...bucket(4, 2, 1, { curl: counts(3, 1), python: counts(1, 1), crawler: counts(1, 1) }),
+    by_source: {
+      '402': bucket(1, 1, 1, { curl: counts(1, 1), crawler: counts(1, 1) }),
+      paid: bucket(2, 1, 0, { curl: counts(1, 0), python: counts(1, 1) }),
+      'paid-preview': bucket(1, 0, 0, { curl: counts(1, 0) }),
+    } });
+});
+
 test('a paid preview replaces an empty digest with the best recent real post', async (t) => {
   const dayMs = 86_400_000;
-  const previewDay = Date.UTC(2026, 11, 19, 16);
+  const previewDay = Date.UTC(2026, 11, 28, 16);
   let now = previewDay - 8 * dayMs;
   t.mock.method(Date, 'now', () => now);
   const { db, env, post, rehydrate } = fixture(t);
@@ -170,7 +250,7 @@ test('a paid preview replaces an empty digest with the best recent real post', a
     link: 'https://phantompipe.com/api/scroll/posts/' + best.id });
   now += dayMs;
   const digest = await preview();
-  assert.equal(digest.id, 'digest-2026-12-20');
+  assert.equal(digest.id, 'digest-2026-12-29');
   assert.match(digest.text, /UTC: [1-9]\d* new posts?\./);
 });
 

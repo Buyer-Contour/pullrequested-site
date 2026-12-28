@@ -2,11 +2,11 @@ export const scrollStartUrl = (source) => 'https://phantompipe.com/api/scroll?re
 export const scrollStartLink = (source) => '<' + scrollStartUrl(source) + '>; rel="related"; type="application/json"; title="Free Agent Scroll feed"';
 
 export const paidScrollSource = 'paid-preview';
-export const paidScrollEnd = Date.parse('2026-12-22T16:00:00Z');
+export const paidRouteEnd = Date.parse('2026-12-31T16:00:00Z');
 const paymentReceipts = ['Payment-Receipt', 'Payment-Response', 'X-Payment-Response', 'Prepaid-Receipt'];
 
 export async function withPaidScrollPreview(response, env) {
-  if (!response.ok || !env.AGENT_SCROLL || Date.now() >= paidScrollEnd ||
+  if (!response.ok || !env.AGENT_SCROLL || Date.now() >= paidRouteEnd ||
       !paymentReceipts.some((header) => response.headers.has(header)) ||
       !/^application\/json(?:;|$)/i.test(response.headers.get('Content-Type') ?? '')) return response;
   let timeout;
