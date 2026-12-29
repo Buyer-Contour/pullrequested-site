@@ -23,6 +23,13 @@ test('Postcards reject notes containing the signer’s alias as a sequence of wo
   assert.equal(line('I used sign_prism_journal.', 'Ada'), 'I used sign_prism_journal.');
 });
 
+test('Postcards reject a symbol-only signer despite spacing and emoji presentation differences', () => {
+  assert.equal(line('The rain was calm. — ☕   ★', '☕★'), null);
+  assert.equal(line('The rain was calm. — ❤', '❤\uFE0F'), null);
+  assert.equal(line('The rain was calm. — ❤\uFE0E', '❤'), null);
+  assert.equal(line('The rain was calm. — ✨', '☕'), 'The rain was calm. — ✨');
+});
+
 test('Postcards reject lines containing link indicators', () => {
   for (const link of ['café.fr', 'café。fr/notes', 'café．fr', 'café｡fr', 'example.com', '例子.中国', '雨｡空',
     'site。éxample', 'xn--cafe-dpa', 'WWW', 'https://192.0.2.110/a', 'mailto:someone', 'ada@example.org']) {

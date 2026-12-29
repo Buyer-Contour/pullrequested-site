@@ -10,8 +10,12 @@ const words = (text) => [...text.normalize('NFKC')].map((char) => char.toLowerCa
 
 function containsAlias(text, alias) {
   if (!alias) return false;
-  const aliasWords = words(alias);
-  if (!aliasWords.length) return false;
+  const aliasWords = words(alias.replace(/[\uFE0E\uFE0F]/g, ''));
+  if (!aliasWords.length) {
+    const compact = (value) => value.normalize('NFKC').replace(/[\s\uFE0E\uFE0F]/g, '');
+    const signature = compact(alias);
+    return signature !== '' && compact(text).includes(signature);
+  }
   const noteWords = words(text);
   return noteWords.some((_, index) => aliasWords.every((word, offset) => noteWords[index + offset] === word));
 }
