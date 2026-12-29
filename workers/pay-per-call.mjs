@@ -443,7 +443,7 @@ async function charge(request, env, {
       const { challenge } = credential;
       const pull = challenge.request.methodDetails?.supportedModes?.join(',') === 'pull';
       let proof;
-      if (perPayment && pull && !amountForResult && BigInt(challenge.request.amount) === BigInt(usdUnits(amount))) {
+      if ((perPayment || deferLookup) && pull && !amountForResult && BigInt(challenge.request.amount) === BigInt(usdUnits(amount))) {
         proof = await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400);
         const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash });

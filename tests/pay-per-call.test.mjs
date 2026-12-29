@@ -5794,6 +5794,12 @@ test('Base gas settles x402 once per payer and block and shares the purchase wit
   assert.equal(mpp.status, 200, await mpp.clone().text());
   assert.deepEqual(await mpp.json(), nextResult);
   assert.equal(transfers, 2);
+
+  const mppRetryReads = fetchMock.mock.callCount();
+  const mppRetry = await request(baseGasPath, { method: 'POST', headers: { Authorization: authorization } });
+  assert.equal(mppRetry.status, 200, await mppRetry.clone().text());
+  assert.deepEqual(await mppRetry.json(), nextResult);
+  assert.equal(fetchMock.mock.callCount(), mppRetryReads);
 });
 
 test('Base gas defers RPC reads on unpaid 402s, falls back across RPCs, and retries transient 429s', async (t) => {
