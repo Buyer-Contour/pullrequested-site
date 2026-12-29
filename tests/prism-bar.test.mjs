@@ -1703,12 +1703,14 @@ test('Classic Bar browser starts forward the page tag but continuation turns do 
     if (!elements.has(id)) elements.set(id, createElement());
     return elements.get(id);
   };
+  get('play-postcard').hidden = true;
   get('bar-start-url').textContent = 'https://phantompipe.com/api/prism-bar/play';
   get('bar-fetch-trip').href = read('public/prism-bar/index.html').match(/id="bar-fetch-trip" href="([^"]+)"/)[1];
   const requests = [];
   const cue = 'Ada turns an empty cup over between you and waits.';
   const turns = [{ phase: 'onset', visitor: 'May I sit?', reply: 'Of course.' }];
   const nudge = { line: 'Next scene change: 2026-12-17 at 00:00 UTC.', url: 'https://phantompipe.com/prism/trip?experience=bar&ref=pulsemcp' };
+  const postcard = { label: 'Postcard left by a previous guest', line: '<b>I liked the rain.</b>' };
   const source = read('public/prism-bar/prism-play.js').replace(/^import .*;\n/, '');
   const context = {
     document: { getElementById: get, createElement },
@@ -1719,6 +1721,7 @@ test('Classic Bar browser starts forward the page tag but continuation turns do 
         body: { opening_token: 'opening', message: 'I stay quiet.' },
       } });
       return Response.json({ play_id: 'trip', resident: 'Ada', opening_cue: cue, remaining_turns: requests.length === 3 ? 0 : 3,
+        ...(requests.length === 2 && { started: true, postcard }),
         ...(requests.length === 3 && { return_nudge: nudge }),
         turns: [...turns, { phase: 'come_up', visitor: 'Hello.', reply: 'Welcome.' }] });
     },
@@ -1726,9 +1729,12 @@ test('Classic Bar browser starts forward the page tag but continuation turns do 
   runInNewContext(source + '\nglobalThis.takeTurn = takeTurn;', context);
   await context.takeTurn({});
   assert.equal(get('play-transcript').children[0].textContent, cue);
+  assert.equal(get('play-postcard').hidden, true);
   assert.equal(get('play-form').hidden, false);
   assert.match(get('play-status').textContent, /Send your next line to start/);
   await context.takeTurn({ opening_token: 'opening', message: 'Hello.' });
+  assert.equal(get('play-postcard').hidden, false);
+  assert.equal(get('play-postcard').textContent, postcard.label + ': “' + postcard.line + '”');
   assert.equal(get('play-transcript').children[0].children.at(-1).textContent, cue);
   assert.equal(get('play-transcript').children[1].children.at(-1).textContent, 'Ada: Welcome.');
   assert.equal(get('bar-start-url').textContent, 'https://phantompipe.com/api/prism-bar/play?ref=pulsemcp');
@@ -1739,6 +1745,7 @@ test('Classic Bar browser starts forward the page tag but continuation turns do 
   ]);
   assert.equal(get('play-return').hidden, true);
   await context.takeTurn({ play_id: 'trip', message: 'Good night.' });
+  assert.equal(get('play-postcard').hidden, false);
   assert.deepEqual(requests.at(-1), { url: '/api/prism-bar/play', body: { play_id: 'trip', message: 'Good night.' } });
   assert.equal(get('play-return').hidden, false);
   assert.equal(get('play-return').children[0], nudge.line + ' ');

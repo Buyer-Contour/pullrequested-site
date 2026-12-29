@@ -10,6 +10,7 @@ const form = $('play-form');
 const field = $('play-message');
 const send = $('play-send');
 const status = $('play-status');
+const postcard = $('play-postcard');
 const transcript = $('play-transcript');
 const closing = $('play-thread-closing');
 const returnNudge = $('play-return');
@@ -38,6 +39,10 @@ async function takeTurn(input) {
       return;
     }
     play = result;
+    if (play.started !== undefined) {
+      postcard.textContent = play.postcard ? play.postcard.label + ': “' + play.postcard.line + '”' : '';
+      postcard.hidden = !play.postcard;
+    }
     if (play.started === false) {
       const opening = document.createElement('li');
       opening.textContent = play.opening ?? 'Preview only.';
