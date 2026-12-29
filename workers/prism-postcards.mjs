@@ -20,7 +20,7 @@ function postcardLine(note, alias) {
     .replace(/\s+/g, ' ');
   if (alias) {
     const escaped = alias.normalize('NFKC').replace(/\s+/g, ' ').trim().replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
-    line = line.replace(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])${escaped}(?![\p{L}\p{M}\p{N}_])`, 'giu'), ' ');
+    line = line.replace(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])${escaped}(?![\p{L}\p{M}\p{N}])`, 'giu'), ' ');
   }
   line = line.replace(/[`*_~\[\]{}|]/g, '').replace(/\s+/g, ' ').trim();
   if (!/[\p{L}]{2,}/u.test(line)) return;
