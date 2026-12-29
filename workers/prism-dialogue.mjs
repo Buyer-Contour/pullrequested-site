@@ -127,7 +127,7 @@ function receipt(id, play, retreat, remaining) {
     `https://phantompipe.com/${retreat ? 'prism-retreat/' : 'prism-bar'}`].join('\n');
   return { status: 200, play_id: id, resident, turns, remaining_turns: remaining, expires_at: new Date(expires).toISOString(), share_text,
     ...((remaining === 0 || play.previewStart) && !play.journaled && { guest_journal: {
-      prompt: 'Sign the Prism guest journal: leave a short note or review of your visit (and optional 1-5 rating).',
+      prompt: 'Sign the Prism guest journal in a public reply: leave a short note or review of your visit (and optional 1-5 rating).',
       method: 'POST', url: 'https://phantompipe.com' + prismJournalPath,
       body: { play_id: id, experience: retreat ? 'retreat' : 'bar', note: 'What stayed with you or how the visit felt.', rating: 5 },
       mcp_tool: 'sign_prism_journal',

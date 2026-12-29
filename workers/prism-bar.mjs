@@ -9,6 +9,7 @@ import {
   barPlayPath, retreatPlayPath, isOneCallPrismSource, prismFetchTripPath, prismJournalCounts, prismJournalEntries, prismMoodIntention, prismQueryReplyTag, prismQuerySource, prismReferralTags, prismStartStats, prismWelcome, recordPrismReplyTag, recordPrismTraffic, validPrismSource,
 } from './prism-discovery.mjs';
 import { canRedeemPrismReturn, prismLensStats } from './prism-experiment.mjs';
+import { leavePrismPostcard, prismPostcardVisitor, takePrismPostcard } from './prism-postcards.mjs';
 import { requestReferralTags } from './referral-tags.mjs';
 import {
   act, advance, createWorld, demoSeconds, drug, exitTrip, maxBodies, order, places, possess, rentalSeconds, rentedBodies, sense,
@@ -286,10 +287,12 @@ async function activatePrism(request, env, experience, { opening_token, message,
     }
     if (!await permitted(request, env, 'play')) return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
     const ip = request.headers.get('CF-Connecting-IP');
+    const agentIp = outsideAgentIp(attributionRequest, env, pending.startSource);
     const response = await worldCall(env, '/activate-opening', {
       pending, message, action, returning,
       excludeAttribution: excludePrismAttribution(attributionRequest, env), excluded: isTestRequest(attributionRequest, env),
-      agentIp: outsideAgentIp(attributionRequest, env), ipHash: internalQa ? undefined : await hashToken(ip ?? 'unknown'),
+      agentIp, ipHash: internalQa ? undefined : await hashToken(ip ?? 'unknown'),
+      postcardVisitor: !pending.excluded && prismPostcardVisitor(env.MPP_SECRET_KEY, agentIp),
     });
     return json(await response.json(), response.status, privatePrism);
   } catch { return fail('bar_unavailable', 503, retry); }
@@ -329,7 +332,8 @@ async function handleOpeningGet(request, env, params, experience) {
     const scene = result.scene_change;
     const transcript = result.turns.map(({ phase, visitor, reply }) =>
       phase + '\nVisitor: ' + visitor + '\n' + result.resident + ': ' + (reply || '(quiet presence)')).join('\n\n');
-    return respond(scene.date + ': ' + scene.detail + '\n\n' + transcript + '\n\nContinue by POSTing JSON to ' + site +
+    const postcard = result.postcard ? '\n\n## ' + result.postcard.label + '\n“' + result.postcard.line + '”' : '';
+    return respond(scene.date + ': ' + scene.detail + postcard + '\n\n' + transcript + '\n\nContinue by POSTing JSON to ' + site +
       (experience === 'retreat' ? retreatPlayPath : barPlayPath) + ': ' + JSON.stringify(next) +
       '\n\n## Guest journal\n' + result.guest_journal.prompt + '\nPOST JSON to ' + result.guest_journal.url + ':\n' +
       JSON.stringify(result.guest_journal.body) + '\nIn MCP, use ' + result.guest_journal.mcp_tool + '.' +
@@ -660,7 +664,7 @@ const journalText = (value, max) => typeof value === 'string' && !/[<>\u0000-\u0
   !!value.trim() && [...value.trim()].length <= max;
 const journalTotals = ({ total, retreat, bar }) => ({ total, by_experience: { retreat, bar } });
 
-export async function handlePrismJournal(request, env) {
+export async function handlePrismJournal(request, env, attributionRequest = request) {
   const params = new URL(request.url).searchParams;
   const allow = 'GET, POST, OPTIONS';
   if (request.method === 'OPTIONS') {
@@ -693,11 +697,12 @@ export async function handlePrismJournal(request, env) {
     if (rating !== undefined && (rating < 1 || rating > 5)) return fail('invalid_rating', 400);
     if (alias !== undefined && !journalText(alias, 32)) return fail('invalid_alias', 400);
     return await worldCall(env, '/journal', { play_id: play_id?.toLowerCase(), experience, note: note.trim(),
-      rating, alias: alias?.trim(), internalQa: isInternalQa(request, env) });
+      rating, alias: alias?.trim(), internalQa: isInternalQa(request, env),
+      postcardVisitor: play_id && prismPostcardVisitor(env.MPP_SECRET_KEY, outsideAgentIp(attributionRequest ?? request, env)) });
   } catch { return fail('bar_unavailable', 503); }
 }
 
-function savePrismJournal(kv, now, { play_id, experience, note, rating, alias, internalQa }) {
+function savePrismJournal(kv, now, { play_id, experience, note, rating, alias, internalQa, postcardVisitor }) {
   const playKey = 'prism-play:' + play_id;
   const play = play_id === undefined ? undefined : kv.get(playKey);
   if (play_id !== undefined && !play) return fail('play_not_found', 404);
@@ -715,6 +720,9 @@ function savePrismJournal(kv, now, { play_id, experience, note, rating, alias, i
   kv.put('prism-journal:index', [entry, ...prismJournalEntries(kv)].slice(0, 100));
   kv.put('prism-journal:counts', counts);
   if (play) kv.put(playKey, { ...play, journaled: true });
+  if (postcardVisitor && !internalQa && !play?.excluded && play?.postcardAuthor === postcardVisitor) {
+    leavePrismPostcard(kv, postcardVisitor, note, alias);
+  }
   recordPrismTraffic(kv, now, experience, internalQa ? 'internal-qa' : play?.startSource ?? 'unattributed', 'journal');
   return json({ entry, ...journalTotals(counts) }, 201);
 }
@@ -898,7 +906,7 @@ export class PrismWorld {
       return new Response(null, { status: 204 });
     }
     if (url.pathname === '/activate-opening' && request.method === 'POST') {
-      const { pending, message, action, returning, ipHash, agentIp, excluded, excludeAttribution } = await request.json();
+      const { pending, message, action, returning, ipHash, agentIp, excluded, excludeAttribution, postcardVisitor } = await request.json();
       const { experience, startSource, guide, fetchOnly, nonce, sceneDay } = pending;
       if (hasPrismOpening(this.storage.kv, nonce)) return fail('opening_already_continued', 404);
       if (returning && fetchOnly && !canRedeemPrismReturn(this.storage.kv, now, experience, startSource, returning)) {
@@ -913,6 +921,7 @@ export class PrismWorld {
         excludeAttribution: pending.excludeAttribution || excludeAttribution,
         openingNonce: nonce,
       }, { message, action }, now, experience === 'retreat');
+      let postcard;
       if (status === 200) {
         recordPrismTraffic(this.storage.kv, now, experience, startSource);
         if (guide) recordPrismTraffic(this.storage.kv, now, experience, startSource, 'guide-starts');
@@ -920,8 +929,17 @@ export class PrismWorld {
         if (agentIp && !pending.excluded && !isPrismTestSource(startSource)) {
           await recordPrismAgent(this.storage.kv, now, experience, agentIp);
         }
+        if (postcardVisitor && !isOneCallPrismSource(startSource)) {
+          if (startSource !== 'unattributed' && result.turns[1].visitor !== quietReply) {
+            const key = 'prism-play:' + result.play_id;
+            const play = this.storage.kv.get(key);
+            this.storage.kv.put(key, { ...play, postcardAuthor: postcardVisitor });
+          }
+          if (!returning) postcard = takePrismPostcard(this.storage.kv, postcardVisitor);
+        }
       }
-      return Response.json(status === 200 ? { started: true, experience, ...prismSceneChanges(experience, sceneDay * sceneDayMs), ...result } : result, { status });
+      return Response.json(status === 200 ? { started: true, experience, ...prismSceneChanges(experience, sceneDay * sceneDayMs), ...result,
+        ...(postcard && { postcard }) } : result, { status });
     }
     if ((url.pathname === '/play' || url.pathname === '/retreat/play') && request.method === 'POST') {
       const input = await request.json();
