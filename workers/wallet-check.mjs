@@ -54,7 +54,9 @@ export const walletCheckDiscovery = {
         'plus a snapshots list of up to 50 recorded purchases (newest first) with block numbers, timestamps, and links. ' +
         'Read an immutable snapshot with ?snapshot=<snapshot_id>, ?ref=<tx_hash_or_receipt> (Base or Tempo transaction hash, or Prepaid-Receipt), ' +
         'or ?request_id=<id> (send a unique X-Request-Id or Idempotency-Key header on the paid request). ' +
-        'The report does not list payment references or client request IDs.' } } },
+        'If selectors resolve to different snapshots, the report returns 409 snapshot_reference_conflict. ' +
+        'Without the report UUID, GET /r/wallet-check by payment reference or with a prepaid Bearer key and request ID. ' +
+        'Prepaid receipt recovery also requires the original key. The report does not list payment references or client request IDs.' } } },
   outputExample: {
     gaps, address: walletCheckExample, chain: baseNetwork, is_contract: true, nonce: 1,
     eth_balance: '0', usdc_balance: '0', erc8004_registered: false, block_number: 39_000_000,

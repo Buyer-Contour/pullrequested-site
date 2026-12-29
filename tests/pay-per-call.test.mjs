@@ -5032,6 +5032,7 @@ test('possible buyer stats classify five-route sweeps retroactively and exclude 
 });
 
 test('free wallet report uses a stable opaque URL and updates only after another paid check', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-29T12:00:00Z') });
   const { env, request, dbs } = fixture();
   const path = walletCheckPath + '?address=' + walletCheckExample;
   let block = '0x42';
@@ -5084,7 +5085,11 @@ test('free wallet report uses a stable opaque URL and updates only after another
   assert.equal((await request(path)).status, 402);
   assert.equal((await (await request(path, { headers: firstBuyer })).json()).report_url, first.report_url);
   assert.deepEqual(await (await request(reportPath)).json(), original);
-  const second = await (await request(path, { headers: await buyer() })).json();
+  const secondBuyer = await buyer();
+  const secondRequestId = 'wallet-check-New-Response';
+  const secondPaid = await request(path, { headers: { ...secondBuyer, 'X-Request-Id': secondRequestId } });
+  const secondReceipt = secondPaid.headers.get('Prepaid-Receipt');
+  const second = await secondPaid.json();
   assert.equal(second.report_url, first.report_url);
   const latest = await (await request(reportPath)).json();
   assert.equal(latest.block_number, 67);
@@ -5102,6 +5107,17 @@ test('free wallet report uses a stable opaque URL and updates only after another
   assert.equal(historical.headers.get('Access-Control-Allow-Origin'), '*');
   const { snapshots: _snapshots, ...firstSnapshot } = original;
   assert.deepEqual(await historical.json(), firstSnapshot);
+  const reportLookup = (selectors) => request(reportPath + '?' + new URLSearchParams(selectors));
+  const agreeing = await reportLookup({ snapshot: original.snapshot_id, ref: firstReceipt, request_id: firstRequestId });
+  assert.equal(agreeing.status, 200);
+  assert.deepEqual(await agreeing.json(), firstSnapshot);
+  const conflict = await reportLookup({ ref: secondReceipt, request_id: firstRequestId });
+  assert.equal(conflict.status, 409);
+  assert.deepEqual(await conflict.json(), { error: 'snapshot_reference_conflict' });
+  assert.equal((await reportLookup({ snapshot: latest.snapshot_id, ref: firstReceipt, request_id: firstRequestId })).status, 409);
+  const invalid = await reportLookup({ snapshot: latest.snapshot_id, ref: firstReceipt, request_id: 'unknown' });
+  assert.equal(invalid.status, 404);
+  assert.deepEqual(await invalid.json(), { error: 'not_found' });
   for (const [kind, value] of [['ref', firstReceipt], ['request_id', ' ' + firstRequestId + ' ']]) {
     const recovered = await request(reportPath + '?' + new URLSearchParams({ [kind]: value }));
     assert.equal(recovered.status, 200);
@@ -5125,6 +5141,46 @@ test('free wallet report uses a stable opaque URL and updates only after another
     assert.equal(missing.status, 404);
     assert.deepEqual(await missing.json(), { error: 'not_found' });
   }
+  const recoveryPath = '/r/wallet-check';
+  const recover = (selectors, headers, path = recoveryPath) => request(path + '?' + new URLSearchParams(selectors), { headers });
+  for (const [selectors, path] of [
+    [{ request_id: firstRequestId }, recoveryPath],
+    [{ ref: firstReceipt }, recoveryPath + '/'],
+    [{ ref: firstReceipt, request_id: firstRequestId }, recoveryPath],
+  ]) {
+    const response = await recover(selectors, firstBuyer, path);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.deepEqual(await response.json(), { ...firstSnapshot, report_url: first.report_url });
+  }
+  for (const [selectors, headers, status, error] of [
+    [{}, firstBuyer, 400, 'reference_required'],
+    [{ request_id: firstRequestId }, {}, 400, 'buyer_scope_required'],
+    [{ request_id: firstRequestId }, secondBuyer, 404, 'not_found'],
+    [{ ref: firstReceipt }, secondBuyer, 404, 'not_found'],
+    [{ ref: firstReceipt }, {}, 404, 'not_found'],
+    [{ ref: firstReceipt }, { 'X-Prepaid-Key-Hash': await prepaidKeyHash(firstBuyer.Authorization) }, 404, 'not_found'],
+    [{ ref: firstReceipt, request_id: 'unknown' }, firstBuyer, 404, 'not_found'],
+  ]) {
+    const response = await recover(selectors, headers);
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), { error });
+  }
+  const preflight = await request(recoveryPath, { method: 'OPTIONS', headers: {
+    Origin: 'https://buyer.example', 'Access-Control-Request-Method': 'GET',
+    'Access-Control-Request-Headers': 'authorization',
+  } });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(preflight.headers.get('Access-Control-Allow-Headers'), 'Authorization');
+
+  const nextDay = Date.parse(original.source_retrieved_at) + 86_400_000;
+  t.mock.timers.setTime(nextDay);
+  const thirdPaid = await request(path, { headers: { ...firstBuyer, 'X-Request-Id': 'wallet-check-next-day' } });
+  assert.equal(thirdPaid.status, 200);
+  const uuidFreeConflict = await recover({ ref: thirdPaid.headers.get('Prepaid-Receipt'), request_id: firstRequestId }, firstBuyer);
+  assert.equal(uuidFreeConflict.status, 409);
+  assert.deepEqual(await uuidFreeConflict.json(), { error: 'snapshot_reference_conflict' });
 });
 
 test('concurrent paid wallet checks at the same block and time recover distinct snapshots by both references', async (t) => {
@@ -5173,11 +5229,20 @@ test('concurrent paid wallet checks at the same block and time recover distinct 
     assert.equal(byRef.status, 200);
     const snapshot = await byRequest.json();
     assert.deepEqual(await byRef.json(), snapshot);
+    const report_url = 'https://phantompipe.com' + reportPath;
+    for (const selectors of [{ ref: refs[index] }, { ref: refs[index], request_id: id }]) {
+      const withoutUuid = await request('/r/wallet-check?' + new URLSearchParams(selectors));
+      assert.equal(withoutUuid.status, 200);
+      assert.deepEqual(await withoutUuid.json(), { ...snapshot, report_url });
+    }
     assert.equal(snapshot.block_number, 66);
     assert.equal(snapshot.last_checked_at, new Date(now).toISOString());
     recovered.push(snapshot.snapshot_id);
   }
   assert.notEqual(recovered[0], recovered[1]);
+  const otherPayerRequest = await request('/r/wallet-check?' + new URLSearchParams({ ref: refs[1], request_id: ids[0] }));
+  assert.equal(otherPayerRequest.status, 404);
+  assert.deepEqual(await otherPayerRequest.json(), { error: 'not_found' });
   const latest = await (await request(reportPath)).json();
   assert.equal(latest.snapshots.length, 2);
   assert.deepEqual(new Set(latest.snapshots.map(({ snapshot_id }) => snapshot_id)), new Set(recovered));
