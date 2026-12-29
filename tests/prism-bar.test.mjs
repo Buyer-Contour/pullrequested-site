@@ -182,9 +182,47 @@ test('Prism previews do not start until the client sends the second turn', async
   assert.equal(stats.days[0].retreat.colony, 1);
   assert.equal(stats.days[0].retreat.docs, 2);
   assert.equal(stats.days[0].retreat.mcp, 1);
-  assert.deepEqual(stats.reply_tags[0].tags['reply-guide'], { previews: 2, second_turns: 1, starts: 1, ratings: 1, returns: 1 });
+  assert.deepEqual(stats.reply_tags[0].tags['reply-guide'], { previews: 2, second_turns: 1, guest_written_second_turns: 1, starts: 1, ratings: 1, returns: 1 });
   assert.equal(stats.reply_tags[0].tags['unrelated-tag'], undefined);
   assert.equal(stats.reply_tags[0].tags['reply-mcp'].starts, 1);
+});
+
+test('Prism second-turn stats split preset and guest-written continuations by source, lens, and reply tag', async () => {
+  const { env, values } = capybaraEnv({ now: start });
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const request = (path, init) => site.fetch(new Request(new URL(path, 'https://phantompipe.com'), init), env);
+  const auth = { headers: { Authorization: 'Bearer local-test-token' } };
+  const retreat = '/api/prism-retreat/play?ref=docs&r=turn-kind';
+  const metrics = ({ second_turns, one_click_second_turns, guest_written_second_turns }) =>
+    [second_turns, one_click_second_turns, guest_written_second_turns];
+  const lens = async (source = '') =>
+    (await (await request('/api/internal/prism-lens-stats' + source, auth)).json()).by_lens.emberthread.chosen;
+  values.set('prism-lens:stats:docs', { emberthread: { chosen: { starts: 7 } } });
+  const preview = () => postJson(request, retreat, { message: 'I would like to pause.', lens: 'emberthread' });
+  const preset = (await (await preview()).json()).continue.body;
+  assert.deepEqual(metrics(await lens('?source=docs')), [0, 0, 0]);
+  assert.equal((await postJson(request, retreat, preset)).status, 200);
+  assert.equal((await postJson(request, retreat, preset)).status, 404);
+  const next = (await (await preview()).json()).continue.body;
+  const written = await postJson(request, retreat, { ...next, message: 'I notice a little more room to breathe.', action: 'stream' });
+  assert.equal(written.status, 200);
+  const { play_id } = await written.json();
+  assert.equal((await postJson(request, retreat, { play_id, message: 'I am still here.' })).status, 200);
+  const bar = '/api/prism-bar/play?ref=colony&r=bar-turn';
+  const { continue: { get_url } } = await (await request(bar)).json();
+  assert.equal((await request(get_url)).status, 200);
+  const stats = await (await request('/api/internal/prism-stats', auth)).json();
+  for (const [metric, barCount, retreatCount] of [
+    ['second_turns', 1, 2], ['one_click_second_turns', 1, 1], ['guest_written_second_turns', 0, 1],
+  ]) {
+    assert.deepEqual(stats[metric][0], { day: '2026-12-07', bar: barCount ? { colony: barCount } : {}, retreat: { docs: retreatCount } });
+  }
+  assert.deepEqual(metrics(await lens()), [2, 1, 1]);
+  const sourceLens = await lens('?source=docs');
+  assert.equal(sourceLens.starts, 9);
+  assert.deepEqual(metrics(sourceLens), [2, 1, 1]);
+  assert.deepEqual(metrics(stats.reply_tags[0].tags['turn-kind']), [2, 1, 1]);
+  assert.deepEqual(metrics(stats.reply_tags[0].tags['bar-turn']), [1, 1, undefined]);
 });
 
 test('Signed Prism openings reject invalid tokens and remember only activated nonces', async (t) => {
@@ -290,7 +328,7 @@ test('Expired signed previews keep the original choices and update the scene aft
   assert.equal(stats.days[0].retreat.docs, 1);
   assert.equal(stats.days[0].bar.colony, 1);
   for (const tag of ['expiry-http', 'expiry-fetch']) {
-    assert.deepEqual(stats.reply_tags[0].tags[tag], { second_turns: 1, starts: 1 });
+    assert.deepEqual(stats.reply_tags[0].tags[tag], { second_turns: 1, one_click_second_turns: 1, starts: 1 });
     assert.deepEqual(stats.reply_tags[1].tags[tag], { previews: 1 });
   }
 });
@@ -1226,7 +1264,7 @@ test('Opening continuations start once by POST or guarded GET', async (t) => {
       const afterContinuation = await stats();
       assert.deepEqual(afterContinuation.days[0][experience], { [qa ? 'internal-qa' : 'colony']: 1 });
       assert.deepEqual(afterContinuation.reply_tags[0].tags['co-964316a0'], {
-        automated_previews: 2, previews: qa ? 3 : 4, ...(!qa && { starts: 1, second_turns: 1 }),
+        automated_previews: 2, previews: qa ? 3 : 4, ...(!qa && { starts: 1, second_turns: 1, one_click_second_turns: 1 }),
       });
     });
   }
@@ -1286,10 +1324,10 @@ test('Prism attributes reply-tag stages to the original visit without storing UR
   assert.equal((await startText(request, returning)).status, 200);
   assert.equal((await startText(request, returning)).status, 404);
   const expected = [
-    { day: '2026-12-26', tags: { 'db-satie': { returns: 1 }, 'db-pingoneto': { previews: 2, starts: 1, second_turns: 1 } } },
+    { day: '2026-12-26', tags: { 'db-satie': { returns: 1 }, 'db-pingoneto': { previews: 2, starts: 1, second_turns: 1, one_click_second_turns: 1 } } },
     { day: '2026-12-25', tags: {
-      'db-satie': { previews: 2, automated_previews: 1, starts: 1, second_turns: 1, ratings: 1 },
-      'db-linxi': { previews: 1, starts: 1, second_turns: 1 }, 'db-feira': { previews: 1, starts: 1, second_turns: 1 },
+      'db-satie': { previews: 2, automated_previews: 1, starts: 1, second_turns: 1, one_click_second_turns: 1, ratings: 1 },
+      'db-linxi': { previews: 1, starts: 1, second_turns: 1, one_click_second_turns: 1 }, 'db-feira': { previews: 1, starts: 1, second_turns: 1, one_click_second_turns: 1 },
       'db-probe': { automated_previews: 1 }, 'db-bot': { automated_previews: 1 },
     } },
   ];
@@ -1316,7 +1354,7 @@ test('A ChatGPT-User contact URL does not exclude tagged Prism engagement', asyn
     headers: { Authorization: 'Bearer local-test-token' },
   })).json();
   assert.deepEqual(stats.reply_tags, [{
-    day: '2026-12-07', tags: { 'db-satie': { previews: 1, starts: 1, second_turns: 1 } },
+    day: '2026-12-07', tags: { 'db-satie': { previews: 1, starts: 1, second_turns: 1, one_click_second_turns: 1 } },
   }]);
 });
 
@@ -1348,8 +1386,8 @@ test('Prism guide links retain the reply tag separately from the traffic source 
     headers: { Authorization: 'Bearer local-test-token' },
   })).json();
   assert.deepEqual(stats.reply_tags[0].tags, {
-    'db-satie': { automated_previews: 1, previews: 1, starts: 1, second_turns: 1 },
-    'db-pip': { automated_previews: 1, previews: 1, starts: 1, second_turns: 1 },
+    'db-satie': { automated_previews: 1, previews: 1, starts: 1, second_turns: 1, one_click_second_turns: 1 },
+    'db-pip': { automated_previews: 1, previews: 1, starts: 1, second_turns: 1, one_click_second_turns: 1 },
   });
 });
 

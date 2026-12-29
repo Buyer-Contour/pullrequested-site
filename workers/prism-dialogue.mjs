@@ -2,7 +2,7 @@ import { isPrismTestSource, recordPrismExcludedRating, recordPrismReflection } f
 import { drug, tripSeconds, tripState } from './prism-engine.mjs';
 import { finishPrismText, prismModel, runPrismAI, timeoutMs } from './prism-ai.mjs';
 import { claimPrismReturn, recordLensOutcome, recordPrismGuestStart } from './prism-experiment.mjs';
-import { prismJournalPath, prismReturnLink, recordPrismReplyTag } from './prism-discovery.mjs';
+import { prismJournalPath, prismQuietReply, prismReturnLink, recordPrismReplyTag, recordPrismTraffic } from './prism-discovery.mjs';
 import { integrationShifts, retreatIntegrationFile } from './prism-integration.mjs';
 import { assignRetreatLens, guide, isRetreatSilence, lenses, retreatHistoryReply, retreatPhases, retreatPresenceReply, retreatPrompt, streamLimit, unwrapRetreatEmphasis } from './prism-retreat.mjs';
 import { nextPrismSceneDate } from './prism-scene.mjs';
@@ -334,7 +334,19 @@ function saveTurn(kv, id, play, retreat, remaining, now, { rating, returnToken, 
     play.returnToken = recordPrismGuestStart(kv, now, retreat ? 'retreat' : 'bar', play.lens, play.lensAssignment,
       play.startSource, returnToken, claim, play.replyTag, excludeAttribution);
   }
-  if (play.turns.length === 2 && !excludeAttribution) recordPrismReplyTag(kv, now, play.replyTag, 'second_turns');
+  if (play.turns.length === 2) {
+    const secondTurn = play.turns[1].visitor === prismQuietReply ? 'one_click_second_turns' : 'guest_written_second_turns';
+    if (play.startSource !== undefined) {
+      for (const metric of ['second_turns', secondTurn]) {
+        recordPrismTraffic(kv, now, retreat ? 'retreat' : 'bar', play.startSource, metric);
+      }
+    }
+    if (play.lensAssignment) recordLensOutcome(kv, play.lens, play.lensAssignment, play.startSource, { secondTurn });
+    if (!excludeAttribution) {
+      recordPrismReplyTag(kv, now, play.replyTag, 'second_turns');
+      recordPrismReplyTag(kv, now, play.replyTag, secondTurn);
+    }
+  }
   if (!remaining && (!retreat || play.lensAssignment)) play.nextSceneDate = nextPrismSceneDate(now);
   let parsed;
   if (retreat && !remaining) {
