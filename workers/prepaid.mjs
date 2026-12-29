@@ -118,6 +118,8 @@ export const prepaidRecovery = {
   prepaid_daily_cap_exceeded: 'Stop paid calls for this UTC day. Check the next quote before retrying.',
   prepaid_weekly_cap_exceeded: 'Stop paid calls until Monday 00:00 UTC. Adding funds does not increase your cap.',
   prepaid_weekly_cap_route_mismatch: 'This capped key can only spend on the route shown in its operator approval.',
+  prepaid_cap_expired: 'Ask your operator for a new approval. Unused credit on this key is refundable.',
+  prepaid_call_price_exceeded: 'Do not pay per call automatically. Ask your operator to review the quoted price.',
   daily_cap_reached: 'Wait until resets_at before retrying. Read GET /api/prepaid/cap-hits with the same Bearer key.',
   daily_cap_spend_tracking_pending: 'Earlier spend on this key may be untracked. Retry at resets_at or create a new key.',
 };
@@ -189,7 +191,7 @@ async function smallJson(request) {
   }
 }
 
-function validateCap(route, weekly, daily) {
+function validateCap(route, weekly, daily, expiresAt, maxPrice) {
   const minimum = minimumOperatorCap(route);
   if (!minimum) return error('invalid_prepaid_cap_route', 400);
   const minimumUnits = Number(usdUnits(minimum));
@@ -202,7 +204,18 @@ function validateCap(route, weekly, daily) {
     }, 400);
   }
   if (!weeklyUnits || !dailyUnits || dailyUnits > weeklyUnits) return error('invalid_prepaid_cap', 400);
-  return { route, weeklyUnits, dailyUnits };
+  const expiry = typeof expiresAt === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(expiresAt)
+    ? Date.parse(expiresAt) : NaN;
+  if (expiresAt !== undefined && (!Number.isFinite(expiry) || expiry <= Date.now() ||
+      new Date(expiry).toISOString().replace('.000Z', 'Z') !== expiresAt.replace('.000Z', 'Z'))) {
+    return error('invalid_prepaid_cap_expiry', 400);
+  }
+  const maxPriceUnits = positiveUnits(maxPrice);
+  if (maxPrice !== undefined && (!maxPriceUnits || maxPriceUnits < minimumUnits || maxPriceUnits > dailyUnits)) {
+    return error('invalid_prepaid_max_call_price', 400);
+  }
+  return { route, weeklyUnits, dailyUnits, ...(expiresAt !== undefined && { expiresAt: expiry }),
+    ...(maxPriceUnits && { maxPriceUnits }) };
 }
 
 export function readWeeklyCapQuote(request, pathname) {
@@ -213,12 +226,20 @@ export function readWeeklyCapQuote(request, pathname) {
   const { searchParams } = new URL(request.url);
   const weekly = searchParams.getAll('weekly');
   const daily = searchParams.getAll('daily');
-  if (weekly.length || daily.length) {
-    if (weekly.length !== 1 || daily.length !== 1) return error('invalid_prepaid_cap', 400);
-    const caps = validateCap(route, weekly[0], daily[0]);
+  const expiry = searchParams.getAll('expires_at');
+  const maxPrice = searchParams.getAll('max_price_per_call_usdc');
+  if (weekly.length || daily.length || expiry.length || maxPrice.length) {
+    if ((weekly.length || daily.length) && (weekly.length !== 1 || daily.length !== 1) ||
+        expiry.length > 1 || maxPrice.length > 1) return error('invalid_prepaid_cap', 400);
+    const weeklyLimit = weekly[0] ?? quote.weekly_hard_cap_usdc;
+    const dailyLimit = daily[0] ?? quote.daily_cap_usdc;
+    const caps = validateCap(route, weeklyLimit, dailyLimit, expiry[0], maxPrice[0]);
     if (caps instanceof Response) return caps;
-    const weekly_cap_url = quote.weekly_cap_url + '?' + new URLSearchParams({ weekly: weekly[0], daily: daily[0] });
-    quote = { ...quote, weekly_hard_cap_usdc: weekly[0], daily_cap_usdc: daily[0], weekly_cap_url };
+    const weekly_cap_url = quote.weekly_cap_url + '?' + new URLSearchParams({
+      ...(weekly.length && { weekly: weeklyLimit, daily: dailyLimit }), ...(expiry.length && { expires_at: expiry[0] }),
+      ...(maxPrice.length && { max_price_per_call_usdc: maxPrice[0] }),
+    });
+    quote = { ...quote, weekly_hard_cap_usdc: weeklyLimit, daily_cap_usdc: dailyLimit, weekly_cap_url };
     quote.line = operatorQuoteLine(quote);
   }
   return new Response(request.method === 'HEAD' ? null : JSON.stringify({
@@ -228,6 +249,8 @@ export function readWeeklyCapQuote(request, pathname) {
       body: {
         route,
         weekly_cap_usdc: quote.weekly_hard_cap_usdc, daily_cap_usdc: quote.daily_cap_usdc,
+        ...(expiry.length && { expires_at: expiry[0] }),
+        ...(maxPrice.length && { max_price_per_call_usdc: maxPrice[0] }),
       },
     },
     instructions: 'The agent creates the capped key and keeps it private. Forward only approval_url; the operator funds it by sending the exact quoted native Base USDC deposit and confirming the transfer there. The deposit may be slightly higher than the spend cap; unused credit is refundable.',
@@ -247,7 +270,8 @@ export async function handlePrepaid(request, env) {
         return error('prepaid_key_creation_rate_limited', 429, { 'Retry-After': '60' });
       }
       const terms = await smallJson(request);
-      const caps = validateCap(terms?.route === undefined ? companiesPath : terms.route, terms?.weekly_cap_usdc, terms?.daily_cap_usdc);
+      const caps = validateCap(terms?.route === undefined ? companiesPath : terms.route,
+        terms?.weekly_cap_usdc, terms?.daily_cap_usdc, terms?.expires_at, terms?.max_price_per_call_usdc);
       if (caps instanceof Response) return caps;
       return await prepaidRequest(env, '/prepaid/create', {
         requestedUnits: Math.max(firstDepositUnits, caps.weeklyUnits), caps,
@@ -387,6 +411,8 @@ function capTerms(cap) {
   return {
     route: cap.route ?? companiesPath, weekly_cap_usdc: usdc(cap.weeklyUnits), daily_cap_usdc: usdc(cap.dailyUnits),
     approved: !!cap.approvalTx, reset: weeklyCapOffer.reset,
+    ...(cap.expiresAt !== undefined && { expires_at: new Date(cap.expiresAt).toISOString() }),
+    ...(cap.maxPriceUnits !== undefined && { max_price_per_call_usdc: usdc(cap.maxPriceUnits) }),
   };
 }
 
@@ -850,17 +876,19 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     if (free) return json(result);
     if (purchased) return error('sample_already_used', 409);
     const cap = account.cap;
+    const now = Date.now();
     if (cap && !sample) {
-      const windows = capWindows(cap);
+      const windows = capWindows(cap, now);
       const status = capStatus(cap, windows);
       const debit = Number(units);
       const refusal = !cap.approvalTx ? 'prepaid_weekly_cap_pending'
+        : cap.expiresAt !== undefined && now >= cap.expiresAt ? 'prepaid_cap_expired'
+        : cap.maxPriceUnits !== undefined && debit > cap.maxPriceUnits ? 'prepaid_call_price_exceeded'
         : debit > cap.weeklyUnits - windows.weeklySpent ? 'prepaid_weekly_cap_exceeded'
         : debit > cap.dailyUnits - windows.dailySpent ? 'prepaid_daily_cap_exceeded' : null;
       if (refusal) return json({ error: refusal, quoted_usdc: usdc(units), weekly_cap: status }, 403);
       account.cap = { ...cap, ...windows, dailySpent: windows.dailySpent + debit, weeklySpent: windows.weeklySpent + debit };
     }
-    const now = Date.now();
     const day = utcDayStart(now);
     const order = account.standingOrder;
     if (order && !sample) {

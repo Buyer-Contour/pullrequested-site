@@ -10,7 +10,7 @@ import { paidNext, paidRouteId } from './next-routes.mjs';
 import { expireOutsidePayers, listOutsidePayers, outsidePaidCallTotal, outsidePaidCallTotalPath, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { creditPrepaidMppTopUp, depositAmountUnits, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit } from './prepaid.mjs';
+import { creditPrepaidMppTopUp, depositAmountUnits, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit, weeklyCapOffer } from './prepaid.mjs';
 import { operatorQuote } from './operator-quotes.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
@@ -183,6 +183,15 @@ const paymentRecovery = {
   company_payment_failed: 'Check the original payment status before fetching a fresh challenge on the same URL.',
 };
 
+function standingOrderFields(quote) {
+  return quote && { standing_order: {
+    quote_url: quote.weekly_cap_url, docs_url: weeklyCapOffer.docs_url,
+    daily_cap_usdc: quote.daily_cap_usdc, weekly_cap_usdc: quote.weekly_hard_cap_usdc,
+    optional_quote_parameters: ['expires_at', 'max_price_per_call_usdc'],
+    instructions: 'Get a capped quote, create the key, and share only the returned approval link. One Base USDC deposit funds calls without per-call approval.',
+  } };
+}
+
 export function failure(error, status, sourceAt = null, headers, source, filter, quote) {
   const details = typeof error === 'string' ? { error } : { error: error.message, ...error.details };
   const nextStep = Object.hasOwn(paymentRecovery, details.error) ? paymentRecovery[details.error] : undefined;
@@ -190,7 +199,8 @@ export function failure(error, status, sourceAt = null, headers, source, filter,
     headers = { ...headers, Link: scrollStartLink('402') };
   }
   return json({ ...(status === 402 && { prepaid: prepaidSteps }), ...details, ...(nextStep && { next_step: nextStep }),
-    ...(status === 402 && { request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402'), operator_quote: quote }),
+    ...(status === 402 && { request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402'), operator_quote: quote,
+      ...standingOrderFields(quote) }),
     ...(filter && { filter, snapshot_date: sourceAt?.slice(0, 10) ?? null }),
     data_source: source, source_retrieved_at: sourceAt }, status,
   details.error === 'company_receipt_pending' ? { 'Retry-After': '5', ...headers } : headers);
@@ -209,7 +219,7 @@ async function paymentError(response, sourceAt, advertise = false, x402, source,
   return new Response(JSON.stringify({ ...(response.status === 402 && metadata?.payment_options?.prepaid !== null &&
       { prepaid: metadata?.payment_options?.prepaid ?? prepaidSteps }),
     ...data, ...(x402 && x402ChallengeBody(x402)), ...metadata, ...(response.status === 402 && {
-      request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402'),
+      request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402'), ...standingOrderFields(metadata?.operator_quote),
     }),
     data_source: source, source_retrieved_at: sourceAt }), {
     status: response.status, headers,

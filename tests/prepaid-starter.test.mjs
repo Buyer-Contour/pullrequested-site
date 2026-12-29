@@ -430,6 +430,8 @@ test('custom preset limits match the created cap and operator deposit instructio
     ['weekly=5.000001&daily=0.30', 'invalid_prepaid_cap'],
     ['weekly=0.20&daily=0.30', 'invalid_prepaid_cap'],
     ['weekly=2.00&daily=0.001499', 'prepaid_cap_below_row_price'],
+    ['expires_at=invalid', 'invalid_prepaid_cap_expiry'],
+    ['max_price_per_call_usdc=0.000001', 'invalid_prepaid_max_call_price'],
   ]) {
     const invalid = await request(cap + '?' + query);
     assert.equal(invalid.status, 400, query);
@@ -450,7 +452,8 @@ test('custom preset limits match the created cap and operator deposit instructio
   }
 });
 
-test('a non-UK preset can be funded and can spend only within its route and cap', async () => {
+test('a non-UK preset can be funded and can spend only within its route and cap', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-29T14:00:00Z') });
   const values = new Map();
   const storage = {
     kv: { get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)) },
@@ -465,7 +468,12 @@ test('a non-UK preset can be funded and can spend only within its route and cap'
     }) },
   };
   const post = (path, body, headers) => site.fetch(new Request(origin + path, { method: 'POST', body: JSON.stringify(body), headers }), env);
-  const preset = await (await site.fetch(new Request(origin + '/cap/base-gas'), env)).json();
+  const expiresAt = '2026-12-29T15:00:00.000Z';
+  const query = new URLSearchParams({ daily: '0.0015', weekly: '0.007',
+    expires_at: expiresAt, max_price_per_call_usdc: '0.001' });
+  const preset = await (await site.fetch(new Request(origin + '/cap/base-gas?' + query), env)).json();
+  assert.equal(preset.create.body.expires_at, expiresAt);
+  assert.equal(preset.create.body.max_price_per_call_usdc, '0.001');
   const created = await post(weeklyCapOffer.create, preset.create.body);
   assert.equal(created.status, 201);
   const { key, approval_url, weekly_cap } = await created.json();
@@ -479,9 +487,21 @@ test('a non-UK preset can be funded and can spend only within its route and cap'
   const headers = { Authorization: 'Bearer ' + new URL(approval_url).hash.slice(1) };
   const terms = await (await site.fetch(new Request(origin + weeklyCapOffer.approval, { headers }), env)).json();
   assert.equal(terms.dedup_key, 'block_number');
+  assert.equal(terms.expires_at, expiresAt);
+  assert.equal(terms.max_price_per_call_usdc, '0.001000');
   assert.equal((await post(weeklyCapOffer.approval, { tx_hash: hash }, headers)).status, 200);
   assert.equal([...values.entries()].find(([id]) => id.startsWith('prepaid:top-up:'))[1].weekly_cap_approval.route, route);
   assert.equal((await (await call('/api/mpp/uk-new-companies')).json()).error, 'prepaid_weekly_cap_route_mismatch');
+  const overPrice = await call(route + ':expensive', '0.001001');
+  assert.equal(overPrice.status, 403);
+  assert.equal((await overPrice.json()).error, 'prepaid_call_price_exceeded');
   assert.ok((await call(route + ':one')).headers.has('Prepaid-Receipt'));
   assert.equal((await (await call(route + ':two')).json()).error, 'prepaid_daily_cap_exceeded');
+  t.mock.timers.setTime(Date.parse(expiresAt));
+  const expired = await call(route + ':four');
+  assert.equal(expired.status, 403);
+  assert.equal((await expired.json()).error, 'prepaid_cap_expired');
+  assert.ok((await call(route + ':one')).headers.has('Prepaid-Receipt'));
+  const account = [...values.entries()].find(([id]) => id.startsWith('prepaid:account:'))[1];
+  assert.equal(account.balanceUnits, '6000');
 });

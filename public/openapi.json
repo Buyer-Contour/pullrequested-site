@@ -822,7 +822,9 @@
                 "properties": {
                   "route": { "type": "string", "default": "/api/mpp/uk-new-companies", "description": "Paid API path from the operator quote." },
                   "weekly_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
-                  "daily_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" }
+                  "daily_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
+                  "expires_at": { "type": "string", "format": "date-time", "description": "Optional future UTC timestamp ending in Z. New debits are refused at or after this time." },
+                  "max_price_per_call_usdc": { "allOf": [{ "$ref": "#/components/schemas/PrepaidLimit" }], "description": "Optional ceiling for the whole call, at least the minimum route charge and no more than the daily cap." }
                 }
               },
               "example": { "weekly_cap_usdc": "2.00", "daily_cap_usdc": "0.30" }
@@ -16068,6 +16070,8 @@
           "dedup_key": { "type": "string" },
           "weekly_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
           "daily_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
+          "expires_at": { "type": "string", "format": "date-time" },
+          "max_price_per_call_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
           "approved": { "type": "boolean" },
           "reset": { "const": "Monday 00:00 UTC (week); 00:00 UTC (day)" }
         }
