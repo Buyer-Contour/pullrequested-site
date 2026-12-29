@@ -102,7 +102,7 @@ function recoverSnapshot(kv, params, keyHash) {
     const entry = value && kv.get(globalRefKey(value));
     if (!entry || (entry.buyerScope?.startsWith('prepaid:') && entry.buyerScope !== prepaidScope)) return notFound();
     entries.push(entry);
-    scope ??= entry.buyerScope;
+    scope = entry.buyerScope;
   }
   if (requestIds.length) {
     const value = normalizeWalletCheckReference(requestIds[0]);

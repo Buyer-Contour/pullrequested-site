@@ -5221,6 +5221,8 @@ test('concurrent paid wallet checks at the same block and time recover distinct 
   }));
   const [reportPath] = reportPaths;
   assert.equal(reportPaths[1], reportPath);
+  const { key } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const prepaid = { Authorization: 'Bearer ' + key };
   const recovered = [];
   for (const [index, id] of ids.entries()) {
     const byRequest = await request(reportPath + '?' + new URLSearchParams({ request_id: id }));
@@ -5235,6 +5237,10 @@ test('concurrent paid wallet checks at the same block and time recover distinct 
       assert.equal(withoutUuid.status, 200);
       assert.deepEqual(await withoutUuid.json(), { ...snapshot, report_url });
     }
+    const withPrepaid = await request('/r/wallet-check?' + new URLSearchParams({ ref: refs[index], request_id: id }),
+      { headers: prepaid });
+    assert.equal(withPrepaid.status, 200);
+    assert.deepEqual(await withPrepaid.json(), { ...snapshot, report_url });
     assert.equal(snapshot.block_number, 66);
     assert.equal(snapshot.last_checked_at, new Date(now).toISOString());
     recovered.push(snapshot.snapshot_id);
