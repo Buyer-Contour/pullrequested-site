@@ -339,7 +339,7 @@ const site = {
     if (pathname === barPlayPath) return handleBarPlay(request, env, false, mcpRequest);
     if (pathname === retreatPlayPath) return handleBarPlay(request, env, true, mcpRequest);
     if (pathname === prismFetchTripPath) return handleFetchPrismTrip(request, env);
-    if (pathname === prismJournalPath) return handlePrismJournal(request, env);
+    if (pathname === prismJournalPath) return handlePrismJournal(request, env, mcpRequest);
     if (pathname === prismStatsPath) return handlePrismStats(request, env);
     if (pathname === prismExperimentPath) return handlePrismStats(request, env, true);
     if (pathname === retreatWatchPath || pathname.startsWith(retreatWatchPath + '/')) return handleRetreatWatch(request, env);
