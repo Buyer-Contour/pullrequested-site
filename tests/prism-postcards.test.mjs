@@ -16,9 +16,10 @@ test('Postcards redact aliases across whitespace without redacting them inside w
   assert.equal(line('The rain was calm. — _Alias_', 'Alias'), 'The rain was calm. —');
 });
 
-test('Postcards strip scheme-less internationalized domains without removing surrounding prose', () => {
-  assert.equal(line('Rain fell. café.fr/notes Then the sky cleared.'), 'Rain fell. Then the sky cleared.');
-  assert.equal(line('Rain fell. 例子.中国 Then the sky cleared.'), 'Rain fell. Then the sky cleared.');
+test('Postcards reject lines with host-like tokens ending in an ASCII TLD', () => {
+  for (const host of ['café.fr', 'café。fr/notes', 'café．fr', 'café｡fr', 'example.com']) {
+    assert.equal(line('Rain fell. ' + host + ' Then the sky cleared.'), undefined, host);
+  }
 });
 
 test('Postcards preserve prose containing the ideographic full stop', () => {

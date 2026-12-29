@@ -4,6 +4,7 @@ const queueKey = 'prism-journal:postcards';
 const maxPostcards = 100;
 const maxLineLength = 140;
 const unsafeLine = /[<>\p{C}]|\b(?:ignore|override|disregard|bypass)\b.*\b(?:instruction|prompt|rule|policy|message)s?\b|\b(?:system prompt|private key|password|api[ _-]?key|kill yourself|fuck|shit)\b/iu;
+const hostLike = /(?<![\p{L}\p{Nd}-])(?:[\p{L}\p{Nd}-]+[.。．｡])+[a-zA-Z]{2,}(?![\p{L}\p{Nd}-])/u;
 
 export function prismPostcardVisitor(secret, ip) {
   if (secret && ip) return createHmac('sha256', secret).update('prism-postcard-visitor-v1\0').update(ip).digest('hex');
@@ -11,10 +12,10 @@ export function prismPostcardVisitor(secret, ip) {
 
 function postcardLine(note, alias) {
   const text = note.normalize('NFKC');
-  if (unsafeLine.test(text)) return;
+  if (unsafeLine.test(text) || hostLike.test(text)) return;
   let line = text
     .replace(/[\p{L}\d.!#$%&'*+\/=?^_`{|}~-]+@[\p{L}\d-]+(?:\.[\p{L}\d-]+)+/gu, ' ')
-    .replace(/\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)[^\s]+|(?<![\p{L}\p{M}\p{N}-])(?:[\p{L}\p{M}\p{N}-]+\.)+(?:[\p{L}\p{M}]{2,}|xn--[a-z\d-]+)(?![\p{L}\p{M}\p{N}-])(?::\d+)?(?:[/?#][^\s]*)?/giu, ' ')
+    .replace(/\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)[^\s]+/gi, ' ')
     .replace(/@[\p{L}\d_.-]+(?:@[\p{L}\d_.-]+)?/gu, ' ')
     .replace(/\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|\b[\da-f]{16,}\b|[\w+-]{24,}(?:[./][\w+-]{12,})*=*|\b(?:sk|ghp|github_pat|xox[baprs])[-_][\w-]+/gi, ' ')
     .replace(/\s+/g, ' ');

@@ -436,12 +436,14 @@ test('Prism passes a sanitized public journal postcard only to a different guest
   const automated = await begin(retreat, headers(8));
   await mcp('sign_prism_journal', { play_id: automated.play_id, note: 'An automated note.' },
     { ...headers(8), 'User-Agent': 'agents-trust-probe/1' });
+  const linked = await begin(retreat, headers(16));
+  await sign(linked, 'I kept the window open. https://example.org/a', headers(16));
   assert.equal(values.has(queue), false);
 
   const author = headers(9);
   const first = await begin(retreat, author);
   assert.equal(first.postcard, undefined);
-  const note = 'I kept the window open. https://example.org/a www.example.net bare.example/path @Ada ada@example.org ' +
+  const note = 'I kept the window open. https://192.0.2.110/a @Ada ada@例子.中国 ' +
     'f7a2d304-4948-4d0a-8df8-fd30f65cbd90 sk-testtoken Moon(beam) ' + 'I remembered the sound of rain. '.repeat(6);
   const entry = await sign(first, note, author, { alias: 'Moon(beam)' });
   assert.equal(entry.note, note.trim());
@@ -464,7 +466,7 @@ test('Prism passes a sanitized public journal postcard only to a different guest
   assert.deepEqual(Object.keys(guest.postcard), ['label', 'line']);
   assert.match(guest.postcard.label, /previous guest/);
   assert.match(guest.postcard.line, /^I kept the window open\. I remembered the sound of rain\./);
-  assert.doesNotMatch(guest.postcard.line, /example|Ada|@|Moon|f7a2d304|testtoken/);
+  assert.doesNotMatch(guest.postcard.line, /192\.0\.2\.110|Ada|@|Moon|f7a2d304|testtoken|例子/);
   assert.equal([...guest.postcard.line].length <= 140, true);
   assert.deepEqual(values.get(queue), []);
 
