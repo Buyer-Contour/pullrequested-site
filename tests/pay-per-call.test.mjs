@@ -1634,6 +1634,37 @@ test('funded jobs publishes payable challenges, replays an x402 receipt, and ser
   assert.equal(unavailable.headers.get('WWW-Authenticate'), null);
 });
 
+test('paid MCP retry settles through the existing ledger, records attribution, and returns the same receipt on replay', async (t) => {
+  const activation = t.mock.fn(async () => ({ status: 'paid', hash: tx }));
+  const { env, request } = fixture({
+    authorizationUsed: async () => false, canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }), confirm: activation,
+  });
+  env.FUNDED_JOBS_SNAPSHOTS = { getByName: () => ({ fetch: async () => Response.json(fundedJobsExample) }) };
+  const call = async (headers = {}) => {
+    const response = await request('/mcp/funded-jobs-weekly', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'live_funded_jobs' } }),
+    });
+    assert.equal(response.status, 200);
+    return (await response.json()).result;
+  };
+  const challenge = await call();
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const payment = await signX402V2(payer, challenge.structuredContent, 'e', '6000');
+  const paid = await call(payment);
+  assert.equal(paid.isError, undefined, JSON.stringify(paid.structuredContent));
+  assert.deepEqual(paid.structuredContent.markets, fundedJobsExample.markets);
+  assert.ok(paid.structuredContent.payment_headers['Payment-Response']);
+  const replay = await call(payment);
+  assert.deepEqual(replay.structuredContent.payment_headers, paid.structuredContent.payment_headers);
+  assert.equal(activation.mock.callCount(), 1);
+  const stats = await env.PAY_PER_CALL_STATE.getByName('company-payment-ledger')
+    .fetch('https://results.internal/api/internal/outside-payer-stats?include=calls');
+  const calls = (await stats.json()).calls;
+  assert.equal(calls.filter((entry) => entry.referral_tag === 'mcp-funded-jobs-tool').length, 1);
+});
+
 test('weekly funded jobs diff is free, uses the archived W51 baseline and keeps unknown deltas null', async () => {
   const { env, request } = fixture();
   const as_of = '2026-12-21T00:00:00.000Z';

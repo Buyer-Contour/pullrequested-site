@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import site from '../workers/site.mjs';
 import { JobBoardAuditStats } from '../workers/job-board-audit-mcp.mjs';
+import { fundedJobsExample } from '../workers/funded-jobs-sources.mjs';
 
 const origin = 'https://phantompipe.com';
 const funded = 'funded-jobs-weekly';
 const usdc = 'usdc-routes';
 const expected = {
-  [funded]: ['get_weekly_summary', 'list_boards', 'get_board_details', 'compare_weeks'],
-  [usdc]: ['get_route_summary', 'list_chains', 'check_chain'],
+  [funded]: ['get_weekly_summary', 'list_boards', 'get_board_details', 'compare_weeks', 'live_funded_jobs'],
+  [usdc]: ['get_route_summary', 'list_chains', 'check_chain', 'live_wallet_check'],
 };
 const paidRoutes = { [funded]: ['funded-jobs'], [usdc]: ['base-gas', 'wallet-check'] };
 const tags = { [funded]: 'mcp-funded-jobs-footer', [usdc]: 'mcp-usdc-routes-footer' };
@@ -16,9 +17,10 @@ const auth = { Authorization: 'Bearer test-only-token' };
 const rpc = (method, params) => ({ jsonrpc: '2.0', id: 1, method, params });
 const initialized = { jsonrpc: '2.0', method: 'notifications/initialized' };
 
-function harness() {
+function harness(paymentEnv = {}) {
   const stores = new Map();
   const env = {
+    ...paymentEnv,
     LEDGER_EXPORT_TOKEN: 'test-only-token',
     JOB_BOARD_AUDIT_STATS: {
       getByName(name) {
@@ -84,9 +86,15 @@ for (const [slug, names] of Object.entries(expected)) {
     const [pong, listing] = await batch.json();
     assert.deepEqual(pong.result, {});
     assert.deepEqual(listing.result.tools.map(({ name }) => name), names);
-    for (const { name, inputSchema, annotations } of listing.result.tools) {
+    for (const { name, inputSchema, annotations, description } of listing.result.tools) {
       assert.equal(inputSchema.additionalProperties, false);
-      assert.deepEqual(annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+      if (name.startsWith('live_')) {
+        assert.match(description, /USDC via Base x402 v2 or .* OUSD via Tempo MPP/);
+        assert.doesNotMatch(description, /stripe/i);
+        assert.equal(annotations.idempotentHint, false);
+      } else {
+        assert.deepEqual(annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+      }
       if (name === 'get_board_details') assert.deepEqual(inputSchema.required, ['board']);
       if (name === 'check_chain') assert.deepEqual(inputSchema.required, ['chain']);
     }
@@ -114,6 +122,61 @@ test('funded jobs serves all tools with dated comparisons and preserves unknowns
   for (const args of [{}, { board: '' }, { board: 'missing' }, { board: 'WURK', extra: 1 }]) {
     assert.equal((await call(funded, 'get_board_details', args)).isError, true);
   }
+});
+
+test('both new MCPs publish the actual two-rail challenge and exclude non-outside challenge traffic', async (t) => {
+  const { request, post, call } = harness({
+    MPP_NETWORK: 'tempo', MPP_PAY_TO: '0x0000000000000000000000000000000000000001',
+    MPP_SECRET_KEY: 'test-only secret with more than 32 bytes', BASE_SETTLER_PRIVATE_KEY: 'test-only',
+    PAYMENTS_STATE: { getByName: () => ({}) },
+    PAY_PER_CALL_STATE: { getByName: () => ({ fetch: async () => new Response(null, { status: 204 }) }) },
+    FUNDED_JOBS_SNAPSHOTS: { getByName: () => ({ fetch: async () => Response.json(fundedJobsExample) }) },
+    BASE_RPC_URL: 'https://base.example',
+    UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
+  });
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://base.example');
+    const { id, method } = JSON.parse(init.body);
+    const results = {
+      eth_chainId: '0x2105', eth_getBlockByNumber: { number: '0x42', timestamp: '0x6955b900' },
+      eth_getCode: '0x', eth_getTransactionCount: '0x1', eth_getBalance: '0x0', eth_call: '0x' + '0'.repeat(64),
+    };
+    return Response.json({ jsonrpc: '2.0', id, result: results[method] });
+  });
+  const outside = { 'CF-Connecting-IP': '192.0.2.1', 'User-Agent': 'MCP client' };
+  for (const [slug, name, args, amount, route, tag] of [
+    [funded, 'live_funded_jobs', {}, '6000', 'funded-jobs', 'mcp-funded-jobs-tool'],
+    [usdc, 'live_wallet_check', { address: '0x0000000000000000000000000000000000000001' }, '1500', 'wallet-check', 'mcp-usdc-routes-tool'],
+  ]) {
+    for (const headers of [outside, { ...outside, 'User-Agent': 'Googlebot' }, { ...outside, 'X-Internal-Smoke': '1' }]) {
+      const { data, isError } = await call(slug, name, args, headers);
+      assert.equal(isError, true);
+      assert.equal(data.status, 402);
+      assert.equal(data.x402Version, 2);
+      assert.equal(data.accepts[0].amount, amount);
+      assert.equal(data.accepts[0].network, 'eip155:8453');
+      assert.match(data.payment_headers['WWW-Authenticate'], /^Payment /);
+      assert.ok(data.payment_headers['Payment-Required']);
+      assert.deepEqual(data.payment_retry.arguments, args);
+      const url = new URL(data.payment_retry.http_url);
+      assert.equal(url.pathname, '/api/mpp/' + route);
+      assert.equal(url.searchParams.get('r'), tag);
+      assert.equal(url.searchParams.get('address'), args.address ?? null);
+      assert.equal(data.payment_options.prepaid, undefined);
+    }
+    const blocked = await post(slug, [rpc('tools/call', { name, arguments: args })], {
+      ...outside, 'Payment-Signature': 'not-a-proof', 'MCP-Protocol-Version': '2025-03-26',
+    });
+    assert.match((await blocked.json())[0].result.structuredContent.error, /single tool call/);
+    const stats = await (await request('/api/internal/' + slug + '-mcp-stats', { headers: auth })).json();
+    assert.equal(stats.paid_tool_challenges, 1);
+    assert.equal(stats.distinct_outside_paid_tool_challengers, 1);
+    assert.equal(stats.paid_tool_payments, 0);
+    assert.equal(stats.distinct_outside_paid_tool_payers, 0);
+    assert.deepEqual(stats.excluded, { internal: 1, crawler: 1, missing_ip: 0 });
+  }
+  assert.equal((await call(usdc, 'live_wallet_check', {})).isError, true);
+  assert.equal((await call(usdc, 'live_wallet_check', { address: 'invalid' })).data.status, 400);
 });
 
 test('USDC routes serves documented coverage, filters, bounds, sources and errors', async () => {

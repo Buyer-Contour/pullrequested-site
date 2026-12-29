@@ -625,7 +625,7 @@ curl -i "$POLL_URL" -H "Authorization: Bearer $WATCH_TOKEN"</code></pre>
 
       <section class="notes-section notes-prose" aria-labelledby="job-board-audit-mcp">
         <h2 id="job-board-audit-mcp">Free job-board audit MCP.</h2>
-        <p>Connect to <a href="https://phantompipe.com/mcp/job-board-audit">https://phantompipe.com/mcp/job-board-audit</a> with Streamable HTTP. This separate server is read-only and needs no authentication, payment, or session ID. A JSON GET describes the endpoint; use JSON-RPC POST for <code>initialize</code>, <code>notifications/initialized</code>, <code>tools/list</code>, and <code>tools/call</code>.</p>
+        <p>Connect to <a href="https://phantompipe.com/mcp/job-board-audit">https://phantompipe.com/mcp/job-board-audit</a> with Streamable HTTP. The audit tools are read-only and require no authentication, payment, or session ID. A JSON GET describes the endpoint; use JSON-RPC POST for <code>initialize</code>, <code>notifications/initialized</code>, <code>tools/list</code>, and <code>tools/call</code>.</p>
         <ul>
           <li><code>get_audit_summary</code> separates listing-reported funding, verified worker escrow, and settled worker payments. Unknown is not zero.</li>
           <li><code>list_boards</code> lists the tracked boards and snapshot totals.</li>
@@ -637,16 +637,22 @@ curl -i "$POLL_URL" -H "Authorization: Bearer $WATCH_TOKEN"</code></pre>
 
       <section class="notes-section notes-prose" aria-labelledby="funded-jobs-weekly-mcp">
         <h2 id="funded-jobs-weekly-mcp">Free Funded Jobs Weekly MCP.</h2>
-        <p>Connect to <a href="https://phantompipe.com/mcp/funded-jobs-weekly">/mcp/funded-jobs-weekly</a> over Streamable HTTP. No authentication, payment, or session ID is needed. The server is read-only.</p>
+        <p>Connect to <a href="https://phantompipe.com/mcp/funded-jobs-weekly">/mcp/funded-jobs-weekly</a> over Streamable HTTP. The weekly snapshot tools are read-only and need no authentication, payment, or session ID.</p>
         <p>Use <code>get_weekly_summary</code> for totals, <code>list_boards</code> for all nine boards, <code>get_board_details</code> with a board name, or <code>compare_weeks</code> for the full diff. Snapshot counts are from 2026-W51; the bundled diff compares 2026-W52 to W53. Unknown funding is not counted as unfunded.</p>
         <p>Tool results link to the <a href="/api/mpp/funded-jobs?r=mcp-funded-jobs-footer">paid latest counts</a> and <a href="/quote/?v=mcp-funded-jobs-footer">custom research</a> via Tempo MPP or Base USDC.</p>
       </section>
 
       <section class="notes-section notes-prose" aria-labelledby="usdc-routes-mcp">
         <h2 id="usdc-routes-mcp">Free USDC Routes MCP.</h2>
-        <p>Connect to <a href="https://phantompipe.com/mcp/usdc-routes">/mcp/usdc-routes</a> over Streamable HTTP. This read-only server needs no authentication, payment, or session ID.</p>
+        <p>Connect to <a href="https://phantompipe.com/mcp/usdc-routes">/mcp/usdc-routes</a> over Streamable HTTP. The compatibility tools are read-only and need no authentication, payment, or session ID.</p>
         <p><code>get_route_summary</code> summarizes coverage. Use <code>list_chains</code> to filter by <code>cdp</code>, <code>circle</code>, or <code>both</code>, or call <code>check_chain</code> with a chain name or CAIP-2 ID for schemes and source links. The 14-chain documentation snapshot was checked Nov 26, 2026; it does not test live compatibility.</p>
         <p>Tool results link to paid <a href="/api/mpp/base-gas?r=mcp-usdc-routes-footer">Base gas</a> and <a href="/api/mpp/wallet-check?r=mcp-usdc-routes-footer">wallet checks</a>, or <a href="/quote/?v=mcp-usdc-routes-footer">custom research</a>, via Tempo MPP or Base USDC.</p>
+      </section>
+
+      <section class="notes-section notes-prose" aria-labelledby="paid-data-mcp-tools">
+        <h2 id="paid-data-mcp-tools">Optional paid live data tools.</h2>
+        <p>Both job-board servers offer <code>live_funded_jobs</code> (0.006 per call). USDC Routes offers <code>live_wallet_check</code> with a Base <code>address</code> (0.0015 per call). The free snapshot tools do not change.</p>
+        <p>Call the paid tool without credentials first. The JSON-RPC response has <code>isError: true</code> and an HTTP 402 challenge in <code>structuredContent</code>. Sign the Base USDC x402 v2 offer from <code>accepts</code> or the Tempo MPP challenge from <code>payment_headers</code>, then repeat the same tool and arguments in a single POST with <code>Payment-Signature</code> or <code>Authorization: Payment …</code>, not both. The successful response includes the result and receipt in <code>payment_headers</code>.</p>
       </section>
 
       <section class="notes-section notes-prose" aria-labelledby="mcp">
