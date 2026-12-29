@@ -32,7 +32,7 @@ export function saveWalletCheckReport(storage, result, time = Date.now()) {
     const keepPrevious = previous && (previous.block_number > block_number || previous.last_checked_at > last_checked_at);
     let history = previous?.snapshots ?? [];
     let latest = keepPrevious ? previous : snapshot;
-    if (previous && !previous.snapshots && (previous.snapshot_id || keepPrevious)) {
+    if (previous && !previous.snapshots) {
       const prior = { ...previous, snapshot_id: previous.snapshot_id ?? crypto.randomUUID() };
       const priorKey = snapshotKey(id, prior.snapshot_id);
       if (!kv.get(priorKey)) kv.put(priorKey, prior);

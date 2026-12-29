@@ -5147,6 +5147,36 @@ test('wallet report assigns a snapshot ID to a legacy latest report it keeps', a
   assert.equal(db.kv.get('wallet-check:snapshot:' + id + ':' + snapshot_id).block_number, 66);
 });
 
+test('wallet report archives a legacy report when a newer paid check replaces it', async (t) => {
+  const { request, env, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const { kv } = dbs.get('company-payment-ledger');
+  const account = 'prepaid:account:' + buyer_id;
+  kv.put(account, { ...kv.get(account), balanceUnits: '5000' });
+  const id = crypto.randomUUID();
+  const reportPath = '/r/wallet-check/' + id;
+  const { snapshot_date, data_source, amount_usd, report_url, ...wallet } = walletCheckDiscovery.outputExample;
+  const legacy = { ...wallet, block_number: 65, last_checked_at: '2026-01-01T12:04:00.000Z' };
+  kv.put('wallet-check:report-address:' + walletCheckExample.toLowerCase(), id);
+  kv.put('wallet-check:report:' + id, legacy);
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.equal(new URL(input).origin, env.BASE_RPC_URL);
+    return walletRpc(init);
+  });
+  const paid = await request(walletCheckPath + '?address=' + walletCheckExample, { headers: { Authorization: 'Bearer ' + key } });
+  assert.equal(paid.status, 200);
+  assert.equal(new URL((await paid.json()).report_url).pathname, reportPath);
+  const latest = await (await request(reportPath)).json();
+  assert.equal(latest.block_number, 66);
+  assert.deepEqual(latest.snapshots.map(({ block_number }) => block_number), [66, 65]);
+  const { snapshot_id } = latest.snapshots[1];
+  assert.match(snapshot_id, /^[0-9a-f-]{36}$/);
+  assert.notEqual(snapshot_id, latest.snapshot_id);
+  const archived = await request(reportPath + '?snapshot=' + snapshot_id);
+  assert.equal(archived.status, 200);
+  assert.deepEqual(await archived.json(), { ...legacy, snapshot_id });
+});
+
 test('wallet checks debit a funded prepaid key only once for the normalized address and UTC date', async (t) => {
   const { env, request, dbs } = fixture();
   const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
