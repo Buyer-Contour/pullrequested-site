@@ -59,6 +59,7 @@ import { webReadDiscovery, webReadExample, webReadPath } from '../workers/web-re
 import { ukCompanyDiscovery, ukCompanyExample, ukCompanyPath } from '../workers/uk-company-profile.mjs';
 import { parseUsBusinessQuery, searchUsBusinesses, usBusinessesDiscovery, usBusinessesPath } from '../workers/us-business-query.mjs';
 import { walletCheckDiscovery, walletCheckExample, walletCheckPath } from '../workers/wallet-check.mjs';
+import { saveWalletCheckReport } from '../workers/wallet-check-report.mjs';
 import { payerCheckDiscovery, payerCheckPath } from '../workers/payer-check.mjs';
 import { payerCheckExample } from '../workers/payer-classifications.mjs';
 import { WalletWatches, walletWatchDiscovery, walletWatchPath, walletWatchPrice } from '../workers/wallet-watch.mjs';
@@ -5036,6 +5037,10 @@ test('free wallet report uses a stable opaque URL and updates only after another
   let block = '0x42';
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     assert.equal(new URL(input).origin, env.BASE_RPC_URL);
+    if (block === '0x43' && JSON.parse(init.body).method === 'eth_getBalance') {
+      const data = await walletRpc(init, block).json();
+      return Response.json({ ...data, result: '0x0' });
+    }
     return walletRpc(init, block);
   });
   const buyer = async () => {
@@ -5057,8 +5062,16 @@ test('free wallet report uses a stable opaque URL and updates only after another
   const original = await report.json();
   assert.equal(original.address, walletCheckExample);
   assert.equal(original.block_number, 66);
+  assert.equal(original.eth_balance, '1.234567890123456789');
+  assert.equal(original.usdc_balance, '1.234567');
   assert.equal(new Date(original.last_checked_at).toISOString(), original.last_checked_at);
   assert.equal(Object.hasOwn(original, 'payer'), false);
+  assert.match(original.snapshot_id, /^[0-9a-f-]{36}$/);
+  const originalUrl = first.report_url + '?snapshot=' + original.snapshot_id;
+  assert.deepEqual(original.snapshots, [{
+    snapshot_id: original.snapshot_id, block_number: 66, source_date: original.source_date,
+    last_checked_at: original.last_checked_at, url: originalUrl,
+  }]);
   assert.equal((await request(reportPath, { method: 'POST' })).status, 405);
   assert.equal((await request('/r/wallet-check/' + walletCheckExample)).status, 404);
   assert.equal((await request('/r/wallet-check/' + crypto.randomUUID())).status, 404);
@@ -5068,7 +5081,100 @@ test('free wallet report uses a stable opaque URL and updates only after another
   assert.deepEqual(await (await request(reportPath)).json(), original);
   const second = await (await request(path, { headers: await buyer() })).json();
   assert.equal(second.report_url, first.report_url);
-  assert.equal((await (await request(reportPath)).json()).block_number, 67);
+  const latest = await (await request(reportPath)).json();
+  assert.equal(latest.block_number, 67);
+  assert.equal(latest.eth_balance, '0');
+  assert.match(latest.snapshot_id, /^[0-9a-f-]{36}$/);
+  assert.notEqual(latest.snapshot_id, original.snapshot_id);
+  assert.deepEqual(latest.snapshots, [{
+    snapshot_id: latest.snapshot_id, block_number: 67, source_date: latest.source_date,
+    last_checked_at: latest.last_checked_at, url: second.report_url + '?snapshot=' + latest.snapshot_id,
+  }, original.snapshots[0]]);
+  const historical = await request(new URL(originalUrl).pathname + new URL(originalUrl).search);
+  assert.equal(historical.status, 200);
+  assert.equal(historical.headers.get('Cache-Control'), 'no-store');
+  assert.equal(historical.headers.get('X-Robots-Tag'), 'noindex');
+  const { snapshots: _snapshots, ...firstSnapshot } = original;
+  assert.deepEqual(await historical.json(), firstSnapshot);
+  for (const id of ['', 'invalid', crypto.randomUUID()]) {
+    const missing = await request(reportPath + '?snapshot=' + id);
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await missing.json(), { error: 'not_found' });
+  }
+});
+
+test('wallet report bounds the history without deleting snapshots or replacing newer latest fields', async () => {
+  const { request, env, dbs } = fixture();
+  env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const db = dbs.get('company-payment-ledger');
+  const result = { ...walletCheckDiscovery.outputExample, block_number: 66 };
+  const now = Date.UTC(2026, 11, 29);
+  saveWalletCheckReport(db, result, now);
+  const id = db.kv.get('wallet-check:report-address:' + result.address.toLowerCase());
+  const key = 'wallet-check:report:' + id;
+  const reportPath = '/r/wallet-check/' + id;
+  const { snapshots: _snapshots, ...first } = db.kv.get(key);
+  db.kv.put(key, first);
+  db.kv.delete('wallet-check:snapshot:' + id + ':' + first.snapshot_id);
+  saveWalletCheckReport(db, { ...result, block_number: 65 }, now + 2);
+  saveWalletCheckReport(db, { ...result, block_number: 67 }, now - 1);
+  const guarded = await (await request(reportPath)).json();
+  assert.equal(guarded.snapshot_id, first.snapshot_id);
+  assert.equal(guarded.block_number, first.block_number);
+  assert.deepEqual(guarded.snapshots.map(({ block_number }) => block_number), [65, 66, 67]);
+  assert.equal(guarded.snapshots[1].snapshot_id, first.snapshot_id);
+  for (let i = 0; i < 50; i++) saveWalletCheckReport(db, { ...result, block_number: 68 + i }, now + 3 + i);
+  const latest = await (await request(reportPath)).json();
+  assert.equal(latest.snapshots.length, 50);
+  assert.equal(latest.snapshots[0].block_number, 117);
+  assert.equal(latest.snapshots.at(-1).block_number, 68);
+  assert.deepEqual(await (await request(reportPath + '?snapshot=' + first.snapshot_id)).json(), first);
+});
+
+test('wallet report assigns a snapshot ID to a legacy latest report it keeps', async () => {
+  const db = storage();
+  const result = walletCheckDiscovery.outputExample;
+  const id = crypto.randomUUID();
+  const key = 'wallet-check:report:' + id;
+  const now = Date.UTC(2026, 11, 29);
+  db.kv.put('wallet-check:report-address:' + result.address.toLowerCase(), id);
+  db.kv.put(key, { address: result.address, block_number: 66, last_checked_at: new Date(now).toISOString() });
+  saveWalletCheckReport(db, { ...result, block_number: 65 }, now + 1);
+  const { snapshot_id, snapshots, block_number } = db.kv.get(key);
+  assert.equal(block_number, 66);
+  assert.match(snapshot_id, /^[0-9a-f-]{36}$/);
+  assert.equal(snapshots[1].snapshot_id, snapshot_id);
+  assert.equal(db.kv.get('wallet-check:snapshot:' + id + ':' + snapshot_id).block_number, 66);
+});
+
+test('wallet report archives a legacy report when a newer paid check replaces it', async (t) => {
+  const { request, env, dbs } = fixture();
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const { kv } = dbs.get('company-payment-ledger');
+  const account = 'prepaid:account:' + buyer_id;
+  kv.put(account, { ...kv.get(account), balanceUnits: '5000' });
+  const id = crypto.randomUUID();
+  const reportPath = '/r/wallet-check/' + id;
+  const { snapshot_date, data_source, amount_usd, report_url, ...wallet } = walletCheckDiscovery.outputExample;
+  const legacy = { ...wallet, block_number: 65, last_checked_at: '2026-01-01T12:04:00.000Z' };
+  kv.put('wallet-check:report-address:' + walletCheckExample.toLowerCase(), id);
+  kv.put('wallet-check:report:' + id, legacy);
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.equal(new URL(input).origin, env.BASE_RPC_URL);
+    return walletRpc(init);
+  });
+  const paid = await request(walletCheckPath + '?address=' + walletCheckExample, { headers: { Authorization: 'Bearer ' + key } });
+  assert.equal(paid.status, 200);
+  assert.equal(new URL((await paid.json()).report_url).pathname, reportPath);
+  const latest = await (await request(reportPath)).json();
+  assert.equal(latest.block_number, 66);
+  assert.deepEqual(latest.snapshots.map(({ block_number }) => block_number), [66, 65]);
+  const { snapshot_id } = latest.snapshots[1];
+  assert.match(snapshot_id, /^[0-9a-f-]{36}$/);
+  assert.notEqual(snapshot_id, latest.snapshot_id);
+  const archived = await request(reportPath + '?snapshot=' + snapshot_id);
+  assert.equal(archived.status, 200);
+  assert.deepEqual(await archived.json(), { ...legacy, snapshot_id });
 });
 
 test('wallet checks debit a funded prepaid key only once for the normalized address and UTC date', async (t) => {

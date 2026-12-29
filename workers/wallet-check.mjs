@@ -49,7 +49,10 @@ export const walletCheckDiscovery = {
   queryParams: { address: walletCheckExample },
   querySchema: inputSchema,
   outputSchema: { type: 'object', required: Object.keys(properties), properties: { ...properties, next: nextLinksSchema,
-    report_url: { type: 'string', format: 'uri', description: 'Free link to the latest saved paid check for this address.' } } },
+    report_url: { type: 'string', format: 'uri',
+      description: 'Free stable report link for this address. The report returns the latest saved check and its snapshot_id, ' +
+        'plus a snapshots list of up to 50 recorded purchases (newest first) with block numbers, timestamps, and links. ' +
+        'Append ?snapshot=<snapshot_id> to read that immutable snapshot. Anyone with the report link can read its snapshot history.' } } },
   outputExample: {
     gaps, address: walletCheckExample, chain: baseNetwork, is_contract: true, nonce: 1,
     eth_balance: '0', usdc_balance: '0', erc8004_registered: false, block_number: 39_000_000,
