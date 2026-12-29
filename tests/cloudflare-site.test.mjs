@@ -300,7 +300,7 @@ test('free x402 checker uses the site router for its own bare GET and never forw
   assert.deepEqual(paths, ['/platform/v2/x402/discovery/merchant']);
 });
 
-test('free x402 checker buckets same-site US filings probes by visitor IP', async () => {
+test('free x402 checker buckets same-site US filings probes by visitor IP without burning lookup limits', async () => {
   const keys = [];
   const visitorIps = ['192.0.2.1', '192.0.2.2'];
   for (const ip of visitorIps) {
@@ -310,14 +310,19 @@ test('free x402 checker buckets same-site US filings probes by visitor IP', asyn
       body: JSON.stringify({ url: origin + '/api/mpp/us-new-businesses' }),
     }), {
       ...env,
+      MPP_NETWORK: 'tempo',
+      MPP_PAY_TO: '0x' + '1'.repeat(40),
+      MPP_SECRET_KEY: 'test-only configuration for payment challenges',
+      BASE_SETTLER_PRIVATE_KEY: 'test-only',
+      PAY_PER_CALL_STATE: { getByName: () => ({ fetch: async () => new Response(null, { status: 204 }) }) },
       UK_COMPANY_LOOKUPS: { limit: ({ key }) => {
         keys.push(key);
         return { success: key.startsWith('x402-check:') };
       } },
     });
-    assert.equal((await response.json()).bare_path.http_status, 429);
+    assert.equal((await response.json()).bare_path.http_status, 402);
   }
-  assert.deepEqual(keys, visitorIps.flatMap((ip) => ['x402-check:' + ip, 'us:' + ip]));
+  assert.deepEqual(keys, visitorIps.map((ip) => 'x402-check:' + ip));
 });
 
 test('free x402 checker assumes HTTPS for hostnames with or without an exact path', async (t) => {

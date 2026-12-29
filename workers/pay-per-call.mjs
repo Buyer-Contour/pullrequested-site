@@ -468,7 +468,9 @@ async function charge(request, env, {
         if (blocked) return blocked;
         result = await suppliedResult(Date.now());
         if (result instanceof Response) return result;
-        return await settle(env, { ...terms, ...attribution, amount, result: withFilter(result, filter), proof, filter, authorization,
+        result = withFilter(result, filter);
+        if (typeof free === 'function' ? free(result) : !!free) return json(result);
+        return await settle(env, { ...terms, ...attribution, amount, result, proof, filter, authorization,
           url: request.url, deferredLookup: true });
       }
       result = withFilter(savedResult, filter);
@@ -576,7 +578,7 @@ async function charge(request, env, {
       result = quoted.result;
       sourceAt = result.source_retrieved_at ?? null;
     }
-    const isFree = freeResult(result);
+    const isFree = !deferred && !discoveryOnly && freeResult(result);
     if (probe && !discoveryOnly) probe.result = result;
     if (freeSample) return json(result);
     if (isFree && !bearer && (!baseProof || free === true)) return json(result);

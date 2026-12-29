@@ -1,5 +1,5 @@
 import { nextLinksSchema } from './next-routes.mjs';
-import { chargeForResult, failure, logRouteHealthFailure } from './pay-per-call.mjs';
+import { chargeForResult, failure, isRouteHealthProbe, logRouteHealthFailure } from './pay-per-call.mjs';
 
 export const fxRatePath = '/api/mpp/fx-rate';
 export const fxRateDocs = 'https://phantompipe.com/docs/#fx-rate';
@@ -301,10 +301,6 @@ export async function handleFxRate(request, env) {
   catch (error) { return fail(error.message, 400); }
   const result = async () => {
     try {
-      const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-      if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'fx-rate:' + ip })).success) {
-        return fail('fx_rate_rate_limited', 429, { 'Retry-After': '60' });
-      }
       return query ? await readRate(query, today) : await readLatestRates(today);
     } catch (error) {
       logRouteHealthFailure(request, query ? 'fx-rate:conversion' : 'fx-rate:latest', error);
@@ -314,5 +310,14 @@ export async function handleFxRate(request, env) {
   };
   return chargeForResult(request, env, { ...terms, scope: fxRatePath + ':' + new URLSearchParams(query),
     ...(query ? {} : { discovery: fxLatestDiscovery, exposeInputSchema: true }),
+    deferLookup: true,
+    checkLookup: async () => {
+      if (!(request.headers.has('Authorization') || request.headers.has('Payment-Signature') ||
+          request.headers.has('X-Payment')) || isRouteHealthProbe(request)) return;
+      const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+      if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'fx-rate:' + ip })).success) {
+        return fail('fx_rate_rate_limited', 429, { 'Retry-After': '60' });
+      }
+    },
     result, free: false, recoverX402: true, replaySnapshot: today });
 }
