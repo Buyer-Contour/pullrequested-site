@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import site from '../workers/site.mjs';
 import { JobBoardAuditStats } from '../workers/job-board-audit-mcp.mjs';
 import { fundedJobsExample } from '../workers/funded-jobs-sources.mjs';
+import { callPaidDataTool, walletCheckPaidTool } from '../workers/paid-data-mcp.mjs';
 
 const origin = 'https://phantompipe.com';
 const funded = 'funded-jobs-weekly';
@@ -177,6 +178,30 @@ test('both new MCPs publish the actual two-rail challenge and exclude non-outsid
   }
   assert.equal((await call(usdc, 'live_wallet_check', {})).isError, true);
   assert.equal((await call(usdc, 'live_wallet_check', { address: 'invalid' })).data.status, 400);
+});
+
+test('paid wallet check MCP accepts and forwards client request ID headers', async () => {
+  const { request } = harness();
+  const headers = { 'X-Request-Id': 'wallet-request', 'Idempotency-Key': 'wallet-idempotency' };
+  const preflight = await request('/mcp/' + usdc, { method: 'OPTIONS', headers: {
+    Origin: 'https://buyer.example', 'Access-Control-Request-Method': 'POST',
+    'Access-Control-Request-Headers': 'content-type,payment-signature,x-request-id,idempotency-key',
+  } });
+  assert.equal(preflight.status, 204);
+  const allowed = preflight.headers.get('Access-Control-Allow-Headers').toLowerCase().split(', ');
+  for (const name of Object.keys(headers)) assert.ok(allowed.includes(name.toLowerCase()), name);
+  const incoming = new Request(origin + '/mcp/' + usdc, { method: 'POST', headers: {
+    ...headers, 'Payment-Signature': 'test-only-proof',
+  } });
+  const spec = { ...walletCheckPaidTool, handle: async (paidRequest) => {
+    for (const [name, value] of Object.entries(headers)) assert.equal(paidRequest.headers.get(name), value);
+    assert.equal(paidRequest.headers.get('Payment-Signature'), 'test-only-proof');
+    return Response.json({ block_number: 66 }, { headers: { 'Payment-Response': 'test-only-receipt' } });
+  } };
+  const args = { address: '0x0000000000000000000000000000000000000001' };
+  const result = await callPaidDataTool(spec, args, incoming, {}, false);
+  assert.equal(result.event, 'paid_tool_payments');
+  assert.equal(result.data.block_number, 66);
 });
 
 test('USDC routes serves documented coverage, filters, bounds, sources and errors', async () => {

@@ -33,7 +33,7 @@ export async function callPaidDataTool(spec, args, request, env, batched) {
   const url = new URL(spec.path, 'https://phantompipe.com');
   for (const [key, value] of Object.entries(args)) url.searchParams.set(key, value);
   const headers = new Headers({ Accept: 'application/json' });
-  for (const name of ['CF-Connecting-IP', ...proofHeaders]) {
+  for (const name of ['CF-Connecting-IP', 'X-Request-Id', 'Idempotency-Key', ...proofHeaders]) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }

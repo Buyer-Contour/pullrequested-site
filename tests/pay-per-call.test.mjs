@@ -5063,6 +5063,7 @@ test('free wallet report uses a stable opaque URL and updates only after another
   const report = await request(reportPath);
   assert.equal(report.status, 200);
   assert.equal(report.headers.get('X-Robots-Tag'), 'noindex');
+  assert.equal(report.headers.get('Access-Control-Allow-Origin'), '*');
   const original = await report.json();
   assert.equal(original.address, walletCheckExample);
   assert.equal(original.block_number, 66);
@@ -5098,11 +5099,13 @@ test('free wallet report uses a stable opaque URL and updates only after another
   assert.equal(historical.status, 200);
   assert.equal(historical.headers.get('Cache-Control'), 'no-store');
   assert.equal(historical.headers.get('X-Robots-Tag'), 'noindex');
+  assert.equal(historical.headers.get('Access-Control-Allow-Origin'), '*');
   const { snapshots: _snapshots, ...firstSnapshot } = original;
   assert.deepEqual(await historical.json(), firstSnapshot);
   for (const [kind, value] of [['ref', firstReceipt], ['request_id', ' ' + firstRequestId + ' ']]) {
     const recovered = await request(reportPath + '?' + new URLSearchParams({ [kind]: value }));
     assert.equal(recovered.status, 200);
+    assert.equal(recovered.headers.get('Access-Control-Allow-Origin'), '*');
     assert.deepEqual(await recovered.json(), firstSnapshot);
   }
   for (const payload of [first, original, second, latest, latest.snapshots, firstSnapshot]) {

@@ -42,7 +42,7 @@ const customResearch = {
 const headers = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, MCP-Protocol-Version, X-Phantompipe-Internal, X-Internal-Smoke, Authorization, Payment-Signature, X-Payment',
+  'Access-Control-Allow-Headers': 'Content-Type, MCP-Protocol-Version, X-Phantompipe-Internal, X-Internal-Smoke, Authorization, Payment-Signature, X-Payment, X-Request-Id, Idempotency-Key',
   'Cache-Control': 'no-store',
 };
 const json = (value, status = 200) => Response.json(value, { status, headers });

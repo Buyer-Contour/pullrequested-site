@@ -8,7 +8,7 @@ const addressKey = (address) => 'wallet-check:report-address:' + address.toLower
 const reportKey = (id) => 'wallet-check:report:' + id;
 const snapshotKey = (id, snapshotId) => 'wallet-check:snapshot:' + id + ':' + snapshotId;
 const refKey = (id, kind, value) => 'wallet-check:ref:' + id + ':' + kind + ':' + value;
-const headers = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' };
+const headers = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Access-Control-Allow-Origin': '*' };
 const ledger = (env) => env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName);
 
 function snapshotEntry(id, { snapshot_id, block_number, source_date, last_checked_at }) {
