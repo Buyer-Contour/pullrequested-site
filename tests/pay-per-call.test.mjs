@@ -5052,13 +5052,18 @@ test('free wallet report uses a stable opaque URL and updates only after another
   };
   assert.equal((await request(path)).status, 402);
   const firstBuyer = await buyer();
-  const first = await (await request(path, { headers: firstBuyer })).json();
+  const firstRequestId = 'wallet-check-Lost-Response';
+  const paid = await request(path, { headers: { ...firstBuyer, 'X-Request-Id': firstRequestId, 'Idempotency-Key': 'ignored-id' } });
+  const firstReceipt = paid.headers.get('Prepaid-Receipt');
+  assert.ok(firstReceipt);
+  const first = await paid.json();
   const reportPath = new URL(first.report_url).pathname;
   assert.match(reportPath, /^\/r\/wallet-check\/[0-9a-f-]{36}$/);
   assert.equal(first.next.find(({ route }) => route === 'wallet-check-report').price, '0');
   const report = await request(reportPath);
   assert.equal(report.status, 200);
   assert.equal(report.headers.get('X-Robots-Tag'), 'noindex');
+  assert.equal(report.headers.get('Access-Control-Allow-Origin'), '*');
   const original = await report.json();
   assert.equal(original.address, walletCheckExample);
   assert.equal(original.block_number, 66);
@@ -5094,13 +5099,88 @@ test('free wallet report uses a stable opaque URL and updates only after another
   assert.equal(historical.status, 200);
   assert.equal(historical.headers.get('Cache-Control'), 'no-store');
   assert.equal(historical.headers.get('X-Robots-Tag'), 'noindex');
+  assert.equal(historical.headers.get('Access-Control-Allow-Origin'), '*');
   const { snapshots: _snapshots, ...firstSnapshot } = original;
   assert.deepEqual(await historical.json(), firstSnapshot);
+  for (const [kind, value] of [['ref', firstReceipt], ['request_id', ' ' + firstRequestId + ' ']]) {
+    const recovered = await request(reportPath + '?' + new URLSearchParams({ [kind]: value }));
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.deepEqual(await recovered.json(), firstSnapshot);
+  }
+  for (const payload of [first, original, second, latest, latest.snapshots, firstSnapshot]) {
+    for (const privateRef of [firstReceipt, firstRequestId]) {
+      assert.equal(JSON.stringify(payload).includes(privateRef), false);
+    }
+  }
+  for (const kind of ['ref', 'request_id']) {
+    for (const value of ['', 'unknown', 'ignored-id', 'invalid value', 'x'.repeat(129), 'é']) {
+      const missing = await request(reportPath + '?' + new URLSearchParams({ [kind]: value }));
+      assert.equal(missing.status, 404);
+      assert.deepEqual(await missing.json(), { error: 'not_found' });
+    }
+  }
   for (const id of ['', 'invalid', crypto.randomUUID()]) {
     const missing = await request(reportPath + '?snapshot=' + id);
     assert.equal(missing.status, 404);
     assert.deepEqual(await missing.json(), { error: 'not_found' });
   }
+});
+
+test('concurrent paid wallet checks at the same block and time recover distinct snapshots by both references', async (t) => {
+  const now = Date.UTC(2026, 11, 29);
+  t.mock.method(Date, 'now', () => now);
+  const refs = ['0x' + 'ab'.repeat(32), '0x' + 'cd'.repeat(32)];
+  const payers = ['2', '3'].map((digit) => privateKeyToAccount('0x' + digit.repeat(64)));
+  const { env, request } = fixture({
+    authorizationUsed: async () => false, canPay: async () => true,
+    prepare: async ({ payer }) => ({
+      serializedTransaction: '0x02', hash: refs[payers.findIndex((account) => account.address.toLowerCase() === payer)], fromBlock: '1',
+    }),
+    confirm: async ({ hash }) => ({ status: 'paid', hash }),
+  });
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.equal(new URL(input).origin, env.BASE_RPC_URL);
+    return walletRpc(init);
+  });
+  const path = walletCheckPath + '?address=' + walletCheckExample;
+  const preflight = await request(path, { method: 'OPTIONS', headers: {
+    Origin: 'https://buyer.example', 'Access-Control-Request-Method': 'GET',
+    'Access-Control-Request-Headers': 'payment-signature,x-request-id,idempotency-key',
+  } });
+  assert.equal(preflight.status, 204);
+  const allowed = preflight.headers.get('Access-Control-Allow-Headers').toLowerCase().split(', ');
+  for (const header of ['x-request-id', 'idempotency-key']) assert.ok(allowed.includes(header));
+  const quote = await request(path);
+  assert.equal(quote.status, 402);
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const ids = ['request-A', 'request-B'];
+  const payments = await Promise.all(payers.map(async (payer, index) => request(path, { headers: {
+    ...await signX402V2(payer, offer, 'a', '1500'),
+    [index === 0 ? 'X-Request-Id' : 'Idempotency-Key']: ids[index],
+  } })));
+  const reportPaths = await Promise.all(payments.map(async (payment) => {
+    assert.equal(payment.status, 200);
+    return new URL((await payment.json()).report_url).pathname;
+  }));
+  const [reportPath] = reportPaths;
+  assert.equal(reportPaths[1], reportPath);
+  const recovered = [];
+  for (const [index, id] of ids.entries()) {
+    const byRequest = await request(reportPath + '?' + new URLSearchParams({ request_id: id }));
+    const byRef = await request(reportPath + '?' + new URLSearchParams({ ref: ' ' + refs[index].toUpperCase() + ' ' }));
+    assert.equal(byRequest.status, 200);
+    assert.equal(byRef.status, 200);
+    const snapshot = await byRequest.json();
+    assert.deepEqual(await byRef.json(), snapshot);
+    assert.equal(snapshot.block_number, 66);
+    assert.equal(snapshot.last_checked_at, new Date(now).toISOString());
+    recovered.push(snapshot.snapshot_id);
+  }
+  assert.notEqual(recovered[0], recovered[1]);
+  const latest = await (await request(reportPath)).json();
+  assert.equal(latest.snapshots.length, 2);
+  assert.deepEqual(new Set(latest.snapshots.map(({ snapshot_id }) => snapshot_id)), new Set(recovered));
 });
 
 test('wallet report bounds the history without deleting snapshots or replacing newer latest fields', async () => {

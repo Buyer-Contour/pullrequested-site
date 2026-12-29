@@ -7,7 +7,8 @@ const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const addressKey = (address) => 'wallet-check:report-address:' + address.toLowerCase();
 const reportKey = (id) => 'wallet-check:report:' + id;
 const snapshotKey = (id, snapshotId) => 'wallet-check:snapshot:' + id + ':' + snapshotId;
-const headers = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' };
+const refKey = (id, kind, value) => 'wallet-check:ref:' + id + ':' + kind + ':' + value;
+const headers = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Access-Control-Allow-Origin': '*' };
 const ledger = (env) => env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName);
 
 function snapshotEntry(id, { snapshot_id, block_number, source_date, last_checked_at }) {
@@ -15,7 +16,14 @@ function snapshotEntry(id, { snapshot_id, block_number, source_date, last_checke
     url: 'https://phantompipe.com' + walletCheckReportPath + id + '?snapshot=' + snapshot_id };
 }
 
-export function saveWalletCheckReport(storage, result, time = Date.now()) {
+export function normalizeWalletCheckReference(value) {
+  if (typeof value !== 'string') return;
+  const normalized = value.trim();
+  if (!/^[\x21-\x7e]{1,128}$/.test(normalized)) return;
+  return /^0x[0-9a-f]+$/i.test(normalized) ? normalized.toLowerCase() : normalized;
+}
+
+export function saveWalletCheckReport(storage, result, time = Date.now(), refs = {}) {
   if (!addressPattern.test(result?.address ?? '')) return;
   const { address, chain, block_number, source_date, source_retrieved_at, is_contract, nonce,
     eth_balance, usdc_balance, erc8004_registered, basescan_url, gaps } = result;
@@ -43,6 +51,12 @@ export function saveWalletCheckReport(storage, result, time = Date.now()) {
       .sort((a, b) => b.last_checked_at.localeCompare(a.last_checked_at)).slice(0, 50);
     if (!previousId) kv.put(key, id);
     kv.put(snapshotKey(id, snapshot_id), snapshot);
+    for (const value of [refs.transaction, refs.receipt]) {
+      const normalized = normalizeWalletCheckReference(value);
+      if (normalized) kv.put(refKey(id, 'ref', normalized), snapshot_id);
+    }
+    const requestId = normalizeWalletCheckReference(refs.requestId);
+    if (requestId) kv.put(refKey(id, 'request_id', requestId), snapshot_id);
     kv.put(reportKey(id), { ...latest, snapshots });
   });
 }
@@ -59,6 +73,11 @@ export function walletCheckReportResponse(storage, url) {
     if (url.searchParams.has('snapshot')) {
       const snapshotId = url.searchParams.get('snapshot');
       if (idPattern.test(snapshotId)) report = storage.kv.get(snapshotKey(id, snapshotId));
+    } else if (url.searchParams.has('ref') || url.searchParams.has('request_id')) {
+      const kind = url.searchParams.has('ref') ? 'ref' : 'request_id';
+      const value = normalizeWalletCheckReference(url.searchParams.get(kind));
+      const snapshotId = value && storage.kv.get(refKey(id, kind, value));
+      if (snapshotId) report = storage.kv.get(snapshotKey(id, snapshotId));
     } else {
       report = storage.kv.get(reportKey(id));
     }
