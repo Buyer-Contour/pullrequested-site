@@ -1,4 +1,5 @@
 import { createReadOnlyDataMcp, dataToolSchema, readOnlyDataTool } from './job-board-audit-mcp.mjs';
+import { fundedJobsPaidTool, walletCheckPaidTool } from './paid-data-mcp.mjs';
 import weekly from './funded-jobs-2026-W51.json' with { type: 'json' };
 import weeklyDiff from '../public/project-log/funded-jobs-diff.json' with { type: 'json' };
 import usdcRoutes from './usdc-routes-data.json' with { type: 'json' };
@@ -48,6 +49,7 @@ export const fundedJobsWeeklyMcp = createReadOnlyDataMcp({
   docsUrl: site + '/docs/#funded-jobs-weekly-mcp',
   instructions: 'The archived snapshot and weekly diff cover different dates. Null funding counts are unknown, and confirmed counts can be lower bounds.',
   footer: footer('mcp-funded-jobs-footer', ['funded-jobs']),
+  paidTool: fundedJobsPaidTool('mcp-funded-jobs-tool'),
   tools: [
     ['get_weekly_summary', 'Summarize the nine-board snapshot and show dated weekly changes.', dataToolSchema()],
     ['list_boards', 'List all nine boards with archived listing and funding counts.', dataToolSchema()],
@@ -89,6 +91,7 @@ export const usdcRoutesMcp = createReadOnlyDataMcp({
   docsUrl: site + '/docs/#usdc-routes-mcp',
   instructions: routeSummary.notes,
   footer: footer('mcp-usdc-routes-footer', ['base-gas', 'wallet-check']),
+  paidTool: walletCheckPaidTool,
   tools: [
     ['get_route_summary', 'Count chains listed by Coinbase CDP and Circle at the verification date.', dataToolSchema()],
     ['list_chains', 'List mainnet chains, optionally filtering by facilitator.', dataToolSchema({

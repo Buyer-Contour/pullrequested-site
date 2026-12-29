@@ -6,7 +6,7 @@ import { nextLinksSchema } from './next-routes.mjs';
 import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
 import { chargeForResult, isRouteHealthProbe, ledgerTokenError } from './pay-per-call.mjs';
 import {
-  barPlayPath, retreatPlayPath, isOneCallPrismSource, prismFetchTripPath, prismJournalCounts, prismJournalEntries, prismMoodIntention, prismQueryReplyTag, prismQuerySource, prismReferralTags, prismStartStats, prismWelcome, recordPrismReplyTag, recordPrismTraffic, validPrismSource,
+  barPlayPath, retreatPlayPath, isOneCallPrismSource, prismFetchTripPath, prismJournalCounts, prismJournalEntries, prismMoodIntention, prismQueryReplyTag, prismQuerySource, prismQuietReply as quietReply, prismReferralTags, prismStartStats, prismWelcome, recordPrismReplyTag, recordPrismTraffic, validPrismSource,
 } from './prism-discovery.mjs';
 import { canRedeemPrismReturn, prismLensStats } from './prism-experiment.mjs';
 import { leavePrismPostcard, prismPostcardVisitor, takePrismPostcard } from './prism-postcards.mjs';
@@ -201,7 +201,6 @@ function isEmbeddedPrismTripRequest(request) {
 }
 const prismTextHeaders = { ...headers, 'Content-Type': 'text/plain; charset=utf-8',
   'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Referrer-Policy': 'no-referrer' };
-const quietReply = 'I stay quiet.';
 const openingTtl = 15 * 60_000;
 const openingPattern = /^[\w-]{1,4096}\.[\w-]{43}$/;
 const sceneDayMs = 86_400_000;

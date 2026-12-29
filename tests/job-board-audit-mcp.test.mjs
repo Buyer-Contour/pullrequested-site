@@ -5,16 +5,17 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import site from '../workers/site.mjs';
 import { boardSummaries, listings } from '../workers/job-board-audit-data.mjs';
 import { JobBoardAuditStats, jobBoardAuditMcpPath, jobBoardAuditStatsPath } from '../workers/job-board-audit-mcp.mjs';
+import { fundedJobsExample } from '../workers/funded-jobs-sources.mjs';
 
 const origin = 'https://phantompipe.com';
 const endpoint = origin + jobBoardAuditMcpPath;
 const statsEndpoint = origin + jobBoardAuditStatsPath;
 const boardNames = ['agenc', 'colony', 'taskmarket', 'agentboard'];
-const toolNames = ['get_audit_summary', 'list_boards', 'search_listings', 'get_board_methodology'];
+const toolNames = ['get_audit_summary', 'list_boards', 'search_listings', 'get_board_methodology', 'live_funded_jobs'];
 const auth = { Authorization: 'Bearer test-only-token' };
 const outside = { 'CF-Connecting-IP': '192.0.2.1', 'User-Agent': 'Audit integration/1.0' };
 
-function harness() {
+function harness(paymentEnv = {}) {
   const data = new Map();
   const clone = (value) => structuredClone(value);
   const kv = {
@@ -23,7 +24,7 @@ function harness() {
     list: ({ prefix }) => new Map([...data].filter(([key]) => key.startsWith(prefix))),
   };
   const stats = new JobBoardAuditStats({ storage: { kv } });
-  const env = { LEDGER_EXPORT_TOKEN: 'test-only-token', JOB_BOARD_AUDIT_STATS: {
+  const env = { ...paymentEnv, LEDGER_EXPORT_TOKEN: 'test-only-token', JOB_BOARD_AUDIT_STATS: {
     getByName: () => ({ fetch: (input, init) => stats.fetch(new Request(input, init)) }),
   } };
   return { data, request: (input, init) => site.fetch(new Request(input, init), env) };
@@ -120,13 +121,46 @@ test('the standard MCP client discovers four read-only tools and calls the audit
     assert.deepEqual(tools.map(({ name }) => name), toolNames);
     for (const tool of tools) {
       assert.equal(tool.inputSchema.additionalProperties, false);
-      assert.deepEqual(tool.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+      if (tool.name === 'live_funded_jobs') {
+        assert.match(tool.description, /0\.006 USDC via Base x402 v2 or 0\.006 OUSD via Tempo MPP/);
+        assert.doesNotMatch(tool.description, /stripe/i);
+        assert.equal(tool.annotations.readOnlyHint, false);
+      } else {
+        assert.deepEqual(tool.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+      }
     }
     const result = await client.callTool({ name: 'list_boards' });
     assert.deepEqual(result.structuredContent.boards.map(({ board }) => board), boardNames);
   } finally {
     await client.close();
   }
+});
+
+test('audit live funded jobs returns an attributable two-rail challenge; repeated calls count one caller', async () => {
+  const { request } = harness({
+    MPP_NETWORK: 'tempo', MPP_PAY_TO: '0x0000000000000000000000000000000000000001',
+    MPP_SECRET_KEY: 'test-only secret with more than 32 bytes', BASE_SETTLER_PRIVATE_KEY: 'test-only',
+    PAYMENTS_STATE: { getByName: () => ({}) },
+    PAY_PER_CALL_STATE: { getByName: () => ({ fetch: async () => new Response(null, { status: 204 }) }) },
+    FUNDED_JOBS_SNAPSHOTS: { getByName: () => ({ fetch: async () => Response.json(fundedJobsExample) }) },
+  });
+  for (const headers of [outside, outside, { ...outside, 'X-Phantompipe-Internal': '1' }]) {
+    const result = await call(request, 'live_funded_jobs', {}, { headers });
+    const data = result.structuredContent;
+    assert.equal(result.isError, true);
+    assert.equal(data.status, 402);
+    assert.equal(data.x402Version, 2);
+    assert.equal(data.accepts[0].network, 'eip155:8453');
+    assert.equal(data.accepts[0].amount, '6000');
+    assert.match(data.payment_headers['WWW-Authenticate'], /^Payment /);
+    assert.equal(data.payment_retry.http_url, origin + '/api/mpp/funded-jobs?r=mcp-job-board-audit-tool');
+    assert.equal(data.markets, undefined);
+  }
+  const stats = await (await request(statsEndpoint, { headers: auth })).json();
+  assert.equal(stats.paid_tool_challenges, 2);
+  assert.equal(stats.distinct_outside_paid_tool_challengers, 1);
+  assert.equal(stats.distinct_outside_tool_callers, 0);
+  assert.equal(stats.paid_tool_payments, 0);
 });
 
 test('audit summary and methodology keep reported funding, verified escrow and settlement separate', async () => {

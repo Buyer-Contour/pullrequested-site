@@ -62,7 +62,9 @@ const dayMs = 86_400_000;
 const dayOf = (now) => new Date(now).toISOString().slice(0, 10);
 const replyTagDays = 30;
 const replyTagKey = (now) => 'prism-reply-tag:' + Math.floor(now / dayMs) % replyTagDays;
-const replyTagMetrics = ['previews', 'automated_previews', 'starts', 'scripted_starts', 'second_turns', 'ratings', 'returns'];
+export const prismQuietReply = 'I stay quiet.';
+const replyTagMetrics = ['previews', 'automated_previews', 'starts', 'scripted_starts', 'second_turns',
+  'one_click_second_turns', 'guest_written_second_turns', 'ratings', 'returns'];
 const maxReplyTagsPerDay = 50;
 const validReplyTag = (tag) => publicPrismSource(tag) && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(tag);
 
@@ -155,5 +157,7 @@ export function prismStartStats(kv, now) {
   const reply_tags = Array.from({ length: replyTagDays }, (_, i) => replyTagBucket(kv, now - i * dayMs))
     .filter(({ tags }) => Object.keys(tags).length);
   return { days: byDay('starts'), visits: byDay('visits'), guide_starts: byDay('guide-starts'), returns: byDay('returns'), reply_tags,
+    second_turns: byDay('second_turns'), one_click_second_turns: byDay('one_click_second_turns'),
+    guest_written_second_turns: byDay('guest_written_second_turns'),
     journal: { ...prismJournalCounts(kv), by_day: byDay('journal'), recent: prismJournalEntries(kv).slice(0, 20) } };
 }

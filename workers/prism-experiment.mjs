@@ -8,18 +8,20 @@ const dayMs = 86_400_000;
 const tokenKey = (day, experience) => (experience === 'retreat' ? 'prism-lens:returns:' : 'prism-bar:returns:') + day % 8;
 const emptyMetrics = () => ({
   starts: 0, reached_integration: 0, strict_pass: 0, ratings: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }, returned_within_7_days: 0,
+  second_turns: 0, one_click_second_turns: 0, guest_written_second_turns: 0,
 });
 
 export function prismLensStats(kv, source) {
+  const stored = kv.get(lensStatsKey(source));
   return {
     random_arms: retreatArms,
-    by_lens: kv.get(lensStatsKey(source)) ?? Object.fromEntries(Object.keys(lenses).map((lens) => [
-      lens, { assigned: emptyMetrics(), chosen: emptyMetrics() },
+    by_lens: Object.fromEntries(Object.keys(lenses).map((lens) => [
+      lens, { assigned: { ...emptyMetrics(), ...stored?.[lens]?.assigned }, chosen: { ...emptyMetrics(), ...stored?.[lens]?.chosen } },
     ])),
   };
 }
 
-export function recordLensOutcome(kv, lens, mode, source, { starts = 0, integrated = false, pass = false, rating, returned = false }) {
+export function recordLensOutcome(kv, lens, mode, source, { starts = 0, integrated = false, pass = false, rating, returned = false, secondTurn }) {
   for (const bucket of source === undefined ? [undefined] : [undefined, source]) {
     const { by_lens } = prismLensStats(kv, bucket);
     const counts = by_lens[lens][mode];
@@ -27,6 +29,10 @@ export function recordLensOutcome(kv, lens, mode, source, { starts = 0, integrat
     counts.reached_integration += Number(integrated);
     counts.strict_pass += Number(pass);
     counts.returned_within_7_days += Number(returned);
+    if (secondTurn) {
+      counts.second_turns++;
+      counts[secondTurn]++;
+    }
     if (rating !== undefined) counts.ratings[rating]++;
     kv.put(lensStatsKey(bucket), by_lens);
   }

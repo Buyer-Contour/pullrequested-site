@@ -19,19 +19,19 @@
       "job_board_audit": {
         "url": "https://phantompipe.com/mcp/job-board-audit",
         "transport": "streamable-http",
-        "description": "Separate free, unauthenticated, read-only server for the four-board job audit snapshot.",
+        "description": "Free, unauthenticated four-board job audit tools, plus an optional paid live funded-jobs tool.",
         "docs_url": "https://phantompipe.com/docs/#job-board-audit-mcp"
       },
       "funded_jobs_weekly": {
         "url": "https://phantompipe.com/mcp/funded-jobs-weekly",
         "transport": "streamable-http",
-        "description": "Free, unauthenticated, read-only server for nine-board funding counts and weekly comparisons.",
+        "description": "Free, unauthenticated nine-board funding counts and weekly comparisons, plus an optional paid live funded-jobs tool.",
         "docs_url": "https://phantompipe.com/docs/#funded-jobs-weekly-mcp"
       },
       "usdc_routes": {
         "url": "https://phantompipe.com/mcp/usdc-routes",
         "transport": "streamable-http",
-        "description": "Free, unauthenticated, read-only server for dated mainnet USDC facilitator compatibility.",
+        "description": "Free, unauthenticated mainnet USDC facilitator compatibility tools, plus an optional paid live Base wallet check.",
         "docs_url": "https://phantompipe.com/docs/#usdc-routes-mcp"
       },
       "chain_tip": "get_chain_tip_link builds the Ethereum mainnet block freshness URL; 0.0015 per call via Base x402 or Tempo MPP: https://phantompipe.com/docs/#chain-tip",

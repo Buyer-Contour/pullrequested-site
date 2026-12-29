@@ -454,21 +454,27 @@ async function charge(request, env, {
       const saved = await snapshot.fetch('https://results.internal/');
       if (!saved.ok) return fail('company_lookup_expired', 410, sourceAt);
       const { scope: savedScope, result: savedResult, receipt, credentialHash } = await saved.json();
-      if (deferLookup && savedResult === null) {
+      if (savedResult === null && typeof suppliedResult === 'function') {
         if (savedScope !== scope) return fail('payment_query_mismatch', 400, sourceAt);
         if (!amountForResult && BigInt(challenge.request.amount) !== BigInt(usdUnits(amount))) {
           return fail('payment_query_mismatch', 400, sourceAt);
         }
+        if (pull) {
+          proof ??= await tempoPull(credential, config);
+          if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
+          const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash });
+          if (existing.status !== 404) return existing;
+        }
         if (!pull || !Number.isFinite(Date.parse(challenge.expires)) || Date.parse(challenge.expires) <= Date.now()) {
           return fail('company_payment_expired', 410, sourceAt);
         }
-        proof ??= await tempoPull(credential, config);
-        if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
         const blocked = await checkLookup?.();
         if (blocked) return blocked;
         result = await suppliedResult(Date.now());
         if (result instanceof Response) return result;
-        return await settle(env, { ...terms, ...attribution, amount, result: withFilter(result, filter), proof, filter, authorization,
+        result = withFilter(result, filter);
+        if (typeof free === 'function' ? free(result) : !!free) return json(result);
+        return await settle(env, { ...terms, ...attribution, amount, result, proof, filter, authorization,
           url: request.url, deferredLookup: true });
       }
       result = withFilter(savedResult, filter);
@@ -576,7 +582,7 @@ async function charge(request, env, {
       result = quoted.result;
       sourceAt = result.source_retrieved_at ?? null;
     }
-    const isFree = freeResult(result);
+    const isFree = !deferred && !discoveryOnly && freeResult(result);
     if (probe && !discoveryOnly) probe.result = result;
     if (freeSample) return json(result);
     if (isFree && !bearer && (!baseProof || free === true)) return json(result);
