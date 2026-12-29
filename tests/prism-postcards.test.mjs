@@ -20,3 +20,8 @@ test('Postcards strip scheme-less internationalized domains without removing sur
   assert.equal(line('Rain fell. café.fr/notes Then the sky cleared.'), 'Rain fell. Then the sky cleared.');
   assert.equal(line('Rain fell. 例子.中国 Then the sky cleared.'), 'Rain fell. Then the sky cleared.');
 });
+
+test('Postcards preserve prose containing the ideographic full stop', () => {
+  const prose = '雨停了。天空晴朗。';
+  assert.equal(line(prose), prose);
+});
