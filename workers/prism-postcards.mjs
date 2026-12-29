@@ -21,9 +21,10 @@ function postcardLine(note, alias) {
     .replace(/\s+/g, ' ');
   if (alias) {
     const escaped = alias.normalize('NFKC').replace(/\s+/g, ' ').trim().replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
-    line = line.replace(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])${escaped}(?![\p{L}\p{M}\p{N}])`, 'giu'), ' ');
+    line = line.replace(/(?<![\p{L}\p{N}_])(_{1,3}|\*{1,3}|~~|`)([\p{L}\p{M}\p{N}]+)\1(?![\p{L}\p{N}_])/gu, '$2')
+      .replace(new RegExp(String.raw`(?<![\p{L}\p{N}_])${escaped}(?![\p{L}\p{N}_])`, 'giu'), ' ');
   }
-  line = line.replace(/[`*_~\[\]{}|]/g, '').replace(/\s+/g, ' ').trim();
+  line = line.replace(/[`*~\[\]{}|]/g, '').replace(/\s+/g, ' ').trim();
   if (!/[\p{L}]{2,}/u.test(line)) return;
   const characters = [...line];
   return characters.length <= maxLineLength ? line : characters.slice(0, maxLineLength - 1).join('').trimEnd() + '…';

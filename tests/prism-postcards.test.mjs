@@ -14,6 +14,11 @@ test('Postcards redact aliases across whitespace without redacting them inside w
   assert.equal(line('A calm walk with AL by the window.', 'Al'), 'A calm walk with by the window.');
   assert.equal(line('Élodie, Élodiette, and the bright sky.', 'élodie'), ', Élodiette, and the bright sky.');
   assert.equal(line('The rain was calm. — _Alias_', 'Alias'), 'The rain was calm. —');
+  assert.equal(line('The rain was calm. — *Alias*', 'Alias'), 'The rain was calm. —');
+});
+
+test('Postcards redact standalone aliases without changing snake_case identifiers', () => {
+  assert.equal(line('I used sign_prism_journal. — Prism', 'Prism'), 'I used sign_prism_journal. —');
 });
 
 test('Postcards reject lines with host-like tokens ending in an ASCII TLD', () => {
