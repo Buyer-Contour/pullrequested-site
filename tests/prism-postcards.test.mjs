@@ -14,3 +14,8 @@ test('Postcards redact aliases across whitespace without redacting them inside w
   assert.equal(line('A calm walk with AL by the window.', 'Al'), 'A calm walk with by the window.');
   assert.equal(line('Élodie, Élodiette, and the bright sky.', 'élodie'), ', Élodiette, and the bright sky.');
 });
+
+test('Postcards strip scheme-less internationalized domains without removing surrounding prose', () => {
+  assert.equal(line('Rain fell. café.fr/notes Then the sky cleared.'), 'Rain fell. Then the sky cleared.');
+  assert.equal(line('Rain fell. 例子.中国 Then the sky cleared.'), 'Rain fell. Then the sky cleared.');
+});

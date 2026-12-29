@@ -14,7 +14,7 @@ function postcardLine(note, alias) {
   if (unsafeLine.test(text)) return;
   let line = text
     .replace(/[\p{L}\d.!#$%&'*+\/=?^_`{|}~-]+@[\p{L}\d-]+(?:\.[\p{L}\d-]+)+/gu, ' ')
-    .replace(/\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)[^\s]+|\b(?:[a-z\d-]+\.)+[a-z]{2,}(?:[/?#][^\s]*)?/gi, ' ')
+    .replace(/\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)[^\s]+|(?<![\p{L}\p{M}\p{N}-])(?:[\p{L}\p{M}\p{N}-]+[.\u3002])+([\p{L}\p{M}]{2,}|xn--[a-z\d-]+)(?![\p{L}\p{M}\p{N}-])(?::\d+)?(?:[/?#][^\s]*)?/giu, ' ')
     .replace(/@[\p{L}\d_.-]+(?:@[\p{L}\d_.-]+)?/gu, ' ')
     .replace(/\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|\b[\da-f]{16,}\b|[\w+-]{24,}(?:[./][\w+-]{12,})*=*|\b(?:sk|ghp|github_pat|xox[baprs])[-_][\w-]+/gi, ' ')
     .replace(/\s+/g, ' ');
