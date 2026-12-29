@@ -820,7 +820,7 @@ test('FX latest snapshot returns every supported rate and charges an empty GET o
   assert.deepEqual(await repeat.json(), body);
   assert.equal(ledger.get(account).balanceUnits, '3000');
   assert.equal(limit.mock.callCount(), 1);
-  assert.equal((await request(fxRatePath)).status, 429);
+  assert.equal((await request(fxRatePath)).status, 402);
   t.mock.timers.tick(60_000);
   assert.equal((await post()).status, 429);
   limited = false;
@@ -844,7 +844,7 @@ test('FX x402 replays with the same or a new authorization bypass the fresh look
   const payer = privateKeyToAccount('0x' + '2'.repeat(64));
   const other = privateKeyToAccount('0x' + '3'.repeat(64));
   let lookups = 0;
-  env.UK_COMPANY_LOOKUPS.limit = async () => ({ success: ++lookups <= 2 });
+  env.UK_COMPANY_LOOKUPS.limit = async () => ({ success: ++lookups <= 1 });
   t.mock.method(PayPerCallLedger.prototype, 'baseInspector', () => ({ currentBlock: async () => '256' }));
   t.mock.method(console, 'info', () => {});
   const calls = [];
@@ -869,10 +869,10 @@ test('FX x402 replays with the same or a new authorization bypass the fresh look
     assert.equal(repeat.headers.get('Payment-Response'), paid.headers.get('Payment-Response'));
     assert.deepEqual(await repeat.json(), body);
   }
-  assert.equal(lookups, 2);
+  assert.equal(lookups, 1);
   assert.equal((await request(fxRatePath, { headers: await signX402V2(other, offer, 'c', '1500') })).status, 429);
   assert.deepEqual(calls, [cdpFacilitatorUrl + '/verify', cdpFacilitatorUrl + '/settle']);
-  assert.equal(fetcher.mock.callCount(), 4);
+  assert.equal(fetcher.mock.callCount(), 3);
 });
 
 test('FX computes cross rates on the latest common date and charges a normalized query once per UTC day', async (t) => {
@@ -935,10 +935,18 @@ test('FX gives ECB time to return observations for the published weekend example
     assert.equal(init.signal, upstreamSignal);
     return fxCsv(['USD', '2025-01-03', 1.0299]);
   });
-  const response = await request(fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams));
-  assert.equal(response.status, 402);
+  const query = fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams);
+  const quote = await request(query);
+  assert.equal(quote.status, 402);
+  assert.equal(timeout.mock.callCount(), 0);
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const account = 'prepaid:account:' + buyer_id;
+  const ledger = dbs.get('company-payment-ledger').kv;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '1500' });
+  const response = await request(query, { headers: { Authorization: 'Bearer ' + key } });
+  assert.equal(response.status, 200);
   assert.ok(timeout.mock.calls[0].arguments[0] >= 5_000);
-  const result = dbs.get(Challenge.fromResponse(response).id).kv.get('result').result;
+  const result = await response.json();
   assert.equal(result.rate_date, '2025-01-03');
   assert.equal(result.rate, 1.0299);
 });
@@ -964,18 +972,25 @@ test('FX falls back to Frankfurter ECB rates for both bare latest table and conv
     assert.equal(url.searchParams.get('date'), null);
     return fxFrankfurter('2025-01-03');
   });
-  const bare = await request(fxRatePath);
-  assert.equal(bare.status, 402);
-  const bareResult = dbs.get(Challenge.fromResponse(bare).id).kv.get('result').result;
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const account = 'prepaid:account:' + buyer_id;
+  const ledger = dbs.get('company-payment-ledger').kv;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '3000' });
+  const headers = { Authorization: 'Bearer ' + key };
+  assert.equal((await request(fxRatePath)).status, 402);
+  assert.deepEqual(seen, []);
+  const bare = await request(fxRatePath, { headers });
+  assert.equal(bare.status, 200);
+  const bareResult = await bare.json();
   assert.equal(bareResult.base, 'EUR');
   assert.equal(bareResult.rate_date, '2025-01-03');
   assert.deepEqual(bareResult.rates, fxLatestDiscovery.outputExample.rates);
   assert.equal(bareResult.amount_usd, '0.0015');
   assert.match(bareResult.source_url, /^https:\/\/api\.frankfurter\.dev\/v2\/rates\?providers=ecb/);
 
-  const conversion = await request(fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams));
-  assert.equal(conversion.status, 402);
-  const convResult = dbs.get(Challenge.fromResponse(conversion).id).kv.get('result').result;
+  const conversion = await request(fxRatePath + '?' + new URLSearchParams(fxRateDiscovery.queryParams), { headers });
+  assert.equal(conversion.status, 200);
+  const convResult = await conversion.json();
   assert.deepEqual([convResult.base, convResult.quote, convResult.rate, convResult.converted_amount, convResult.rate_date],
     ['EUR', 'USD', 1.0299, 100 * 1.0299, '2025-01-03']);
   assert.equal(convResult.amount_usd, '0.0015');
@@ -1006,10 +1021,15 @@ test('FX Frankfurter fallback retries at the earliest observed date when cross-r
       { date: '2008-12-03', base: 'EUR', quote: 'USD', rate: 1.2623 },
     ]);
   });
-  const response = await request(fxRatePath + '?base=ISK&quote=USD&amount=290&date=2008-12-04');
-  assert.equal(response.status, 402);
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const account = 'prepaid:account:' + buyer_id;
+  const ledger = dbs.get('company-payment-ledger').kv;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '1500' });
+  const response = await request(fxRatePath + '?base=ISK&quote=USD&amount=290&date=2008-12-04',
+    { headers: { Authorization: 'Bearer ' + key } });
+  assert.equal(response.status, 200);
   assert.deepEqual(frankfurterDates, ['2008-12-04', '2008-12-03']);
-  const result = dbs.get(Challenge.fromResponse(response).id).kv.get('result').result;
+  const result = await response.json();
   assert.equal(result.rate_date, '2008-12-03');
   assert.equal(result.rate, 1.2623 / 290);
 });
@@ -1024,13 +1044,16 @@ test('FX searches earlier ECB observations if the recent currency series do not 
     if (url.searchParams.has('lastNObservations')) return fxCsv(isk, ['USD', '2010-01-01', 1.4]);
     return fxCsv(isk, ['USD', '2010-01-01', 1.4], ['USD', '2008-12-03', 1.2623]);
   });
+  const { key, buyer_id } = await (await request('/api/prepaid/keys', { method: 'POST' })).json();
+  const account = 'prepaid:account:' + buyer_id;
+  const ledger = dbs.get('company-payment-ledger').kv;
+  ledger.put(account, { ...ledger.get(account), balanceUnits: '1500' });
   const query = fxRatePath + '?base=ISK&quote=USD&amount=290&date=2010-01-01';
-  const response = await request(query);
-  assert.equal(response.status, 402);
+  const response = await request(query, { headers: { Authorization: 'Bearer ' + key } });
+  assert.equal(response.status, 200);
   assert.deepEqual(fetchRates.mock.calls.map(({ arguments: [url] }) =>
     new URL(url).searchParams.get('lastNObservations')), ['10', null]);
-  const { id } = Challenge.fromResponse(response);
-  const result = dbs.get(id).kv.get('result').result;
+  const result = await response.json();
   assert.equal(result.rate_date, '2008-12-03');
   assert.equal(result.rate, 1.2623 / 290);
   assert.equal(result.source_url, fetchRates.mock.calls[1].arguments[0]);
@@ -1040,7 +1063,6 @@ test('FX never settles x402 when ECB fails or returns no valid common observatio
   const settle = t.mock.fn(async () => assert.fail('unexpected payment'));
   const { request } = fixture({ authorizationUsed: settle, canPay: settle, prepare: settle, confirm: settle });
   const mocks = [
-    () => fxCsv(['USD', '2025-01-03', 1.0299]),
     () => { throw new Error('ECB offline'); },
     () => new Response(null, { status: 429 }),
     () => fxCsv(),
@@ -2049,7 +2071,7 @@ test('health probes log sanitized FX and counterparty upstream failure reasons',
     if (url.origin === env.BASE_RPC_URL) throw new DOMException('RPC detail not logged', 'TimeoutError');
     throw new Error('RPC detail not logged');
   });
-  assert.equal((await request(fxRatePath, { headers: { 'X-Route-Health': 'true' } })).status, 503);
+  assert.equal((await request(fxRatePath, { headers: { 'X-Route-Health': 'true' } })).status, 402);
   assert.equal((await request(counterpartyCheckPath + '?address=' + counterpartyCheckExample)).status, 503);
   assert.deepEqual(diagnostics.mock.calls, []);
   const routes = offer.pay_per_call.filter(({ id }) => ['fx-rate', 'counterparty-check'].includes(id));
@@ -3317,9 +3339,7 @@ test('bare US filing lookup advertises all payment rails and source terms withou
   assert.equal(body.payment_options.mpp.amount, '0.0015');
   assert.equal(body.payment_options.x402.amount, '0.0015');
   assert.equal(body.businesses, undefined);
-  assert.deepEqual(body.sources.map(({ state, licence, data_updated_at }) => [state, licence, data_updated_at]), [
-    ['CO', 'Public Domain', '2026-12-03T12:16:04.000Z'], ['NY', 'OPEN-NY Terms of Use', '2026-12-03T12:16:04.000Z'],
-  ]);
+  assert.equal(body.sources, undefined);
   assert.match(response.headers.get('Link'), /rel="license"; title="OPEN-NY Terms of Use"/);
   const offer = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64').toString());
   assert.deepEqual(offer.accepts.map(({ network, amount, asset }) => ({ network, amount, asset })), [
@@ -3329,13 +3349,13 @@ test('bare US filing lookup advertises all payment rails and source terms withou
   assertValidBazaar(offer.extensions.bazaar);
   assert.deepEqual(body.x402_v1.accepts[0].outputSchema.output,
     { ...usBusinessesDiscovery.outputSchema, example: usBusinessesDiscovery.outputExample });
-  assert.deepEqual(dbs.get(challenge.id).kv.get('result').result.businesses.map(({ state }) => state), ['NY', 'CO']);
-  assert.equal(upstream.mock.callCount(), 4);
+  assert.equal(dbs.get(challenge.id).kv.get('result').result, null);
+  assert.equal(upstream.mock.callCount(), 0);
   const html = await request(usBusinessesPath, { headers: { Accept: 'text/html' } });
   assert.equal(html.status, 402);
   assert.match(html.headers.get('Content-Type'), /^text\/html/);
   assert.match(await html.text(), /Payment network: <strong>Base<\/strong>/);
-  assert.equal(upstream.mock.callCount(), 4);
+  assert.equal(upstream.mock.callCount(), 0);
 });
 
 test('US filings validate filters before lookup and do not charge on empty results or source errors', async (t) => {
@@ -3390,7 +3410,8 @@ test('US filings validate filters before lookup and do not charge on empty resul
     assert.equal(key, 'us:192.0.2.1');
     return { success: false };
   };
-  assert.equal((await request(usBusinessesPath, { headers: { 'CF-Connecting-IP': '192.0.2.1' } })).status, 429);
+  assert.equal((await request(usBusinessesPath, { headers: { 'CF-Connecting-IP': '192.0.2.1' } })).status, 402);
+  assert.equal((await request(usBusinessesPath + '?state=CO', { headers: { 'CF-Connecting-IP': '192.0.2.1' } })).status, 429);
 });
 
 test('US filings retry transient fetch errors and return dated empty results for free after recovery', async (t) => {
