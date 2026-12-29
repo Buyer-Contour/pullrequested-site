@@ -443,7 +443,7 @@ async function charge(request, env, {
       const { challenge } = credential;
       const pull = challenge.request.methodDetails?.supportedModes?.join(',') === 'pull';
       let proof;
-      if (perPayment && pull && !amountForResult && BigInt(challenge.request.amount) === BigInt(usdUnits(amount))) {
+      if ((perPayment || deferLookup) && pull && !amountForResult && BigInt(challenge.request.amount) === BigInt(usdUnits(amount))) {
         proof = await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400);
         const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash });
@@ -456,9 +456,14 @@ async function charge(request, env, {
       const { scope: savedScope, result: savedResult, receipt, credentialHash } = await saved.json();
       if (deferLookup && savedResult === null) {
         if (savedScope !== scope) return fail('payment_query_mismatch', 400, sourceAt);
-        if (!pull || !proof || !Number.isFinite(Date.parse(challenge.expires)) || Date.parse(challenge.expires) <= Date.now()) {
+        if (!amountForResult && BigInt(challenge.request.amount) !== BigInt(usdUnits(amount))) {
+          return fail('payment_query_mismatch', 400, sourceAt);
+        }
+        if (!pull || !Number.isFinite(Date.parse(challenge.expires)) || Date.parse(challenge.expires) <= Date.now()) {
           return fail('company_payment_expired', 410, sourceAt);
         }
+        proof ??= await tempoPull(credential, config);
+        if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
         const blocked = await checkLookup?.();
         if (blocked) return blocked;
         result = await suppliedResult(Date.now());

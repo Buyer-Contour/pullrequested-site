@@ -5570,7 +5570,7 @@ test('bare Base gas probes advertise both payable rails and Bazaar schemas witho
     assert.equal(body.payment_options.prepaid.amount, '0.001');
     assert.equal((await request(baseGasPath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);
   }
-  assert.equal(fetchMock.mock.callCount(), 20);
+  assert.equal(fetchMock.mock.callCount(), 0);
   assert.equal(dbs.has('company-payment-ledger'), false);
 });
 
@@ -5679,7 +5679,8 @@ test('Base gas never charges when RPCs redirect, lack fee history, or serve a st
   const { error, charged } = await response.json();
   assert.equal(error, 'source_unavailable');
   assert.equal(charged, false);
-  assert.deepEqual([...reads], [env.BASE_RPC_URL, 'https://mainnet.base.org', 'https://base-rpc.publicnode.com']);
+  assert.deepEqual([...reads], [env.BASE_RPC_URL, 'https://base.drpc.org', 'https://base-rpc.publicnode.com',
+    'https://mainnet.base.org', 'https://base.gateway.tenderly.co']);
   assert.equal(dbs.get('company-payment-ledger').values.size, 0);
 });
 
@@ -5771,7 +5772,8 @@ test('Base gas settles x402 once per payer and block and shares the purchase wit
   block = '0x43';
   const next = await pay('c', 'POST');
   assert.equal(next.status, 200, await next.clone().text());
-  assert.equal((await next.json()).block_number, 67);
+  const nextResult = await next.json();
+  assert.equal(nextResult.block_number, 67);
   assert.equal(transfers, 2);
   const replay = await request(baseGasPath, { headers: originalHeaders });
   assert.equal(replay.status, 200, await replay.clone().text());
@@ -5788,11 +5790,72 @@ test('Base gas settles x402 once per payer and block and shares the purchase wit
     }) }],
   }, { serializer: Transaction.serialize });
   const authorization = Credential.serialize({ challenge, payload: { type: 'transaction', signature } });
-  const reads = fetchMock.mock.callCount();
   const mpp = await request(baseGasPath, { method: 'POST', headers: { Authorization: authorization } });
   assert.equal(mpp.status, 200, await mpp.clone().text());
-  assert.deepEqual(await mpp.json(), result);
-  assert.equal(fetchMock.mock.callCount(), reads);
+  assert.deepEqual(await mpp.json(), nextResult);
+  assert.equal(transfers, 2);
+
+  const mppRetryReads = fetchMock.mock.callCount();
+  const mppRetry = await request(baseGasPath, { method: 'POST', headers: { Authorization: authorization } });
+  assert.equal(mppRetry.status, 200, await mppRetry.clone().text());
+  assert.deepEqual(await mppRetry.json(), nextResult);
+  assert.equal(fetchMock.mock.callCount(), mppRetryReads);
+});
+
+test('Base gas defers RPC reads on unpaid 402s, falls back across RPCs, and retries transient 429s', async (t) => {
+  const { env, request } = fixture({
+    authorizationUsed: async () => false, canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => ({ status: 'paid', hash: tx }),
+  });
+  let limitHits = 0;
+  env.UK_COMPANY_LOOKUPS = {
+    async limit() {
+      limitHits++;
+      return { success: limitHits <= 6 };
+    },
+  };
+  const attempts = [];
+  let transientDone = false;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const origin = new URL(input).origin;
+    attempts.push(origin);
+    if (!transientDone) {
+      if (origin === env.BASE_RPC_URL) return new Response('rate limited', { status: 429 });
+      if (origin === 'https://base.drpc.org') return gasRpc(init);
+      return new Response('rate limited', { status: 429 });
+    }
+    if (attempts.filter((url) => url === env.BASE_RPC_URL).length <= 2) {
+      return new Response('rate limited', { status: 429 });
+    }
+    if (origin === env.BASE_RPC_URL) return gasRpc(init, { block: '0x43' });
+    return new Response('rate limited', { status: 429 });
+  });
+
+  let quote;
+  for (let i = 0; i < 8; i++) {
+    quote = await request(baseGasPath, { headers: { 'CF-Connecting-IP': '203.0.113.10' } });
+    assert.equal(quote.status, 402);
+  }
+  assert.equal(attempts.length, 0);
+  assert.equal(limitHits, 0);
+
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const offer = JSON.parse(Buffer.from(quote.headers.get('Payment-Required'), 'base64'));
+  const fallbackPaid = await request(baseGasPath, {
+    headers: { ...(await signX402V2(payer, offer, 'a', '1000')), 'CF-Connecting-IP': '203.0.113.10' },
+  });
+  assert.equal(fallbackPaid.status, 200, await fallbackPaid.clone().text());
+  assert.equal((await fallbackPaid.json()).block_number, 66);
+  assert.ok(attempts.includes('https://base.drpc.org'));
+
+  attempts.length = 0;
+  transientDone = true;
+  const retriedPaid = await request(baseGasPath, {
+    headers: { ...(await signX402V2(payer, offer, 'b', '1000')), 'CF-Connecting-IP': '203.0.113.10' },
+  });
+  assert.equal(retriedPaid.status, 200, await retriedPaid.clone().text());
+  assert.equal((await retriedPaid.json()).block_number, 67);
 });
 
 test('listing protection publishes small dual-rail discovery and only activates on settled payment', async (t) => {

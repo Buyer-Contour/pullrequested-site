@@ -1,6 +1,6 @@
 import { decodeAbiParameters, formatUnits, toHex } from 'viem';
 import { nextLinksSchema } from './next-routes.mjs';
-import { chargeForResult, failure } from './pay-per-call.mjs';
+import { chargeForResult, failure, isRouteHealthProbe, logRouteHealthFailure } from './pay-per-call.mjs';
 import { baseNetwork } from './pay-per-call-x402.mjs';
 
 export const baseGasPath = '/api/mpp/base-gas';
@@ -13,7 +13,15 @@ const sourceLicense = 'Public onchain facts; no proprietary vendor API data. Tra
 const feed = '0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70';
 const sources = ['https://docs.base.org/base-chain/api-reference/ethereum-json-rpc-api/eth_feeHistory',
   'https://data.chain.link/feeds/base/base/eth-usd'];
-const rpcFallbacks = ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'];
+const rpcFallbacks = [
+  'https://base.drpc.org',
+  'https://base-rpc.publicnode.com',
+  'https://mainnet.base.org',
+  'https://base.gateway.tenderly.co',
+];
+const snapshotTimeoutMs = 2500;
+const retryDelayMs = 150;
+const retryAfter = '30';
 const percentiles = [10, 50, 90];
 const bandNames = ['low', 'standard', 'high'];
 const ethGas = 21_000n;
@@ -90,7 +98,12 @@ function integer(value) {
 }
 
 async function readSnapshot(url) {
-  const signal = AbortSignal.timeout(2500);
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(snapshotTimeoutMs)]);
+  const parallel = (reads) => Promise.all(reads).catch((error) => {
+    controller.abort();
+    throw error;
+  });
   let id = 0;
   async function rpc(method, params) {
     const requestId = ++id;
@@ -98,15 +111,18 @@ async function readSnapshot(url) {
       method: 'POST', redirect: 'manual', signal, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }),
     });
-    if (!response.ok) throw new Error('base_rpc_unavailable');
+    const cause = { upstreamStatus: response.status, upstreamRay: response.headers.get('CF-Ray') };
+    if (!response.ok) {
+      throw new Error('base_rpc_unavailable', { cause: { ...cause, retryAfter: response.headers.get('Retry-After') } });
+    }
     const data = await response.json();
     if (data?.jsonrpc !== '2.0' || data.id !== requestId || data.error || !Object.hasOwn(data, 'result')) {
-      throw new Error('invalid_rpc_response');
+      throw new Error('invalid_rpc_response', { cause: { ...cause, rpcCode: data?.error?.code } });
     }
     return data.result;
   }
 
-  const [chain, history] = await Promise.all([
+  const [chain, history] = await parallel([
     rpc('eth_chainId', []), rpc('eth_feeHistory', ['0x1', 'latest', percentiles]),
   ]);
   if (quantity(chain) !== 8453n || !Array.isArray(history?.baseFeePerGas) || history.baseFeePerGas.length !== 2 ||
@@ -118,7 +134,7 @@ async function readSnapshot(url) {
   const rewards = history.reward[0].map(quantity);
   if (rewards.some((reward, i) => i && reward < rewards[i - 1])) throw new Error('invalid_fee_history');
 
-  const [block, roundData, decimalsData] = await Promise.all([
+  const [block, roundData, decimalsData] = await parallel([
     rpc('eth_getBlockByNumber', [blockTag, false]),
     rpc('eth_call', [{ to: feed, data: '0xfeaf968c' }, blockTag]),
     rpc('eth_call', [{ to: feed, data: '0x313ce567' }, blockTag]),
@@ -184,6 +200,43 @@ async function readQuery(request) {
       (Object.hasOwn(body, 'snapshot') && body.snapshot !== 'latest')) throw new Error('invalid_body');
 }
 
+function rpcFailureReason(error) {
+  if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return 'timeout_or_abort';
+  const { upstreamStatus, rpcCode } = error?.cause ?? {};
+  if (upstreamStatus >= 300 && upstreamStatus <= 599) return 'http_' + upstreamStatus;
+  if ([429, -32005].includes(rpcCode)) return 'rpc_rate_limit';
+  if (error?.message === 'invalid_base_snapshot' || error?.message === 'invalid_rpc_quantity') return 'block_lag_or_invalid';
+  if (error?.message?.startsWith('invalid_') || error?.name === 'SyntaxError') return 'invalid_data';
+  return 'other';
+}
+
+function retryableRpcFailure(error, reason) {
+  if (reason === 'timeout_or_abort' || reason === 'rpc_rate_limit' || reason === 'block_lag_or_invalid') return true;
+  const { upstreamStatus, retryAfter: header } = error?.cause ?? {};
+  if (upstreamStatus !== 429 && !(upstreamStatus >= 500 && upstreamStatus <= 599)) return false;
+  if (!header) return true;
+  const delay = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(delay) && delay <= retryDelayMs;
+}
+
+async function runBaseGasLookup(env, onRpcFailure) {
+  let retryUrl;
+  for (const url of new Set([env.BASE_RPC_URL?.trim(), ...rpcFallbacks].filter(Boolean))) {
+    try { return await readSnapshot(url); }
+    catch (error) {
+      const reason = rpcFailureReason(error);
+      onRpcFailure?.(error, reason);
+      if (!retryUrl && retryableRpcFailure(error, reason)) retryUrl = url;
+    }
+  }
+  if (retryUrl) {
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    try { return await readSnapshot(retryUrl); }
+    catch (error) { onRpcFailure?.(error, rpcFailureReason(error)); }
+  }
+  throw new Error('source_unavailable');
+}
+
 export async function handleBaseGas(request, env) {
   if (request.method !== 'GET' && request.method !== 'POST') {
     const response = fail('method_not_allowed', 405, { Allow: 'GET, POST' });
@@ -192,20 +245,27 @@ export async function handleBaseGas(request, env) {
   try { await readQuery(request); }
   catch (error) { return fail(error.message, 400); }
   return chargeForResult(request, env, {
-    ...terms, scope: baseGasPath + ':latest', free: false,
-    result: async () => {
+    ...terms, scope: baseGasPath + ':latest', free: false, deferLookup: true,
+    checkLookup: async () => {
+      if (!(request.headers.has('Authorization') || request.headers.has('Payment-Signature') ||
+          request.headers.has('X-Payment')) || isRouteHealthProbe(request)) return;
       const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+      if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'base-gas:' + ip })).success) {
+        return fail('base_gas_rate_limited', 429, { 'Retry-After': '60' });
+      }
+    },
+    result: async () => {
+      const failures = [];
       try {
-        if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'base-gas:' + ip })).success) {
-          return fail('base_gas_rate_limited', 429, { 'Retry-After': '60' });
-        }
-        for (const url of new Set([env.BASE_RPC_URL?.trim(), ...rpcFallbacks].filter(Boolean))) {
-          try { return await readSnapshot(url); }
-          catch { continue; }
-        }
-      } catch {}
-      return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 30 } },
-        503, { 'Retry-After': '30' });
+        return await runBaseGasLookup(env, (error, reason) => {
+          failures.push(reason);
+          logRouteHealthFailure(request, 'base-gas:rpc', error);
+        });
+      } catch {
+        console.warn('base_gas_source_unavailable', { rpc_failures: failures });
+      }
+      return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
+        503, { 'Retry-After': retryAfter });
     },
   });
 }
