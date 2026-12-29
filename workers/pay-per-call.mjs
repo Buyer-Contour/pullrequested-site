@@ -18,7 +18,7 @@ import { scrollStartLink, scrollStartUrl } from './scroll-discovery.mjs';
 import { tempoPaymentHash, tempoPull, confirmedTempoPayment, confirmedTempoPaymentDetails, tempoReceiptStatusAfter } from './pay-per-call-tempo.mjs';
 import { cdpFacilitator } from './pay-per-call-cdp.mjs';
 import { baseReader, baseSettlement, cdpSettlementInput, parseX402, usdUnits, x402Offer, x402Response } from './pay-per-call-x402.mjs';
-import { normalizeWalletCheckReference, saveWalletCheckReport, walletCheckReportIdPath, walletCheckReportPath, walletCheckReportResponse, walletCheckReportUrl } from './wallet-check-report.mjs';
+import { isWalletCheckReportPath, normalizeWalletCheckReference, saveWalletCheckReport, walletCheckReportIdPath, walletCheckReportResponse, walletCheckReportUrl } from './wallet-check-report.mjs';
 
 const challengeMs = 5 * 60_000;
 const prepaidTopUpExpiryGraceMs = 10 * 60_000;
@@ -706,7 +706,10 @@ export class PayPerCallLedger {
     if (paidRouteId(event.scope) === 'wallet-check') {
       try {
         saveWalletCheckReport(this.storage, event.result, event.time,
-          { transaction: event.transaction, receipt: event.receipt, requestId: event.requestId });
+          { transaction: event.transaction, receipt: event.receipt, requestId: event.requestId,
+            buyerScope: event.kind === 'prepaid'
+              ? event.keyHash && 'prepaid:' + event.keyHash
+              : event.payer && 'payer:' + event.payer.toLowerCase() });
       }
       catch { console.warn('Wallet check report unavailable'); }
     }
@@ -760,8 +763,8 @@ export class PayPerCallLedger {
     if (path === outsidePayerStatsPath) return listOutsidePayers(request, this.storage, this.env);
     if (path === outsidePaidCallTotalPath) return json(outsidePaidCallTotal(this.storage, this.env));
     if (path === internalRouteRequestsPath) return handleRouteRequestsStorage(request, this.storage);
-    if (request.method === 'GET' && (path === walletCheckReportIdPath || path.startsWith(walletCheckReportPath))) {
-      return walletCheckReportResponse(this.storage, url);
+    if (request.method === 'GET' && (path === walletCheckReportIdPath || isWalletCheckReportPath(path))) {
+      return walletCheckReportResponse(this.storage, url, request);
     }
     if (path === legacyFollowOnPath && request.method === 'POST') {
       this.recordPaidCall(await request.json());
@@ -797,7 +800,7 @@ export class PayPerCallLedger {
         (event) => notifyPayment(this.ctx, this.env, () => event), key,
         (payer, funders, debitWallets, receipt) => this.recordPaidCall({
           scope: input.scope, payer, funders, debitWallets, kind: 'prepaid', result: input.result,
-          docsExample: input.docsExample, referralTag: input.referralTag, receipt, requestId: input.requestId,
+          docsExample: input.docsExample, referralTag: input.referralTag, receipt, requestId: input.requestId, keyHash: input.keyHash,
         }));
       if (path === '/prepaid/purchase' && input.oncePerOrder) {
         return this.queuePayment(async () => {

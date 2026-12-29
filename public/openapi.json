@@ -6749,6 +6749,24 @@
         }
       }
     },
+    "/r/wallet-check": {
+      "get": {
+        "operationId": "recoverWalletCheckSnapshot",
+        "summary": "Recover a paid wallet-check snapshot without a report UUID",
+        "description": "Free lookup for purchases recorded after UUID-free recovery was added. Supply an on-chain payment transaction hash, or use the original prepaid Bearer key with the prepaid receipt or client request ID. An on-chain reference scopes an accompanying request ID to the same payer; transaction hashes are public, not authentication.",
+        "security": [{}, { "PrepaidKey": [] }],
+        "parameters": [
+          { "name": "ref", "in": "query", "schema": { "type": "string" }, "description": "Base or Tempo payment transaction hash, or prepaid receipt with the original prepaid Bearer key." },
+          { "name": "request_id", "in": "query", "schema": { "type": "string" }, "description": "Client X-Request-Id or Idempotency-Key from the paid request. Requires a prepaid Bearer key or an on-chain ref." }
+        ],
+        "responses": {
+          "200": { "description": "Exact saved snapshot including its snapshot_id and stable report_url." },
+          "400": { "description": "reference_required if neither selector is sent; buyer_scope_required for request_id without a prepaid Bearer key or ref." },
+          "404": { "description": "not_found: a selector is invalid, unknown, or unavailable to this buyer." },
+          "409": { "description": "snapshot_reference_conflict: both selectors resolve to different snapshots." }
+        }
+      }
+    },
     "/api/mpp/wallet-check": {
       "get": {
         "x-operator-quote": {"line":"Expected rows/day: one wallet snapshot per daily lookup; dedup: address + block_number; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/wallet-check","expected_rows_per_day":"one wallet snapshot per daily lookup","dedup_key":"address + block_number","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/wallet-check"},
@@ -17203,7 +17221,7 @@
           "report_url": {
             "type": "string",
             "format": "uri",
-            "description": "Free stable report link for this address. The report returns the latest saved check and its snapshot_id, plus a snapshots list of up to 50 recorded purchases (newest first) with block numbers, timestamps, and links. Read an immutable snapshot with ?snapshot=<snapshot_id>, ?ref=<tx_hash_or_receipt> (Base or Tempo transaction hash, or Prepaid-Receipt), or ?request_id=<id> (send a unique X-Request-Id or Idempotency-Key header on the paid request). The report does not list payment references or client request IDs."
+            "description": "Free stable report link for this address. The report returns the latest saved check and its snapshot_id, plus a snapshots list of up to 50 recorded purchases (newest first) with block numbers, timestamps, and links. Read an immutable snapshot with ?snapshot=<snapshot_id>, ?ref=<tx_hash_or_receipt> (Base or Tempo transaction hash, or Prepaid-Receipt), or ?request_id=<id> (send a unique X-Request-Id or Idempotency-Key header on the paid request). If selectors resolve to different snapshots, the report returns 409 snapshot_reference_conflict. Without the report UUID, GET /r/wallet-check by payment reference or with a prepaid Bearer key and request ID. Prepaid receipt recovery also requires the original key. The report does not list payment references or client request IDs."
           }
         }
       },

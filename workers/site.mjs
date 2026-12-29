@@ -59,7 +59,7 @@ import { brRestaurantsPath } from './br-restaurant-query.mjs';
 import { handleBrRestaurants } from './br-restaurants.mjs';
 import { readVariants, recordVariant } from './variant-stats.mjs';
 import { handleWalletCheck, walletCheckPath } from './wallet-check.mjs';
-import { handleWalletCheckReport, walletCheckReportPath } from './wallet-check-report.mjs';
+import { handleWalletCheckReport, isWalletCheckReportPath } from './wallet-check-report.mjs';
 import { handleWalletWatch, pollWalletWatch, walletWatchPath } from './wallet-watch.mjs';
 import { handleWeather, weatherPath } from './weather.mjs';
 import { handleWebRead, webReadPath } from './web-read.mjs';
@@ -313,7 +313,7 @@ const site = {
     if (pathname === rivalsPath) return handleRivalChanges(request, env);
     if (pathname === walletCheckPath) return handleWalletCheck(request, env);
     if (pathname === payerCheckPath) return handlePayerCheck(request, env);
-    if (pathname.startsWith(walletCheckReportPath)) return handleWalletCheckReport(request, env, pathname);
+    if (isWalletCheckReportPath(pathname)) return handleWalletCheckReport(request, env, pathname);
     if (pathname === walletWatchPath) return handleWalletWatch(request, env, ctx);
     if (pathname.startsWith(walletWatchPath + '/')) return pollWalletWatch(request, env, pathname.slice(walletWatchPath.length + 1));
     if (pathname === tokenCheckPath) return handleTokenCheck(request, env);
