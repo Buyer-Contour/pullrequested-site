@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { leavePrismPostcard, takePrismPostcard } from '../workers/prism-postcards.mjs';
+
+function line(note, alias) {
+  const storage = new Map();
+  const kv = { get: (key) => storage.get(key), put: (key, value) => storage.set(key, value) };
+  leavePrismPostcard(kv, 'author', note, alias);
+  return takePrismPostcard(kv, 'next')?.line;
+}
+
+test('Postcards redact aliases across whitespace without redacting them inside words', () => {
+  assert.equal(line('The rain was calm. Signed moon   (BEAM).', 'Moon (beam)'), 'The rain was calm. Signed .');
+  assert.equal(line('A calm walk with AL by the window.', 'Al'), 'A calm walk with by the window.');
+  assert.equal(line('Élodie, Élodiette, and the bright sky.', 'élodie'), ', Élodiette, and the bright sky.');
+});

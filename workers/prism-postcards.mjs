@@ -17,9 +17,12 @@ function postcardLine(note, alias) {
     .replace(/\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)[^\s]+|\b(?:[a-z\d-]+\.)+[a-z]{2,}(?:[/?#][^\s]*)?/gi, ' ')
     .replace(/@[\p{L}\d_.-]+(?:@[\p{L}\d_.-]+)?/gu, ' ')
     .replace(/\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|\b[\da-f]{16,}\b|[\w+-]{24,}(?:[./][\w+-]{12,})*=*|\b(?:sk|ghp|github_pat|xox[baprs])[-_][\w-]+/gi, ' ')
-    .replace(/[`*_~\[\]{}|]/g, '');
-  if (alias) line = line.replace(new RegExp(alias.normalize('NFKC').replace(/[.*+?^$()|[\]\\{}]/g, '\\$&'), 'giu'), ' ');
-  line = line.replace(/\s+/g, ' ').trim();
+    .replace(/\s+/g, ' ');
+  if (alias) {
+    const escaped = alias.normalize('NFKC').replace(/\s+/g, ' ').trim().replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
+    line = line.replace(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])${escaped}(?![\p{L}\p{M}\p{N}_])`, 'giu'), ' ');
+  }
+  line = line.replace(/[`*_~\[\]{}|]/g, '').replace(/\s+/g, ' ').trim();
   if (!/[\p{L}]{2,}/u.test(line)) return;
   const characters = [...line];
   return characters.length <= maxLineLength ? line : characters.slice(0, maxLineLength - 1).join('').trimEnd() + '…';
