@@ -898,7 +898,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     return json(result, 200, { 'Prepaid-Receipt': receipt });
   });
   if (event) {
-    recordPurchase?.(id, event.funders, event.debitWallets);
+    recordPurchase?.(id, event.funders, event.debitWallets, event.receipt);
     notify?.(event);
   }
   return response;

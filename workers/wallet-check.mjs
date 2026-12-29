@@ -52,7 +52,9 @@ export const walletCheckDiscovery = {
     report_url: { type: 'string', format: 'uri',
       description: 'Free stable report link for this address. The report returns the latest saved check and its snapshot_id, ' +
         'plus a snapshots list of up to 50 recorded purchases (newest first) with block numbers, timestamps, and links. ' +
-        'Append ?snapshot=<snapshot_id> to read that immutable snapshot. Anyone with the report link can read its snapshot history.' } } },
+        'Read an immutable snapshot with ?snapshot=<snapshot_id>, ?ref=<tx_hash_or_receipt> (Base or Tempo transaction hash, or Prepaid-Receipt), ' +
+        'or ?request_id=<id> (send a unique X-Request-Id or Idempotency-Key header on the paid request). ' +
+        'The report does not list payment references or client request IDs.' } } },
   outputExample: {
     gaps, address: walletCheckExample, chain: baseNetwork, is_contract: true, nonce: 1,
     eth_balance: '0', usdc_balance: '0', erc8004_registered: false, block_number: 39_000_000,
