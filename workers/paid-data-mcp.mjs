@@ -5,12 +5,13 @@ import { handleWalletCheck, walletCheckPath, walletCheckPrice } from './wallet-c
 const proofs = ['Payment-Signature', 'X-Payment', 'Authorization'];
 const challenges = ['Payment-Required', 'WWW-Authenticate', 'Retry-After'];
 const receipts = ['Payment-Response', 'X-Payment-Response', 'Payment-Receipt'];
-function retryHint(headers, url) {
+function retryHint(headers, url, batched) {
   const rails = [
     ['Payment-Required', 'Payment-Signature', 'Payment-Signature: $PAYMENT_SIGNATURE'],
     ['WWW-Authenticate', 'Authorization: Payment …', 'Authorization: Payment $MPP_CREDENTIAL'],
   ].filter(([challenge]) => Object.hasOwn(headers, challenge));
-  return 'Retry the same tools/call with one HTTP header: ' + rails.map(([, header]) => header).join(' or ') +
+  const retry = batched ? 'Retry as a single (unbatched) tools/call' : 'Retry the same tools/call';
+  return retry + ' with one HTTP header: ' + rails.map(([, header]) => header).join(' or ') +
     ". Can't set headers in MCP? GET " + url + ' for a fresh challenge, sign it with your payment client, then run one: ' +
     rails.map(([, , header]) => `curl -sS -H "${header}" '${url}'`).join(' or ') + '. Use only one path to pay.';
 }
@@ -62,11 +63,12 @@ export async function callPaidDataTool(spec, args, request, env, batched) {
         ...challenge, status: 402, payment_headers: responseHeaders,
         ...(options && { payment_options: { ...(options.x402 && { x402: options.x402 }), ...(options.mpp && { mpp: options.mpp }) } }),
         ...(offered && {
-          retry_hint: retryHint(responseHeaders, httpUrl),
+          retry_hint: retryHint(responseHeaders, httpUrl, batched),
           payment_retry: {
             method: 'tools/call', name: spec.tool.name, arguments: args,
             http_url: httpUrl,
-            instruction: 'Retry this MCP tool with the same arguments and one payment header. Alternatively, use the HTTP URL; do not pay both.',
+            instruction: (batched ? 'Retry as a single (unbatched) tools/call' : 'Retry this MCP tool') +
+              ' with the same arguments and one payment header. Alternatively, use the HTTP URL; do not pay both.',
           },
         }),
       }, isError: true, ...(offered && { event: 'paid_tool_challenges' }) };
