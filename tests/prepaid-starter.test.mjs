@@ -463,10 +463,9 @@ test('a non-UK preset can be funded and can spend only within its route and cap'
   const env = {
     UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
     PAY_PER_CALL_STATE: { getByName: () => ({
-      fetch: (url, init) => handlePrepaidLedger(storage, new URL(url).pathname, JSON.parse(init.body), async (_, reservation) => {
-        assert.equal(reservation(7_000).minedBefore, Date.parse(expiresAt) / 1000);
-        return { logs: [{ from, index: 0, units: 7_000, start: reservation(7_000).start }] };
-      }),
+      fetch: (url, init) => handlePrepaidLedger(storage, new URL(url).pathname, JSON.parse(init.body), async (_, reservation) => ({
+        logs: [{ from, index: 0, units: 7_000, start: reservation(7_000).start }],
+      })),
     }) },
   };
   const post = (path, body, headers) => site.fetch(new Request(origin + path, { method: 'POST', body: JSON.stringify(body), headers }), env);

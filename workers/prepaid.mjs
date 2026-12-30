@@ -381,7 +381,7 @@ export async function verifyBaseDeposit(env, hash, findReservation, creditedIndi
       if (authorized || args.value < BigInt(firstDepositUnits) || args.value > BigInt(lastDepositUnits)) continue;
       const reservation = findReservation(units);
       if (!reservation || block.timestamp < BigInt(reservation.start) ||
-          block.timestamp >= BigInt(Math.min(reservation.expires + miningGrace, reservation.minedBefore ?? Infinity))) continue;
+          block.timestamp >= BigInt(reservation.expires + miningGrace)) continue;
       logs.set(logIndex, { index: logIndex, from, units, start: reservation.start });
     }
   }
@@ -793,13 +793,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       return error(expired, 409);
     }
     let deposit;
-    const spendExpiry = input.approvalHash ? account.cap.expiresAt : undefined;
-    const findReservation = (units) => {
-      const reservation = depositForAmount(kv, account, units);
-      return reservation && spendExpiry !== undefined
-        ? { ...reservation, minedBefore: Math.ceil(spendExpiry / 1000) }
-        : reservation;
-    };
+    const findReservation = (units) => depositForAmount(kv, account, units);
     try { deposit = await verifyDeposit(input.hash, findReservation, prior?.log_indices); } catch {
       return error('prepaid_rpc_unavailable', 503);
     }

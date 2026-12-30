@@ -3666,6 +3666,52 @@ test('claiming an expired exact prepaid quote reports expiry even with a newer q
   assert.deepEqual(credit.log_indices, [4]);
 });
 
+test('an operator deposit mined after spend expiry is credited and refundable but cannot be spent', async (t) => {
+  const now = Date.UTC(2026, 11, 29, 14);
+  const expiresAt = new Date(now + 60_000).toISOString();
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { request, env } = fixture();
+  const post = (path, body, headers) => request(path, { method: 'POST', body: JSON.stringify(body), headers });
+  const scope = '/api/mpp/base-gas';
+  const created = await post('/api/prepaid/weekly-cap', {
+    route: scope, weekly_cap_usdc: '0.007', daily_cap_usdc: '0.001', expires_at: expiresAt,
+  });
+  assert.equal(created.status, 201);
+  const { key, approval_url } = await created.json();
+  const approvalPath = '/api/prepaid/weekly-cap/approval';
+  const approvalHeaders = { Authorization: 'Bearer ' + new URL(approval_url).hash.slice(1) };
+  const { deposit } = await (await request(approvalPath, { headers: approvalHeaders })).json();
+  assert.equal(deposit.expires_at, expiresAt);
+
+  const blockTime = now + 62_000;
+  t.mock.timers.setTime(now + 120_000);
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.equal(new URL(input).hostname, 'base.example');
+    const { id, method } = JSON.parse(init.body);
+    const result = method === 'eth_getTransactionReceipt'
+      ? { transactionHash: tx, blockNumber: '0x42', blockHash, status: '0x1', logs: [{
+        address: baseUsdc, transactionHash: tx, blockNumber: '0x42', blockHash, logIndex: '0x3',
+        topics: encodeEventTopics({ abi: transfer, eventName: 'Transfer', args: { from, to: basePayTo } }),
+        data: numberToHex(depositUnits({ deposit }), { size: 32 }),
+      }] }
+      : { number: '0x42', hash: blockHash, timestamp: numberToHex(blockTime / 1000) };
+    return Response.json({ jsonrpc: '2.0', id, result });
+  });
+  const claimed = await post(approvalPath, { tx_hash: tx }, approvalHeaders);
+  assert.equal(claimed.status, 200, await claimed.clone().text());
+  const headers = { Authorization: 'Bearer ' + key };
+  const balance = await request('/api/prepaid/balance', { headers });
+  assert.equal((await balance.json()).balance, deposit.amount_usdc);
+  const refused = await chargeForResult(new Request(origin + scope, { headers }), env, {
+    scope, amount: '0.001', description: 'Test data', result: {},
+  });
+  assert.equal(refused.status, 403);
+  assert.equal((await refused.json()).error, 'prepaid_cap_expired');
+  const refund = await post('/api/prepaid/refund', { refund_address: from }, headers);
+  assert.equal(refund.status, 202);
+  assert.equal((await refund.json()).amount_usdc, deposit.amount_usdc);
+});
+
 test('Base prepaid deposits credit one buyer once; purchases, empty results, and one sample are distinct', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 19, 17) });
   t.after(() => t.mock.timers.reset());
@@ -3816,9 +3862,6 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   const reservation = { start: expires - 24 * 60 * 60, expires };
   const mixed = await verifyBaseDeposit(env, tx, () => reservation);
   assert.deepEqual(mixed.logs, [{ index: 4, from, units: 200_000, start: reservation.start }]);
-  const approvalReservation = { ...reservation, minedBefore: at };
-  assert.deepEqual(await verifyBaseDeposit(env, tx, () => approvalReservation), { logs: [] });
-  assert.deepEqual(await verifyBaseDeposit(env, tx, () => ({ ...approvalReservation, minedBefore: at + 1 })), mixed);
   const historical = await verifyBaseDeposit(env, tx, undefined, [3, 4]);
   assert.deepEqual(historical.logs, [
     { index: 3, from, units: 100_000, authorized: true },
