@@ -207,6 +207,13 @@ async function taskmarketOffer(row, now, fetcher, health) {
   if (campaign?.campaignType !== 'open' || campaign.phase !== 'open' || campaign.paused !== false ||
       !/^0x[0-9a-f]{40}$/i.test(campaign.settler ?? '') || detail.evaluator || detail.hookContract || detail.hooks?.length ||
       detail.payoutGate || detail.hooksUnavailable) return { decision: 'no_automatic_approval' };
+  const { settlerAllowance, settlerPaid, pendingCount } = campaign;
+  if (!Number.isSafeInteger(settlerAllowance) || settlerAllowance < 0 ||
+      (settlerAllowance > 0 && (!Number.isSafeInteger(settlerPaid) || settlerPaid < 0 ||
+        !Number.isSafeInteger(pendingCount) || pendingCount < 0 ||
+        settlerAllowance - settlerPaid <= pendingCount))) {
+    return { decision: 'no_automatic_approval' };
+  }
   if (!detail.escrow?.tracked || !positiveUnits(detail.escrow.booked) || !positiveUnits(campaign.unitPrice) ||
       !positiveUnits(campaign.budgetRemaining) || !Number.isSafeInteger(campaign.unitsLeft) || campaign.unitsLeft < 1 ||
       BigInt(detail.escrow.booked) < BigInt(campaign.unitPrice) ||

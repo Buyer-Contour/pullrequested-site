@@ -236,6 +236,7 @@ const tempoTask = { id: 'campaign', title: 'Write a product FAQ', description: '
 const platformSettler = '0x7039cfb0347495de5b38ee47d1c4019ade2a07e7';
 const openCampaign = { campaignType: 'open', phase: 'open', paused: false,
   settler: platformSettler.toUpperCase().replace('0X', '0x'),
+  settlerAllowance: 0, settlerPaid: 3, pendingCount: 0,
   budgetRemaining: '1000000', unitPrice: '250000', unitsLeft: 4 };
 
 function publicPoll({ desk = { bounties: [], contests: [] }, tasks = [], details = {},
@@ -328,6 +329,26 @@ test('Taskmarket watches only backed non-TAP campaigns with platform auto-settle
   assert.deepEqual([listings[0].rail, listings[0].reward, listings[0].approval], ['Tempo OUSD', 0.25, 'platform_auto_settle']);
   assert.equal(urls.filter((url) => url.pathname === '/api/health').length, 2);
   assert.ok(!events.some((e) => e.event.startsWith('bid_')));
+});
+
+test('Taskmarket requires a settler action left for a new entry after pending entries', async () => {
+  const allowances = {
+    unlimited: { settlerAllowance: 0, settlerPaid: 3, pendingCount: 1 },
+    oneLeft: { settlerAllowance: 5, settlerPaid: 3, pendingCount: 1 },
+    fullyQueued: { settlerAllowance: 4, settlerPaid: 3, pendingCount: 1 },
+    exhausted: { settlerAllowance: 3, settlerPaid: 3, pendingCount: 0 },
+    unknown: { settlerAllowance: 5, settlerPaid: undefined },
+  };
+  const { run, events } = publicPoll({
+    tasks: Object.keys(allowances).map((id) => ({ ...tempoTask, id })),
+    details: Object.fromEntries(Object.entries(allowances).map(([id, fields]) =>
+      [id, { campaign: { ...openCampaign, ...fields } }])),
+  });
+  await run();
+  assert.deepEqual(events.filter(({ event }) => event === 'listing').map(({ id, decision }) => [id, decision]), [
+    ['unlimited', 'eligible'], ['oneLeft', 'eligible'], ['fullyQueued', 'no_automatic_approval'],
+    ['exhausted', 'no_automatic_approval'], ['unknown', 'no_automatic_approval'],
+  ]);
 });
 
 test('new feeds are quiet when empty and expose a source failure without stopping other polls', async () => {
