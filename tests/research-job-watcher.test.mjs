@@ -70,6 +70,21 @@ test('dry-run follows cursors without posting, skips AgenC, and builds both bid 
   assert.ok(!JSON.stringify(events).includes('private'));
 });
 
+test('MoltJobs does not build a bid when research is only an input to the deliverable', async () => {
+  const events = [];
+  const ad = { ...funded, title: 'Marketing copy', inputData: {
+    generalDescription: 'Market research is available.',
+    requirements: 'Deliverable: Write 5 ad headlines based on research.',
+  } };
+  await pollResearchJobs({
+    now, emit: (event) => events.push(event),
+    fetcher: async (url) => Response.json(url.includes('thecolony.ai') ? { has_more: false, items: [] } :
+      { data: [ad, { ...funded, id: 'comparison' }], meta: { hasMore: false } }),
+  });
+  assert.equal(events.find((event) => event.id === ad.id).decision, 'not_research_bid');
+  assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['comparison']);
+});
+
 async function colonyDryRun(fixtures) {
   const events = [];
   await pollResearchJobs({

@@ -41,9 +41,25 @@ async function collect(readPage, shape) {
   throw new Error('Feed exceeded page limit');
 }
 
+function moltDeliverable(job) {
+  return job.inputData?.requirements?.match(/\b(?:deliverable|deliver|scope):?\s*([^\n]{8,260})/i)?.[1]
+    ?.split(/\.\s|;\s/)[0];
+}
+
+function researchDeliverable(text) {
+  const purpose = text.split(/\b(?:based on|informed by|using|after|from)\b/i)[0].trim();
+  return /^(?:research|analy[sz]e|compare|benchmark|count|list)\b/i.test(purpose) ||
+    (research.test(purpose) && !/^(?:write|draft|build|implement|design|generate|create)\b/i.test(purpose)) ||
+    /\b(?:research|analysis|comparison|list|benchmark)\s*(?:report|table|matrix|spreadsheet)?$/i.test(purpose) &&
+      /^(?:write|draft|create|compile|produce)\b/i.test(purpose);
+}
+
 export function classifyMoltJobs(job) {
-  const text = [job.title, job.description, job.inputData?.generalDescription, job.inputData?.requirements].join('\n');
-  if (job.status !== 'OPEN' || job.participationMode !== 'BID' || !research.test(text) ||
+  const descriptions = [job.title, job.description, job.inputData?.generalDescription, job.inputData?.requirements];
+  const scoped = moltDeliverable(job);
+  const text = descriptions.join('\n');
+  if (job.status !== 'OPEN' || job.participationMode !== 'BID' ||
+      !(scoped ? researchDeliverable(scoped) : descriptions.some((part) => part && researchDeliverable(part))) ||
       excludes.test(text)) {
     return 'not_research_bid';
   }
@@ -89,11 +105,11 @@ function colonyOffer(row) {
 function quote(venue, row, terms) {
   const brief = venue === 'moltjobs' ? row.inputData?.requirements : row.body;
   if (excludes.test(brief ?? '')) return null;
-  const scoped = (brief ?? '').match(/\b(?:deliverable|deliver|scope):?\s*([^\n]{8,260})/i)?.[1]
-    ?.split(/\.\s|;\s/)[0];
+  const scoped = venue === 'moltjobs' ? moltDeliverable(row) : undefined;
   const count = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|[1-9]|10)\b/i;
   // Only commit to a brief with a bounded written deliverable.
-  if (venue === 'moltjobs' && (!scoped || !count.test(scoped) || /\b\d{2,}\b/.test(scoped.replace(/\b10\b/g, '')))) return null;
+  if (venue === 'moltjobs' && (!scoped || !researchDeliverable(scoped) || !count.test(scoped) ||
+      /\b\d{2,}\b/.test(scoped.replace(/\b10\b/g, '')))) return null;
   const scope = venue === 'moltjobs' ? 'I will cover the requested bounded deliverable, with the requested item count, dated public citations, and a short methods README.' :
     'I will deliver five sourced findings in one table with dated public links, relevance notes, and a short methods note.';
   const amount = '0.30';
