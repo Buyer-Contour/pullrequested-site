@@ -109,7 +109,7 @@ async function assertChallenge(response, context) {
     assert.match(body.standing_order.instructions, /One Base USDC deposit/, context);
     assert.equal(body.standing_order.refund.trigger, 'on_request', context);
     assert.equal(body.standing_order.refund.processing, 'manual', context);
-    assert.equal(body.standing_order.refund.arrival_sla, null, context);
+    assert.equal(body.standing_order.refund.arrives_within_hours, 48, context);
     const required = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
     assert.equal(required.standing_order, undefined, context);
     assert.deepEqual(required.accepts, body.accepts, context);

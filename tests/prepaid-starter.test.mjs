@@ -385,10 +385,10 @@ test('all paid site routes publish the same operator quote and a preset cap requ
       trigger: 'on_request',
       refunded_to: 'original_funding_wallet',
       processing: 'manual',
-      arrival_sla: null,
+      arrives_within_hours: 48,
       request: 'POST /api/prepaid/refund',
       status: 'GET /api/prepaid/refund?request_id=<request_id>',
-      timing: 'Unused credit is refunded manually on request, with no guaranteed arrival time. Expiry and cap resets do not trigger refunds.',
+      timing: 'Unused credit is refunded manually to the funding wallet within 48 hours of the refund request. Expiry and cap resets do not trigger refunds.',
     });
     assert.deepEqual(preset.create.body, {
       route, weekly_cap_usdc: quote.weekly_hard_cap_usdc, daily_cap_usdc: quote.daily_cap_usdc,

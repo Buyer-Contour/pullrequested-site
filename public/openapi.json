@@ -16102,12 +16102,12 @@
       },
       "CappedCreditRefund": {
         "type": "object",
-        "required": ["trigger", "refunded_to", "processing", "arrival_sla", "request", "status", "timing"],
+        "required": ["trigger", "refunded_to", "processing", "arrives_within_hours", "request", "status", "timing"],
         "properties": {
           "trigger": { "const": "on_request", "description": "Spending expiry and cap resets do not trigger refunds." },
           "refunded_to": { "const": "original_funding_wallet" },
           "processing": { "const": "manual" },
-          "arrival_sla": { "type": "null", "description": "No guaranteed arrival time." },
+          "arrives_within_hours": { "type": "integer", "const": 48, "description": "Maximum hours from the buyer's refund request until the refund arrives in the funding wallet." },
           "request": { "const": "POST /api/prepaid/refund", "description": "Use the prepaid Bearer key and the original funding wallet address." },
           "status": { "type": "string", "description": "Check queue status using the request ID and the same key. Queued is not a payout confirmation." },
           "timing": { "type": "string" }

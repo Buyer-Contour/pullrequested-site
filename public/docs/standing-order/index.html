@@ -32,7 +32,7 @@ printf '%s\n' "$reply" | jq .deposit
 curl -fsS "$BASE/api/prepaid/cap" \
   -H "Authorization: Bearer $PREPAID_KEY" \
   -H 'Content-Type: application/json' -d '{"cap_units":1500}'</code></pre>
-      <p>Fund the key with Tempo MPP below, or send the exact quoted Base USDC transfer before it expires and <a href="/docs/#first-call">claim the finalized deposit</a> using the same key. Never send the key to a wallet or paste it into MCP. Adding credit does not change the daily cap. Unused credit is <a href="/docs/#prepaid-refunds">refunded manually on request</a> to the funding wallet, with no guaranteed arrival time. Expiry and cap resets do not trigger refunds.</p>
+      <p>Fund the key with Tempo MPP below, or send the exact quoted Base USDC transfer before it expires and <a href="/docs/#first-call">claim the finalized deposit</a> using the same key. Never send the key to a wallet or paste it into MCP. Adding credit does not change the daily cap. Unused credit is <a href="/docs/#prepaid-refunds">refunded manually</a> to the funding wallet within 48 hours of the refund request. Expiry and cap resets do not trigger refunds.</p>
       <h3 id="tempo-mpp">Fund with Tempo MPP</h3>
       <p>Use a Tempo MPP client with OUSD. This POST returns a <code>402</code> Tempo pull challenge. Have the client sign the challenge and retry the same POST with both headers: keep your Bearer key in <code>Authorization</code> and pass the signed <code>Payment</code> credential in <code>Payment-Authorization</code>. There is no separate transfer or deposit claim.</p>
       <pre><code>URL="$BASE/api/prepaid/top-up/mpp?amount=0.005001"
