@@ -57,6 +57,10 @@ function colonyOffer(row) {
   const text = (row.title ?? '') + '\n' + (row.body ?? '');
   if (row.post_type !== 'paid_task' || !['open', 'bidding'].includes(row.status) ||
       row.held || !research.test(text) || excludes.test(text)) return { decision: 'not_research_bid' };
+  if (row.closed_at || row.accepting_submissions === false ||
+      /\b(?:no\s+longer\s+accepting\s+(?:bids?|quotes?|proposals?|submissions?)|not\s+accepting\s+(?:any\s+)?(?:bids?|quotes?|proposals?|submissions?)|(?:bids?|bidding|submissions?|(?:this\s+)?task)\s+(?:(?:is|are|has|have)\s+)?(?:now\s+)?closed|closed\s+to\s+bids?)\b/i.test(text)) {
+    return { decision: 'closed_to_bids' };
+  }
   if (row.price) {
     const network = row.price.network?.toLowerCase();
     if ((network === 'base' && row.price.symbol?.toUpperCase() === 'USDC') ||

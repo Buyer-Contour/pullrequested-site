@@ -89,6 +89,18 @@ test('Colony fallback requires a current budget and honors stated minima', async
   assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['current', 'in-range']);
 });
 
+test('Colony does not quote closed tasks or tasks that decline further bids', async () => {
+  const events = await colonyDryRun([
+    { id: 'closed', closed_at: funded.createdAt },
+    { id: 'not-accepting', accepting_submissions: false },
+    { id: 'declines', body: 'Seeking quotes for competitor research. Budget 5 USDC on Base. No longer accepting bids.' },
+    { id: 'open', closed_at: null, accepting_submissions: true },
+  ]);
+  assert.deepEqual(events.filter((event) => event.decision === 'closed_to_bids').map((event) => event.id),
+    ['closed', 'not-accepting', 'declines']);
+  assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['open']);
+});
+
 test('live only attempts a job once and records the real response ID and elapsed time', async () => {
   const timestamp = Date.now() - 45_000;
   const state = new Map();
