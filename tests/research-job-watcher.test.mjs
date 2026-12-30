@@ -294,6 +294,7 @@ test('DeskCrew watches funded Base rubric rows on either board, only once in liv
   ]);
   assert.deepEqual([listings[0].rail, listings[0].approval, listings[0].postedAt, listings[0].deadline],
     ['Base USDC', 'rubric', null, deadline]);
+  assert.ok(listings.every(({ url }) => url === 'https://deskcrew.io/arena'));
   assert.ok(!events.some((e) => e.event.startsWith('bid_')));
   assert.ok(!JSON.stringify(events).includes(deskBounty.question));
 });

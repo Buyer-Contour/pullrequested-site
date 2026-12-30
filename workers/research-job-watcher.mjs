@@ -319,7 +319,7 @@ export async function pollResearchJobs({
       (row) => Date.parse(row.created_at), colonyOffer, 'https://thecolony.ai/post/'],
     ['deskcrew', deskCrew + '/api/arena/contests', () => '', deskCrewListings,
       (row) => row.createdAt == null ? null : Date.parse(row.createdAt),
-      (row) => deskCrewOffer(row, now), () => deskCrew + '/bounties', true],
+      (row) => deskCrewOffer(row, now), () => deskCrew + '/arena', true],
     ['taskmarket', taskmarket + '/tasks?status=open&chainId=' + tempo + '&limit=100',
       (page) => page == null ? '' : '&cursor=' + encodeURIComponent(page),
       (data) => {
