@@ -163,9 +163,21 @@ test('both new MCPs publish the actual two-rail challenge and exclude non-outsid
       assert.equal(url.pathname, '/api/mpp/' + route);
       assert.equal(url.searchParams.get('r'), tag);
       assert.equal(url.searchParams.get('address'), args.address ?? null);
+      assert.ok(data.retry_hint.includes(`curl -sS -H "Payment-Signature: $PAYMENT_SIGNATURE" '${url.href}'`));
+      assert.ok(data.retry_hint.includes(`curl -sS -H "Authorization: Payment $MPP_CREDENTIAL" '${url.href}'`));
+      assert.doesNotMatch(data.retry_hint, /stripe/i);
       assert.equal(data.payment_options.prepaid, undefined);
     }
-    const blocked = await post(slug, [rpc('tools/call', { name, arguments: args })], {
+    const batch = [rpc('tools/call', { name, arguments: args })];
+    const challenge = await post(slug, batch, { 'MCP-Protocol-Version': '2025-03-26', 'X-Internal-Smoke': '1' });
+    assert.equal(challenge.status, 200);
+    const [{ result }] = await challenge.json();
+    const { status, retry_hint, payment_retry } = result.structuredContent;
+    assert.equal(status, 402);
+    assert.match(retry_hint, /^Retry as a single \(unbatched\) tools\/call with one HTTP header:/);
+    assert.equal(JSON.parse(result.content[0].text).retry_hint, retry_hint);
+    assert.match(payment_retry.instruction, /^Retry as a single \(unbatched\) tools\/call/);
+    const blocked = await post(slug, batch, {
       ...outside, 'Payment-Signature': 'not-a-proof', 'MCP-Protocol-Version': '2025-03-26',
     });
     assert.match((await blocked.json())[0].result.structuredContent.error, /single tool call/);
@@ -174,10 +186,27 @@ test('both new MCPs publish the actual two-rail challenge and exclude non-outsid
     assert.equal(stats.distinct_outside_paid_tool_challengers, 1);
     assert.equal(stats.paid_tool_payments, 0);
     assert.equal(stats.distinct_outside_paid_tool_payers, 0);
-    assert.deepEqual(stats.excluded, { internal: 1, crawler: 1, missing_ip: 0 });
+    assert.deepEqual(stats.excluded, { internal: 2, crawler: 1, missing_ip: 0 });
   }
   assert.equal((await call(usdc, 'live_wallet_check', {})).isError, true);
   assert.equal((await call(usdc, 'live_wallet_check', { address: 'invalid' })).data.status, 400);
+});
+
+test('paid MCP retry hints only suggest rails with a challenge', async () => {
+  const request = new Request(origin + '/mcp/' + usdc);
+  for (const [headers, included, excluded] of [
+    [{ 'Payment-Required': 'test' }, 'Payment-Signature', 'Authorization'],
+    [{ 'WWW-Authenticate': 'Payment test' }, 'Authorization', 'Payment-Signature'],
+  ]) {
+    const spec = { ...walletCheckPaidTool, handle: async () => Response.json({}, { status: 402, headers }) };
+    const { data } = await callPaidDataTool(spec, {}, request, {});
+    assert.ok(data.retry_hint.includes(included));
+    assert.ok(!data.retry_hint.includes(excluded));
+  }
+  const unavailable = { ...walletCheckPaidTool, handle: async () => Response.json({}, { status: 402 }) };
+  const { data, event } = await callPaidDataTool(unavailable, {}, request, {});
+  assert.equal(data.retry_hint, undefined);
+  assert.equal(event, undefined);
 });
 
 test('paid wallet check MCP accepts and forwards client request ID headers', async () => {

@@ -154,6 +154,11 @@ test('audit live funded jobs returns an attributable two-rail challenge; repeate
     assert.equal(data.accepts[0].amount, '6000');
     assert.match(data.payment_headers['WWW-Authenticate'], /^Payment /);
     assert.equal(data.payment_retry.http_url, origin + '/api/mpp/funded-jobs?r=mcp-job-board-audit-tool');
+    assert.match(data.retry_hint, /same tools\/call.*Payment-Signature or Authorization: Payment/);
+    assert.match(data.retry_hint, /fresh challenge/);
+    assert.ok(data.retry_hint.includes(`curl -sS -H "Payment-Signature: $PAYMENT_SIGNATURE" '${data.payment_retry.http_url}'`));
+    assert.equal(JSON.parse(result.content[0].text).retry_hint, data.retry_hint);
+    assert.doesNotMatch(data.retry_hint, /stripe/i);
     assert.equal(data.markets, undefined);
   }
   const stats = await (await request(statsEndpoint, { headers: auth })).json();
