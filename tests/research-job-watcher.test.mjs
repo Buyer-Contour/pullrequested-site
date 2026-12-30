@@ -19,6 +19,15 @@ test('unfunded Base bids are eligible without relaxing rail or participation che
   assert.equal(classifyMoltJobs({ ...funded, participationMode: 'AUTOMATIC_FORUM_REWARD' }), 'not_research_bid');
 });
 
+test('MoltJobs matches research in a brief or description even when the title is generic', () => {
+  const generic = { ...funded, title: 'Project Alpha' };
+  assert.equal(classifyMoltJobs({ ...generic, inputData: { requirements: 'Deliverable: Competitor research comparing five vendors.' } }), 'eligible');
+  assert.equal(classifyMoltJobs({ ...generic, inputData: { generalDescription: 'Market analysis.' } }), 'eligible');
+  assert.equal(classifyMoltJobs({ ...generic, description: 'Market analysis.' }), 'eligible');
+  assert.equal(classifyMoltJobs({ ...generic, description: 'Market analysis requiring private data.' }), 'not_research_bid');
+  assert.equal(classifyMoltJobs(generic), 'not_research_bid');
+});
+
 test('dry-run follows cursors without posting, skips AgenC, and builds both bid payloads', async () => {
   const events = [];
   const results = await pollResearchJobs({

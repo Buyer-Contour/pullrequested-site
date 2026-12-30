@@ -42,8 +42,9 @@ async function collect(readPage, shape) {
 }
 
 export function classifyMoltJobs(job) {
-  if (job.status !== 'OPEN' || job.participationMode !== 'BID' || !research.test(job.title ?? '') ||
-      excludes.test(job.title ?? '')) {
+  const text = [job.title, job.description, job.inputData?.generalDescription, job.inputData?.requirements].join('\n');
+  if (job.status !== 'OPEN' || job.participationMode !== 'BID' || !research.test(text) ||
+      excludes.test(text)) {
     return 'not_research_bid';
   }
   if (job.chainId !== 8453 || job.tokenSymbol !== 'USDC' ||
