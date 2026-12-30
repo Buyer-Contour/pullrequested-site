@@ -48,10 +48,13 @@ function moltDeliverable(job) {
 
 function researchDeliverable(text) {
   const purpose = text.split(/\b(?:based on|informed by|using|after|from)\b/i)[0].trim();
+  const artifact = purpose.match(/^(?:write|draft|create|compile|produce)\s+(.+)/i)?.[1];
+  if (artifact) {
+    const output = artifact.split(/\s+(?:of|on|about|for)\s+/i)[0];
+    return /\b(?:research|analysis|comparison|list|benchmark)(?:\s+(?:report|table|matrix|spreadsheet))?[.!?]?$/i.test(output);
+  }
   return /^(?:research|analy[sz]e|compare|benchmark|count|list)\b/i.test(purpose) ||
-    (research.test(purpose) && !/^(?:write|draft|build|implement|design|generate|create)\b/i.test(purpose)) ||
-    /\b(?:research|analysis|comparison|list|benchmark)(?:\s+(?:report|table|matrix|spreadsheet))?(?:\s+(?:of|on|about|for)\s+.+)?$/i.test(purpose) &&
-      /^(?:write|draft|create|compile|produce)\b/i.test(purpose);
+    (research.test(purpose) && !/^(?:build|implement|design|generate)\b/i.test(purpose));
 }
 
 export function classifyMoltJobs(job) {
@@ -125,7 +128,7 @@ function quote(venue, row, terms) {
   const brief = venue === 'moltjobs' ? row.inputData?.requirements : row.body;
   if (excludes.test(brief ?? '')) return null;
   const scoped = venue === 'moltjobs' ? moltDeliverable(row) : undefined;
-  const count = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|[1-9]|10)\b/i;
+  const count = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|[1-9]|10)\s+(?:(?:public|sourced|dated|distinct|verified|competitor)\s+)*(?:rows?|findings?|sources?|vendors?|services?|products?|companies|businesses|providers?|platforms?|competitors?|entries|items|records?|tools?|examples?)\b/i;
   // Only commit to a brief with a bounded written deliverable.
   if (venue === 'moltjobs' && (!scoped || !researchDeliverable(scoped) || !count.test(scoped) ||
       /\b\d{2,}\b/.test(scoped.replace(/\b10\b/g, '')))) return null;

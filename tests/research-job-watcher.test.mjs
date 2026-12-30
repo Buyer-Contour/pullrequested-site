@@ -79,12 +79,20 @@ test('MoltJobs does not build a bid when research is only an input to the delive
   const analysis = { ...funded, id: 'analysis', title: 'Project Alpha', inputData: {
     requirements: 'Deliverable: Write a market analysis of five vendors.',
   } };
+  const adForAnalysis = { ...funded, id: 'ad-for-analysis', title: 'Project Alpha', inputData: {
+    requirements: 'Deliverable: Write five ad headlines for a market analysis. Include a README.',
+  } };
+  const unbounded = { ...funded, id: 'unbounded-research', title: 'Project Alpha', inputData: {
+    requirements: 'Deliverable: Write a market analysis of five ad headlines. Include a README.',
+  } };
   await pollResearchJobs({
     now, emit: (event) => events.push(event),
     fetcher: async (url) => Response.json(url.includes('thecolony.ai') ? { has_more: false, items: [] } :
-      { data: [ad, analysis, { ...funded, id: 'comparison' }], meta: { hasMore: false } }),
+      { data: [ad, analysis, adForAnalysis, unbounded, { ...funded, id: 'comparison' }], meta: { hasMore: false } }),
   });
   assert.equal(events.find((event) => event.id === ad.id).decision, 'not_research_bid');
+  assert.equal(events.find((event) => event.id === adForAnalysis.id).decision, 'not_research_bid');
+  assert.ok(events.some((event) => event.id === unbounded.id && event.event === 'bid_skipped'));
   assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['analysis', 'comparison']);
 });
 
