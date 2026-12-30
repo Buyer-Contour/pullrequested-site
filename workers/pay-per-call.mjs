@@ -10,7 +10,7 @@ import { paidNext, paidRouteId } from './next-routes.mjs';
 import { expireOutsidePayers, listOutsidePayers, outsidePaidCallTotal, outsidePaidCallTotalPath, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { creditPrepaidMppTopUp, depositAmountUnits, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit, weeklyCapOffer } from './prepaid.mjs';
+import { cappedCreditRefund, creditPrepaidMppTopUp, depositAmountUnits, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit, weeklyCapOffer } from './prepaid.mjs';
 import { operatorQuote } from './operator-quotes.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
@@ -188,6 +188,7 @@ function standingOrderFields(quote) {
     quote_url: quote.weekly_cap_url, docs_url: weeklyCapOffer.docs_url,
     daily_cap_usdc: quote.daily_cap_usdc, weekly_cap_usdc: quote.weekly_hard_cap_usdc,
     optional_quote_parameters: ['expires_at', 'max_price_per_call_usdc'],
+    refund: cappedCreditRefund,
     instructions: 'Get a capped quote, create the key, and share only the returned approval link. One Base USDC deposit funds calls without per-call approval.',
   } };
 }

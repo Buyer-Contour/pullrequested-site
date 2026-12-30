@@ -107,6 +107,9 @@ async function assertChallenge(response, context) {
     assert.equal(body.standing_order.quote_url, body.operator_quote.weekly_cap_url, context);
     assert.deepEqual(body.standing_order.optional_quote_parameters, ['expires_at', 'max_price_per_call_usdc'], context);
     assert.match(body.standing_order.instructions, /One Base USDC deposit/, context);
+    assert.equal(body.standing_order.refund.trigger, 'on_request', context);
+    assert.equal(body.standing_order.refund.processing, 'manual', context);
+    assert.equal(body.standing_order.refund.arrives_within_hours, 48, context);
     const required = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
     assert.equal(required.standing_order, undefined, context);
     assert.deepEqual(required.accepts, body.accepts, context);
@@ -381,7 +384,7 @@ test('public cap and acceptance routes return pricing and contract metadata only
     } else {
       assert.equal(quoted.status, 200, id);
       const quote = await quoted.json();
-      assert.deepEqual(Object.keys(quote).sort(), ['create', 'instructions', 'operator_quote']);
+      assert.deepEqual(Object.keys(quote).sort(), ['create', 'instructions', 'operator_quote', 'refund']);
       assert.equal(quote.create.body.route, new URL(url).pathname);
       assert.deepEqual(quote.operator_quote, publishedQuote);
     }

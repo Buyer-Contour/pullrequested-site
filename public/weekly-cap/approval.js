@@ -35,6 +35,7 @@ async function load() {
   write('max-per-call', terms.max_price_per_call_usdc ? terms.max_price_per_call_usdc + ' USDC' : 'No separate limit');
   spendExpiry = terms.expires_at ? Date.parse(terms.expires_at) : Infinity;
   write('spend-expiry', terms.expires_at ? timestamp(terms.expires_at) : 'No spend expiry');
+  write('refund-timing', terms.refund.timing);
   byId('terms').hidden = false;
   if (terms.approved) return showApproved();
 

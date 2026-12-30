@@ -1,5 +1,11 @@
 {
   "openapi": "3.1.0",
+  "x-payment-challenge-fields": {
+    "standing_order.refund": {
+      "$ref": "#/components/schemas/CappedCreditRefund",
+      "description": "Refund timing in HTTP 402 JSON on routes that support capped prepaid keys."
+    }
+  },
   "x-paid-response-fields": {
     "scroll_preview": {
       "description": "Optional on successful paid /api/mpp/ JSON responses during the Dec 19–22 Agent Scroll experiment. No payment credential is needed for the links.",
@@ -806,6 +812,36 @@
         }
       }
     },
+    "/cap/{product}": {
+      "get": {
+        "summary": "Read a route-bound standing-order quote",
+        "security": [],
+        "parameters": [
+          { "name": "product", "in": "path", "required": true, "schema": { "type": "string" }, "example": "base-gas" },
+          { "name": "weekly", "in": "query", "description": "Custom weekly cap; supply with daily.", "schema": { "$ref": "#/components/schemas/PrepaidLimit" } },
+          { "name": "daily", "in": "query", "description": "Custom daily cap; supply with weekly.", "schema": { "$ref": "#/components/schemas/PrepaidLimit" } },
+          { "name": "expires_at", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "max_price_per_call_usdc", "in": "query", "schema": { "$ref": "#/components/schemas/PrepaidLimit" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operator quote, capped key creation instructions, and unused-credit refund terms.",
+            "content": { "application/json": { "schema": {
+              "type": "object",
+              "required": ["operator_quote", "create", "instructions", "refund"],
+              "properties": {
+                "operator_quote": { "type": "object" },
+                "create": { "type": "object" },
+                "instructions": { "type": "string" },
+                "refund": { "$ref": "#/components/schemas/CappedCreditRefund" }
+              }
+            } } }
+          },
+          "400": { "description": "Invalid quote terms." },
+          "404": { "description": "Unknown product or capped prepaid not supported." }
+        }
+      }
+    },
     "/api/prepaid/weekly-cap": {
       "post": {
         "summary": "Create a route-bound capped prepaid key and operator approval link",
@@ -870,7 +906,10 @@
                 "schema": {
                   "allOf": [
                     { "$ref": "#/components/schemas/PrepaidCapTerms" },
-                    { "type": "object", "properties": { "deposit": { "$ref": "#/components/schemas/PrepaidDeposit" } } }
+                    { "type": "object", "required": ["refund"], "properties": {
+                      "deposit": { "$ref": "#/components/schemas/PrepaidDeposit" },
+                      "refund": { "$ref": "#/components/schemas/CappedCreditRefund" }
+                    } }
                   ]
                 }
               }
@@ -16060,6 +16099,19 @@
         "type": "string",
         "description": "Decimal USDC from the route's minimum charge to 5, with up to six fractional digits. The daily limit cannot exceed the weekly limit.",
         "pattern": "^(?:0\\.(?:00[1-9][0-9]{0,3}|0[1-9][0-9]{0,4}|[1-9][0-9]{0,5})|[1-4](?:\\.[0-9]{1,6})?|5(?:\\.0{1,6})?)$"
+      },
+      "CappedCreditRefund": {
+        "type": "object",
+        "required": ["trigger", "refunded_to", "processing", "arrives_within_hours", "request", "status", "timing"],
+        "properties": {
+          "trigger": { "const": "on_request", "description": "Spending expiry and cap resets do not trigger refunds." },
+          "refunded_to": { "const": "original_funding_wallet" },
+          "processing": { "const": "manual" },
+          "arrives_within_hours": { "type": "integer", "const": 48, "description": "Maximum hours from the buyer's refund request until the refund arrives in the funding wallet." },
+          "request": { "const": "POST /api/prepaid/refund", "description": "Use the prepaid Bearer key and the original funding wallet address." },
+          "status": { "type": "string", "description": "Check queue status using the request ID and the same key. Queued is not a payout confirmation." },
+          "timing": { "type": "string" }
+        }
       },
       "PrepaidCapTerms": {
         "type": "object",

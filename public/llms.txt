@@ -23,7 +23,7 @@ GET [new UK software companies](/api/mpp/uk-new-companies?sic=62012): **0.0015 B
 GET /api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500
 Dedup by `company_number`; `&since=<next_since>` skips old rows (empty is free).
 
-[Daily cap + MPP](https://phantompipe.com/docs/standing-order/). 402 `standing_order.quote_url`: POST `create.body` to /api/prepaid/weekly-cap; share only `approval_url`.
+[Standing orders](https://phantompipe.com/docs/standing-order/): 402 → POST /api/prepaid/weekly-cap; share only approval_url. Refunds within 48h of request.
 
 [Brazil restaurants](/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 via Base x402/prepaid or Tempo MPP; free if empty or Cotia `sample=true`.
 
