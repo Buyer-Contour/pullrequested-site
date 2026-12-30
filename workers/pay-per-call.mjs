@@ -10,7 +10,7 @@ import { paidNext, paidRouteId } from './next-routes.mjs';
 import { expireOutsidePayers, listOutsidePayers, outsidePaidCallTotal, outsidePaidCallTotalPath, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { cappedCreditRefund, creditPrepaidMppTopUp, depositAmountUnits, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit, weeklyCapOffer } from './prepaid.mjs';
+import { cappedCreditRefund, creditPrepaidMppTopUp, depositAmountUnits, finalizePrepaidRefund, finalizeRefundPath, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit, weeklyCapOffer } from './prepaid.mjs';
 import { operatorQuote } from './operator-quotes.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
@@ -65,6 +65,19 @@ export async function readLedgerExport(request, env) {
     });
   } catch {
     return json({ error: 'ledger_export_unavailable' }, 503);
+  }
+}
+
+export async function finalizeRefund(request, env) {
+  const denied = ledgerTokenError(request, env);
+  if (denied) return denied;
+  if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, { Allow: 'POST' });
+  const forwarded = new Request('https://results.internal' + finalizeRefundPath, request);
+  forwarded.headers.delete('Authorization');
+  try {
+    return await env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName).fetch(forwarded);
+  } catch {
+    return json({ error: 'prepaid_unavailable' }, 503);
   }
 }
 
@@ -770,6 +783,7 @@ export class PayPerCallLedger {
       return new Response(null, { status: 405 });
     }
     if (path === ledgerExportPath) return exportLedgerPage(request, this.storage, this.env);
+    if (path === finalizeRefundPath && request.method === 'POST') return finalizePrepaidRefund(request, this.storage, this.env);
     if (path === followOnStatsPath) return listFollowOns(request, this.storage);
     if (path === outsidePayerStatsPath) return listOutsidePayers(request, this.storage, this.env);
     if (path === outsidePaidCallTotalPath) return json(outsidePaidCallTotal(this.storage, this.env));

@@ -4649,7 +4649,7 @@
         },
         "responses": {
           "202": {
-            "description": "Refund queued for manual payout; the reserved balance is no longer spendable.",
+            "description": "Refund accepted for manual payout; the reserved balance is no longer spendable. A retry may return the already finalized request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4692,7 +4692,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The refund request and its queue status.",
+            "description": "The refund request. A verified payout has status refunded, payout_tx, and refunded_at.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16049,7 +16049,7 @@
             "format": "uuid"
           },
           "status": {
-            "const": "queued"
+            "enum": ["queued", "refunded"]
           },
           "buyer_id": {
             "type": "string",
@@ -16080,8 +16080,20 @@
           "requested_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "payout_tx": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "description": "The verified payout transaction on the refund network."
+          },
+          "refunded_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the operator recorded the verified payout."
           }
-        }
+        },
+        "if": { "properties": { "status": { "const": "refunded" } } },
+        "then": { "required": ["payout_tx", "refunded_at"] }
       },
       "PrepaidDeposit": {
         "type": "object",

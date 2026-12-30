@@ -1,6 +1,7 @@
-import { createPublicClient, isAddressEqual, parseAbi, parseEventLogs, TransactionReceiptNotFoundError, zeroAddress } from 'viem';
-import { base } from 'viem/chains';
-import { hasInternalPayer } from '../lib/payments/internal-payers.mjs';
+import { createPublicClient, http, isAddressEqual, parseAbi, parseEventLogs, TransactionReceiptNotFoundError, zeroAddress } from 'viem';
+import { base, tempo, tempoModerato } from 'viem/chains';
+import { hasInternalPayer, internalPaymentPayers } from '../lib/payments/internal-payers.mjs';
+import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { baseNetwork, basePayTo, baseRpcTransport, baseUsdc, usdUnits } from './pay-per-call-x402.mjs';
 import { companiesPath, companiesPrice } from './uk-company-query.mjs';
 import { minimumOperatorCap, operatorQuote, operatorQuoteLine } from './operator-quotes.mjs';
@@ -63,6 +64,7 @@ const claimGrace = 60 * 60;
 
 export const payPerCallLedgerName = 'company-payment-ledger';
 export const prepaidRefundPrefix = 'prepaid:refund:';
+export const finalizeRefundPath = '/api/internal/prepaid/refunds/finalize';
 export const prepaidMppTopUpPath = '/api/prepaid/top-up/mpp';
 export const prepaidMppNetwork = 'eip155:4217';
 export const prepaidMppTestNetwork = 'eip155:42431';
@@ -400,6 +402,79 @@ export async function verifyBaseDeposit(env, hash, findReservation, creditedIndi
     }
   }
   return { logs: [...logs.values()] };
+}
+
+const refundTransferEvents = parseAbi([
+  'event Transfer(address indexed from, address indexed to, uint256 value)',
+  'event TransferWithMemo(address indexed from, address indexed to, uint256 value, bytes32 indexed memo)',
+]);
+
+async function verifyRefundPayout(env, refund, hash) {
+  const baseRefund = refund.network === baseNetwork && refund.currency === 'USDC';
+  const chain = baseRefund ? base : refund.currency !== 'OUSD' ? null :
+    refund.network === prepaidMppNetwork ? tempo : refund.network === prepaidMppTestNetwork ? tempoModerato : null;
+  if (!chain) return false;
+  const amount = BigInt(usdUnits(baseRefund ? refund.amount_usdc : refund.amount_ousd));
+  const rpc = createPublicClient({ chain, transport: baseRefund ? baseRpcTransport(env.BASE_RPC_URL) : http() });
+  if (await rpc.getChainId() !== chain.id) throw new Error('Unexpected refund RPC chain');
+  let receipt;
+  try {
+    receipt = await rpc.getTransactionReceipt({ hash });
+  } catch (cause) {
+    if (cause instanceof TransactionReceiptNotFoundError) return false;
+    throw cause;
+  }
+  if (receipt.status !== 'success' || receipt.transactionHash.toLowerCase() !== hash) return false;
+  const token = baseRefund ? baseUsdc : tempoOusd;
+  const wallets = internalPaymentPayers(env);
+  if (!parseEventLogs({
+    abi: refundTransferEvents, eventName: baseRefund ? 'Transfer' : undefined,
+    logs: receipt.logs.filter(({ address, removed }) => !removed && isAddressEqual(address, token)),
+  }).some(({ args: { from, to, value } }) =>
+    value === amount && isAddressEqual(to, refund.refund_address) && !isAddressEqual(from, to) &&
+    wallets.has(from.toLowerCase()))) return false;
+  if (baseRefund && receipt.blockNumber > (await rpc.getBlock({ blockTag: 'finalized' })).number) return false;
+  const block = await rpc.getBlock({ blockNumber: receipt.blockNumber });
+  const requestedAt = Date.parse(refund.requested_at);
+  return block.hash === receipt.blockHash && (block.timestampMillis != null
+    ? Number(block.timestampMillis) >= requestedAt
+    : Number(block.timestamp) >= Math.floor(requestedAt / 1000));
+}
+
+export async function finalizePrepaidRefund(request, storage, env) {
+  const input = await smallJson(request);
+  if (typeof input?.request_id !== 'string' || input.request_id.length !== 36 || !refundIdPattern.test(input.request_id) ||
+      typeof input.payout_tx !== 'string' || input.payout_tx.length !== 66 || !hashPattern.test(input.payout_tx)) {
+    return error('invalid_refund_finalization', 400);
+  }
+  const { request_id } = input;
+  const payout_tx = input.payout_tx.toLowerCase();
+  const refundKey = prepaidRefundPrefix + request_id;
+  const payoutKey = 'prepaid:refund-payout:' + payout_tx;
+  const { kv } = storage;
+  const blocked = (refund) => {
+    if (!refund) return error('refund_request_not_found', 404);
+    if (refund.status === 'refunded' && refund.payout_tx === payout_tx) return json(refund);
+    if (refund.status !== 'queued') return error('refund_already_finalized', 409);
+    if (kv.get(payoutKey)) return error('refund_payout_already_used', 409);
+  };
+  const refund = kv.get(refundKey);
+  const denied = blocked(refund);
+  if (denied) return denied;
+  try {
+    if (!await verifyRefundPayout(env, refund, payout_tx)) return error('refund_payout_unverified', 422);
+  } catch {
+    return error('refund_payout_verification_unavailable', 503);
+  }
+  return storage.transactionSync(() => {
+    const current = kv.get(refundKey);
+    const denied = blocked(current);
+    if (denied) return denied;
+    const finalized = { ...current, status: 'refunded', payout_tx, refunded_at: new Date().toISOString() };
+    kv.put(payoutKey, request_id);
+    kv.put(refundKey, finalized);
+    return json(finalized);
+  });
 }
 
 function utcDayStart(now) {
