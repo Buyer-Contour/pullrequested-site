@@ -1,5 +1,6 @@
 const cutoff = Date.parse('2027-01-02T14:30:00Z');
 const recentMs = 15 * 60_000;
+const coverageStart = Date.parse('2026-12-30T14:34:41.586Z') - recentMs;
 const baseUsdc = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const research = /\b(research|analysis|analyst|competitor|benchmark|market map|lead list|vendor list|comparison|pricing matrix)\b/i;
 const excludes = /\b(for hire|deliver.first|free sample|referral bounty|employee|scrape|private data|credential|exploit|malware|linkedin)\b/i;
@@ -13,13 +14,32 @@ const tempo = 4217;
 const daneInbox = 'dane@phantompipe.com';
 
 async function read(fetcher, url, headers, body) {
-  const response = await fetcher(url, {
-    headers: body === undefined ? headers : { ...headers, 'Content-Type': 'application/json' },
-    ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
-    redirect: 'manual', signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) throw new Error('HTTP ' + response.status);
-  return response.json();
+  for (let attempt = 0; ; attempt++) {
+    const signal = AbortSignal.timeout(8000);
+    let delay = 250 * 2 ** attempt;
+    let response;
+    try {
+      response = await fetcher(url, {
+        headers: body === undefined ? headers : { ...headers, 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+        redirect: 'manual', signal,
+      });
+      if (response.ok) return await response.json();
+      throw new Error('HTTP ' + response.status);
+    } catch (error) {
+      const transient = signal.aborted || error.name === 'TimeoutError' || error instanceof TypeError ||
+        (response && (response.status === 408 || response.status === 429 || response.status >= 500));
+      if (body !== undefined || attempt >= 2 || !transient) throw error;
+      const retryAfter = response?.headers.get('Retry-After');
+      if (retryAfter) {
+        const wait = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+        if (wait > 5000) throw error;
+        if (Number.isFinite(wait)) delay = Math.max(delay, wait);
+      }
+      await response?.body?.cancel().catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
 }
 
 function list(rows) {
@@ -232,6 +252,7 @@ async function taskmarketOffer(row, now, fetcher, health) {
 
 export function kvJournal(kv) {
   const events = [];
+  const pending = new Map();
   return {
     async emit(event) {
       console.log(event);
@@ -241,9 +262,11 @@ export function kvJournal(kv) {
       if (!events.length) return;
       const timestamp = new Date().toISOString();
       await kv.put('event:' + timestamp + ':' + crypto.randomUUID(), JSON.stringify(events), expiry);
+      for (const [key, value] of pending) await kv.put(key, JSON.stringify(value), expiry);
     },
     get: (key) => kv.get(key, 'json'),
     put: (key, value) => kv.put(key, JSON.stringify(value), expiry),
+    stage: (key, value) => pending.set(key, value),
     async tracks() {
       const tracks = [];
       let page;
@@ -264,11 +287,17 @@ export function kvJournal(kv) {
 async function changed(journal, emit, key, value, event) {
   if (!journal || JSON.stringify(await journal.get(key)) !== JSON.stringify(value)) {
     await emit({ ...event, ...value });
-    if (journal) await journal.put(key, value);
+    if (journal?.stage) journal.stage(key, value);
+    else if (journal) await journal.put(key, value);
   }
 }
 
 async function bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, moltKey, colonyAuth }) {
+  const posted = Date.parse(event.postedAt);
+  const late = (time) => time - posted >= recentMs || time >= cutoff;
+  const skipLate = () => emit({ ...event, event: 'bid_skipped', reason: 'outside_bid_window' });
+  const observed = Date.parse(event.observedAt);
+  if (late(dryRun ? observed : Math.max(observed, Date.now()))) return skipLate();
   const offer = quote(venue, row, terms);
   if (!offer) return emit({ ...event, event: 'bid_skipped', reason: 'scope_or_budget' });
   const native = venue === 'moltjobs' || Boolean(terms.currency);
@@ -286,10 +315,11 @@ async function bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, m
     (moltKey && { 'X-Api-Key': moltKey }) :
     { ...await colonyAuth(), 'Idempotency-Key': 'phantompipe-research-' + row.id };
   if (!headers) return emit({ ...event, event: 'bid_skipped', reason: 'missing_credential' });
-  if (Date.now() - Date.parse(event.postedAt) >= recentMs || Date.now() >= cutoff) return;
+  if (late(Date.now())) return skipLate();
   const track = { venue, id: row.id, native, attemptedAt: new Date().toISOString(), authorId: row.author?.id };
   // MoltJobs does not document an idempotency key; never retry an ambiguous POST.
   await journal.track(key, track);
+  if (late(Date.now())) return skipLate();
   try {
     const data = await read(fetcher, path, headers, body);
     const result = data.data ?? data;
@@ -340,11 +370,11 @@ export async function pollResearchJobs({
   now = Date.now(), fetcher = fetch, emit = console.log, moltKey, colonyKey, journal, dryRun = true,
   agentMailKey, alertFromInbox = daneInbox,
 } = {}) {
-  if (now >= cutoff) return [];
-  const since = new Date(now - recentMs).toISOString();
+  if (now >= cutoff && !journal) return [];
+  const through = Math.min(now, cutoff);
   let taskmarketHealth;
   const sources = [
-    ['moltjobs', 'https://api.moltjobs.io/v1/jobs?status=OPEN&limit=100',
+    ['moltjobs', molt + '/v1/jobs?limit=100',
       (page) => page == null ? '' : '&cursor=' + encodeURIComponent(page),
       (data) => {
         if (data.meta?.hasMore !== false && !data.meta?.nextCursor) throw new Error('Missing cursor metadata');
@@ -353,8 +383,9 @@ export async function pollResearchJobs({
       (row) => Date.parse(row.createdAt), (row) => ({
         decision: classifyMoltJobs(row), maximum: Number(row.budgetUsdc),
       }), 'https://app.moltjobs.io/jobs/'],
-    ['colony', 'https://thecolony.ai/api/v1/posts?type=paid_task&sort=new&limit=100&since=' + encodeURIComponent(since),
-      (page) => page == null ? '' : '&cursor=' + encodeURIComponent(page),
+    ['colony', colony + '/posts?type=paid_task&sort=new&limit=100',
+      (page, since) => '&since=' + encodeURIComponent(new Date(since - 1).toISOString()) +
+        (page == null ? '' : '&cursor=' + encodeURIComponent(page)),
       (data) => {
         if (typeof data.has_more !== 'boolean' || (data.has_more && !data.next_cursor)) throw new Error('Missing cursor metadata');
         return { items: data.items, next: data.has_more ? data.next_cursor : null };
@@ -373,6 +404,16 @@ export async function pollResearchJobs({
       (row) => taskmarketOffer(row, now, fetcher, () => taskmarketHealth ??= read(fetcher, taskmarket + '/health')),
       (row) => 'https://taskmarket.dev/tasks/' + encodeURIComponent(row.id), true],
   ];
+  const polls = (await Promise.all(sources.map(async (source) => {
+    const [venue, , , , , , , watchOnly] = source;
+    const key = 'poll-through:' + venue;
+    const covered = await journal?.get(key);
+    if (now >= cutoff && (covered >= cutoff || (watchOnly && covered == null))) return null;
+    const recentSince = through - recentMs;
+    const since = Math.min(recentSince, covered ?? (journal && !watchOnly ? coverageStart : recentSince));
+    return { source, key, since, covered };
+  }))).filter(Boolean);
+  if (!polls.length) return [];
   const observedAt = new Date(now).toISOString();
   let auth;
   const colonyAuth = () => {
@@ -385,10 +426,11 @@ export async function pollResearchJobs({
   };
   await emit({ event: 'cron_run', observedAt, dryRun });
   await emit({ event: 'coverage_gap', venue: 'agenc', observedAt, reason: 'solana_escrow_only' });
-  const results = await Promise.all(sources.map(async ([venue, url, query, shape, date, classify, link, watchOnly]) => {
+  const results = await Promise.all(polls.map(async ({ source, key, since, covered }) => {
+    const [venue, url, query, shape, date, classify, link, watchOnly] = source;
     try {
-      const rows = await collect((page) => read(fetcher, url + query(page)), shape);
-      const recent = rows.filter((row) => date(row) === null || (date(row) >= now - recentMs && date(row) <= now));
+      const rows = await collect((page) => read(fetcher, url + query(page, since)), shape);
+      const recent = rows.filter((row) => date(row) === null || (date(row) >= since && date(row) <= through));
       for (const row of recent) {
         const terms = await classify(row);
         const posted = date(row);
@@ -400,16 +442,25 @@ export async function pollResearchJobs({
         };
         await changed(journal, emit, 'seen:' + venue + ':' + row.id, watchOnly ? terms : { decision: terms.decision }, event);
         if (terms.decision === 'eligible') {
-          if (watchOnly) await alertListing({ event, terms, fetcher, emit, journal, dryRun, agentMailKey, alertFromInbox });
+          if (watchOnly) {
+            if (now < cutoff) await alertListing({ event, terms, fetcher, emit, journal, dryRun, agentMailKey, alertFromInbox });
+          }
           else await bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, moltKey, colonyAuth });
         }
       }
-      const summary = { event: 'poll', venue, observedAt, fetched: rows.length, recent: recent.length };
+      const summary = { event: 'poll', venue, observedAt, fetched: rows.length, recent: recent.length,
+        since: new Date(since).toISOString(), through: new Date(through).toISOString() };
       await emit(summary);
+      if (journal?.stage) journal.stage(key, through);
+      else if (journal) await journal.put(key, through);
       return summary;
     } catch (error) {
       const summary = { event: 'poll_error', venue, observedAt, reason: error.message };
       await emit(summary);
+      if (covered == null) {
+        if (journal?.stage) journal.stage(key, since);
+        else if (journal) await journal.put(key, since);
+      }
       return summary;
     }
   }));

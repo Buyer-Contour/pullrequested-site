@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyMoltJobs, pollResearchJobs } from '../workers/research-job-watcher.mjs';
+import { classifyMoltJobs, kvJournal, pollResearchJobs } from '../workers/research-job-watcher.mjs';
 
 const now = Date.parse('2026-12-30T15:00:00Z');
 const funded = {
@@ -224,6 +224,130 @@ test('source errors stay visible and polling stops at the deadline', async () =>
   const rows = await pollResearchJobs({ now, emit() {}, fetcher: async () => new Response(null, { status: 429 }) });
   assert.ok(rows.every((row) => row.event === 'poll_error' && row.reason === 'HTTP 429'));
   assert.deepEqual(await pollResearchJobs({ now: Date.parse('2027-01-02T14:30:00Z'), fetcher: assert.fail }), []);
+});
+
+test('transient feed and account reads retry with a fresh timeout; permanent errors do not', async () => {
+  const events = [];
+  const feedSignals = [];
+  let bids = 0;
+  let messages = 0;
+  await pollResearchJobs({
+    now, moltKey: 'fixture', emit: (e) => events.push(e),
+    fetcher: async (input, { signal, redirect }) => {
+      assert.equal(redirect, 'manual');
+      const url = new URL(input);
+      if (url.pathname === '/v1/jobs') {
+        feedSignals.push(signal);
+        if (feedSignals.length === 1) throw new DOMException('Timed out', 'TimeoutError');
+        if (feedSignals.length === 2) return new Response(null, { status: 503 });
+        return Response.json({ data: [funded], meta: { hasMore: false } });
+      }
+      if (url.pathname.endsWith('/bids')) {
+        if (++bids === 1) return new Response(null, { status: 429, headers: { 'Retry-After': '0' } });
+        return Response.json({ bids: [] });
+      }
+      if (url.pathname.includes('/messages/')) {
+        messages++;
+        return new Response(null, { status: 401 });
+      }
+      return emptyFeed(url);
+    },
+  });
+  assert.equal(new Set(feedSignals).size, 3);
+  assert.ok(feedSignals.every((signal) => signal instanceof AbortSignal));
+  assert.equal(bids, 2);
+  assert.equal(messages, 1);
+  assert.ok(events.some(({ event, id }) => event === 'bid_dry_run' && id === funded.id));
+  assert.ok(events.some(({ event, endpoint, reason }) =>
+    event === 'account_poll_error' && endpoint === 'messages' && reason === 'HTTP 401'));
+});
+
+function emptyFeed(url) {
+  if (url.hostname === 'thecolony.ai') return Response.json({ items: [], has_more: false });
+  if (url.hostname === 'deskcrew.io') return Response.json({ bounties: [], contests: [] });
+  if (url.hostname === 'api.taskmarket.dev') return Response.json({ tasks: [], hasMore: false });
+  return Response.json({ data: [], meta: { hasMore: false } });
+}
+
+test('a failed page preserves the coverage boundary; catch-up logs stale jobs without bidding', async () => {
+  const state = new Map();
+  const journal = { get: (key) => state.get(key), put: (key, value) => state.set(key, value), tracks: () => [] };
+  const events = [];
+  let outage = true;
+  let since;
+  const run = (time) => pollResearchJobs({
+    now: time, journal, emit: (event) => events.push(event),
+    fetcher: async (input, options) => {
+      assert.equal(options.method, undefined);
+      const url = new URL(input);
+      if (url.hostname === 'thecolony.ai') {
+        since = url.searchParams.get('since');
+        if (outage) return new Response(null, { status: 503, headers: { 'Retry-After': '60' } });
+      }
+      if (url.pathname !== '/v1/jobs') return emptyFeed(url);
+      assert.equal(url.searchParams.has('status'), false);
+      if (!url.searchParams.has('cursor')) {
+        return Response.json({ data: [], meta: { hasMore: true, nextCursor: 'next' } });
+      }
+      if (outage) return new Response(null, { status: 503, headers: { 'Retry-After': '60' } });
+      return Response.json({ data: [funded, { ...funded, id: 'closed', status: 'CANCELLED' },
+        { ...funded, id: 'fresh', createdAt: new Date(time - 45_000).toISOString() }],
+        meta: { hasMore: false } });
+    },
+  });
+  assert.ok((await run(now)).slice(0, 2).every((event) => event.event === 'poll_error'));
+  const boundary = state.get('poll-through:colony');
+  assert.equal(state.get('poll-through:moltjobs'), boundary);
+  outage = false;
+  const recovery = now + 20 * 60_000;
+  await run(recovery);
+  assert.equal(Date.parse(since), boundary - 1);
+  assert.equal(state.get('poll-through:moltjobs'), recovery);
+  assert.ok(events.some(({ event, id, decision }) =>
+    event === 'listing' && id === 'closed' && decision === 'not_research_bid'));
+  assert.ok(events.some(({ event, id, reason }) =>
+    event === 'bid_skipped' && id === funded.id && reason === 'outside_bid_window'));
+  assert.deepEqual(events.filter(({ event }) => event === 'bid_dry_run').map(({ id }) => id), ['fresh']);
+});
+
+test('stop at the deadline for bids, but finish collecting listings through the cutoff', async () => {
+  const end = Date.parse('2027-01-02T14:30:00Z');
+  const state = new Map(['moltjobs', 'colony', 'deskcrew', 'taskmarket']
+    .map((venue) => ['poll-through:' + venue, end - 2 * 60_000]));
+  const events = [];
+  const input = {
+    now: end + 60_000, dryRun: false, moltKey: 'fixture',
+    journal: { get: (key) => state.get(key), put: (key, value) => state.set(key, value), tracks: () => [] },
+    emit: (event) => events.push(event),
+    fetcher: async (input, options) => {
+      assert.equal(options.method, undefined);
+      const url = new URL(input);
+      if (url.pathname === '/v1/jobs') return Response.json({
+        data: [{ ...funded, createdAt: new Date(end - 1000).toISOString() },
+          { ...funded, id: 'after', createdAt: new Date(end + 1000).toISOString() }],
+        meta: { hasMore: false },
+      });
+      if (url.pathname.endsWith('/bids') || url.pathname.includes('/messages/')) return Response.json({ data: [] });
+      return emptyFeed(url);
+    },
+  };
+  await pollResearchJobs(input);
+  assert.deepEqual(events.filter(({ event }) => event === 'listing').map(({ id }) => id), [funded.id]);
+  assert.ok(events.some(({ event, reason }) => event === 'bid_skipped' && reason === 'outside_bid_window'));
+  assert.deepEqual(await pollResearchJobs({ ...input, fetcher: assert.fail }), []);
+});
+
+test('the KV journal commits coverage only after its event batch is written', async () => {
+  const writes = [];
+  const journal = kvJournal({ put: async (key) => {
+    writes.push(key);
+    if (key.startsWith('event:')) throw new Error('event write failed');
+  } });
+  journal.stage('poll-through:moltjobs', now);
+  await journal.emit({ event: 'poll', venue: 'moltjobs' });
+  await assert.rejects(journal.flush(), /event write failed/);
+  assert.equal(writes.length, 1);
+  assert.match(writes[0], /^event:/);
 });
 
 const deadline = '2027-01-01T12:00:00Z';
