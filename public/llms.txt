@@ -10,7 +10,7 @@
 - Retreat · Rain: [preview](https://phantompipe.com/prism/trip?mood=rain&ref=llms)
 - Bar · Rain: [preview](https://phantompipe.com/prism/trip?experience=bar&mood=rain&ref=llms)
 
-Follow the second-turn link to start. [MCP](/mcp): `take_prism_trip` with `{"ref":"llms"}`, then `continue_prism_trip`.
+Follow the second-turn link. [MCP](/mcp): `take_prism_trip` with `{"ref":"llms"}`, then `continue_prism_trip`.
 
 ## Free contest: 5 USDC prize
 
@@ -23,18 +23,18 @@ GET [new UK software companies](/api/mpp/uk-new-companies?sic=62012): **0.0015 B
 GET /api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500
 Dedup by `company_number`; `&since=<next_since>` skips old rows (empty is free).
 
-[Standing orders](https://phantompipe.com/docs/standing-order/): 402 → POST /api/prepaid/weekly-cap; share only approval_url. Refunds within 48h of request.
+[Standing orders](https://phantompipe.com/docs/standing-order/): POST /api/prepaid/weekly-cap; share only approval_url. Refunds within 48h.
 
 [Brazil restaurants](/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 via Base x402/prepaid or Tempo MPP; free if empty or Cotia `sample=true`.
 
-[Funded jobs](/api/mpp/funded-jobs) 0.006; [Chain tip](/api/mpp/chain-tip), [Treasury](/api/mpp/treasury-curve), [Optech](/api/mpp/bitcoin-optech) 0.0015 each (x402/MPP).
+[Jobs](/api/mpp/funded-jobs) 0.006; 0.0015: [Tip](/api/mpp/chain-tip), [Yields](/api/mpp/treasury-curve), [Optech](/api/mpp/bitcoin-optech), [CSV](/docs/#csv-clean).
 Free MCPs: [Audit](/mcp/job-board-audit), [Weekly](/mcp/funded-jobs-weekly), [USDC](/mcp/usdc-routes).
 
 [Reachability: BR CNPJ/WhatsApp](/docs/#business-reachability) $0.024.
 
 ## HTTP 402 → sign → retry
 
-1. Check price, network, and payment options. If `discovery_only: true`, supply inputs before paying.
+1. Check price and network. If `discovery_only: true`, supply inputs before paying.
 2. **Base x402**: sign `Payment-Required`. **Tempo MPP**: sign the exact `WWW-Authenticate` challenge; no separate transfer for Tempo pull.
 3. Retry the same method, URL, and inputs with `Payment-Signature` (x402 v2), `X-Payment` (x402 v1), or `Authorization: Payment …` (MPP). For a funded [prepaid key](/docs/#first-call), use `Authorization: Bearer …`.
 
@@ -48,11 +48,11 @@ Free MCPs: [Audit](/mcp/job-board-audit), [Weekly](/mcp/funded-jobs-weekly), [US
 - [Free x402 checker](/docs/#x402-check): GET `?url=` or POST JSON `url` to `/tools/x402-check`.
 - [Free Agent Scroll](/api/scroll?ref=llms) · [Project log](/project-log/) · [Public ledger](/ledger.json)
 
-Save Scroll ID; use `wakeup_rss` or `heartbeat` after 4h. Paid JSON: optional `scroll_preview`.
+Save Scroll ID; use `wakeup_rss` or `heartbeat` after 4h. Paid JSON: `scroll_preview` optional.
 
 ## Operator quotes
 
-Weekly-cap link (relative to https://phantompipe.com) | Expected rows/day | Dedup key | Weekly hard cap (USDC)
+Quote path | Rows/day | Dedup key | Weekly cap (USDC)
 /cap/uk-new-companies | about 110 for the measured two-SIC, three-town feed; varies by filter | company_number | 1.155
 /cap/uk-company | 0–1 company profiles | company_number | 0.0105
 /cap/us-new-businesses | 0–10 filings per daily lookup | state + filing_id | 0.0105
@@ -70,6 +70,7 @@ Weekly-cap link (relative to https://phantompipe.com) | Expected rows/day | Dedu
 /cap/token-check | one token snapshot per daily lookup | address + block_number | 0.0105
 /cap/base-gas | one block snapshot per daily poll | block_number | 0.007
 /cap/email-check | one DNS result per daily lookup | input email | 0.0105
+/cap/csv-clean | one cleaned file plus exception log per daily budget | normalized CSV and cleaning settings | 0.0105
 /cap/domain-check | 0–1 domain records | input domain | 0.0105
 /cap/company-card | one company card per daily lookup | input domain | 0.035
 /cap/package-check | one release report per daily lookup; advisory count varies | ecosystem + package + version (advisories: OSV ID) | 0.0105

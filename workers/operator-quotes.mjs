@@ -17,6 +17,7 @@ const plans = {
   'wallet-watch': ['up to 24 checks/day for seven days; change events only on free polling', 'watch ID + event id', 1, 1],
   'token-check': ['one token snapshot per daily lookup', 'address + block_number', 1, 7],
   'base-gas': ['one block snapshot per daily poll', 'block_number', 1, 7],
+  'csv-clean': ['one cleaned file plus exception log per daily budget', 'normalized CSV and cleaning settings', 1, 7],
   'email-check': ['one DNS result per daily lookup', 'input email', 1, 7],
   'domain-check': ['0–1 domain records', 'input domain', 1, 7],
   'company-card': ['one company card per daily lookup', 'input domain', 1, 7],

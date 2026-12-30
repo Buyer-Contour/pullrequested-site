@@ -670,6 +670,26 @@
       "payment": {"protocol":"MPP","network":"Tempo","currency":"OUSD","amount":"0.0015"}
     },
     {
+      "id": "csv-clean",
+      "operator_quote": {"line":"Expected rows/day: one cleaned file plus exception log per daily budget; dedup: normalized CSV and cleaning settings; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/csv-clean","expected_rows_per_day":"one cleaned file plus exception log per daily budget","dedup_key":"normalized CSV and cleaning settings","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/csv-clean"},
+      "name": "CSV cleanup and exception log",
+      "description": "Clean a CSV without dropping rows and return a separate change and validation log.",
+      "method": "POST",
+      "methods": ["GET", "POST"],
+      "discovery_method": "GET",
+      "url": "https://phantompipe.com/api/mpp/csv-clean",
+      "docs_url": "https://phantompipe.com/docs/#csv-clean",
+      "example_url": "https://phantompipe.com/api/mpp/csv-clean",
+      "docs_example_url": "https://phantompipe.com/api/mpp/csv-clean",
+      "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=csv-clean",
+      "example_json_body": {"csv":"id,sku,price\r\n0007,\" X1 \",\r\n0008,X2,2.00\r\n"},
+      "discovery": "A bare GET returns a discovery-only 402. POST JSON or text/csv to get a payable challenge. Invalid files are not charged.",
+      "data_source": "Submitted CSV",
+      "prepaid": {"recommended":true,"scheme":"Bearer","network":"eip155:8453","currency":"USDC","amount":"0.0015","create_key":"/api/prepaid/keys","claim_top_up":"/api/prepaid/top-up","balance":"/api/prepaid/balance","min_deposit_usdc":"0.005001","max_deposit_usdc":"5.000000","deposit_quote":"After your first paid call, try the 0.05 USDC starter credit pack: pass ?amount=0.05 on POST /api/prepaid/keys, or on POST /api/prepaid/top-up with the Bearer key and no body. Credit equals the amount paid; unused credit is refundable. Failed lookups and empty results are not charged. For a 5 USDC top-up in one transfer, pass ?amount=5.00 on POST /api/prepaid/keys or on POST /api/prepaid/top-up with the Bearer key and no body. Request 0.005001 to 5.000000 USDC with up to six decimal places. The quote may differ slightly. Without amount, new quotes from /api/prepaid/keys use the default 0.005001–0.010000 USDC range. Send the exact quoted amount as a direct Base USDC transfer, not an x402 payment.","balance_policy":"Unused balance never expires and is refunded on request to the wallet that paid.","refund":{"request":"POST /api/prepaid/refund","status":"GET /api/prepaid/refund?request_id=<request_id>"}},
+      "alternative_payment": {"protocol":"x402","scheme":"exact","network":"eip155:8453","currency":"USDC","amount":"0.0015"},
+      "payment": {"protocol":"MPP","network":"Tempo","currency":"OUSD","amount":"0.0015"}
+    },
+    {
       "id": "email-check",
       "operator_quote": {"line":"Expected rows/day: one DNS result per daily lookup; dedup: input email; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/email-check","expected_rows_per_day":"one DNS result per daily lookup","dedup_key":"input email","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/email-check"},
       "name": "DNS-only email check",

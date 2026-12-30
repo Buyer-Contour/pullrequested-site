@@ -31,6 +31,7 @@ import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
 import { chainTipDiscovery, chainTipPath } from '../workers/chain-tip.mjs';
 import { treasuryCurveDiscovery, treasuryCurvePath } from '../workers/treasury-curve.mjs';
 import { bitcoinOptechDiscovery, bitcoinOptechPath, bitcoinOptechSource } from '../workers/bitcoin-optech.mjs';
+import { csvCleanDiscovery, csvCleanPath, csvCleanPrice } from '../workers/csv-clean.mjs';
 import { businessReachabilityDiscovery, businessReachabilityPath } from '../workers/business-reachability.mjs';
 import { companyCardDiscovery, companyCardPath } from '../workers/company-card.mjs';
 import { rivalsDiscovery, rivalsExample } from '../workers/rival-changes.mjs';
@@ -2095,9 +2096,11 @@ test('the site publishes a free acceptance contract for each exact offer example
   assert.equal(response.status, 200);
   const { routes } = await response.json();
   assert.deepEqual(routes.map(({ id, request }) => [id, request]),
-    offer.pay_per_call.map(({ id, method, example_url }) => [id, { method, url: example_url }]));
+    offer.pay_per_call.map(({ id, method, example_url, example_json_body }) => [id, { method, url: example_url,
+      ...(method === 'POST' && { headers: { 'Content-Type': 'application/json' }, body: example_json_body }) }]));
   assert.ok(routes.every(({ id, paid }) => paid.http_status === 200 &&
-    (id === 'br-new-restaurants' ? ['snapshot_date', 'snapshot_source', 'source_url'] : ['source_retrieved_at'])
+    (id === 'br-new-restaurants' ? ['snapshot_date', 'snapshot_source', 'source_url'] :
+      id === 'csv-clean' ? ['clean_csv', 'changes_csv', 'summary', 'exceptions'] : ['source_retrieved_at'])
       .every((field) => paid.response_schema.required.includes(field))));
   const route = (id) => routes.find((contract) => contract.id === id);
   const fx = route('fx-rate');
@@ -2558,6 +2561,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
     'chain-tip': [chainTipDiscovery.outputExample, []],
     'treasury-curve': [treasuryCurveDiscovery.outputExample, []],
     'bitcoin-optech': [bitcoinOptechDiscovery.outputExample, []],
+    'csv-clean': [csvCleanDiscovery.outputExample, []],
     'business-reachability': [businessReachabilityDiscovery.outputExample, []],
     'funded-jobs': [fundedJobsDiscovery.outputExample, []],
     'fx-rate': [fxRateDiscovery.outputExample, []],
@@ -5942,6 +5946,110 @@ test('Treasury curve picks the newest publication, probes both rails, and reject
   assert.equal(error.error, 'source_unavailable');
   assert.equal(error.charged, false);
   assert.equal(confirm.mock.callCount(), 1);
+});
+
+test('CSV cleanup quotes valid input, charges once per credential and returns two lossless CSVs', async (t) => {
+  const confirm = t.mock.fn(async () => ({ status: 'paid', hash: tx }));
+  const { env, request } = fixture({
+    authorizationUsed: async () => false, canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }), confirm,
+  });
+  const csv = 'ID,SKU,Price,Variant\r\n0007," X1 ",,"Red, ""Large"""\r\n, X1 ,7.00,"Blue\nTall"\r\n0009,x1,0,White\r\n';
+  const submit = (body, headers = {}, type = 'application/json') => request(csvCleanPath, {
+    method: 'POST', headers: { 'Content-Type': type, ...headers }, body,
+  });
+  const body = JSON.stringify({ csv });
+  const quote = await submit(body);
+  assert.equal(quote.status, 402);
+  await assertX402ChallengeAgreement(quote, csvCleanPath);
+  assert.equal(Challenge.fromResponse(quote).request.amount, '1500');
+  const terms = await quote.json();
+  assert.equal(terms.amount_usd, csvCleanPrice);
+  assert.equal(terms.standing_order.weekly_cap_usdc, '0.0105');
+  assert.deepEqual(terms.input_schema, csvCleanDiscovery.querySchema);
+  assert.equal(terms.clean_csv, undefined);
+  const bazaar = terms.extensions.bazaar;
+  assertValidBazaar(bazaar);
+  assert.deepEqual(bazaar.info.input, { type: 'http', method: 'POST', bodyType: 'json', body: csvCleanDiscovery.queryParams });
+  const route = offer.pay_per_call.find(({ id }) => id === 'csv-clean');
+  const health = await runRouteHealth((probe) => site.fetch(probe, env), [route]);
+  assert.equal(health.routes[0].bare.http_status, 402);
+  assert.equal(health.routes[0].example.status, 'ok');
+  assert.equal(confirm.mock.callCount(), 0);
+
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const credential = await signX402V2(payer, terms, 'a', '1500');
+  const paid = await submit(body, credential);
+  assert.equal(paid.status, 200, await paid.clone().text());
+  assert.ok(paid.headers.has('Payment-Response'));
+  const result = await paid.json();
+  assert.equal(result.route, 'csv-clean');
+  assert.equal(result.clean_csv, 'ID,SKU,Price,Variant\r\n0007,X1,,"Red, ""Large"""\r\n,X1,7.00,"Blue\nTall"\r\n0009,x1,0,White\r\n');
+  assert.equal(result.changes_csv, 'row,field,before,after,status,reason\r\n' +
+    '1,SKU, X1 ,X1,changed,trimmed_whitespace\r\n1,SKU, X1 ,X1,review,duplicate_sku\r\n1,Price,,,review,missing_required\r\n' +
+    '2,SKU, X1 ,X1,changed,trimmed_whitespace\r\n2,ID,,,review,blank_id\r\n2,SKU, X1 ,X1,review,duplicate_sku\r\n');
+  assert.deepEqual(result.summary, { rows_in: 3, rows_out: 3, trimmed_count: 2, blank_id_count: 1,
+    duplicate_sku_count: 2, missing_required_count: 1, total_flags: 6 });
+  assert.deepEqual(result.exceptions.map(({ row, reason }) => [row, reason]), [[1, 'trimmed_whitespace'], [1, 'duplicate_sku'],
+    [1, 'missing_required'], [2, 'trimmed_whitespace'], [2, 'blank_id'], [2, 'duplicate_sku']]);
+  assert.deepEqual(await (await submit(csv, credential, 'text/csv; charset=utf-8')).json(), result);
+  assert.equal((await submit(csv.replace('0007', '0008'), credential, 'text/csv')).status, 400);
+  assert.equal(confirm.mock.callCount(), 1);
+
+  const zero = await submit('ID,SKU,Price\n0007,A,1', await signX402V2(payer, terms, 'b', '1500'), 'text/csv');
+  assert.equal(zero.status, 200, await zero.clone().text());
+  assert.equal((await zero.json()).changes_csv, 'row,field,before,after,status,reason\r\n');
+  const custom = await submit(JSON.stringify({ csv: 'product,code,cost,variant\n , A ,, small ', id_column: 'PRODUCT',
+    sku_column: 'code', required_columns: ['COST'], trim_columns: ['variant'] }), await signX402V2(payer, terms, 'c', '1500'));
+  assert.equal(custom.status, 200, await custom.clone().text());
+  const customResult = await custom.json();
+  assert.equal(customResult.clean_csv, 'product,code,cost,variant\r\n ,A,,small\r\n');
+  assert.deepEqual(customResult.exceptions.map(({ field, reason }) => [field, reason]),
+    [['code', 'trimmed_whitespace'], ['variant', 'trimmed_whitespace'], ['product', 'blank_id'], ['cost', 'missing_required']]);
+});
+
+test('CSV cleanup preserves a quoted empty row in a single-column file', async () => {
+  const { request } = fixture({
+    authorizationUsed: async () => false, canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => ({ status: 'paid', hash: tx }),
+  });
+  const submit = (headers = {}) => request(csvCleanPath, {
+    method: 'POST', headers: { 'Content-Type': 'text/csv', ...headers }, body: 'id\n""\n2',
+  });
+  const quote = await submit();
+  assert.equal(quote.status, 402);
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const paid = await submit(await signX402V2(payer, await quote.json(), 'a', '1500'));
+  assert.equal(paid.status, 200, await paid.clone().text());
+  const result = await paid.json();
+  assert.equal(result.clean_csv, 'id\r\n""\r\n2\r\n');
+  assert.equal(result.changes_csv, 'row,field,before,after,status,reason\r\n1,id,,,review,blank_id\r\n');
+  assert.equal(result.summary.rows_out, 2);
+});
+
+test('CSV cleanup rejects empty, malformed and oversized inputs without touching payment state', async () => {
+  const { dbs, request } = fixture();
+  for (const [body, type, error] of [
+    [undefined, 'application/json', 'csv_required'],
+    ['{}', 'application/json', 'csv_required'],
+    ['{', 'application/json', 'invalid_json'],
+    ['id,sku', 'text/csv', 'csv_header_and_rows_required'],
+    ['id,sku\n1,"unclosed', 'text/csv', 'invalid_csv'],
+    ['id,sku\n1', 'text/csv', 'invalid_csv_columns'],
+    ['id,ID\n1,2', 'text/csv', 'invalid_csv_columns'],
+    [JSON.stringify({ csv: 'id,sku\n1,A', trim_columns: ['missing'] }), 'application/json', 'unknown_column'],
+    ['id\n1', 'text/plain', 'invalid_content_type'],
+    ['id\n' + '1\n'.repeat(5001), 'text/csv', 'too_many_rows'],
+    ['id\n' + 'é'.repeat(100_000), 'text/csv', 'csv_too_large'],
+  ]) {
+    const invalid = await request(csvCleanPath, { method: 'POST', headers: { 'Content-Type': type }, body });
+    assert.equal(invalid.status, 400, error);
+    assert.equal(invalid.headers.has('Payment-Required'), false);
+    assert.equal(invalid.headers.has('WWW-Authenticate'), false);
+    assert.equal((await invalid.json()).error, error);
+  }
+  assert.equal(dbs.size, 0);
 });
 
 test('Bitcoin Optech validates newsletter data before settling and returns only attributed metadata', async (t) => {

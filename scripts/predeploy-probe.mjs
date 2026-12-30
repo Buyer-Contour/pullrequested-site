@@ -67,7 +67,8 @@ try {
     const signal = AbortSignal.any([interrupted.signal, AbortSignal.timeout(30_000)]);
     try {
       if (parity) {
-        const response = await worker.fetch(route.url, { method: route.method, headers: { Accept: 'application/json' }, redirect: 'manual', signal });
+        const response = await worker.fetch(route.url, { method: route.discovery_method ?? route.method,
+          headers: { Accept: 'application/json' }, redirect: 'manual', signal });
         await checkX402Parity(response, route.id);
         console.log(`${route.id}: HTTP 402 x402Version 2 in header and body.`);
       } else {

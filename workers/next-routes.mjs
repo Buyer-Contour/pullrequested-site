@@ -54,6 +54,7 @@ export const nextRouteMap = {
   'chain-tip': () => [],
   'treasury-curve': () => [],
   'bitcoin-optech': () => [],
+  'csv-clean': () => [],
   'business-reachability': () => [],
   'funded-jobs': () => [],
   'package-check': () => [],
