@@ -1,0 +1,20 @@
+name = "phantompipe-research-watch"
+account_id = "f125f290711526aa7f8f46232d9f4257"
+main = "workers/research-job-watcher.mjs"
+compatibility_date = "2026-11-25"
+workers_dev = false
+preview_urls = false
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[triggers]
+crons = ["*/3 * * * *"]
+
+[vars]
+DRY_RUN = "true"
+
+[[kv_namespaces]]
+binding = "EVENTS"
+id = "4fc7051e016e47c78ed399b57dc05da2"
