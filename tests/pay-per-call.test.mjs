@@ -4038,6 +4038,121 @@ test('refund requests reserve only unused USDC, are private to the buyer, and al
   ]);
 });
 
+test('operators can finalize a prepaid refund only with a verified, unused payout', async (t) => {
+  const { env, dbs, request } = fixture();
+  const route = '/api/prepaid/refund';
+  const operator = '/api/internal/prepaid/refunds/finalize';
+  const post = (path, body, authorization) => request(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...(authorization && { Authorization: authorization }) },
+    body: JSON.stringify(body),
+  });
+  const get = (path, authorization) => request(path, { headers: { Authorization: authorization } });
+  assert.equal((await post(operator, {})).status, 404);
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const admin = 'Bearer ' + env.LEDGER_EXPORT_TOKEN;
+  assert.equal((await post(operator, {}, 'Bearer invalid')).status, 401);
+  assert.equal((await get(operator, admin)).headers.get('Allow'), 'POST');
+  assert.equal((await post(operator, { request_id: 'invalid', payout_tx: tx }, admin)).status, 400);
+  assert.equal((await post(operator, { request_id: crypto.randomUUID(), payout_tx: tx }, admin)).status, 404);
+
+  async function queue(network, funder) {
+    const { key, buyer_id } = await (await post('/api/prepaid/keys?amount=0.10', {})).json();
+    const buyer = 'Bearer ' + key;
+    const { kv } = dbs.get('company-payment-ledger');
+    const accountKey = 'prepaid:account:' + buyer_id;
+    const account = kv.get(accountKey);
+    account.balanceUnits = '100000';
+    account.funderBalances = { [network === 'eip155:8453' ? funder : network + ':' + funder]: '98500' };
+    kv.put(accountKey, account);
+    const queued = await post(route, { network, refund_address: funder }, buyer);
+    assert.equal(queued.status, 202);
+    return { buyer, refund: await queued.json() };
+  }
+  const checkBalance = async (buyer) => assert.equal((await (await get('/api/prepaid/balance', buyer)).json()).balance, '0.001500');
+  const first = await queue('eip155:8453', from);
+  const second = await queue('eip155:8453', from);
+  const onTempo = await queue('eip155:4217', tempoInternalPayer);
+  const finalize = (item, hash, bearer = admin) => post(operator, { request_id: item.refund.request_id, payout_tx: hash }, bearer);
+  const status = (item, bearer = item.buyer) => get(route + '?request_id=' + item.refund.request_id, bearer);
+  assert.equal((await finalize(first, tx, first.buyer)).status, 401);
+  assert.equal((await finalize(first, tx + '\n')).status, 400);
+  await checkBalance(first.buyer);
+
+  const memo = parseAbi(['event TransferWithMemo(address indexed from, address indexed to, uint256 value, bytes32 indexed memo)']);
+  const tempoTx = '0x' + 'a'.repeat(64);
+  let proof = {};
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method, params } = await new Request(input, init).json();
+    const base = new URL(input).hostname === 'base.example';
+    calls.push(method);
+    const hash = base ? tx : tempoTx;
+    const payee = proof.to ?? (base ? from : tempoInternalPayer);
+    const sender = proof.from ?? basePayTo;
+    const amount = proof.amount ?? 98_500n;
+    let result;
+    if (method === 'eth_chainId') result = numberToHex(proof.chain ?? (base ? 8453 : 4217));
+    else if (method === 'eth_getTransactionReceipt') {
+      assert.equal(params[0], hash);
+      result = proof.missing ? null : {
+        status: proof.status ?? '0x1', transactionHash: proof.hash ?? hash, blockHash, blockNumber: '0x42',
+        logs: [{
+          address: proof.token ?? (base ? baseUsdc : tempoOusd), removed: proof.removed ?? false,
+          topics: base ? encodeEventTopics({ abi: transfer, eventName: 'Transfer', args: { from: sender, to: payee } }) :
+            encodeEventTopics({ abi: memo, eventName: 'TransferWithMemo', args: { from: sender, to: payee, memo: blockHash } }),
+          data: numberToHex(amount, { size: 32 }),
+        }],
+      };
+    } else if (method === 'eth_getBlockByNumber') {
+      const requested = base ? first.refund.requested_at : onTempo.refund.requested_at;
+      result = {
+        hash: proof.blockHash ?? blockHash,
+        number: params[0] === 'finalized' && proof.unfinalized ? '0x41' : '0x42',
+        timestamp: numberToHex(Math.floor(Date.parse(requested) / 1000) + (proof.old ? -1 : 60)),
+      };
+    } else assert.fail('Unexpected RPC method: ' + method);
+    return Response.json({ jsonrpc: '2.0', id, result });
+  });
+  for (const mismatch of [
+    { status: '0x0' }, { amount: 98_501n }, { token: tempoOusd }, { from }, { to: internalPayer },
+    { from, to: from }, { removed: true }, { hash: tempoTx }, { missing: true }, { unfinalized: true },
+    { old: true }, { blockHash: tx },
+  ]) {
+    proof = mismatch;
+    assert.deepEqual(await (await finalize(first, tx)).json(), { error: 'refund_payout_unverified' });
+  }
+  proof = { chain: 4217 };
+  assert.equal((await finalize(first, tx)).status, 503);
+  assert.deepEqual(await (await status(first)).json(), first.refund);
+  proof = {};
+  const competing = await Promise.all([finalize(first, tx), finalize(second, tx)]);
+  assert.deepEqual(competing.map(({ status }) => status).sort(), [200, 409]);
+  const winnerIndex = competing.findIndex(({ status }) => status === 200);
+  const winner = [first, second][winnerIndex];
+  const loser = [first, second][1 - winnerIndex];
+  const finalized = await competing[winnerIndex].json();
+  assert.deepEqual(await competing[1 - winnerIndex].json(), { error: 'refund_payout_already_used' });
+  assert.deepEqual(finalized, { ...winner.refund, status: 'refunded', payout_tx: tx, refunded_at: finalized.refunded_at });
+  assert.ok(Date.parse(finalized.refunded_at) >= Date.parse(finalized.requested_at));
+  const priorCalls = calls.length;
+  assert.deepEqual(await (await finalize(winner, tx)).json(), finalized);
+  assert.deepEqual(await (await finalize(winner, tempoTx)).json(), { error: 'refund_already_finalized' });
+  assert.equal(calls.length, priorCalls);
+  assert.deepEqual(await (await status(winner)).json(), finalized);
+  assert.deepEqual(await (await status(loser)).json(), loser.refund);
+  assert.equal((await status(winner, loser.buyer)).status, 404);
+  assert.equal((await status(winner, admin)).status, 401);
+  await checkBalance(winner.buyer);
+
+  const tempoPaid = await finalize(onTempo, '0x' + tempoTx.slice(2).toUpperCase());
+  assert.equal(tempoPaid.status, 200);
+  const tempoFinal = await tempoPaid.json();
+  assert.equal(tempoFinal.payout_tx, tempoTx);
+  assert.equal(tempoFinal.amount_ousd, '0.098500');
+  assert.equal(tempoFinal.status, 'refunded');
+  assert.deepEqual(await (await status(onTempo)).json(), tempoFinal);
+});
+
 test('wallets sharing a prepaid key get only their tracked share or a legacy review', async () => {
   const secondWallet = '0x0000000000000000000000000000000000000044';
   for (const legacy of [false, true]) {

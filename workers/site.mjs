@@ -33,8 +33,8 @@ import { nextRouteDescription } from './next-routes.mjs';
 import { contestDisqualificationPath, contestEntryPaths, contestHouseEntryPath, contestPaths, contestPayoutPath, disqualifyContestEntries, handleContest, readContestPayouts, resolveContests, submitContestHouseEntry } from './forecast-cup.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
 import { handlePayerCheck, payerCheckDescription, payerCheckPath } from './payer-check.mjs';
-import { chargeForResult, copyPaidRequestContext, handlePrepaidMppTopUp, isPaidRouteSample, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
-import { capPath, handlePrepaid, prepaidMppTopUpPath, readWeeklyCapQuote } from './prepaid.mjs';
+import { chargeForResult, copyPaidRequestContext, finalizeRefund, handlePrepaidMppTopUp, isPaidRouteSample, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
+import { capPath, finalizeRefundPath, handlePrepaid, prepaidMppTopUpPath, readWeeklyCapQuote } from './prepaid.mjs';
 import { handleRouteRequest, internalRouteRequestsPath, routeRequestPath } from './route-requests.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { referralTag, requestReferralTags } from './referral-tags.mjs';
@@ -290,6 +290,7 @@ const site = {
     if (pathname === routeRequestPath) return handleRouteRequest(request, env);
     if (pathname === internalRouteRequestsPath) return readInternalRouteRequests(request, env);
     if (pathname === ledgerExportPath) return readLedgerExport(request, env);
+    if (pathname === finalizeRefundPath) return finalizeRefund(request, env);
     if (pathname.startsWith(capPath)) return readWeeklyCapQuote(request, pathname);
     if (isScrollPath(pathname)) return handleScroll(request, env, !!mcpRequest);
     if (pathname === followOnStatsPath || pathname === outsidePayerStatsPath) return readPaidRouteStats(request, env);
