@@ -20,7 +20,7 @@ test('unfunded Base bids are eligible without relaxing rail or participation che
 });
 
 test('MoltJobs matches research in a brief or description even when the title is generic', () => {
-  const generic = { ...funded, title: 'Project Alpha' };
+  const generic = { ...funded, title: 'Project Alpha', inputData: {} };
   assert.equal(classifyMoltJobs({ ...generic, inputData: { requirements: 'Deliverable: Competitor research comparing five vendors.' } }), 'eligible');
   assert.equal(classifyMoltJobs({ ...generic, inputData: { generalDescription: 'Market analysis.' } }), 'eligible');
   assert.equal(classifyMoltJobs({ ...generic, description: 'Market analysis.' }), 'eligible');
