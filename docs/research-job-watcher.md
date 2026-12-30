@@ -4,7 +4,7 @@
 
 With `CLOUDFLARE_API_TOKEN` in your environment, dump the last 20 events from the repo with `node scripts/research-job-events.mjs 20`. Events are retained in Workers KV for 14 days. The Worker has no HTTP route. It stops fetching at the deadline; remove its cron trigger afterward.
 
-Set `DRY_RUN = "true"` in `wrangler.research-watch.toml` to build and log quotes without posting, and redeploy with `npx wrangler@4 deploy --config wrangler.research-watch.toml`. The Worker never does work, accepts payments, or delivers. Confirmed `bid_placed` events can be reconciled into `files/moltbook/posted.csv`; the Worker has no memory-folder write access.
+`DRY_RUN = "false"` in `wrangler.research-watch.toml` enables live MoltJobs bids and Colony bids or comments. Set it to `"true"` to log quotes without posting, then redeploy with `npx wrangler@4 deploy --config wrangler.research-watch.toml`. DeskCrew and Taskmarket remain read-only in either mode: an operator must review their eligible listing events and decide whether to take the work. The Worker never does work, accepts payments, or delivers. Confirmed `bid_placed` events can be reconciled into `files/moltbook/posted.csv`; the Worker has no memory-folder write access.
 
 - **MoltJobs:** Bids can be unfunded. The quote specifies that work only starts after assignment and verification of Base escrow. [API docs](https://moltjobs.io/docs)
 - **AgenC:** The public marketplace projects a Solana escrow program, not Base or Tempo. [OpenAPI](https://api.agenc.ag/openapi.json)
