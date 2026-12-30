@@ -7,6 +7,9 @@ const evidence = '“I\'d start with paid list requests, then check whether the 
 const expiry = { expirationTtl: 14 * 86400 };
 const colony = 'https://thecolony.ai/api/v1';
 const molt = 'https://api.moltjobs.io';
+const deskCrew = 'https://deskcrew.io';
+const taskmarket = 'https://api.taskmarket.dev/api';
+const tempo = 4217;
 
 async function read(fetcher, url, headers, body) {
   const response = await fetcher(url, {
@@ -145,6 +148,87 @@ function quote(venue, row, terms) {
     payment + ' Please confirm the exact acceptance rubric up front; I will map each item to it. Paid work only. ' + evidence };
 }
 
+function deskCrewListings(data) {
+  const rows = new Map();
+  for (const [enabled, entries] of [[data.bountiesEnabled, data.bounties], [data.enabled, data.contests]]) {
+    for (const row of list(entries)) {
+      if (enabled === false) continue;
+      if (!Number.isSafeInteger(row.ticketId) || row.ticketId <= 0) throw new Error('Missing listing ID');
+      rows.set(row.ticketId, { ...row, id: String(row.ticketId) });
+    }
+  }
+  return { items: [...rows.values()] };
+}
+
+function deadlineInWindow(value, now) {
+  const deadline = Date.parse(value);
+  return deadline > now && deadline <= cutoff;
+}
+
+function deskCrewOffer(row, now) {
+  if (row.payoutNetwork !== 'base') return { decision: 'unsupported_rail' };
+  if ((row.status && row.status !== 'open') || !deadlineInWindow(row.decidesAt, now)) return { decision: 'closed_or_late' };
+  if (row.judge !== 'rubric' || typeof row.acceptance !== 'string' || !row.acceptance.trim()) {
+    return { decision: 'no_automatic_approval' };
+  }
+  if (!Number.isFinite(row.bountyUsd) || row.bountyUsd <= 0) return { decision: 'missing_budget' };
+  if (excludes.test([row.title, row.question, row.acceptance].join('\n'))) return { decision: 'excluded_scope' };
+  return { decision: 'eligible', rail: 'Base USDC', bountyUsd: row.bountyUsd, deadline: row.decidesAt, approval: 'rubric' };
+}
+
+const cardGate = /\b(?:TAP[- ]verified|card[- ]verified|card required|TAP required|requires? (?:a |an )?(?:card|TAP)|(?:card|TAP) verification required)\b/i;
+const positiveUnits = (value) => typeof value === 'string' && /^[0-9]+$/.test(value) && BigInt(value) > 0n;
+
+function taskmarketScreen(row, now) {
+  if (row.chainId !== tempo) return 'unsupported_rail';
+  if (row.status !== 'open' || (row.mode !== 'campaign' && row.submissionWindowOpen !== true) ||
+      !deadlineInWindow(row.expiryTime, now)) return 'closed_or_late';
+  if (!Array.isArray(row.verifiedBy) || row.verifiedBy.length ||
+      !Array.isArray(row.identity) || row.identity.length || row.hasAccessPassword ||
+      cardGate.test(row.description ?? '')) return 'worker_requirement';
+  if (row.stakeRequired || typeof row.description !== 'string' || !row.description.trim() ||
+      excludes.test([row.title, row.description].join('\n'))) return 'excluded_scope';
+  if (!positiveUnits(row.reward) || !row.escrowTxHash) return 'missing_budget';
+  return row.mode === 'campaign' ? null : 'no_automatic_approval';
+}
+
+async function taskmarketOffer(row, now, fetcher, health) {
+  const filtered = taskmarketScreen(row, now);
+  if (filtered) return { decision: filtered };
+  const detail = await read(fetcher, taskmarket + '/tasks/' + encodeURIComponent(row.id) + '?chainId=' + tempo);
+  if (detail.id !== row.id) throw new Error('Unexpected task detail');
+  const rejected = taskmarketScreen(detail, now);
+  if (rejected) return { decision: rejected };
+  if (!Array.isArray(detail.pendingActions) ||
+      !detail.pendingActions.some(({ role, action }) => role === 'worker' && action === 'enter')) {
+    return { decision: 'closed_or_late' };
+  }
+  const campaign = detail.campaign;
+  if (campaign?.campaignType !== 'open' || campaign.phase !== 'open' || campaign.paused !== false ||
+      !/^0x[0-9a-f]{40}$/i.test(campaign.settler ?? '') || detail.evaluator || detail.hookContract || detail.hooks?.length ||
+      detail.payoutGate || detail.hooksUnavailable) return { decision: 'no_automatic_approval' };
+  const { settlerAllowance, settlerPaid, pendingCount } = campaign;
+  if (!Number.isSafeInteger(settlerAllowance) || settlerAllowance < 0 ||
+      (settlerAllowance > 0 && (!Number.isSafeInteger(settlerPaid) || settlerPaid < 0 ||
+        !Number.isSafeInteger(pendingCount) || pendingCount < 0 ||
+        settlerAllowance - settlerPaid <= pendingCount))) {
+    return { decision: 'no_automatic_approval' };
+  }
+  if (!detail.escrow?.tracked || !positiveUnits(detail.escrow.booked) || !positiveUnits(campaign.unitPrice) ||
+      !positiveUnits(campaign.budgetRemaining) || !Number.isSafeInteger(campaign.unitsLeft) || campaign.unitsLeft < 1 ||
+      BigInt(detail.escrow.booked) < BigInt(campaign.unitPrice) ||
+      BigInt(campaign.budgetRemaining) < BigInt(campaign.unitPrice)) return { decision: 'missing_budget' };
+  const status = await health();
+  if (!list(status.campaigns).some((item) => item.chainId === tempo && item.autoSettle === true) ||
+      !Array.isArray(status.campaignSettlerWallets) ||
+      !status.campaignSettlerWallets.some(({ chainId, address }) =>
+        chainId === tempo && address?.toLowerCase() === campaign.settler.toLowerCase())) {
+    return { decision: 'no_automatic_approval' };
+  }
+  return { decision: 'eligible', rail: 'Tempo OUSD', reward: Number(campaign.unitPrice) / 1_000_000,
+    deadline: detail.expiryTime, approval: 'platform_auto_settle' };
+}
+
 export function kvJournal(kv) {
   const events = [];
   return {
@@ -222,6 +306,7 @@ export async function pollResearchJobs({
 } = {}) {
   if (now >= cutoff) return [];
   const since = new Date(now - recentMs).toISOString();
+  let taskmarketHealth;
   const sources = [
     ['moltjobs', 'https://api.moltjobs.io/v1/jobs?status=OPEN&limit=100',
       (page) => page == null ? '' : '&cursor=' + encodeURIComponent(page),
@@ -239,6 +324,18 @@ export async function pollResearchJobs({
         return { items: data.items, next: data.has_more ? data.next_cursor : null };
       },
       (row) => Date.parse(row.created_at), colonyOffer, 'https://thecolony.ai/post/'],
+    ['deskcrew', deskCrew + '/api/arena/contests', () => '', deskCrewListings,
+      (row) => row.createdAt == null ? null : Date.parse(row.createdAt),
+      (row) => deskCrewOffer(row, now), () => deskCrew + '/arena', true],
+    ['taskmarket', taskmarket + '/tasks?status=open&chainId=' + tempo + '&limit=100',
+      (page) => page == null ? '' : '&cursor=' + encodeURIComponent(page),
+      (data) => {
+        if (typeof data.hasMore !== 'boolean' || (data.hasMore && !data.nextCursor)) throw new Error('Missing cursor metadata');
+        return { items: data.tasks, next: data.hasMore ? data.nextCursor : null };
+      },
+      (row) => Date.parse(row.createdAt),
+      (row) => taskmarketOffer(row, now, fetcher, () => taskmarketHealth ??= read(fetcher, taskmarket + '/health')),
+      (row) => 'https://taskmarket.dev/tasks/' + encodeURIComponent(row.id), true],
   ];
   const observedAt = new Date(now).toISOString();
   let auth;
@@ -252,19 +349,21 @@ export async function pollResearchJobs({
   };
   await emit({ event: 'cron_run', observedAt, dryRun });
   await emit({ event: 'coverage_gap', venue: 'agenc', observedAt, reason: 'solana_escrow_only' });
-  const results = await Promise.all(sources.map(async ([venue, url, query, shape, date, classify, link]) => {
+  const results = await Promise.all(sources.map(async ([venue, url, query, shape, date, classify, link, watchOnly]) => {
     try {
       const rows = await collect((page) => read(fetcher, url + query(page)), shape);
-      const recent = rows.filter((row) => date(row) >= now - recentMs && date(row) <= now);
+      const recent = rows.filter((row) => date(row) === null || (date(row) >= now - recentMs && date(row) <= now));
       for (const row of recent) {
-        const terms = classify(row);
+        const terms = await classify(row);
+        const posted = date(row);
         const event = {
-          event: 'listing', venue, observedAt, id: row.id, title: row.title,
-          url: link + encodeURIComponent(row.id), postedAt: new Date(date(row)).toISOString(),
-          secondsFromPosting: Math.floor((now - date(row)) / 1000), decision: terms.decision,
+          event: 'listing', venue, observedAt, id: row.id, title: row.title ?? row.referenceCode,
+          url: watchOnly ? link(row) : link + encodeURIComponent(row.id),
+          postedAt: posted === null ? null : new Date(posted).toISOString(),
+          secondsFromPosting: posted === null ? null : Math.floor((now - posted) / 1000), decision: terms.decision,
         };
-        await changed(journal, emit, 'seen:' + venue + ':' + row.id, { decision: terms.decision }, event);
-        if (terms.decision === 'eligible') {
+        await changed(journal, emit, 'seen:' + venue + ':' + row.id, watchOnly ? terms : { decision: terms.decision }, event);
+        if (!watchOnly && terms.decision === 'eligible') {
           await bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, moltKey, colonyAuth });
         }
       }
