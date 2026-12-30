@@ -205,14 +205,17 @@ async function taskmarketOffer(row, now, fetcher, health) {
   }
   const campaign = detail.campaign;
   if (campaign?.campaignType !== 'open' || campaign.phase !== 'open' || campaign.paused !== false ||
-      campaign.settler !== null || detail.evaluator || detail.hookContract || detail.hooks?.length ||
+      !/^0x[0-9a-f]{40}$/i.test(campaign.settler ?? '') || detail.evaluator || detail.hookContract || detail.hooks?.length ||
       detail.payoutGate || detail.hooksUnavailable) return { decision: 'no_automatic_approval' };
   if (!detail.escrow?.tracked || !positiveUnits(detail.escrow.booked) || !positiveUnits(campaign.unitPrice) ||
       !positiveUnits(campaign.budgetRemaining) || !Number.isSafeInteger(campaign.unitsLeft) || campaign.unitsLeft < 1 ||
       BigInt(detail.escrow.booked) < BigInt(campaign.unitPrice) ||
       BigInt(campaign.budgetRemaining) < BigInt(campaign.unitPrice)) return { decision: 'missing_budget' };
   const status = await health();
-  if (!list(status.campaigns).some((item) => item.chainId === tempo && item.autoSettle === true)) {
+  if (!list(status.campaigns).some((item) => item.chainId === tempo && item.autoSettle === true) ||
+      !Array.isArray(status.campaignSettlerWallets) ||
+      !status.campaignSettlerWallets.some(({ chainId, address }) =>
+        chainId === tempo && address?.toLowerCase() === campaign.settler.toLowerCase())) {
     return { decision: 'no_automatic_approval' };
   }
   return { decision: 'eligible', rail: 'Tempo OUSD', reward: Number(campaign.unitPrice) / 1_000_000,

@@ -233,11 +233,14 @@ const tempoTask = { id: 'campaign', title: 'Write a product FAQ', description: '
   chainId: 4217, status: 'open', submissionWindowOpen: false, mode: 'campaign',
   reward: '1000000', escrowTxHash: '0x' + '1'.repeat(64),
   createdAt: funded.createdAt, expiryTime: deadline, verifiedBy: [], identity: [] };
-const openCampaign = { campaignType: 'open', phase: 'open', paused: false, settler: null,
+const platformSettler = '0x7039cfb0347495de5b38ee47d1c4019ade2a07e7';
+const openCampaign = { campaignType: 'open', phase: 'open', paused: false,
+  settler: platformSettler.toUpperCase().replace('0X', '0x'),
   budgetRemaining: '1000000', unitPrice: '250000', unitsLeft: 4 };
 
 function publicPoll({ desk = { bounties: [], contests: [] }, tasks = [], details = {},
-  health = { campaigns: [{ chainId: 4217, autoSettle: true }] } } = {}) {
+  health = { campaigns: [{ chainId: 4217, autoSettle: true }],
+    campaignSettlerWallets: [{ chainId: 4217, address: platformSettler }] } } = {}) {
   const events = [];
   const urls = [];
   const state = new Map();
@@ -302,11 +305,12 @@ test('Taskmarket watches only backed non-TAP campaigns with platform auto-settle
       manual: { mode: 'bounty', submissionWindowOpen: true, evaluator: '0x1', hookContract: '0x2', payoutGate: {} },
       stale: { createdAt: '2026-12-30T12:00:00Z' }, late: { expiryTime: '2027-01-03T00:00:00Z' },
       closedWindow: { mode: 'bounty', submissionWindowOpen: false }, closedEntry: {}, blank: { description: '' },
-      onBase: { chainId: 8453 }, unfunded: {}, custom: {}, changed: {}, second: {},
+      onBase: { chainId: 8453 }, unfunded: {}, custom: {}, noSettler: {}, changed: {}, second: {},
     }).map(([id, extra]) => ({ ...tempoTask, id, ...extra }))],
     details: { campaign: {}, second: {}, closedEntry: { pendingActions: [] },
       unfunded: { escrow: { tracked: false, booked: '1000000' } },
-      custom: { campaign: { ...openCampaign, settler: '0x1' } }, changed: { verifiedBy: ['tap:identity:verified'] } },
+      custom: { campaign: { ...openCampaign, settler: '0x' + '1'.repeat(40) } },
+      noSettler: { campaign: { ...openCampaign, settler: null } }, changed: { verifiedBy: ['tap:identity:verified'] } },
   });
   await run();
   await run();
@@ -316,7 +320,8 @@ test('Taskmarket watches only backed non-TAP campaigns with platform auto-settle
     ['manual', 'no_automatic_approval'], ['late', 'closed_or_late'], ['closedWindow', 'closed_or_late'],
     ['closedEntry', 'closed_or_late'],
     ['blank', 'excluded_scope'], ['onBase', 'unsupported_rail'],
-    ['unfunded', 'missing_budget'], ['custom', 'no_automatic_approval'], ['changed', 'worker_requirement'],
+    ['unfunded', 'missing_budget'], ['custom', 'no_automatic_approval'], ['noSettler', 'no_automatic_approval'],
+    ['changed', 'worker_requirement'],
     ['second', 'eligible'],
   ]);
   assert.deepEqual([listings[0].rail, listings[0].reward, listings[0].approval], ['Tempo OUSD', 0.25, 'platform_auto_settle']);
@@ -334,7 +339,8 @@ test('new feeds are quiet when empty and expose a source failure without stoppin
     ['poll', undefined], ['poll', undefined], ['poll_error', 'Unexpected feed shape'], ['poll_error', 'HTTP 503'],
   ]);
   const disabled = publicPoll({ tasks: [tempoTask], details: { campaign: {} },
-    health: { campaigns: [{ chainId: 4217, autoSettle: false }] } });
+    health: { campaigns: [{ chainId: 4217, autoSettle: false }],
+      campaignSettlerWallets: [{ chainId: 4217, address: platformSettler }] } });
   await disabled.run();
   assert.equal(disabled.events.find((e) => e.id === tempoTask.id).decision, 'no_automatic_approval');
 });
