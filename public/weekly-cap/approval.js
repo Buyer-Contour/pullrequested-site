@@ -14,8 +14,12 @@ async function approval(init) {
 
 function showApproved() {
   byId('payment').hidden = true;
-  write('status', 'Approved and funded. Your agent can now use its capped key. Do not send another transfer.');
+  write('status', orderExpired() ? 'Funded, but spending has expired. Ask your agent to request a refund for unused credit.'
+    : 'Approved and funded. Your agent can now use its capped key. Do not send another transfer.');
 }
+
+let spendExpiry;
+const orderExpired = () => Date.now() >= spendExpiry;
 
 async function load() {
   if (!/^pa_[a-f0-9]{64}$/.test(token)) {
@@ -28,6 +32,9 @@ async function load() {
   write('dedup', terms.dedup_key ?? 'Not specified');
   write('weekly', terms.weekly_cap_usdc + ' USDC');
   write('daily', terms.daily_cap_usdc + ' USDC');
+  write('max-per-call', terms.max_price_per_call_usdc ? terms.max_price_per_call_usdc + ' USDC' : 'No separate limit');
+  spendExpiry = terms.expires_at ? Date.parse(terms.expires_at) : Infinity;
+  write('spend-expiry', terms.expires_at ? timestamp(terms.expires_at) : 'No spend expiry');
   byId('terms').hidden = false;
   if (terms.approved) return showApproved();
 
@@ -40,6 +47,7 @@ async function load() {
   write('amount', deposit.amount_usdc + ' USDC');
   write('recipient', deposit.pay_to);
   write('asset', deposit.asset);
+  const sendBy = Date.parse(deposit.expires_at);
   write('expires', timestamp(deposit.expires_at));
   write('claim-by', timestamp(deposit.claim_by));
   write('status', 'Review these limits before funding. If you did not expect this request, do not pay.');
@@ -48,7 +56,7 @@ async function load() {
     byId('transfer').hidden = true;
     write('status', 'The transfer window has closed. Do not send funds. If you already paid, confirm that transfer below.');
   }
-  const remaining = Date.parse(deposit.expires_at) - now;
+  const remaining = sendBy - now;
   if (remaining <= 0) expireTransfer();
   else setTimeout(() => { if (!byId('payment').hidden) expireTransfer(); }, remaining);
 }

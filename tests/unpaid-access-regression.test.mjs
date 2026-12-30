@@ -87,7 +87,7 @@ const challengeFields = new Set([
   'detail', 'discovery_only', 'docs_url', 'error', 'example_input', 'extensions', 'filter', 'free_agent_scroll',
   'hint', 'input_schema', 'list_dates', 'notice', 'operator_quote', 'pay_in_browser', 'payment_options',
   'prepaid', 'quote_expires_at', 'request_a_route', 'resource', 'snapshot_date', 'source_date',
-  'source_retrieved_at', 'sources', 'status', 'title', 'type', 'x402_v1', 'x402Version',
+  'source_retrieved_at', 'sources', 'standing_order', 'status', 'title', 'type', 'x402_v1', 'x402Version',
 ]);
 
 function assertNoReceipt(response, context) {
@@ -103,6 +103,15 @@ async function assertChallenge(response, context) {
   const body = await response.json();
   assert.deepEqual(Object.keys(body).filter((key) => !challengeFields.has(key)), [], context);
   assert.doesNotMatch(JSON.stringify(body), /Unpaid fixture business/, context);
+  if (body.operator_quote) {
+    assert.equal(body.standing_order.quote_url, body.operator_quote.weekly_cap_url, context);
+    assert.deepEqual(body.standing_order.optional_quote_parameters, ['expires_at', 'max_price_per_call_usdc'], context);
+    assert.match(body.standing_order.instructions, /One Base USDC deposit/, context);
+    const required = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(required.standing_order, undefined, context);
+    assert.deepEqual(required.accepts, body.accepts, context);
+    assert.match(response.headers.get('WWW-Authenticate') ?? '', /^Payment /i, context);
+  } else assert.equal(body.standing_order, undefined, context);
 }
 
 test('every listed paid Worker route returns a challenge or method refusal without credentials', async (t) => {
