@@ -475,10 +475,14 @@ async function charge(request, env, {
       const pull = challenge.request.methodDetails?.supportedModes?.join(',') === 'pull';
       const dailySnapshot = replaySnapshot ?? (deferLookup && !perPayment && !oncePerOrder && !perBlock && !scopeForResult ? new Date().toISOString().slice(0, 10) : undefined);
       let proof;
+      const tempoAttempt = (proof) => ({
+        ...terms, ...attribution, amount, proof, filter, authorization, url: request.url, deferredLookup: true,
+      });
       if ((perPayment || deferLookup) && !scopeForResult && pull && !amountForResult && BigInt(challenge.request.amount) === BigInt(usdUnits(amount))) {
         proof = await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400);
-        const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash, snapshot: dailySnapshot });
+        const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash,
+          tempoAttempt: tempoAttempt(proof), snapshot: dailySnapshot });
         if (existing.status !== 404) return existing;
       }
       const snapshot = env.PAY_PER_CALL_STATE.getByName(challenge.id);
@@ -494,14 +498,20 @@ async function charge(request, env, {
         if (pull && !scopeForResult) {
           proof ??= await tempoPull(credential, config);
           if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
-          const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash, snapshot: dailySnapshot });
+          const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash,
+            tempoAttempt: tempoAttempt(proof), snapshot: dailySnapshot });
           if (existing.status !== 404) return existing;
         }
-        if (!pull || !Number.isFinite(Date.parse(challenge.expires)) || Date.parse(challenge.expires) <= Date.now()) {
-          return fail('company_payment_expired', 410, sourceAt);
-        }
+        if (!pull) return fail('company_payment_expired', 410, sourceAt);
         proof ??= await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
+        const expired = !Number.isFinite(Date.parse(challenge.expires)) || Date.parse(challenge.expires) <= Date.now();
+        let recordedReceipt;
+        if (expired) {
+          const confirmed = await confirmedTempoPaymentDetails(credential, proof.hash, config);
+          if (!confirmed) return fail('company_payment_expired', 410, sourceAt);
+          recordedReceipt = confirmed.receipt;
+        }
         const blocked = await checkLookup?.();
         if (blocked) return blocked;
         result = await suppliedResult(Date.now());
@@ -510,7 +520,7 @@ async function charge(request, env, {
         if (typeof free === 'function' ? free(result) : !!free) return json(result);
         const settleScope = scopeForResult ? scopeForResult(result) : scope;
         return await settle(env, { ...terms, scope: settleScope, ...attribution, amount, result, proof, filter, authorization,
-          url: request.url, deferredLookup: true });
+          url: request.url, deferredLookup: true, ...(recordedReceipt && { recordedReceipt }) });
       }
       result = withFilter(savedResult, filter);
       sourceAt = result.source_retrieved_at;
@@ -814,7 +824,7 @@ export class PayPerCallLedger {
       return paid?.paid ? paidOrderResponse(paid) : new Response(null, { status: 404 });
     }
     if (request.method === 'POST' && path === '/paid-payment') {
-      const { scope, payer, identity, baseAttempt, snapshot } = await request.json();
+      const { scope, payer, identity, baseAttempt, tempoAttempt, snapshot } = await request.json();
       return this.queuePayment(() => {
         const mapped = this.storage.kv.get('nonce:' + payer + ':' + identity);
         if (mapped && mapped.scope !== scope) return failure('payment_query_mismatch', 400);
@@ -824,6 +834,9 @@ export class PayPerCallLedger {
           const amount = baseAttempt.amount ?? formatUnits(BigInt(saved.proof.units), 6);
           if (baseAttempt.proof.units !== usdUnits(amount)) return failure('invalid_x402_credential', 400);
           return this.settlePayment({ ...baseAttempt, amount, scope, result: saved.result });
+        }
+        if (saved && !saved.version && tempoAttempt) {
+          return this.settlePayment({ ...tempoAttempt, scope, result: saved.result });
         }
         if (!mapped && snapshot) {
           const daily = this.storage.kv.get(dailyPurchaseKey(payer, snapshot, scope));
