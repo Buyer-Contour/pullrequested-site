@@ -246,20 +246,23 @@ export async function handlePackageCheck(request, env) {
     return chargeForResult(request, paymentEnv, { ...terms, scope: packageCheckPath + ':discovery',
       discoveryOnly: { error: 'package_required', hint: 'Discovery only. Supply ecosystem, name and version without credentials for a payable challenge.' } });
   }
-  let result;
-  try {
-    const signal = AbortSignal.timeout(8000);
-    const registry = await readRegistry(query, signal);
-    if (!registry) return fail('package_or_version_not_found', 404);
-    const { advisories, attribution } = await readAdvisories(query, signal);
-    query = { ...query, version: registry.version };
-    const observed = new Date().toISOString();
-    result = { ...query, ...registry, vulnerable: advisories.length > 0, advisories, attribution,
-      source_date: observed, source_retrieved_at: observed, snapshot_date: observed.slice(0, 10),
-      data_source: dataSource, amount_usd: packageCheckPrice };
-  } catch {
-    return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 30 } },
-      503, { 'Retry-After': '30' });
-  }
-  return chargeForResult(request, paymentEnv, { ...terms, scope: packageCheckPath + ':' + JSON.stringify(query), result, free: false });
+  return chargeForResult(request, paymentEnv, {
+    ...terms, scope: packageCheckPath + ':' + JSON.stringify(query), free: false,
+    result: async () => {
+      try {
+        const signal = AbortSignal.timeout(8000);
+        const registry = await readRegistry(query, signal);
+        if (!registry) return fail('package_or_version_not_found', 404);
+        const { advisories, attribution } = await readAdvisories(query, signal);
+        const resolved = { ...query, version: registry.version };
+        const observed = new Date().toISOString();
+        return { ...resolved, ...registry, vulnerable: advisories.length > 0, advisories, attribution,
+          source_date: observed, source_retrieved_at: observed, snapshot_date: observed.slice(0, 10),
+          data_source: dataSource, amount_usd: packageCheckPrice };
+      } catch {
+        return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 30 } },
+          503, { 'Retry-After': '30' });
+      }
+    },
+  });
 }

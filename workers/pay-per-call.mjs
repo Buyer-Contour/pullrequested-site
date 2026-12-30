@@ -406,7 +406,8 @@ async function charge(request, env, {
   sample = false, supportsSample = false, publicSampleHint, legacyTempoFallback = false, discoveryOnly = false, exposeInputSchema = false,
   oncePerOrder = false, perPayment = false,
   recoverX402 = false, replaySnapshot, perBlock = false, challengeMetadata,
-  allowPrepaid = true, allowCappedPrepaid = false, x402Only = false, checkLookup, prepaidRetry, deferLookup = false,
+  allowPrepaid = true, allowCappedPrepaid = false, x402Only = false, checkLookup, prepaidRetry,
+  deferLookup = !amountForResult, scopeForResult,
 }) {
   let result = typeof suppliedResult === 'function' ? undefined : suppliedResult;
   source ??= result?.data_source;
@@ -472,11 +473,12 @@ async function charge(request, env, {
       }
       const { challenge } = credential;
       const pull = challenge.request.methodDetails?.supportedModes?.join(',') === 'pull';
+      const dailySnapshot = replaySnapshot ?? (deferLookup && !perPayment && !oncePerOrder && !perBlock && !scopeForResult ? new Date().toISOString().slice(0, 10) : undefined);
       let proof;
       if ((perPayment || deferLookup) && pull && !amountForResult && BigInt(challenge.request.amount) === BigInt(usdUnits(amount))) {
         proof = await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400);
-        const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash });
+        const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash, snapshot: dailySnapshot });
         if (existing.status !== 404) return existing;
       }
       const snapshot = env.PAY_PER_CALL_STATE.getByName(challenge.id);
@@ -492,7 +494,7 @@ async function charge(request, env, {
         if (pull) {
           proof ??= await tempoPull(credential, config);
           if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
-          const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash });
+          const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash, snapshot: dailySnapshot });
           if (existing.status !== 404) return existing;
         }
         if (!pull || !Number.isFinite(Date.parse(challenge.expires)) || Date.parse(challenge.expires) <= Date.now()) {
@@ -504,7 +506,8 @@ async function charge(request, env, {
         if (result instanceof Response) return result;
         result = withFilter(result, filter);
         if (typeof free === 'function' ? free(result) : !!free) return json(result);
-        return await settle(env, { ...terms, ...attribution, amount, result, proof, filter, authorization,
+        const settleScope = scopeForResult ? scopeForResult(result) : scope;
+        return await settle(env, { ...terms, scope: settleScope, ...attribution, amount, result, proof, filter, authorization,
           url: request.url, deferredLookup: true });
       }
       result = withFilter(savedResult, filter);
@@ -578,18 +581,24 @@ async function charge(request, env, {
     }
 
     let proof;
-    if ((perPayment || recoverX402) && baseProof && x402Enabled) {
+    const dailySnapshot = replaySnapshot ?? (deferLookup && !perPayment && !oncePerOrder && !perBlock && !scopeForResult ? new Date().toISOString().slice(0, 10) : undefined);
+    if ((perPayment || recoverX402 || deferLookup) && baseProof && x402Enabled) {
       proof = await parseX402(legacyX402 ?? modernX402, version);
-      if (!proof || (!amountForResult && proof.units !== usdUnits(amount))) return fail('invalid_x402_credential', 400);
-      const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'base:' + proof.nonce,
-        baseAttempt: { amount: amountForResult ? undefined : amount, proof, version, perPayment, recoverX402,
-          docsExample: terms.docsExample, requestId, ...attribution }, snapshot: replaySnapshot });
-      if (existing.status !== 404) return existing;
+      if (proof && (amountForResult || proof.units === usdUnits(amount))) {
+        const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'base:' + proof.nonce,
+          baseAttempt: { amount: amountForResult ? undefined : amount, proof, version, perPayment, recoverX402,
+            docsExample: terms.docsExample, requestId, ...attribution }, snapshot: dailySnapshot });
+        if (existing.status !== 404) return existing;
+      } else if (perPayment || recoverX402) {
+        return fail('invalid_x402_credential', 400);
+      }
     }
-    const blocked = await checkLookup?.();
-    if (blocked) return blocked;
     const probe = routeHealthProbes.get(request);
-    const deferred = deferLookup && pullOnly && !probe && !baseProof && authorization === null;
+    const deferred = deferLookup && typeof suppliedResult === 'function' && pullOnly && !probe && !sample && free !== true && !baseProof && authorization === null;
+    if (!deferred && !discoveryOnly) {
+      const blocked = await checkLookup?.();
+      if (blocked) return blocked;
+    }
     const lookupTime = Date.now();
     const snapshotDay = new Date(lookupTime).toISOString().slice(0, 10);
     const quote = amountForResult && !discoveryOnly && !sample && !probe
@@ -613,6 +622,7 @@ async function charge(request, env, {
       sourceAt = result.source_retrieved_at ?? null;
     }
     const isFree = !deferred && !discoveryOnly && freeResult(result);
+    const paymentScope = !deferred && !discoveryOnly && scopeForResult ? scopeForResult(result) : scope;
     if (probe && !discoveryOnly) probe.result = result;
     if (freeSample) return json(result);
     if (isFree && !bearer && (!baseProof || free === true)) return json(result);
@@ -620,7 +630,7 @@ async function charge(request, env, {
     const units = !isFree || baseProof ? usdUnits(amount) : undefined;
     let prepaidError;
     if (bearer) {
-      const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope, result, units, free: isFree, sample, oncePerOrder, perBlock,
+      const response = await prepaidRequest(env, '/prepaid/purchase', { keyHash, scope: paymentScope, result, units, free: isFree, sample, oncePerOrder, perBlock,
         requiresCap: !allowPrepaid, retryId: prepaidRetry?.id, docsExample: terms.docsExample, requestId, ...attribution });
       if (response.ok) return response;
       const { error, weekly_cap, quoted_usdc, ...details } = await response.json();
@@ -644,7 +654,7 @@ async function charge(request, env, {
       const cdpRequest = proof.units === units
         ? cdpSettlementInput(proof, x402Offer(resourceUrl, units, description, discovery, request.method), version)
         : undefined;
-      return await settle(env, { ...terms, ...attribution, amount, result, proof, cdpRequest, filter, version, free: isFree });
+      return await settle(env, { ...terms, scope: paymentScope, ...attribution, amount, result, proof, cdpRequest, filter, version, free: isFree });
     }
     if (x402Only) {
       const offer = x402Offer(resourceUrl, units, description, discovery, request.method);
@@ -813,9 +823,12 @@ export class PayPerCallLedger {
           if (baseAttempt.proof.units !== usdUnits(amount)) return failure('invalid_x402_credential', 400);
           return this.settlePayment({ ...baseAttempt, amount, scope, result: saved.result });
         }
-        if (!mapped && snapshot && baseAttempt) {
+        if (!mapped && snapshot) {
           const daily = this.storage.kv.get(dailyPurchaseKey(payer, snapshot, scope));
-          if (daily?.paid) return this.settlePayment({ ...baseAttempt, scope, result: daily.result });
+          if (daily?.paid) {
+            return baseAttempt ? this.settlePayment({ ...baseAttempt, scope, result: daily.result })
+              : paidOrderResponse({ ...daily, payer });
+          }
         }
         return new Response(null, { status: 404 });
       });

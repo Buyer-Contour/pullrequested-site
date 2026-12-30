@@ -330,14 +330,25 @@ export async function handleNameLookup(request, env) {
     });
   }
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-  try {
-    if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'name-lookup:' + ip })).success) {
-      return fail('name_lookup_rate_limited', 429, { 'Retry-After': '60' });
-    }
-    const result = await runNameLookup(env, query);
-    return chargeForResult(request, env, { ...terms, scope: nameLookupPath + ':' + query.type + ':' + query.query, result,
-      free: (saved) => !saved.resolved });
-  } catch {}
-  return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
-    503, { 'Retry-After': retryAfter });
+  return chargeForResult(request, env, {
+    ...terms, scope: nameLookupPath + ':' + query.type + ':' + query.query,
+    free: (saved) => !saved.resolved,
+    checkLookup: async () => {
+      try {
+        if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'name-lookup:' + ip })).success) {
+          return fail('name_lookup_rate_limited', 429, { 'Retry-After': '60' });
+        }
+      } catch {
+        return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
+          503, { 'Retry-After': retryAfter });
+      }
+    },
+    result: async () => {
+      try { return await runNameLookup(env, query); }
+      catch {
+        return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
+          503, { 'Retry-After': retryAfter });
+      }
+    },
+  });
 }

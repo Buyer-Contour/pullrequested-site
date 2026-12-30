@@ -127,22 +127,34 @@ export async function handleSanctionsCheck(request, env) {
       return chargeForResult(request, paymentEnv, { ...terms, scope: sanctionsCheckPath + ':discovery',
         discoveryOnly: { error: 'query_required', hint: 'Discovery only. Supply one address or name without credentials for a payable challenge.' } });
     }
-    let result, stage = 'rate_limit';
-    try {
-      const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-      if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'sanctions-check:' + ip })).success) {
-        return fail('sanctions_check_rate_limited', 429, { 'Retry-After': '60' });
-      }
-      stage = 'snapshot_request';
-      result = await runSanctionsCheck(env, query);
-      listDates = result.list_dates;
-    } catch (error) {
-      if (error?.sourceError !== undefined) return unavailable(error.sourceError);
-      logSanctionsError('sanctions_' + stage + '_failed', error);
-      const code = stage + '_failed:' + error?.name;
-      return unavailable(safeSanctionsSourceError(code) === code ? code : stage + '_failed:Error');
-    }
-    return chargeForResult(request, paymentEnv, { ...terms, scope: sanctionsCheckPath + ':' + JSON.stringify(query), free: false, result });
+    return chargeForResult(request, paymentEnv, {
+      ...terms, scope: sanctionsCheckPath + ':' + JSON.stringify(query), free: false,
+      checkLookup: async () => {
+        try {
+          const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+          if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'sanctions-check:' + ip })).success) {
+            return fail('sanctions_check_rate_limited', 429, { 'Retry-After': '60' });
+          }
+        } catch (error) {
+          if (error?.sourceError !== undefined) return unavailable(error.sourceError);
+          logSanctionsError('sanctions_rate_limit_failed', error);
+          const code = 'rate_limit_failed:' + error?.name;
+          return unavailable(safeSanctionsSourceError(code) === code ? code : 'rate_limit_failed:Error');
+        }
+      },
+      result: async () => {
+        try {
+          const result = await runSanctionsCheck(env, query);
+          listDates = result.list_dates;
+          return result;
+        } catch (error) {
+          if (error?.sourceError !== undefined) return unavailable(error.sourceError);
+          logSanctionsError('sanctions_snapshot_request_failed', error);
+          const code = 'snapshot_request_failed:' + error?.name;
+          return unavailable(safeSanctionsSourceError(code) === code ? code : 'snapshot_request_failed:Error');
+        }
+      },
+    });
   }
   const response = await prepare();
   if (request.method === 'HEAD') {

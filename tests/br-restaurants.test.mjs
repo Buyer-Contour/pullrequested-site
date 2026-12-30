@@ -117,13 +117,20 @@ test('municipality names ignore case and accents; ambiguous names list matching 
 });
 
 test('known city with no rows and a city with no rows after filtering both return free 200', async () => {
-  const emptyCity = await request('?city=Arco-Iris');
+  const paid = { headers: { Authorization: 'Bearer pp_' + 'a'.repeat(64) } };
+  const bindings = { ...env, PAY_PER_CALL_STATE: { getByName: () => ({ fetch: async (target, { body }) => {
+    assert.equal(new URL(target).pathname, '/prepaid/purchase');
+    const input = JSON.parse(body);
+    assert.equal(input.free, true);
+    return Response.json(input.result);
+  } }) } };
+  const emptyCity = await request('?city=Arco-Iris', paid, bindings);
   assert.equal(emptyCity.status, 200);
   const city = await emptyCity.json();
   assert.equal(city.municipality_code, '0790');
   assert.equal(city.count, 0);
   assert.deepEqual(city.restaurants, []);
-  const emptyDate = await request(cotia + '&since=2026-12-12');
+  const emptyDate = await request(cotia + '&since=2026-12-12', paid, bindings);
   assert.equal(emptyDate.status, 200);
   assert.deepEqual((await emptyDate.json()).restaurants, []);
   const narrow = await request(cotia + '&since=2026-12-09&cnae=5620104&sample=true');

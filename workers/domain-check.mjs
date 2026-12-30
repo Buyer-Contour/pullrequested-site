@@ -279,20 +279,30 @@ export async function handleDomainCheck(request, env) {
   }
   const tld = domain.split('.').at(-1);
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-  let result;
-  try {
-    const limiter = env.UK_COMPANY_LOOKUPS;
-    if (!(await limiter.limit({ key: 'domain-check:' + ip })).success ||
-        !(await limiter.limit({ key: 'domain-check:verisign' })).success) {
-      return fail('domain_check_rate_limited', 429, { 'Retry-After': '60' });
-    }
-    const rdap = await readRdap(domain, tld);
-    if (!rdap) return fail('domain_not_found', 404);
-    const dns = await readDns(domain);
-    result = snapshot(domain, rdap, dns, new Date().toISOString());
-  } catch {
-    return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 30 } },
-      503, { 'Retry-After': '30' });
-  }
-  return chargeForResult(request, paymentEnv, { ...terms, scope: domainCheckPath + ':' + domain, result, free: false });
+  return chargeForResult(request, paymentEnv, {
+    ...terms, scope: domainCheckPath + ':' + domain, free: false,
+    checkLookup: async () => {
+      try {
+        const limiter = env.UK_COMPANY_LOOKUPS;
+        if (!(await limiter.limit({ key: 'domain-check:' + ip })).success ||
+            !(await limiter.limit({ key: 'domain-check:verisign' })).success) {
+          return fail('domain_check_rate_limited', 429, { 'Retry-After': '60' });
+        }
+      } catch {
+        return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 30 } },
+          503, { 'Retry-After': '30' });
+      }
+    },
+    result: async () => {
+      try {
+        const rdap = await readRdap(domain, tld);
+        if (!rdap) return fail('domain_not_found', 404);
+        const dns = await readDns(domain);
+        return snapshot(domain, rdap, dns, new Date().toISOString());
+      } catch {
+        return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 30 } },
+          503, { 'Retry-After': '30' });
+      }
+    },
+  });
 }
