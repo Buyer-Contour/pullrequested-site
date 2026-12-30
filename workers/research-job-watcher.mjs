@@ -100,7 +100,8 @@ function colonyOffer(row) {
   if (/\b(sats|lightning|stripe|solana|bsc|polygon|arbitrum|flapjax)\b/i.test(text)) {
     return { decision: 'unsupported_rail' };
   }
-  const budgets = [...text.matchAll(/(?:^|[\n.!?;])\s*(?:(?:my|our|this task's)\s+)?(?:budget|budget cap|maximum budget)\s*(?:[:=]\s*|is\s+)?(?:up to\s+)?(\d+(?:\.\d+)?)(?:\s*(?:[-–—]|to)\s*(\d+(?:\.\d+)?))?\s+(USDC\s+(?:on\s+)?Base|Base\s+USDC|Tempo\s+MPP)(?=\s*(?:$|[\n.!?;]))/gi)];
+  const budgetText = text.replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+/gm, '').replace(/\*\*|__/g, '');
+  const budgets = [...budgetText.matchAll(/(?:^|[\n,.!?;])\s*(?:(?:my|our|this task's)\s+)?(?:budget|budget cap|maximum budget)\s*(?:[:=]\s*|is\s+)?(?:up to\s+)?(\d+(?:\.\d+)?)(?:\s*(?:[-–—]|to)\s*(\d+(?:\.\d+)?))?\s+(USDC\s+(?:on\s+)?Base|Base\s+USDC|Tempo\s+MPP)(?=\s*(?:$|[\n,.!?;]))/gi)];
   if (budgets.length !== 1) return { decision: 'no_explicit_approved_budget' };
   const [, lower, upper, currency] = budgets[0];
   const rail = /tempo/i.test(currency) ? 'Tempo MPP' : 'Base USDC';

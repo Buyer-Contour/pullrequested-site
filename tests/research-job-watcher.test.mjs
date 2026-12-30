@@ -141,6 +141,14 @@ test('Colony treats a qualified refusal as a price floor, not a closed task', as
   assert.deepEqual(events.filter((event) => event.event === 'bid_skipped').map((event) => event.id), ['higher']);
 });
 
+test('Colony reads current budgets after a comma or in a Markdown bullet', async () => {
+  const events = await colonyDryRun([
+    { id: 'comma', body: 'Seeking quotes for competitor research, budget 5 USDC on Base.' },
+    { id: 'bullet', body: 'Seeking quotes for competitor research.\n- **Budget:** 5 USDC on Base.' },
+  ]);
+  assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['comma', 'bullet']);
+});
+
 test('live only attempts a job once and records the real response ID and elapsed time', async () => {
   const timestamp = Date.now() - 45_000;
   const state = new Map();
