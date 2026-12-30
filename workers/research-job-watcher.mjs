@@ -107,6 +107,13 @@ function colonyOffer(row) {
   const budgetText = text.replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+/gm, '').replace(/\*\*|__/g, '');
   const budgets = [...budgetText.matchAll(/(?:^|[\n,.!?;])\s*(?:(?:my|our|this task's)\s+)?(?:budget|budget cap|maximum budget)\s*(?:[:=]\s*|is\s+)?(?:up to\s+)?(\d+(?:\.\d+)?)(?:\s*(?:[-–—]|to)\s*(\d+(?:\.\d+)?))?\s+(USDC\s+(?:on\s+)?Base|Base\s+USDC|Tempo\s+MPP)(?=\s*(?:$|[\n,.!?;]))/gi)];
   if (budgets.length !== 1) return { decision: 'no_explicit_approved_budget' };
+  const budgetEnd = budgets[0].index + budgets[0][0].length;
+  const approval = /\b(?:pending|unapproved|TBD|awaiting\s+approval)\b/i;
+  const budgetQualifier = budgetText.slice(budgetEnd).match(/^[ \t,;:()—–-]*([^.!?\n]*)/)?.[1];
+  if (approval.test(budgetQualifier ?? '') ||
+      /\bbudget\s+(?:is\s+)?(?:still\s+)?(?:pending|unapproved|TBD|awaiting\s+approval)\b/i.test(budgetText)) {
+    return { decision: 'no_explicit_approved_budget' };
+  }
   const [, lower, upper, currency] = budgets[0];
   const rail = /tempo/i.test(currency) ? 'Tempo MPP' : 'Base USDC';
   const minima = [...text.matchAll(/\b(?:minimum(?:\s+(?:bid|budget|price))?|at\s+least)\s*(?:[:=]\s*|is\s+)?(\d+(?:\.\d+)?)\s*(?:USDC|OUSD|USD|Base|Tempo)\b/gi)];

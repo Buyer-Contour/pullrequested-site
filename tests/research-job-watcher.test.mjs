@@ -160,6 +160,17 @@ test('Colony reads current budgets after a comma or in a Markdown bullet', async
   assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['comma', 'bullet']);
 });
 
+test('Colony skips budgets that the poster has not approved', async () => {
+  const request = 'Seeking quotes for competitor research. Budget 5 USDC on Base';
+  const qualifiers = ['pending approval', 'unapproved', 'TBD', 'awaiting approval'];
+  const events = await colonyDryRun(qualifiers.map((qualifier) => ({
+    id: qualifier, body: request + ', ' + qualifier + '.',
+  })));
+  assert.deepEqual(events.filter((event) => event.decision === 'no_explicit_approved_budget')
+    .map((event) => event.id), qualifiers);
+  assert.ok(!events.some((event) => event.event === 'bid_dry_run'));
+});
+
 test('live only attempts a job once and records the real response ID and elapsed time', async () => {
   const timestamp = Date.now() - 45_000;
   const state = new Map();
