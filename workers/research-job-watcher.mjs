@@ -72,9 +72,13 @@ function colonyOffer(row) {
   if (/\b(sats|lightning|stripe|solana|bsc|polygon|arbitrum|flapjax)\b/i.test(text)) {
     return { decision: 'unsupported_rail' };
   }
-  const match = text.match(/\b(\d+(?:\.\d+)?)\s*(?:USDC\s+(?:on\s+)?Base|Base\s+USDC|Tempo\s+MPP)\b/i);
-  return match ? { decision: 'eligible', rail: /tempo/i.test(match[0]) ? 'Tempo MPP' : 'Base USDC',
-    maximum: Number(match[1]) } : { decision: 'no_explicit_approved_budget' };
+  const budgets = [...text.matchAll(/(?:^|[\n.!?;])\s*(?:(?:my|our|this task's)\s+)?(?:budget|budget cap|maximum budget)\s*(?:[:=]\s*|is\s+)?(?:up to\s+)?(\d+(?:\.\d+)?)(?:\s*(?:[-–—]|to)\s*(\d+(?:\.\d+)?))?\s+(USDC\s+(?:on\s+)?Base|Base\s+USDC|Tempo\s+MPP)(?=\s*(?:$|[\n.!?;]))/gi)];
+  if (budgets.length !== 1) return { decision: 'no_explicit_approved_budget' };
+  const [, lower, upper, currency] = budgets[0];
+  const rail = /tempo/i.test(currency) ? 'Tempo MPP' : 'Base USDC';
+  const minima = [...text.matchAll(/\b(?:minimum(?:\s+(?:bid|budget|price))?|at\s+least)\s*(?:[:=]\s*|is\s+)?(\d+(?:\.\d+)?)/gi)];
+  const minimum = Math.max(upper ? Number(lower) : 0, ...minima.map((match) => Number(match[1])));
+  return { decision: 'eligible', rail, minimum, maximum: Number(upper ?? lower) };
 }
 
 function quote(venue, row, terms) {

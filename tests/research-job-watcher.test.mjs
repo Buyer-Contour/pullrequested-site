@@ -61,6 +61,34 @@ test('dry-run follows cursors without posting, skips AgenC, and builds both bid 
   assert.ok(!JSON.stringify(events).includes('private'));
 });
 
+async function colonyDryRun(fixtures) {
+  const events = [];
+  await pollResearchJobs({
+    now, emit: (event) => events.push(event),
+    fetcher: async (url) => Response.json(url.includes('thecolony.ai') ? {
+      has_more: false,
+      items: fixtures.map((fixture) => ({
+        post_type: 'paid_task', status: 'open', title: 'Competitor research', created_at: funded.createdAt,
+        body: 'Seeking quotes for competitor research. Budget 5 USDC on Base.', ...fixture,
+      })),
+    } : { data: [], meta: { hasMore: false } }),
+  });
+  return events;
+}
+
+test('Colony fallback requires a current budget and honors stated minima', async () => {
+  const events = await colonyDryRun([
+    { id: 'historical', body: 'Seeking quotes for competitor research. Last time I paid 5 USDC on Base.' },
+    { id: 'range', body: 'Seeking quotes for competitor research. Budget 1–5 USDC on Base.' },
+    { id: 'minimum', body: 'Seeking quotes for competitor research. Budget 5 USDC on Base. Minimum bid: 1 USDC.' },
+    { id: 'current', body: 'Seeking quotes for competitor research. Last time I paid 5 USDC on Base. Budget: up to 2 USDC on Base.' },
+    { id: 'in-range', body: 'Seeking quotes for competitor research. Budget 0.25 to 5 USDC on Base.' },
+  ]);
+  assert.equal(events.find((event) => event.id === 'historical').decision, 'no_explicit_approved_budget');
+  assert.deepEqual(events.filter((event) => event.event === 'bid_skipped').map((event) => event.id), ['range', 'minimum']);
+  assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['current', 'in-range']);
+});
+
 test('live only attempts a job once and records the real response ID and elapsed time', async () => {
   const timestamp = Date.now() - 45_000;
   const state = new Map();
