@@ -6008,6 +6008,26 @@ test('CSV cleanup quotes valid input, charges once per credential and returns tw
     [['code', 'trimmed_whitespace'], ['variant', 'trimmed_whitespace'], ['product', 'blank_id'], ['cost', 'missing_required']]);
 });
 
+test('CSV cleanup preserves a quoted empty row in a single-column file', async () => {
+  const { request } = fixture({
+    authorizationUsed: async () => false, canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }),
+    confirm: async () => ({ status: 'paid', hash: tx }),
+  });
+  const submit = (headers = {}) => request(csvCleanPath, {
+    method: 'POST', headers: { 'Content-Type': 'text/csv', ...headers }, body: 'id\n""\n2',
+  });
+  const quote = await submit();
+  assert.equal(quote.status, 402);
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const paid = await submit(await signX402V2(payer, await quote.json(), 'a', '1500'));
+  assert.equal(paid.status, 200, await paid.clone().text());
+  const result = await paid.json();
+  assert.equal(result.clean_csv, 'id\r\n""\r\n2\r\n');
+  assert.equal(result.changes_csv, 'row,field,before,after,status,reason\r\n1,id,,,review,blank_id\r\n');
+  assert.equal(result.summary.rows_out, 2);
+});
+
 test('CSV cleanup rejects empty, malformed and oversized inputs without touching payment state', async () => {
   const { dbs, request } = fixture();
   for (const [body, type, error] of [

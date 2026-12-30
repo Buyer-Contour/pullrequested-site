@@ -109,7 +109,10 @@ function prepare(input) {
 }
 
 function toCsv(rows) {
-  return rows.map((row) => row.map((value) => /[",\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value).join(',')).join('\r\n') + '\r\n';
+  return rows.map((row) => {
+    if (row.length === 1 && row[0] === '') return '""';
+    return row.map((value) => /[",\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value).join(',');
+  }).join('\r\n') + '\r\n';
 }
 
 function clean(header, rows, { id, sku, required, trim }) {
