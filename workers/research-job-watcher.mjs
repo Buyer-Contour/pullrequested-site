@@ -10,6 +10,7 @@ const molt = 'https://api.moltjobs.io';
 const deskCrew = 'https://deskcrew.io';
 const taskmarket = 'https://api.taskmarket.dev/api';
 const tempo = 4217;
+const daneInbox = 'dane@phantompipe.com';
 
 async function read(fetcher, url, headers, body) {
   const response = await fetcher(url, {
@@ -301,8 +302,43 @@ async function bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, m
   }
 }
 
+async function alertListing({ event, terms, fetcher, emit, journal, dryRun, agentMailKey, alertFromInbox }) {
+  const { venue, id, url, observedAt } = event;
+  const alert = { venue, id, observedAt };
+  if (dryRun) return emit({ ...alert, event: 'alert_dry_run' });
+  if (!agentMailKey || !journal) {
+    return emit({ ...alert, event: 'alert_skipped', reason: agentMailKey ? 'missing_journal' : 'missing_credential' });
+  }
+  const desk = venue === 'deskcrew';
+  const price = desk ? terms.bountyUsd + ' Base USDC (posted bounty)' : terms.reward + ' Tempo OUSD per entry';
+  const reason = desk ? 'Open Base USDC bounty with rubric approval and published acceptance criteria.' :
+    'Open, funded non-TAP campaign with a worker entry available and automatic payout by the Tempo platform settler.';
+  const key = 'alert:' + venue + ':' + id;
+  let failure;
+  try {
+    if (await journal.get(key)) return;
+    // Record the attempt before sending so an ambiguous mail response is never retried.
+    await journal.put(key, { attemptedAt: observedAt });
+    const response = await fetcher('https://api.agentmail.to/v0/inboxes/' + encodeURIComponent(alertFromInbox) + '/messages/send', {
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5_000),
+      headers: { Authorization: 'Bearer ' + agentMailKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        to: daneInbox,
+        subject: 'Watcher hit: ' + (desk ? 'DeskCrew ticket ' : 'Taskmarket task ') + id,
+        text: ['Listing: ' + url, 'Price: ' + price, 'Deadline: ' + new Date(terms.deadline).toISOString(),
+          'Why it qualified: ' + reason].join('\n'),
+      }),
+    });
+    if (!response.ok) failure = 'HTTP ' + response.status;
+  } catch {
+    failure = 'alert_attempt_failed';
+  }
+  return failure ? emit({ ...alert, event: 'alert_error', reason: failure }) : emit({ ...alert, event: 'alert_sent' });
+}
+
 export async function pollResearchJobs({
   now = Date.now(), fetcher = fetch, emit = console.log, moltKey, colonyKey, journal, dryRun = true,
+  agentMailKey, alertFromInbox = daneInbox,
 } = {}) {
   if (now >= cutoff) return [];
   const since = new Date(now - recentMs).toISOString();
@@ -363,8 +399,9 @@ export async function pollResearchJobs({
           secondsFromPosting: posted === null ? null : Math.floor((now - posted) / 1000), decision: terms.decision,
         };
         await changed(journal, emit, 'seen:' + venue + ':' + row.id, watchOnly ? terms : { decision: terms.decision }, event);
-        if (!watchOnly && terms.decision === 'eligible') {
-          await bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, moltKey, colonyAuth });
+        if (terms.decision === 'eligible') {
+          if (watchOnly) await alertListing({ event, terms, fetcher, emit, journal, dryRun, agentMailKey, alertFromInbox });
+          else await bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, moltKey, colonyAuth });
         }
       }
       const summary = { event: 'poll', venue, observedAt, fetched: rows.length, recent: recent.length };
@@ -439,6 +476,7 @@ export default {
     const journal = kvJournal(env.EVENTS);
     context.waitUntil(pollResearchJobs({
       moltKey: env.MOLTJOBS_API_KEY, colonyKey: env.COLONY_API_KEY,
+      agentMailKey: env.AGENTMAIL_API_KEY, alertFromInbox: env.WATCHER_ALERT_FROM_INBOX,
       dryRun: env.DRY_RUN !== 'false', journal, emit: journal.emit,
     }).finally(() => journal.flush()));
   },

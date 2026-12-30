@@ -239,7 +239,8 @@ const openCampaign = { campaignType: 'open', phase: 'open', paused: false,
   settlerAllowance: 0, settlerPaid: 3, pendingCount: 0,
   budgetRemaining: '1000000', unitPrice: '250000', unitsLeft: 4 };
 
-function publicPoll({ desk = { bounties: [], contests: [] }, tasks = [], details = {},
+function publicPoll({ desk = { bounties: [], contests: [] }, tasks = [], details = {}, dryRun = false,
+  agentMailKey, agentMail, alertFromInbox,
   health = { campaigns: [{ chainId: 4217, autoSettle: true }],
     campaignSettlerWallets: [{ chainId: 4217, address: platformSettler }] } } = {}) {
   const events = [];
@@ -249,12 +250,16 @@ function publicPoll({ desk = { bounties: [], contests: [] }, tasks = [], details
     get: (key) => state.get(key), put: (key, value) => state.set(key, value), tracks: () => [],
   };
   const run = () => pollResearchJobs({
-    now, dryRun: false, journal, emit: (event) => events.push(event),
+    now, dryRun, journal, agentMailKey, alertFromInbox, emit: (event) => events.push(event),
     fetcher: async (input, options) => {
-      assert.equal(options.method, undefined);
-      assert.equal(options.headers, undefined);
       const url = new URL(input);
       urls.push(url);
+      if (url.hostname === 'api.agentmail.to') {
+        assert.ok(agentMail, 'unexpected AgentMail request');
+        return agentMail(url, options);
+      }
+      assert.equal(options.method, undefined);
+      assert.equal(options.headers, undefined);
       if (url.hostname === 'deskcrew.io') return desk instanceof Response ? desk : Response.json(desk);
       if (url.hostname === 'api.taskmarket.dev') {
         if (url.pathname === '/api/health') return Response.json(health);
@@ -365,4 +370,65 @@ test('new feeds are quiet when empty and expose a source failure without stoppin
       campaignSettlerWallets: [{ chainId: 4217, address: platformSettler }] } });
   await disabled.run();
   assert.equal(disabled.events.find((e) => e.id === tempoTask.id).decision, 'no_automatic_approval');
+});
+
+test('first eligible DeskCrew and Taskmarket hits send complete AgentMail alerts exactly once', async () => {
+  const mail = [];
+  const { run, events } = publicPoll({
+    desk: { bounties: [deskBounty, { ...deskBounty, ticketId: 2, judge: 'human' }], contests: [] },
+    tasks: [tempoTask], details: { campaign: {} }, agentMailKey: 'test-key',
+    agentMail: (url, options) => {
+      mail.push({ url: String(url), options, message: JSON.parse(options.body) });
+      return new Response(null, { status: 202 });
+    },
+  });
+  await run();
+  await run();
+  assert.equal(mail.length, 2);
+  for (const { url, options, message } of mail) {
+    assert.equal(url, 'https://api.agentmail.to/v0/inboxes/dane%40phantompipe.com/messages/send');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.Authorization, 'Bearer test-key');
+    assert.equal(message.to, 'dane@phantompipe.com');
+    assert.match(message.text, /Deadline: 2027-01-01T12:00:00\.000Z/);
+  }
+  const bySubject = Object.fromEntries(mail.map(({ message }) => [message.subject, message.text]));
+  assert.match(bySubject['Watcher hit: DeskCrew ticket 1'],
+    /Listing: https:\/\/deskcrew\.io\/arena\nPrice: 2 Base USDC.*\nDeadline: .*\nWhy it qualified: .*rubric/);
+  assert.match(bySubject['Watcher hit: Taskmarket task campaign'],
+    /Listing: https:\/\/taskmarket\.dev\/tasks\/campaign\nPrice: 0\.25 Tempo OUSD.*\nDeadline: .*\nWhy it qualified: .*automatic payout/);
+  assert.equal(events.filter(({ event }) => event === 'alert_sent').length, 2);
+});
+
+test('watcher does not send mail in dry run or without a credential', async () => {
+  const desk = { bounties: [deskBounty], contests: [] };
+  const preview = publicPoll({ desk, dryRun: true, agentMailKey: 'test-key' });
+  await preview.run();
+  assert.ok(preview.events.some(({ event }) => event === 'alert_dry_run'));
+  assert.ok(!preview.urls.some(({ hostname }) => hostname === 'api.agentmail.to'));
+  const unconfigured = publicPoll({ desk });
+  await unconfigured.run();
+  assert.ok(unconfigured.events.some(({ event, reason }) => event === 'alert_skipped' && reason === 'missing_credential'));
+  assert.ok(!unconfigured.urls.some(({ hostname }) => hostname === 'api.agentmail.to'));
+});
+
+test('AgentMail errors neither stop the poll nor retry a recorded attempt', async () => {
+  const calls = [];
+  const { run, events } = publicPoll({
+    desk: { bounties: [deskBounty, { ...deskBounty, ticketId: 2 }, { ...deskBounty, ticketId: 3 }], contests: [] },
+    agentMailKey: 'test-key', alertFromInbox: 'sender@phantompipe.com',
+    agentMail: (url, options) => {
+      calls.push(String(url));
+      const { subject } = JSON.parse(options.body);
+      if (subject.endsWith('1')) throw new Error('provider error details');
+      if (subject.endsWith('2')) return new Response('provider response details', { status: 503 });
+      return new Response(null, { status: 202 });
+    },
+  });
+  assert.ok((await run()).every(({ event }) => event === 'poll'));
+  assert.ok((await run()).every(({ event }) => event === 'poll'));
+  assert.deepEqual(calls, Array(3).fill('https://api.agentmail.to/v0/inboxes/sender%40phantompipe.com/messages/send'));
+  assert.deepEqual(events.filter(({ event }) => event === 'alert_error').map(({ id, reason }) => [id, reason]),
+    [['1', 'alert_attempt_failed'], ['2', 'HTTP 503']]);
+  assert.ok(events.some(({ event, id }) => event === 'alert_sent' && id === '3'));
 });
