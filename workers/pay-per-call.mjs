@@ -475,7 +475,7 @@ async function charge(request, env, {
       const pull = challenge.request.methodDetails?.supportedModes?.join(',') === 'pull';
       const dailySnapshot = replaySnapshot ?? (deferLookup && !perPayment && !oncePerOrder && !perBlock && !scopeForResult ? new Date().toISOString().slice(0, 10) : undefined);
       let proof;
-      if ((perPayment || deferLookup) && pull && !amountForResult && BigInt(challenge.request.amount) === BigInt(usdUnits(amount))) {
+      if ((perPayment || deferLookup) && !scopeForResult && pull && !amountForResult && BigInt(challenge.request.amount) === BigInt(usdUnits(amount))) {
         proof = await tempoPull(credential, config);
         if (!proof) return fail('invalid_payment_credential', 400);
         const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash, snapshot: dailySnapshot });
@@ -491,7 +491,7 @@ async function charge(request, env, {
         if (!amountForResult && BigInt(challenge.request.amount) !== BigInt(usdUnits(amount))) {
           return fail('payment_query_mismatch', 400, sourceAt);
         }
-        if (pull) {
+        if (pull && !scopeForResult) {
           proof ??= await tempoPull(credential, config);
           if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
           const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'tempo:' + proof.hash, snapshot: dailySnapshot });
@@ -500,6 +500,8 @@ async function charge(request, env, {
         if (!pull || !Number.isFinite(Date.parse(challenge.expires)) || Date.parse(challenge.expires) <= Date.now()) {
           return fail('company_payment_expired', 410, sourceAt);
         }
+        proof ??= await tempoPull(credential, config);
+        if (!proof) return fail('invalid_payment_credential', 400, sourceAt);
         const blocked = await checkLookup?.();
         if (blocked) return blocked;
         result = await suppliedResult(Date.now());
@@ -582,7 +584,7 @@ async function charge(request, env, {
 
     let proof;
     const dailySnapshot = replaySnapshot ?? (deferLookup && !perPayment && !oncePerOrder && !perBlock && !scopeForResult ? new Date().toISOString().slice(0, 10) : undefined);
-    if ((perPayment || recoverX402 || deferLookup) && baseProof && x402Enabled) {
+    if ((perPayment || recoverX402 || (deferLookup && !scopeForResult)) && baseProof && x402Enabled) {
       proof = await parseX402(legacyX402 ?? modernX402, version);
       if (proof && (amountForResult || proof.units === usdUnits(amount))) {
         const existing = await findPaidPayment(env, { scope, payer: proof.payer, identity: 'base:' + proof.nonce,
