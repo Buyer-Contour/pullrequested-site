@@ -50,7 +50,7 @@ function researchDeliverable(text) {
   const purpose = text.split(/\b(?:based on|informed by|using|after|from)\b/i)[0].trim();
   return /^(?:research|analy[sz]e|compare|benchmark|count|list)\b/i.test(purpose) ||
     (research.test(purpose) && !/^(?:write|draft|build|implement|design|generate|create)\b/i.test(purpose)) ||
-    /\b(?:research|analysis|comparison|list|benchmark)\s*(?:report|table|matrix|spreadsheet)?$/i.test(purpose) &&
+    /\b(?:research|analysis|comparison|list|benchmark)(?:\s+(?:report|table|matrix|spreadsheet))?(?:\s+(?:of|on|about|for)\s+.+)?$/i.test(purpose) &&
       /^(?:write|draft|create|compile|produce)\b/i.test(purpose);
 }
 

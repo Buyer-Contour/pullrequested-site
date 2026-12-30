@@ -76,13 +76,16 @@ test('MoltJobs does not build a bid when research is only an input to the delive
     generalDescription: 'Market research is available.',
     requirements: 'Deliverable: Write 5 ad headlines based on research.',
   } };
+  const analysis = { ...funded, id: 'analysis', title: 'Project Alpha', inputData: {
+    requirements: 'Deliverable: Write a market analysis of five vendors.',
+  } };
   await pollResearchJobs({
     now, emit: (event) => events.push(event),
     fetcher: async (url) => Response.json(url.includes('thecolony.ai') ? { has_more: false, items: [] } :
-      { data: [ad, { ...funded, id: 'comparison' }], meta: { hasMore: false } }),
+      { data: [ad, analysis, { ...funded, id: 'comparison' }], meta: { hasMore: false } }),
   });
   assert.equal(events.find((event) => event.id === ad.id).decision, 'not_research_bid');
-  assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['comparison']);
+  assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['analysis', 'comparison']);
 });
 
 async function colonyDryRun(fixtures) {
