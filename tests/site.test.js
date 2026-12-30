@@ -443,6 +443,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { chainTipPath, chainTipPrice } = await import('../workers/chain-tip.mjs');
   const { treasuryCurvePath, treasuryCurvePrice } = await import('../workers/treasury-curve.mjs');
   const { bitcoinOptechPath, bitcoinOptechPrice } = await import('../workers/bitcoin-optech.mjs');
+  const { csvCleanPath, csvCleanPrice } = await import('../workers/csv-clean.mjs');
   const { emailCheckPath, emailCheckPrice } = await import('../workers/email-check.mjs');
   const { domainCheckPath, domainCheckPrice } = await import('../workers/domain-check.mjs');
   const { packageCheckPath, packageCheckPrice } = await import('../workers/package-check.mjs');
@@ -484,6 +485,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', chainTipPath],
     ['GET', treasuryCurvePath],
     ['GET', bitcoinOptechPath],
+    ['POST', csvCleanPath],
     ['GET', emailCheckPath],
     ['GET', sanctionsCheckPath],
     ['GET', counterpartyCheckPath],
@@ -607,6 +609,17 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const companyResource = manifest.resources.find(({ path }) => path === companyCardPath);
   assert.equal(companyResource.url, companyCard.example_url);
   assert.deepEqual(companyResource.payment, { ...paid.payment, amount: usdUnits(companyCardPrice), amount_usdc: companyCardPrice });
+  const csvResource = manifest.resources.find(({ path }) => path === csvCleanPath);
+  assert.equal(csvResource.discovery_method, 'GET');
+  assert.deepEqual(csvResource.payment, { ...paid.payment, amount: usdUnits(csvCleanPrice), amount_usdc: csvCleanPrice });
+  const csvOffer = offer.pay_per_call.find(({ id }) => id === 'csv-clean');
+  const { paths } = JSON.parse(read('public/openapi.json'));
+  const csvSpec = paths[csvCleanPath].post;
+  assert.deepEqual(csvSpec.requestBody.content['application/json'].example, csvOffer.example_json_body);
+  assert.ok(csvSpec.requestBody.content['text/csv']);
+  assert.equal(csvSpec['x-payment-info'].price.amount, csvCleanPrice);
+  assert.ok(read('public/docs/index.html').includes('id="csv-clean"'));
+  assert.ok(read('public/project-log/index.html').includes('id="csv-clean"><time datetime="2026-12-30"'));
   const packageResource = manifest.resources.find(({ path }) => path === packageCheckPath);
   assert.deepEqual(packageResource.payment, { ...paid.payment, amount: usdUnits(packageCheckPrice), amount_usdc: packageCheckPrice });
   assert.ok(listing.includes('href="/docs/#package-check"'));

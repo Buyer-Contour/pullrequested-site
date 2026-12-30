@@ -108,6 +108,7 @@ curl -i "$URL" -H "Authorization: Payment $MPP_CREDENTIAL"</code></pre>
           <li><strong>token-check:</strong> Expected rows/day: one token snapshot per daily lookup; dedup: address + block_number; weekly hard cap: 0.0105 USDC; <a href="https://phantompipe.com/cap/token-check">Weekly cap</a></li>
           <li><strong>base-gas:</strong> Expected rows/day: one block snapshot per daily poll; dedup: block_number; weekly hard cap: 0.007 USDC; <a href="https://phantompipe.com/cap/base-gas">Weekly cap</a></li>
           <li><strong>email-check:</strong> Expected rows/day: one DNS result per daily lookup; dedup: input email; weekly hard cap: 0.0105 USDC; <a href="https://phantompipe.com/cap/email-check">Weekly cap</a></li>
+          <li><strong>csv-clean:</strong> Expected rows/day: one cleaned file plus exception log per daily budget; dedup: normalized CSV and cleaning settings; weekly hard cap: 0.0105 USDC; <a href="https://phantompipe.com/cap/csv-clean">Weekly cap</a></li>
           <li><strong>domain-check:</strong> Expected rows/day: 0–1 domain records; dedup: input domain; weekly hard cap: 0.0105 USDC; <a href="https://phantompipe.com/cap/domain-check">Weekly cap</a></li>
           <li><strong>company-card:</strong> Expected rows/day: one company card per daily lookup; dedup: input domain; weekly hard cap: 0.035 USDC; <a href="https://phantompipe.com/cap/company-card">Weekly cap</a></li>
           <li><strong>package-check:</strong> Expected rows/day: one release report per daily lookup; advisory count varies; dedup: ecosystem + package + version (advisories: OSV ID); weekly hard cap: 0.0105 USDC; <a href="https://phantompipe.com/cap/package-check">Weekly cap</a></li>
@@ -527,6 +528,20 @@ curl -i 'https://phantompipe.com/api/mpp/token-check' -H 'Content-Type: applicat
         <p><a href="/api/health/acceptance?route=treasury-curve">Acceptance contract</a></p>
       </section>
 
+      <section class="notes-section notes-prose" aria-labelledby="csv-clean">
+        <p class="eyebrow">Paid API / CSV cleanup</p>
+        <h2 id="csv-clean">Clean a CSV without dropping rows.</h2>
+        <pre><code>curl -i 'https://phantompipe.com/api/mpp/csv-clean'
+curl -i 'https://phantompipe.com/api/mpp/csv-clean' \
+  -H 'Content-Type: application/json' \
+  --data-binary '{"csv":"ID,SKU,Price\n0007, X1 ,\n0008,X1,2.00"}'</code></pre>
+        <p>The GET describes the route; the POST returns a payable 402. Retry the same POST with 0.0015 OUSD via Tempo MPP, 0.0015 USDC via Base x402, or a funded prepaid key. The 402 includes the <a href="/cap/csv-clean">standing-order quote</a> and refund terms.</p>
+        <p>Send redacted data only. Use a JSON object with <code>csv</code> or upload UTF-8 <code>text/csv</code> with <code>--data-binary @input.csv</code>. The maximum is 200,000 CSV bytes and 5,000 data rows. Malformed inputs and results over 512,000 bytes are not charged.</p>
+        <p>By default, <code>ID</code>, <code>SKU</code>, and <code>Price</code> match case-insensitively if present. JSON requests can set <code>id_column</code>, <code>sku_column</code>, <code>required_columns</code>, and additional <code>trim_columns</code>. An empty <code>required_columns</code> array disables required-value checks. Row order, variants, leading zeros, and columns are preserved; no prices are inferred.</p>
+        <p>Save <code>clean_csv</code> as <code>clean.csv</code> and <code>changes_csv</code> as <code>changes.csv</code>. The latter always includes a header and numbers data rows from one. It records whitespace trimmed, blank IDs, each row with a duplicate nonblank SKU after trimming, and blank required values. The JSON response also has a summary and structured exceptions.</p>
+        <p><a href="/api/health/acceptance?route=csv-clean">Acceptance contract</a></p>
+      </section>
+
       <section class="notes-section notes-prose" aria-labelledby="bitcoin-optech">
         <p class="eyebrow">Pay-per-call API</p>
         <h2 id="bitcoin-optech">Read the latest Bitcoin Optech newsletters.</h2>
@@ -723,6 +738,7 @@ mcp_post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_ri
           <li><code>get_chain_tip_link</code>: takes no arguments and returns the <a href="#chain-tip">Ethereum mainnet chain-tip URL</a>. Fetch or pay over HTTP, outside MCP.</li>
           <li><code>get_treasury_curve_link</code>: takes no arguments and returns the <a href="#treasury-curve">Treasury curve URL</a>. Pay over HTTP, outside MCP.</li>
           <li><code>get_bitcoin_optech_link</code>: takes no arguments and returns the <a href="#bitcoin-optech">Bitcoin Optech snapshot URL</a>. Pay over HTTP, outside MCP.</li>
+          <li><code>get_csv_clean_link</code>: takes no arguments and describes the <a href="#csv-clean">CSV cleanup POST</a>. Submit your CSV and pay over HTTP, outside MCP.</li>
           <li><code>get_email_check_link</code>: supply an <code>email</code> to build a <a href="#email-check">DNS-only email-check URL</a>. Look up the result and pay over HTTP, outside MCP.</li>
           <li><code>get_sec_filings_link</code>: supply a <code>ticker</code> or <code>cik</code> and optional <code>forms</code> to build a <a href="#sec-filings">SEC filings URL</a>. Fetch and pay over HTTP, outside MCP.</li>
           <li><code>get_web_read_link</code>: supply a public http(s) <code>url</code> to build a <a href="#web-read">URL-to-markdown web-read URL</a>. Fetch and pay over HTTP, outside MCP.</li>
@@ -777,6 +793,7 @@ mcp_post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_ri
           <li><a href="https://phantompipe.com/api/mpp/chain-tip?docs_example=chain-tip">chain-tip</a></li>
           <li><a href="https://phantompipe.com/api/mpp/treasury-curve?docs_example=treasury-curve">treasury-curve</a></li>
           <li><a href="https://phantompipe.com/api/mpp/bitcoin-optech">bitcoin-optech</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/csv-clean">csv-clean</a></li>
           <li><a href="https://phantompipe.com/api/mpp/email-check?email=user%40gmail.com&amp;docs_example=email-check">email-check</a></li>
           <li><a href="https://phantompipe.com/api/mpp/domain-check?domain=example.com&amp;docs_example=domain-check">domain-check</a></li>
           <li><a href="https://phantompipe.com/api/mpp/company-card?domain=apple.com&amp;docs_example=company-card">company-card</a></li>

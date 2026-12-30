@@ -101,7 +101,9 @@ async function assertChallenge(response, context) {
   assert.ok(response.headers.has('Payment-Required'), context);
   assertNoReceipt(response, context);
   const body = await response.json();
-  assert.deepEqual(Object.keys(body).filter((key) => !challengeFields.has(key)), [], context);
+  const csvDiscovery = body.discovery_only === true && new URL(body.resource.url).pathname === '/api/mpp/csv-clean';
+  assert.deepEqual(Object.keys(body).filter((key) => !challengeFields.has(key)),
+    csvDiscovery ? ['method', 'content_types'] : [], context);
   assert.doesNotMatch(JSON.stringify(body), /Unpaid fixture business/, context);
   if (body.operator_quote) {
     assert.equal(body.standing_order.quote_url, body.operator_quote.weekly_cap_url, context);
@@ -330,8 +332,9 @@ test('public MCP payment tools return public catalog items and links without tou
     const result = await call(name, args);
     assert.equal(new URL(result.url).origin, origin, name);
     assert.equal(new URL(result.url).pathname, new URL(route.url).pathname, name);
-    assert.equal(result.method, 'GET', name);
-    assert.deepEqual(Object.keys(result).filter((key) => !metadata.has(key)), [], name);
+    assert.equal(result.method, route.method, name);
+    assert.deepEqual(Object.keys(result).filter((key) => !metadata.has(key)),
+      id === 'csv-clean' ? ['content_types', 'input_schema', 'example_input'] : [], name);
   }
   assert.equal(lookup.mock.callCount(), 0);
 });

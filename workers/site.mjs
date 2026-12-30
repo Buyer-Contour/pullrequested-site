@@ -8,6 +8,7 @@ import { apiCatalogLink, apiCatalogPath, readApiCatalog } from './api-catalog.mj
 import { baseGasDescription, baseGasPath, handleBaseGas } from './base-gas.mjs';
 import { bitcoinOptechDescription, bitcoinOptechPath, handleBitcoinOptech } from './bitcoin-optech.mjs';
 import { chainTipDescription, chainTipPath, handleChainTip } from './chain-tip.mjs';
+import { csvCleanDescription, csvCleanPath, handleCsvClean } from './csv-clean.mjs';
 import { handleTreasuryCurve, treasuryCurveDescription, treasuryCurvePath } from './treasury-curve.mjs';
 import { buyerMapPath, handleBuyerMap } from './buyer-map.mjs';
 import { companyCardPath, handleCompanyCard } from './company-card.mjs';
@@ -99,6 +100,7 @@ function x402Discovery(request, url) {
     resource_descriptions: {
       [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription,
       [treasuryCurvePath]: treasuryCurveDescription, [bitcoinOptechPath]: bitcoinOptechDescription, [sanctionsCheckPath]: sanctionsNotice,
+      [csvCleanPath]: csvCleanDescription,
       [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription,
     }, paid_answer: nextRouteDescription }, null, 2) + '\n';
   return new Response(request.method === 'HEAD' ? null : body, { headers: {
@@ -322,6 +324,7 @@ const site = {
     if (pathname === chainTipPath) return handleChainTip(request, env);
     if (pathname === treasuryCurvePath) return handleTreasuryCurve(request, env);
     if (pathname === bitcoinOptechPath) return handleBitcoinOptech(request, env);
+    if (pathname === csvCleanPath) return handleCsvClean(request, env);
     if (pathname === weatherPath) return handleWeather(request, env);
     if (pathname === emailCheckPath) return handleEmailCheck(request, env);
     if (pathname === domainCheckPath) return handleDomainCheck(request, env);

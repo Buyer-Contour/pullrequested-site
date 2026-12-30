@@ -5,6 +5,7 @@ import { chainTipDiscovery, chainTipPrice, chainTipRpcUrl } from './chain-tip.mj
 import { treasuryCurveDiscovery, treasuryCurvePrice, treasuryCurveSource } from './treasury-curve.mjs';
 import { bitcoinOptechDiscovery, bitcoinOptechLimit, bitcoinOptechNewsletterUrl, bitcoinOptechNotice,
   bitcoinOptechPrice, bitcoinOptechPublisher, bitcoinOptechSource } from './bitcoin-optech.mjs';
+import { csvCleanDiscovery } from './csv-clean.mjs';
 import { fundedJobsDiscovery, fundedJobsPrice } from './funded-jobs.mjs';
 import { fundedJobVenues } from './funded-jobs-sources.mjs';
 import { protectionPrice } from './listing-protection.mjs';
@@ -185,6 +186,24 @@ const paid = {
   },
   'email-check': () => answer({ syntax_valid: literal(true), domain_exists: literal(true), verdict: text,
     mx_records: list(object({ exchange: text })) }),
+  'csv-clean': () => {
+    const { properties, required } = csvCleanDiscovery.outputSchema;
+    const reasons = properties.exceptions.items.properties.reason.enum;
+    const counts = ['trimmed_count', 'blank_id_count', 'duplicate_sku_count', 'missing_required_count'];
+    const cell = field({ type: 'string' }, (value) => typeof value === 'string');
+    const rule = where(object({
+      route: literal('csv-clean'), clean_csv: text, changes_csv: pattern(/^row,field,before,after,status,reason\r\n/),
+      summary: object({ rows_in: positiveInteger, rows_out: positiveInteger, total_flags: nonnegativeInteger,
+        ...Object.fromEntries(counts.map((key) => [key, nonnegativeInteger])) }),
+      exceptions: list(object({
+        row: positiveInteger, field: text, before: cell, after: cell, status: oneOf('changed', 'review'), reason: oneOf(...reasons),
+      }), { minItems: 0 }),
+    }), 'All data rows remain in order. Summary counts match the row-level exceptions.',
+    ({ summary, exceptions }) => summary.rows_in === summary.rows_out && summary.total_flags === exceptions.length &&
+      exceptions.every(({ row }) => row <= summary.rows_in) &&
+      counts.every((key, index) => summary[key] === exceptions.filter(({ reason }) => reason === reasons[index]).length));
+    return { ...rule, schema: { ...csvCleanDiscovery.outputSchema, required: required.filter((key) => key !== 'next') } };
+  },
   'domain-check': () => answer({ created: date, registrar: text, nameservers: list(text) }),
   'company-card': (query) => {
     const result = answer({ domain: literal(query.get('domain')), website: object({ url: text }),
@@ -225,7 +244,7 @@ const jsonHeaders = { Accept: 'application/json' };
 const mppHeaders = { 'WWW-Authenticate': { pattern: '^Payment\\s' } };
 const paymentProblem = { status: literal(402), type: literal('https://paymentauth.org/problems/payment-required'), challengeId: text };
 const record = field({ type: 'object' }, (value) => value !== null && typeof value === 'object' && !Array.isArray(value));
-const requestWithJson = (request) => ({ ...request, headers: jsonHeaders });
+const requestWithJson = (request) => ({ ...request, headers: { ...jsonHeaders, ...request.headers } });
 
 function challenge(request, rule, options) {
   return { request: requestWithJson(request), http_status: 402, content_type: 'application/problem+json',
@@ -261,6 +280,7 @@ function paidExample(route) {
   if (route.id === 'chain-tip') return chainTipDiscovery.outputExample;
   if (route.id === 'treasury-curve') return treasuryCurveDiscovery.outputExample;
   if (route.id === 'bitcoin-optech') return bitcoinOptechDiscovery.outputExample;
+  if (route.id === 'csv-clean') return csvCleanDiscovery.outputExample;
   if (route.id === 'br-new-restaurants') return paidExamples[route.id];
   if (route.id !== 'payer-check') return { source_retrieved_at: retrievedAt, ...paidExamples[route.id] };
   const address = new URL(route.example_url).searchParams.get('address').toLowerCase();
@@ -272,19 +292,21 @@ function paidExample(route) {
 
 function publicAcceptance(route) {
   const { paid, free } = exampleAcceptance(route);
-  const request = { method: route.method, url: route.example_url };
-  const bareRequest = { method: route.method, url: route.url };
+  const request = { method: route.method, url: route.example_url, ...(route.method === 'POST' && {
+    headers: { 'Content-Type': 'application/json' }, body: route.example_json_body,
+  }) };
+  const bareRequest = { method: route.discovery_method ?? route.method, url: route.url };
   const requirement = tripRequirements[route.id];
   return {
     id: route.id,
     request,
-    docs_example_request: { method: route.method, url: route.docs_example_url },
+    docs_example_request: { ...request, url: route.docs_example_url },
     challenge: requirement
       ? payPerCallChallenge(bareRequest, route.payment.amount, { discoveryOnly: true })
       : payPerCallChallenge(request, route.price_unit === 'company_returned' ? undefined : route.payment.amount, { allowPrepaid: !!route.prepaid,
         ...(freeConditions[route.id] && { condition: freeConditions[route.id] }) }),
     paid: delivery(paid, paidExample(route)),
-    ...(route.id === 'br-new-restaurants' && {
+    ...((route.id === 'br-new-restaurants' || route.discovery_method) && {
       discovery: payPerCallChallenge(bareRequest, route.payment.amount, { discoveryOnly: true }),
     }),
     ...(route.id === 'business-reachability' && {

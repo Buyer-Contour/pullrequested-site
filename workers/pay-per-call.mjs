@@ -365,8 +365,10 @@ export function copyPaidRequestContext(from, to) {
   return to;
 }
 
-export async function probePaidRoute(fetcher, url, method) {
-  const request = new Request(url, { method, headers: { Accept: 'application/json' } });
+export async function probePaidRoute(fetcher, url, method, body) {
+  const request = new Request(url, { method, headers: { Accept: 'application/json',
+    ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+    ...(body !== undefined && { body: JSON.stringify(body) }) });
   const probe = {};
   routeHealthProbes.set(request, probe);
   try {

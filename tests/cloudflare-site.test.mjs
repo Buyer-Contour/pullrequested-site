@@ -17,6 +17,7 @@ import { baseGasDescription, baseGasDiscovery, baseGasPath, baseGasPrice } from 
 import { chainTipDescription, chainTipPath } from '../workers/chain-tip.mjs';
 import { treasuryCurveDescription, treasuryCurvePath } from '../workers/treasury-curve.mjs';
 import { bitcoinOptechDescription, bitcoinOptechPath } from '../workers/bitcoin-optech.mjs';
+import { csvCleanDescription, csvCleanDiscovery, csvCleanPath, csvCleanPrice } from '../workers/csv-clean.mjs';
 import { secFilingsDiscovery, secFilingsPath, secFilingsPrice } from '../workers/sec-filings.mjs';
 import { webReadDiscovery, webReadExample, webReadPath, webReadPrice } from '../workers/web-read.mjs';
 import { domainCheckDiscovery, domainCheckPath, domainCheckPrice } from '../workers/domain-check.mjs';
@@ -859,7 +860,7 @@ test('API and MCP discovery assets agree with the public site routes', async () 
     assert.deepEqual(spec.paths[path].post.parameters, [{ $ref: '#/components/parameters/PrepaidAmount' }]);
   }
   for (const product of offer.pay_per_call.filter(({ prepaid }) => prepaid)) {
-    const info = spec.paths[new URL(product.url).pathname].get['x-payment-info'];
+    const info = spec.paths[new URL(product.url).pathname][product.method.toLowerCase()]['x-payment-info'];
     assert.equal(Object.keys(info)[0], 'prepaid');
     assert.ok(Object.keys(product).indexOf('prepaid') < Object.keys(product).indexOf('payment'));
     const { prepaid } = info;
@@ -1075,6 +1076,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     [chainTipPath, '1500'],
     [treasuryCurvePath, '1500'],
     [bitcoinOptechPath, '1500'],
+    [csvCleanPath, '1500'],
     ['/api/mpp/rival-changes', '10000', 'changed_field'],
     ['/api/mpp/capybara-exit', '1505'],
     ['/api/mpp/capybara-tip', '1505'],
@@ -1094,10 +1096,41 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   const { paid_answer, docs_examples, resource_descriptions, ...resourcesResponse } = await discovery.json();
   assert.deepEqual(docs_examples, offer.pay_per_call.map(({ docs_example_url }) => docs_example_url));
   assert.match(paid_answer, /Paid answers include next:/);
-  assert.deepEqual(resource_descriptions, { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [treasuryCurvePath]: treasuryCurveDescription, [bitcoinOptechPath]: bitcoinOptechDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription });
+  assert.deepEqual(resource_descriptions, { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [treasuryCurvePath]: treasuryCurveDescription, [bitcoinOptechPath]: bitcoinOptechDescription, [csvCleanPath]: csvCleanDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription });
   assert.deepEqual(resourcesResponse, { version: x402Version, resources: resources.map(({ path, url }) => url ?? origin + path) });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
+});
+
+test('CSV cleanup has payment CORS, a discovery-only GET and a standing-order quote', async () => {
+  const headers = { Origin: 'https://client.example' };
+  const bindings = { ...env, MPP_SECRET_KEY: 'test-only unpaid preview challenge key', BASE_SETTLER_PRIVATE_KEY: 'test-only',
+    MPP_NETWORK: 'tempo', MPP_PAY_TO: basePayTo };
+  const response = await site.fetch(new Request(origin + csvCleanPath, { headers }), bindings);
+  assert.equal(response.status, 402);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.match(response.headers.get('Access-Control-Expose-Headers'), /Payment-Required.*WWW-Authenticate/);
+  const challenge = await response.json();
+  assert.equal(challenge.discovery_only, true);
+  assert.equal(challenge.method, 'POST');
+  assert.equal(challenge.amount_usd, csvCleanPrice);
+  assert.equal(challenge.changes_csv, undefined);
+  assert.deepEqual(challenge.input_schema, csvCleanDiscovery.querySchema);
+  assert.equal(challenge.standing_order.quote_url, origin + '/cap/csv-clean');
+  assert.equal(challenge.standing_order.daily_cap_usdc, csvCleanPrice);
+  assert.match(JSON.stringify(challenge.standing_order.refund), /48 hours/);
+  for (const method of ['GET', 'POST']) {
+    const preflight = await get(csvCleanPath, { method: 'OPTIONS', headers: { ...headers,
+      'Access-Control-Request-Method': method, 'Access-Control-Request-Headers': 'content-type,payment-signature,authorization' } });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('Access-Control-Allow-Methods'), 'GET, POST');
+    assert.match(preflight.headers.get('Access-Control-Allow-Headers'), /Authorization.*Content-Type.*Payment-Signature/);
+  }
+  const contract = await (await get('/api/health/acceptance?route=csv-clean')).json();
+  assert.equal(contract.discovery.request.method, 'GET');
+  assert.equal(contract.challenge.request.method, 'POST');
+  assert.deepEqual(contract.challenge.request.body, csvCleanDiscovery.queryParams);
+  assert.equal(contract.challenge.request.headers['Content-Type'], 'application/json');
 });
 
 test('sanctions documentation, registry and OpenAPI publish the dated informational match notice', async () => {

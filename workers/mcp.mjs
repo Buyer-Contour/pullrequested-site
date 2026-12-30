@@ -5,6 +5,7 @@ import { baseGasDescription, baseGasDocs, baseGasPath, baseGasPrice } from './ba
 import { chainTipDescription, chainTipDiscovery, chainTipDocs, chainTipPath, chainTipPrice } from './chain-tip.mjs';
 import { treasuryCurveDescription, treasuryCurveDiscovery, treasuryCurveDocs, treasuryCurvePath, treasuryCurvePrice } from './treasury-curve.mjs';
 import { bitcoinOptechDescription, bitcoinOptechDiscovery, bitcoinOptechDocs, bitcoinOptechPath, bitcoinOptechPrice } from './bitcoin-optech.mjs';
+import { csvCleanDescription, csvCleanDiscovery, csvCleanDocs, csvCleanPath, csvCleanPrice } from './csv-clean.mjs';
 import { buyerMapPath, buyerMapPrice, parseBuyerMapQuery } from './buyer-map.mjs';
 import { businessReachabilityDocs, businessReachabilityPath, businessReachabilityPrice } from './business-reachability.mjs';
 import { parseReachability, reachabilityQuerySchema } from './business-reachability-sources.mjs';
@@ -230,6 +231,12 @@ const tools = [
     description: `${bitcoinOptechDescription} This tool only builds the URL; pay ${bitcoinOptechPrice} on Base x402 or Tempo MPP over HTTP.`,
     annotations: readOnly,
     inputSchema: bitcoinOptechDiscovery.querySchema,
+  },
+  {
+    name: 'get_csv_clean_link',
+    description: `${csvCleanDescription} This tool only describes the POST; pay ${csvCleanPrice} via prepaid, Base x402, or Tempo MPP over HTTP.`,
+    annotations: readOnly,
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
   },
   {
     name: 'get_email_check_link',
@@ -470,6 +477,12 @@ async function callTool(name, args, siteRequest, referralFor) {
   if (name === 'get_bitcoin_optech_link') {
     return toolResult({ url: new URL(bitcoinOptechPath, 'https://phantompipe.com').href, method: 'GET', docs_url: bitcoinOptechDocs,
       alternative_payment: 'Base USDC x402', amount_usdc: bitcoinOptechPrice, payment: 'Tempo MPP', amount_ousd: bitcoinOptechPrice });
+  }
+  if (name === 'get_csv_clean_link') {
+    return toolResult({ url: new URL(csvCleanPath, 'https://phantompipe.com').href, method: 'POST', docs_url: csvCleanDocs,
+      content_types: ['application/json', 'text/csv'], input_schema: csvCleanDiscovery.querySchema,
+      example_input: csvCleanDiscovery.queryParams, prepaid: { ...prepaidOffer, amount: csvCleanPrice },
+      alternative_payment: 'Base USDC x402', amount_usdc: csvCleanPrice, payment: 'Tempo MPP', amount_ousd: csvCleanPrice });
   }
   if (name === 'get_wallet_watch_link') {
     let address;

@@ -41,7 +41,7 @@ async function checkBare(fetcher, route) {
     return { ...challenge, example };
   }
   try {
-    const { response } = await probePaidRoute(fetcher, route.url, route.method);
+    const { response } = await probePaidRoute(fetcher, route.url, route.discovery_method ?? route.method);
     return checkChallenge(response, new URL(route.url).href);
   } catch { return { http_status: null, mpp: false, x402: false }; }
 }
@@ -53,7 +53,8 @@ async function probeExample(fetcher, route, target) {
   });
   try {
     const url = new URL(target);
-    const { response, result } = await probePaidRoute(fetcher, url, route.method);
+    const { response, result } = await probePaidRoute(fetcher, url, route.method,
+      route.method === 'POST' ? route.example_json_body : undefined);
     challenge = checkChallenge(response, url.href);
     const { http_status, mpp, x402 } = challenge;
     const prepared = result ?? (response.ok ? await response.json() : null);
@@ -71,12 +72,14 @@ async function probeExample(fetcher, route, target) {
   } catch { return resultFor('broken', 'Example check could not complete.'); }
 }
 
+const sameRequest = (route) => route.url === route.example_url && (!route.discovery_method || route.discovery_method === route.method);
+
 async function checkRoute(fetcher, route, parts) {
-  const sameUrl = route.url === route.example_url;
-  const bare = parts.bare && !sameUrl ? await checkBare(fetcher, route) : undefined;
+  const sharedRequest = sameRequest(route);
+  const bare = parts.bare && !sharedRequest ? await checkBare(fetcher, route) : undefined;
   if (!parts.example) return { bare };
   const { challenge, example } = await probeExample(fetcher, route, route.example_url);
-  return { bare: sameUrl ? challenge : bare, example };
+  return { bare: sharedRequest ? challenge : bare, example };
 }
 
 async function sweepRoutes(probe, routes) {
@@ -85,7 +88,7 @@ async function sweepRoutes(probe, routes) {
     results.push({ route, ...await probe(route, { bare: true, example: true }) });
   }
   for (const row of results) {
-    const bare = row.route.url !== row.route.example_url && row.bare.http_status === 503;
+    const bare = !sameRequest(row.route) && row.bare.http_status === 503;
     const example = row.example.http_status === 503;
     if (!bare && !example) continue;
     const retry = await probe(row.route, { bare, example });
@@ -109,7 +112,7 @@ export async function handleRouteHealthProbe(request, fetcher) {
   const route = offer.pay_per_call.find(({ id }) => id === url.searchParams.get('route'));
   if (!route) return new Response(null, { status: 404 });
   const parts = { bare: url.searchParams.has('bare'), example: url.searchParams.has('example') };
-  if (!parts.example && (!parts.bare || route.url === route.example_url)) return new Response(null, { status: 400 });
+  if (!parts.example && (!parts.bare || sameRequest(route))) return new Response(null, { status: 400 });
   return Response.json(await checkRoute(fetcher, route, parts));
 }
 
