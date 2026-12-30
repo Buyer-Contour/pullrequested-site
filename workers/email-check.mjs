@@ -198,20 +198,29 @@ export async function handleEmailCheck(request, env) {
       discoveryOnly: { error: 'email_required', hint: 'Discovery only. Supply an email without credentials to get a payable challenge.' },
     });
   }
-  try {
-    const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-    if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'email-check:' + ip })).success) {
-      return fail('email_check_rate_limited', 429, { 'Retry-After': '60' });
-    }
-    const scopeHash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email));
-    const scope = emailCheckPath + ':' + Buffer.from(scopeHash).toString('hex');
-    const domain = email.split('@')[1];
-    for (const resolver of resolvers) {
-      let mailDns;
-      try { mailDns = await readMailDns(resolver, domain); } catch { continue; }
-      return charge(request, env, { scope, result: emailResult(email, mailDns, resolver), free: false });
-    }
-  } catch {}
-  return fail('source_unavailable', 503, { 'Retry-After': retryAfter },
-    { charged: false, retry_after_seconds: Number(retryAfter) });
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  const scopeHash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email));
+  const scope = emailCheckPath + ':' + Buffer.from(scopeHash).toString('hex');
+  const domain = email.split('@')[1];
+  return charge(request, env, {
+    scope, free: false,
+    checkLookup: async () => {
+      try {
+        if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'email-check:' + ip })).success) {
+          return fail('email_check_rate_limited', 429, { 'Retry-After': '60' });
+        }
+      } catch {
+        return fail('source_unavailable', 503, { 'Retry-After': retryAfter },
+          { charged: false, retry_after_seconds: Number(retryAfter) });
+      }
+    },
+    result: async () => {
+      for (const resolver of resolvers) {
+        try { return emailResult(email, await readMailDns(resolver, domain), resolver); }
+        catch { continue; }
+      }
+      return fail('source_unavailable', 503, { 'Retry-After': retryAfter },
+        { charged: false, retry_after_seconds: Number(retryAfter) });
+    },
+  });
 }

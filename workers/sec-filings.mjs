@@ -129,19 +129,26 @@ export async function handleSecFilings(request, env) {
   if (!query) return chargeForResult(request, env, { ...terms, scope: secFilingsPath + ':discovery',
     discoveryOnly: { error: 'ticker_or_cik_required', hint: 'Discovery only. Supply a ticker or CIK without credentials to get a payable challenge.' },
   });
-  let result;
-  try {
-    const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-    if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'sec-filings:' + ip })).success) {
-      return fail('sec_filings_rate_limited', 429, { 'Retry-After': '60' });
-    }
-    const source = await env.SEC_EDGAR.getByName('sec-edgar').fetch('https://edgar.internal/?' + new URLSearchParams(query));
-    if (source.status === 404) return fail('issuer_not_found', 404);
-    if (!source.ok) return unavailable(source.headers.get('Retry-After') || retryAfter);
-    result = await source.json();
-  } catch { return unavailable(); }
-  return chargeForResult(request, env, { ...terms,
-    scope: secFilingsPath + ':' + result.cik + ':' + result.forms.join(','), result, free: result.filings.length === 0,
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  const scope = secFilingsPath + ':' + new URLSearchParams(query);
+  return chargeForResult(request, env, {
+    ...terms, scope, free: (result) => result.filings.length === 0,
+    scopeForResult: (result) => secFilingsPath + ':' + result.cik + ':' + result.forms.join(','),
+    checkLookup: async () => {
+      try {
+        if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'sec-filings:' + ip })).success) {
+          return fail('sec_filings_rate_limited', 429, { 'Retry-After': '60' });
+        }
+      } catch { return unavailable(); }
+    },
+    result: async () => {
+      try {
+        const source = await env.SEC_EDGAR.getByName('sec-edgar').fetch('https://edgar.internal/?' + new URLSearchParams(query));
+        if (source.status === 404) return fail('issuer_not_found', 404);
+        if (!source.ok) return unavailable(source.headers.get('Retry-After') || retryAfter);
+        return await source.json();
+      } catch { return unavailable(); }
+    },
   });
 }
 

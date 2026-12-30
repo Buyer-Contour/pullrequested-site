@@ -178,17 +178,19 @@ export async function handleCounterpartyCheck(request, env) {
       });
     }
     const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-    try {
-      if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'counterparty-check:' + ip })).success) {
-        return fail('counterparty_check_rate_limited', 429, { 'Retry-After': '60' });
-      }
-    } catch {
-      return unavailable();
-    }
     return chargeForResult(request, paymentEnv, {
       ...terms,
       scope: counterpartyCheckPath + ':' + address,
       free: false,
+      checkLookup: async () => {
+        try {
+          if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'counterparty-check:' + ip })).success) {
+            return fail('counterparty_check_rate_limited', 429, { 'Retry-After': '60' });
+          }
+        } catch {
+          return unavailable();
+        }
+      },
       result: async () => {
         try {
           const [[walletRaw, nameRaw], sanctionsRaw] = await Promise.all([

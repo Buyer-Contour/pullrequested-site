@@ -107,30 +107,37 @@ export async function handleWalletWatch(request, env, ctx) {
   }
   let baseline;
   const scope = walletWatchPath + ':' + address;
-  try {
-    if (!env.WALLET_WATCHES) return fail('wallet_watch_unavailable', 503, retryHeaders);
-    if (!await permitted(request, env, 'purchase')) {
-      return fail('wallet_watch_rate_limited', 429, { 'Retry-After': '60' });
+  const checkPurchase = async () => {
+    try {
+      if (!env.WALLET_WATCHES) return fail('wallet_watch_unavailable', 503, retryHeaders);
+      if (!await permitted(request, env, 'purchase')) {
+        return fail('wallet_watch_rate_limited', 429, { 'Retry-After': '60' });
+      }
+    } catch {
+      return fail('wallet_watch_unavailable', 503, retryHeaders);
     }
-  } catch {
-    return fail('wallet_watch_unavailable', 503, retryHeaders);
-  }
+  };
   if (recoverDate !== null) {
+    const blocked = await checkPurchase();
+    if (blocked) return blocked;
     let payment;
     try { payment = await prepaidRequest(env, '/prepaid/paid-purchase', { keyHash, scope, snapshot: recoverDate }); }
     catch { return fail('wallet_watch_unavailable', 503, retryHeaders); }
     if (!payment.ok) return attributedError(payment);
     return activatePurchase(payment, env, ctx);
   }
-  try { baseline = await readWalletWatchSnapshot(env, address); }
-  catch {
-    return failure({ message: 'source_unavailable', details: { charged: false, data_license: dataLicense, source_date: null } },
-      503, null, retryHeaders, dataSource);
-  }
   const token = (x402 && clientToken) || Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
-  const order = purchase(address, baseline, crypto.randomUUID(), token);
   const payment = await chargeForResult(request, env, {
-    ...terms, scope, result: order, free: false, recoverX402: true,
+    ...terms, scope, free: false, recoverX402: true,
+    checkLookup: checkPurchase,
+    result: async () => {
+      try { baseline = await readWalletWatchSnapshot(env, address); }
+      catch {
+        return failure({ message: 'source_unavailable', details: { charged: false, data_license: dataLicense, source_date: null } },
+          503, null, retryHeaders, dataSource);
+      }
+      return purchase(address, baseline, crypto.randomUUID(), token);
+    },
   });
   if (!payment.ok) return attributedError(payment, baseline, x402 ? token : undefined);
   return activatePurchase(payment, env, ctx, x402 ? token : undefined);

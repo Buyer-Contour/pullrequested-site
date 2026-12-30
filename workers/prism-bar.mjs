@@ -462,30 +462,33 @@ export function createCapybaraRoutes({ charge = chargeForResult, isProbe = isRou
     const clientToken = request.headers.get(tokenHeader);
     if (clientToken !== null && !tokenPattern.test(clientToken)) return fail('invalid_rental_token', 400);
     const probe = isProbe(request);
-    if (!probe) {
-      if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
-      try {
-        if (!await permitted(request, env, 'rent')) return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
-        const status = await (await worldCall(env, '/status')).json();
-        if (status.rented >= status.capacity) {
-          return fail('no_bodies_available', 503, { 'Retry-After': '60' }, { charged: false,
-            next_step: 'Nothing was charged on this request. If you already paid, retry later with the same payment credential or prepaid key.' });
-        }
-      } catch { return fail('bar_unavailable', 503, retry); }
-    }
     const rentalId = crypto.randomUUID();
     const token = (x402 && clientToken) || randomToken();
     const base = site + barBodiesPath + '/' + rentalId;
-    const result = {
-      rental_id: rentalId, rental_token: token, agent: input.agent, session: input.session ?? null,
-      sense_url: base, act_url: base + '/act', dose_url: base + '/dose', watch_url: site + barPagePath, rental_seconds: rentalSeconds,
-      drug: { name: drug.name, effects: drug.effects, trip_seconds: tripSeconds, lock: drug.lock },
-      early_exit: { url: site + capybaraExitPath, amount_usd: capybaraExitPrice },
-      tip: { url: site + capybaraTipPath, min_usd: capybaraTipMin, max_usd: capybaraTipMax },
-      ...stamp(), data_source: dataSource, amount_usd: capybaraBodyPrice,
-    };
     const scope = capybaraBodyPath + ':' + JSON.stringify([input.agent, input.session ?? '']);
-    const payment = await charge(request, env, { ...terms, scope, result, free: false, recoverX402: true });
+    const payment = await charge(request, env, {
+      ...terms, scope, free: false, recoverX402: true,
+      checkLookup: async () => {
+        if (probe) return;
+        if (!env.PRISM_WORLD) return fail('bar_unavailable', 503, retry);
+        try {
+          if (!await permitted(request, env, 'rent')) return fail('bar_rate_limited', 429, { 'Retry-After': '60' });
+          const status = await (await worldCall(env, '/status')).json();
+          if (status.rented >= status.capacity) {
+            return fail('no_bodies_available', 503, { 'Retry-After': '60' }, { charged: false,
+              next_step: 'Nothing was charged on this request. If you already paid, retry later with the same payment credential or prepaid key.' });
+          }
+        } catch { return fail('bar_unavailable', 503, retry); }
+      },
+      result: () => ({
+        rental_id: rentalId, rental_token: token, agent: input.agent, session: input.session ?? null,
+        sense_url: base, act_url: base + '/act', dose_url: base + '/dose', watch_url: site + barPagePath, rental_seconds: rentalSeconds,
+        drug: { name: drug.name, effects: drug.effects, trip_seconds: tripSeconds, lock: drug.lock },
+        early_exit: { url: site + capybaraExitPath, amount_usd: capybaraExitPrice },
+        tip: { url: site + capybaraTipPath, min_usd: capybaraTipMin, max_usd: capybaraTipMax },
+        ...stamp(), data_source: dataSource, amount_usd: capybaraBodyPrice,
+      }),
+    });
     if (!payment.ok) {
       if (!x402) return payment;
       const { headers: paid, body } = await reply(payment);

@@ -58,6 +58,7 @@ function paidRouteFixture(t) {
     BASE_SETTLER_PRIVATE_KEY: 'test-only',
     BASE_RPC_URL: 'https://base.example',
     UK_COMPANY_LOOKUPS: { limit: rateLimit },
+    LISTING_PROTECTION: { getByName: () => { throw new Error('Unexpected LISTING_PROTECTION call on unpaid request'); } },
     FUNDED_JOBS_SNAPSHOTS: { getByName: () => ({ fetch: async () => Response.json(fundedJobsExample) }) },
     PAYMENTS_STATE: { getByName: () => ({}) },
     PAY_PER_CALL_STATE: {
@@ -512,4 +513,26 @@ test('specialized public MCP servers never touch paid lookup storage, rate limit
     assert.notEqual(rpc.result.isError, true, path + ' ' + name + ': ' + JSON.stringify(rpc.result));
   }
   assert.equal(forbidden.mock.callCount(), 0);
+});
+
+const dynamicPriceRouteIds = new Set(['uk-new-companies', 'rival-changes']);
+const rentalValidatedRouteIds = new Set(['capybara-exit', 'capybara-tip']);
+
+test('every fixed-price paid route returns 402 on its parameterized example with zero upstream fetches and zero rate-limit hits', async (t) => {
+  const env = paidRouteFixture(t);
+  let checked = 0;
+  for (const route of offer.pay_per_call) {
+    if (dynamicPriceRouteIds.has(route.id) || rentalValidatedRouteIds.has(route.id)) continue;
+    const example = route.example_url;
+    if (!example) continue;
+    const method = route.method || 'GET';
+    const init = method === 'POST'
+      ? (route.example_json_body !== undefined
+        ? jsonPost(route.example_json_body)
+        : { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: 'name,email\nAlice,alice@example.com\n' })
+      : { method };
+    await assertChallenge(await request(example, env, init), `${method} ${example} (${route.id})`);
+    checked++;
+  }
+  assert.ok(checked >= 30, 'expected at least 30 parameterized fixed-price routes, checked ' + checked);
 });

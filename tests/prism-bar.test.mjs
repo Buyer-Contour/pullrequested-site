@@ -2138,8 +2138,12 @@ function fakeCharge() {
   const charge = async (request, env, options) => {
     if (options.discoveryOnly) return Response.json({ discovery_only: true, ...options.discoveryOnly }, { status: 402 });
     if (!request.headers.has('Authorization')) return Response.json({ error: 'payment_required', amount: options.amount }, { status: 402 });
+    const blocked = await options.checkLookup?.();
+    if (blocked) return blocked;
+    const result = typeof options.result === 'function' ? await options.result() : options.result;
+    if (result instanceof Response) return result;
     charges.push({ scope: options.scope, amount: options.amount });
-    return Response.json(options.result);
+    return Response.json(result);
   };
   return { charges, charge };
 }

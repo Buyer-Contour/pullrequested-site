@@ -236,19 +236,31 @@ export async function handleWalletCheck(request, env) {
     });
   }
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-  const failures = [];
-  try {
-    if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'wallet-check:' + ip })).success) {
-      return fail('wallet_check_rate_limited', 429, { 'Retry-After': '60' });
-    }
-    const result = await runWalletCheck(env, address, (error, reason) => {
-      failures.push(reason);
-      logRouteHealthFailure(request, 'wallet-check:wallet-rpc', error);
-    });
-    return chargeForResult(request, env, { ...terms, scope: walletCheckPath + ':' + address, result, free: false });
-  } catch {
-    console.warn('wallet_check_source_unavailable', failures.length ? { rpc_failures: failures } : { stage: 'lookup_limit' });
-  }
-  return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
-    503, { 'Retry-After': retryAfter });
+  return chargeForResult(request, env, {
+    ...terms, scope: walletCheckPath + ':' + address, free: false,
+    checkLookup: async () => {
+      try {
+        if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'wallet-check:' + ip })).success) {
+          return fail('wallet_check_rate_limited', 429, { 'Retry-After': '60' });
+        }
+      } catch {
+        console.warn('wallet_check_source_unavailable', { stage: 'lookup_limit' });
+        return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
+          503, { 'Retry-After': retryAfter });
+      }
+    },
+    result: async () => {
+      const failures = [];
+      try {
+        return await runWalletCheck(env, address, (error, reason) => {
+          failures.push(reason);
+          logRouteHealthFailure(request, 'wallet-check:wallet-rpc', error);
+        });
+      } catch {
+        console.warn('wallet_check_source_unavailable', failures.length ? { rpc_failures: failures } : { stage: 'lookup_limit' });
+        return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: Number(retryAfter) } },
+          503, { 'Retry-After': retryAfter });
+      }
+    },
+  });
 }

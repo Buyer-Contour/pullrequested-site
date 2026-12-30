@@ -7,7 +7,7 @@ const fail = (error, status, sourceAt, headers) => failure(error, status, source
 const sourceRetryAfter = 60;
 
 export async function handleUsBusinesses(request, env) {
-  let query, sample, bare, response;
+  let query, sample, response;
   if (request.method !== 'GET') {
     response = fail('method_not_allowed', 405, null, { Allow: 'GET' });
   } else {
@@ -15,7 +15,6 @@ export async function handleUsBusinesses(request, env) {
       const params = new URL(request.url).searchParams;
       sample = params.getAll('sample').length === 1 && params.get('sample') === 'true';
       if (sample) params.delete('sample');
-      bare = !sample && params.size === 0;
       query = parseUsBusinessQuery(params);
     } catch (error) {
       response = fail(error, 400);
@@ -27,11 +26,8 @@ export async function handleUsBusinesses(request, env) {
         amount: usBusinessesPrice, scope, description: 'Recent Colorado and New York business filings by state, type and name',
         source: usBusinessesSource, filter: query, free: (result) => result.businesses.length === 0,
         sample, legacyTempoFallback: true, docsUrl: usBusinessesDocs, supportsSample: true, discovery: usBusinessesDiscovery,
-        deferLookup: bare,
         checkLookup: async () => {
           if (isRouteHealthProbe(request)) return;
-          if (bare && !(request.headers.has('Authorization') || request.headers.has('Payment-Signature') ||
-              request.headers.has('X-Payment'))) return;
           const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
           if (!(await env.UK_COMPANY_LOOKUPS.limit({ key: 'us:' + ip })).success) {
             return fail('us_business_lookup_rate_limited', 429, null, { 'Retry-After': '60' });
