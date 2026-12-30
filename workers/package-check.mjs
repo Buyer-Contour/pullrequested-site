@@ -248,6 +248,7 @@ export async function handlePackageCheck(request, env) {
   }
   return chargeForResult(request, paymentEnv, {
     ...terms, scope: packageCheckPath + ':' + JSON.stringify(query), free: false,
+    scopeForResult: (result) => packageCheckPath + ':' + JSON.stringify({ ecosystem: result.ecosystem, name: result.name, version: result.version }),
     result: async () => {
       try {
         const signal = AbortSignal.timeout(8000);
