@@ -381,7 +381,7 @@ export async function verifyBaseDeposit(env, hash, findReservation, creditedIndi
       if (authorized || args.value < BigInt(firstDepositUnits) || args.value > BigInt(lastDepositUnits)) continue;
       const reservation = findReservation(units);
       if (!reservation || block.timestamp < BigInt(reservation.start) ||
-          block.timestamp >= BigInt(reservation.expires + miningGrace)) continue;
+          block.timestamp >= BigInt(Math.min(reservation.expires + miningGrace, reservation.minedBefore ?? Infinity))) continue;
       logs.set(logIndex, { index: logIndex, from, units, start: reservation.start });
     }
   }
@@ -603,10 +603,10 @@ async function ensureFundingWallets(storage, verifyDeposit) {
   return fundingBackfills.get(storage);
 }
 
-function depositInstructions({ units, expires, claimBy }) {
+function depositInstructions({ units, expires, claimBy }, spendExpiry = Infinity) {
   return {
     network: baseNetwork, asset: baseUsdc, pay_to: basePayTo, amount_usdc: usdc(units),
-    expires_at: new Date(expires * 1000).toISOString(), claim_by: new Date(claimBy * 1000).toISOString(),
+    expires_at: new Date(Math.min(expires * 1000, spendExpiry)).toISOString(), claim_by: new Date(claimBy * 1000).toISOString(),
   };
 }
 
@@ -691,7 +691,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     const terms = capTerms(account.cap);
     const { expected_rows_per_day, dedup_key } = operatorQuote(terms.route);
     return json({ ...terms, expected_rows_per_day, dedup_key,
-      ...(!account.cap.approvalTx && { deposit: depositInstructions(account.deposit) }) });
+      ...(!account.cap.approvalTx && { deposit: depositInstructions(account.deposit, account.cap.expiresAt) }) });
   }
   if (path === '/prepaid/balance') return json(balance(account));
   if (path === '/prepaid/mpp-eligible') {
@@ -793,7 +793,13 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       return error(expired, 409);
     }
     let deposit;
-    const findReservation = (units) => depositForAmount(kv, account, units);
+    const spendExpiry = input.approvalHash ? account.cap.expiresAt : undefined;
+    const findReservation = (units) => {
+      const reservation = depositForAmount(kv, account, units);
+      return reservation && spendExpiry !== undefined
+        ? { ...reservation, minedBefore: Math.ceil(spendExpiry / 1000) }
+        : reservation;
+    };
     try { deposit = await verifyDeposit(input.hash, findReservation, prior?.log_indices); } catch {
       return error('prepaid_rpc_unavailable', 503);
     }

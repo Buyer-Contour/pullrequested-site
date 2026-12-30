@@ -47,8 +47,8 @@ async function load() {
   write('amount', deposit.amount_usdc + ' USDC');
   write('recipient', deposit.pay_to);
   write('asset', deposit.asset);
-  const sendBy = Math.min(Date.parse(deposit.expires_at), spendExpiry);
-  write('expires', timestamp(new Date(sendBy).toISOString()));
+  const sendBy = Date.parse(deposit.expires_at);
+  write('expires', timestamp(deposit.expires_at));
   write('claim-by', timestamp(deposit.claim_by));
   write('status', 'Review these limits before funding. If you did not expect this request, do not pay.');
   byId('payment').hidden = false;

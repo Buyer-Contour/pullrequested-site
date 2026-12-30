@@ -454,6 +454,7 @@ test('custom preset limits match the created cap and operator deposit instructio
 
 test('a non-UK preset can be funded and can spend only within its route and cap', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-29T14:00:00Z') });
+  const expiresAt = '2026-12-29T15:00:00.000Z';
   const values = new Map();
   const storage = {
     kv: { get: (key) => structuredClone(values.get(key)), put: (key, value) => values.set(key, structuredClone(value)) },
@@ -462,13 +463,13 @@ test('a non-UK preset can be funded and can spend only within its route and cap'
   const env = {
     UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
     PAY_PER_CALL_STATE: { getByName: () => ({
-      fetch: (url, init) => handlePrepaidLedger(storage, new URL(url).pathname, JSON.parse(init.body), async (_, reservation) => ({
-        logs: [{ from, index: 0, units: 7_000, start: reservation(7_000).start }],
-      })),
+      fetch: (url, init) => handlePrepaidLedger(storage, new URL(url).pathname, JSON.parse(init.body), async (_, reservation) => {
+        assert.equal(reservation(7_000).minedBefore, Date.parse(expiresAt) / 1000);
+        return { logs: [{ from, index: 0, units: 7_000, start: reservation(7_000).start }] };
+      }),
     }) },
   };
   const post = (path, body, headers) => site.fetch(new Request(origin + path, { method: 'POST', body: JSON.stringify(body), headers }), env);
-  const expiresAt = '2026-12-29T15:00:00.000Z';
   const query = new URLSearchParams({ daily: '0.0015', weekly: '0.007',
     expires_at: expiresAt, max_price_per_call_usdc: '0.001' });
   const preset = await (await site.fetch(new Request(origin + '/cap/base-gas?' + query), env)).json();
@@ -488,6 +489,8 @@ test('a non-UK preset can be funded and can spend only within its route and cap'
   const terms = await (await site.fetch(new Request(origin + weeklyCapOffer.approval, { headers }), env)).json();
   assert.equal(terms.dedup_key, 'block_number');
   assert.equal(terms.expires_at, expiresAt);
+  assert.equal(terms.deposit.expires_at, expiresAt);
+  assert.ok(Date.parse(terms.deposit.claim_by) > Date.parse(expiresAt));
   assert.equal(terms.max_price_per_call_usdc, '0.001000');
   assert.equal((await post(weeklyCapOffer.approval, { tx_hash: hash }, headers)).status, 200);
   assert.equal([...values.entries()].find(([id]) => id.startsWith('prepaid:top-up:'))[1].weekly_cap_approval.route, route);

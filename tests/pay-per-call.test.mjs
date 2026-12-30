@@ -3816,6 +3816,9 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   const reservation = { start: expires - 24 * 60 * 60, expires };
   const mixed = await verifyBaseDeposit(env, tx, () => reservation);
   assert.deepEqual(mixed.logs, [{ index: 4, from, units: 200_000, start: reservation.start }]);
+  const approvalReservation = { ...reservation, minedBefore: at };
+  assert.deepEqual(await verifyBaseDeposit(env, tx, () => approvalReservation), { logs: [] });
+  assert.deepEqual(await verifyBaseDeposit(env, tx, () => ({ ...approvalReservation, minedBefore: at + 1 })), mixed);
   const historical = await verifyBaseDeposit(env, tx, undefined, [3, 4]);
   assert.deepEqual(historical.logs, [
     { index: 3, from, units: 100_000, authorized: true },
