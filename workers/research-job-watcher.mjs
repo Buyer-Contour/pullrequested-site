@@ -405,12 +405,12 @@ export async function pollResearchJobs({
       (row) => 'https://taskmarket.dev/tasks/' + encodeURIComponent(row.id), true],
   ];
   const polls = (await Promise.all(sources.map(async (source) => {
-    const [venue, , , , , , , watchOnly] = source;
+    const [venue] = source;
     const key = 'poll-through:' + venue;
     const covered = await journal?.get(key);
-    if (now >= cutoff && (covered >= cutoff || (watchOnly && covered == null))) return null;
+    if (now >= cutoff && covered >= cutoff) return null;
     const recentSince = through - recentMs;
-    const since = Math.min(recentSince, covered ?? (journal && !watchOnly ? coverageStart : recentSince));
+    const since = Math.min(recentSince, covered ?? (journal ? coverageStart : recentSince));
     return { source, key, since, covered };
   }))).filter(Boolean);
   if (!polls.length) return [];

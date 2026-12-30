@@ -350,6 +350,36 @@ test('the KV journal commits coverage only after its event batch is written', as
   assert.match(writes[0], /^event:/);
 });
 
+test('watch-only feeds backfill older listings without a checkpoint, including after cutoff', async () => {
+  const end = Date.parse('2027-01-02T14:30:00Z');
+  for (const time of [now, end + 60_000]) {
+    const state = new Map();
+    const events = [];
+    const postedAt = new Date(time - 20 * 60_000).toISOString();
+    await pollResearchJobs({
+      now: time,
+      journal: { get: (key) => state.get(key), put: (key, value) => state.set(key, value), tracks: () => [] },
+      emit: (event) => events.push(event),
+      fetcher: async (input) => {
+        const url = new URL(input);
+        if (url.hostname === 'deskcrew.io') {
+          return Response.json({ bounties: [{ ...deskBounty, createdAt: postedAt }], contests: [] });
+        }
+        if (url.hostname === 'api.taskmarket.dev') {
+          return Response.json({ tasks: [{ ...tempoTask, createdAt: postedAt, chainId: 1 }], hasMore: false });
+        }
+        return emptyFeed(url);
+      },
+    });
+    assert.deepEqual(events.filter(({ event }) => event === 'listing')
+      .map(({ venue, postedAt }) => [venue, postedAt]).sort(), [['deskcrew', postedAt], ['taskmarket', postedAt]]);
+    for (const venue of ['deskcrew', 'taskmarket']) {
+      assert.equal(state.get('poll-through:' + venue), Math.min(time, end));
+    }
+    if (time >= end) assert.ok(!events.some(({ event }) => event.startsWith('alert_')));
+  }
+});
+
 const deadline = '2027-01-01T12:00:00Z';
 const deskBounty = { ticketId: 1, title: 'Answer a product question', question: 'How do I export my settings?',
   bountyUsd: 2, payoutNetwork: 'base', judge: 'rubric', decidesAt: deadline, acceptance: 'Name the export menu.' };
