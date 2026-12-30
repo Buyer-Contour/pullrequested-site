@@ -132,6 +132,15 @@ test('Colony does not treat a minimum source count as a monetary floor', async (
   assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['source-count']);
 });
 
+test('Colony treats a qualified refusal as a price floor, not a closed task', async () => {
+  const events = await colonyDryRun([
+    { id: 'lower', body: 'Seeking quotes for competitor research. Budget 5 USDC on Base. Not accepting bids below 0.25 USDC.' },
+    { id: 'higher', body: 'Seeking quotes for competitor research. Budget 5 USDC on Base. Not accepting bids below 0.35 USDC.' },
+  ]);
+  assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['lower']);
+  assert.deepEqual(events.filter((event) => event.event === 'bid_skipped').map((event) => event.id), ['higher']);
+});
+
 test('live only attempts a job once and records the real response ID and elapsed time', async () => {
   const timestamp = Date.now() - 45_000;
   const state = new Map();
