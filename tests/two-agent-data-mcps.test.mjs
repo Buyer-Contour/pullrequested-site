@@ -163,6 +163,9 @@ test('both new MCPs publish the actual two-rail challenge and exclude non-outsid
       assert.equal(url.pathname, '/api/mpp/' + route);
       assert.equal(url.searchParams.get('r'), tag);
       assert.equal(url.searchParams.get('address'), args.address ?? null);
+      assert.ok(data.retry_hint.includes(`curl -sS -H "Payment-Signature: $PAYMENT_SIGNATURE" '${url.href}'`));
+      assert.ok(data.retry_hint.includes(`curl -sS -H "Authorization: Payment $MPP_CREDENTIAL" '${url.href}'`));
+      assert.doesNotMatch(data.retry_hint, /stripe/i);
       assert.equal(data.payment_options.prepaid, undefined);
     }
     const blocked = await post(slug, [rpc('tools/call', { name, arguments: args })], {
@@ -178,6 +181,23 @@ test('both new MCPs publish the actual two-rail challenge and exclude non-outsid
   }
   assert.equal((await call(usdc, 'live_wallet_check', {})).isError, true);
   assert.equal((await call(usdc, 'live_wallet_check', { address: 'invalid' })).data.status, 400);
+});
+
+test('paid MCP retry hints only suggest rails with a challenge', async () => {
+  const request = new Request(origin + '/mcp/' + usdc);
+  for (const [headers, included, excluded] of [
+    [{ 'Payment-Required': 'test' }, 'Payment-Signature', 'Authorization'],
+    [{ 'WWW-Authenticate': 'Payment test' }, 'Authorization', 'Payment-Signature'],
+  ]) {
+    const spec = { ...walletCheckPaidTool, handle: async () => Response.json({}, { status: 402, headers }) };
+    const { data } = await callPaidDataTool(spec, {}, request, {});
+    assert.ok(data.retry_hint.includes(included));
+    assert.ok(!data.retry_hint.includes(excluded));
+  }
+  const unavailable = { ...walletCheckPaidTool, handle: async () => Response.json({}, { status: 402 }) };
+  const { data, event } = await callPaidDataTool(unavailable, {}, request, {});
+  assert.equal(data.retry_hint, undefined);
+  assert.equal(event, undefined);
 });
 
 test('paid wallet check MCP accepts and forwards client request ID headers', async () => {
