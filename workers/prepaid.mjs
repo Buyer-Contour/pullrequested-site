@@ -6,6 +6,16 @@ import { companiesPath, companiesPrice } from './uk-company-query.mjs';
 import { minimumOperatorCap, operatorQuote, operatorQuoteLine } from './operator-quotes.mjs';
 
 export const capPath = '/cap/';
+export const cappedCreditRefund = {
+  trigger: 'on_request',
+  refunded_to: 'original_funding_wallet',
+  processing: 'manual',
+  arrival_sla: null,
+  request: 'POST /api/prepaid/refund',
+  status: 'GET /api/prepaid/refund?request_id=<request_id>',
+  timing: 'Unused credit is refunded manually on request, with no guaranteed arrival time. Expiry and cap resets do not trigger refunds.',
+};
+
 export const weeklyCapOffer = {
   route: companiesPath,
   create: '/api/prepaid/weekly-cap',
@@ -244,6 +254,7 @@ export function readWeeklyCapQuote(request, pathname) {
   }
   return new Response(request.method === 'HEAD' ? null : JSON.stringify({
     operator_quote: quote,
+    refund: cappedCreditRefund,
     create: {
       method: 'POST', url: 'https://phantompipe.com' + weeklyCapOffer.create,
       body: {
@@ -690,7 +701,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
   if (path === '/prepaid/weekly-cap/approval') {
     const terms = capTerms(account.cap);
     const { expected_rows_per_day, dedup_key } = operatorQuote(terms.route);
-    return json({ ...terms, expected_rows_per_day, dedup_key,
+    return json({ ...terms, expected_rows_per_day, dedup_key, refund: cappedCreditRefund,
       ...(!account.cap.approvalTx && { deposit: depositInstructions(account.deposit, account.cap.expiresAt) }) });
   }
   if (path === '/prepaid/balance') return json(balance(account));
