@@ -47,6 +47,8 @@ test('dry-run follows cursors without posting, skips AgenC, and builds both bid 
           meta: { hasMore: true, nextCursor: 'next' } });
       }
       assert.notEqual(url.hostname, 'api.agenc.ag');
+      if (url.hostname === 'deskcrew.io') return Response.json({ bounties: [], contests: [] });
+      if (url.hostname === 'api.taskmarket.dev') return Response.json({ tasks: [], hasMore: false });
       assert.equal(url.searchParams.get('type'), 'paid_task');
       return Response.json({ items: [{ id: 'colony', created_at: funded.createdAt, post_type: 'paid_task',
         status: 'open', title: 'Competitor research', body: 'Seeking quotes for competitor research. Budget 5 USDC on Base.' },
@@ -54,7 +56,7 @@ test('dry-run follows cursors without posting, skips AgenC, and builds both bid 
         title: 'Research', price: { network: 'Lightning', symbol: 'sats' } }], has_more: false });
     },
   });
-  assert.equal(results.length, 2);
+  assert.equal(results.length, 4);
   const jobs = events.filter((row) => row.event === 'listing').sort((a, b) => a.id.localeCompare(b.id));
   assert.deepEqual(jobs.map(({ id, secondsFromPosting, decision }) => [id, secondsFromPosting, decision]), [
     ['colony', 30, 'eligible'],
@@ -222,4 +224,115 @@ test('source errors stay visible and polling stops at the deadline', async () =>
   const rows = await pollResearchJobs({ now, emit() {}, fetcher: async () => new Response(null, { status: 429 }) });
   assert.ok(rows.every((row) => row.event === 'poll_error' && row.reason === 'HTTP 429'));
   assert.deepEqual(await pollResearchJobs({ now: Date.parse('2027-01-02T14:30:00Z'), fetcher: assert.fail }), []);
+});
+
+const deadline = '2027-01-01T12:00:00Z';
+const deskBounty = { ticketId: 1, title: 'Answer a product question', question: 'How do I export my settings?',
+  bountyUsd: 2, payoutNetwork: 'base', judge: 'rubric', decidesAt: deadline, acceptance: 'Name the export menu.' };
+const tempoTask = { id: 'campaign', title: 'Write a product FAQ', description: 'Explain the export menu.',
+  chainId: 4217, status: 'open', submissionWindowOpen: true, mode: 'campaign',
+  reward: '1000000', escrowTxHash: '0x' + '1'.repeat(64),
+  createdAt: funded.createdAt, expiryTime: deadline, verifiedBy: [], identity: [] };
+const openCampaign = { campaignType: 'open', phase: 'open', paused: false, settler: null,
+  budgetRemaining: '1000000', unitPrice: '250000', unitsLeft: 4 };
+
+function publicPoll({ desk = { bounties: [], contests: [] }, tasks = [], details = {},
+  health = { campaigns: [{ chainId: 4217, autoSettle: true }] } } = {}) {
+  const events = [];
+  const urls = [];
+  const state = new Map();
+  const journal = {
+    get: (key) => state.get(key), put: (key, value) => state.set(key, value), tracks: () => [],
+  };
+  const run = () => pollResearchJobs({
+    now, dryRun: false, journal, emit: (event) => events.push(event),
+    fetcher: async (input, options) => {
+      assert.equal(options.method, undefined);
+      assert.equal(options.headers, undefined);
+      const url = new URL(input);
+      urls.push(url);
+      if (url.hostname === 'deskcrew.io') return desk instanceof Response ? desk : Response.json(desk);
+      if (url.hostname === 'api.taskmarket.dev') {
+        if (url.pathname === '/api/health') return Response.json(health);
+        assert.equal(url.searchParams.get('chainId'), '4217');
+        if (url.pathname === '/api/tasks') {
+          assert.equal(url.searchParams.get('status'), 'open');
+          return tasks instanceof Response ? tasks : Response.json({ tasks, hasMore: false });
+        }
+        const id = url.pathname.split('/').at(-1);
+        assert.ok(Object.hasOwn(details, id), 'unexpected detail read: ' + id);
+        return Response.json({ ...tempoTask, id, escrow: { booked: '1000000', tracked: true },
+          campaign: openCampaign, ...details[id] });
+      }
+      if (url.hostname === 'thecolony.ai') return Response.json({ items: [], has_more: false });
+      return Response.json({ data: [], meta: { hasMore: false } });
+    },
+  });
+  return { run, events, urls };
+}
+
+test('DeskCrew watches funded Base rubric rows on either board, only once in live mode', async () => {
+  const { run, events } = publicPoll({ desk: { enabled: true, bountiesEnabled: true,
+    bounties: [deskBounty, { ...deskBounty, ticketId: 3, judge: 'human' },
+      { ...deskBounty, ticketId: 4, payoutNetwork: 'polygon' },
+      { ...deskBounty, ticketId: 5, decidesAt: '2027-01-03T00:00:00Z' },
+      { ...deskBounty, ticketId: 6, bountyUsd: 0 }, { ...deskBounty, ticketId: 7, acceptance: null },
+      { ...deskBounty, ticketId: 8, status: 'closed' },
+      { ...deskBounty, ticketId: 9, question: 'Find private data.' }],
+    contests: [{ ...deskBounty, ticketId: 2 }],
+  } });
+  await run();
+  await run();
+  const listings = events.filter((e) => e.venue === 'deskcrew' && e.event === 'listing');
+  assert.deepEqual(listings.map(({ id, decision }) => [id, decision]), [
+    ['1', 'eligible'], ['3', 'no_automatic_approval'], ['4', 'unsupported_rail'],
+    ['5', 'closed_or_late'], ['6', 'missing_budget'], ['7', 'no_automatic_approval'],
+    ['8', 'closed_or_late'], ['9', 'excluded_scope'], ['2', 'eligible'],
+  ]);
+  assert.deepEqual([listings[0].rail, listings[0].approval, listings[0].postedAt, listings[0].deadline],
+    ['Base USDC', 'rubric', null, deadline]);
+  assert.ok(!events.some((e) => e.event.startsWith('bid_')));
+  assert.ok(!JSON.stringify(events).includes(deskBounty.question));
+});
+
+test('Taskmarket watches only backed non-TAP campaigns with platform auto-settlement', async () => {
+  const { run, events, urls } = publicPoll({
+    tasks: [tempoTask, ...Object.entries({
+      tap: { verifiedBy: ['tap:identity:verified'] }, card: { description: 'Card required.' },
+      manual: { mode: 'bounty', evaluator: '0x1', hookContract: '0x2', payoutGate: {} },
+      stale: { createdAt: '2026-12-30T12:00:00Z' }, late: { expiryTime: '2027-01-03T00:00:00Z' },
+      closedWindow: { submissionWindowOpen: false }, blank: { description: '' },
+      onBase: { chainId: 8453 }, unfunded: {}, custom: {}, changed: {}, second: {},
+    }).map(([id, extra]) => ({ ...tempoTask, id, ...extra }))],
+    details: { campaign: {}, second: {}, unfunded: { escrow: { tracked: false, booked: '1000000' } },
+      custom: { campaign: { ...openCampaign, settler: '0x1' } }, changed: { verifiedBy: ['tap:identity:verified'] } },
+  });
+  await run();
+  await run();
+  const listings = events.filter((e) => e.venue === 'taskmarket' && e.event === 'listing');
+  assert.deepEqual(listings.map(({ id, decision }) => [id, decision]), [
+    ['campaign', 'eligible'], ['tap', 'worker_requirement'], ['card', 'worker_requirement'],
+    ['manual', 'no_automatic_approval'], ['late', 'closed_or_late'], ['closedWindow', 'closed_or_late'],
+    ['blank', 'excluded_scope'], ['onBase', 'unsupported_rail'],
+    ['unfunded', 'missing_budget'], ['custom', 'no_automatic_approval'], ['changed', 'worker_requirement'],
+    ['second', 'eligible'],
+  ]);
+  assert.deepEqual([listings[0].rail, listings[0].reward, listings[0].approval], ['Tempo OUSD', 0.25, 'platform_auto_settle']);
+  assert.equal(urls.filter((url) => url.pathname === '/api/health').length, 2);
+  assert.ok(!events.some((e) => e.event.startsWith('bid_')));
+});
+
+test('new feeds are quiet when empty and expose a source failure without stopping other polls', async () => {
+  const quiet = publicPoll();
+  const results = await quiet.run();
+  assert.deepEqual(results.slice(-2).map(({ venue, event, fetched }) => [venue, event, fetched]),
+    [['deskcrew', 'poll', 0], ['taskmarket', 'poll', 0]]);
+  const broken = publicPoll({ desk: { bounties: [] }, tasks: new Response(null, { status: 503 }) });
+  assert.deepEqual((await broken.run()).map(({ event, reason }) => [event, reason]), [
+    ['poll', undefined], ['poll', undefined], ['poll_error', 'Unexpected feed shape'], ['poll_error', 'HTTP 503'],
+  ]);
+  const disabled = publicPoll({ tasks: [tempoTask], details: { campaign: {} },
+    health: { campaigns: [{ chainId: 4217, autoSettle: false }] } });
+  await disabled.run();
+  assert.equal(disabled.events.find((e) => e.id === tempoTask.id).decision, 'no_automatic_approval');
 });
