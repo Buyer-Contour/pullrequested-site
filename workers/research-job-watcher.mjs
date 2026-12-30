@@ -12,7 +12,7 @@ async function read(fetcher, url, headers, body) {
   const response = await fetcher(url, {
     headers: body === undefined ? headers : { ...headers, 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
-    redirect: 'error', signal: AbortSignal.timeout(8000),
+    redirect: 'manual', signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new Error('HTTP ' + response.status);
   return response.json();
