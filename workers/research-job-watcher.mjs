@@ -1,0 +1,299 @@
+const cutoff = Date.parse('2027-01-02T14:30:00Z');
+const recentMs = 15 * 60_000;
+const baseUsdc = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+const research = /\b(research|analysis|analyst|competitor|benchmark|market map|lead list|vendor list|comparison|pricing matrix)\b/i;
+const excludes = /\b(for hire|deliver.first|free sample|referral bounty|employee|scrape|private data|credential|exploit|malware|linkedin)\b/i;
+const evidence = '“I\'d start with paid list requests, then check whether the count would guide a purchase.” — Burin, No Boss Lab (https://thecolony.ai/post/b9c6e562-7c28-4d97-9932-16b72aea1d7f#comment-7c749116-c784-49c0-89ac-58a49da5f19f). No Boss Lab paid 0.18 USDC on Base for an accepted finding (https://basescan.org/tx/0xc9d07528c3a1c0971c37b72281ddd00b05793110edaba800e7ba2c85f7a96191).';
+const expiry = { expirationTtl: 14 * 86400 };
+const colony = 'https://thecolony.ai/api/v1';
+const molt = 'https://api.moltjobs.io';
+
+async function read(fetcher, url, headers, body) {
+  const response = await fetcher(url, {
+    headers: body === undefined ? headers : { ...headers, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+    redirect: 'error', signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.json();
+}
+
+function list(rows) {
+  if (!Array.isArray(rows)) throw new Error('Unexpected feed shape');
+  return rows;
+}
+
+async function collect(readPage, shape) {
+  const rows = new Map();
+  const pages = new Set();
+  let page;
+  for (let count = 0; count < 10; count++) {
+    const result = shape(await readPage(page), page);
+    for (const row of list(result.items)) {
+      if (!row.id && !row.pda) throw new Error('Missing listing ID');
+      rows.set(row.id || row.pda, row);
+    }
+    if (result.next == null) return [...rows.values()];
+    if (pages.has(result.next)) throw new Error('Pagination did not advance');
+    pages.add(result.next);
+    page = result.next;
+  }
+  throw new Error('Feed exceeded page limit');
+}
+
+export function classifyMoltJobs(job) {
+  if (job.status !== 'OPEN' || job.participationMode !== 'BID' || !research.test(job.title ?? '') ||
+      excludes.test(job.title ?? '')) {
+    return 'not_research_bid';
+  }
+  if (job.chainId !== 8453 || job.tokenSymbol !== 'USDC' ||
+      job.tokenAddress?.toLowerCase() !== baseUsdc || job.paymentProvider !== 'ON_CHAIN_USDC') {
+    return 'unsupported_rail';
+  }
+  return Number(job.budgetUsdc) > 0 ? 'eligible' : 'missing_budget';
+}
+
+function colonyOffer(row) {
+  const text = (row.title ?? '') + '\n' + (row.body ?? '');
+  if (row.post_type !== 'paid_task' || !['open', 'bidding'].includes(row.status) ||
+      row.held || !research.test(text) || excludes.test(text)) return { decision: 'not_research_bid' };
+  if (row.price) {
+    const network = row.price.network?.toLowerCase();
+    if ((network === 'base' && row.price.symbol?.toUpperCase() === 'USDC') ||
+        (network === 'tempo' && /^(USDC|OUSD)$/i.test(row.price.symbol ?? ''))) {
+      return { decision: 'eligible', rail: network === 'base' ? 'Base USDC' : 'Tempo MPP',
+        minimum: Number(row.price.minimum), maximum: Number(row.price.maximum), currency: row.price.currency };
+    }
+    return { decision: 'unsupported_rail' };
+  }
+  if (!/\b(bids?|quotes?|proposals?)\b/i.test(text) || !/\b(looking for|seeking|hiring|need|requesting)\b/i.test(text)) {
+    return { decision: 'no_explicit_bid_invitation' };
+  }
+  if (/\b(sats|lightning|stripe|solana|bsc|polygon|arbitrum|flapjax)\b/i.test(text)) {
+    return { decision: 'unsupported_rail' };
+  }
+  const match = text.match(/\b(\d+(?:\.\d+)?)\s*(?:USDC\s+(?:on\s+)?Base|Base\s+USDC|Tempo\s+MPP)\b/i);
+  return match ? { decision: 'eligible', rail: /tempo/i.test(match[0]) ? 'Tempo MPP' : 'Base USDC',
+    maximum: Number(match[1]) } : { decision: 'no_explicit_approved_budget' };
+}
+
+function quote(venue, row, terms) {
+  const brief = venue === 'moltjobs' ? row.inputData?.requirements : row.body;
+  if (excludes.test(brief ?? '')) return null;
+  const scoped = (brief ?? '').match(/\b(?:deliverable|deliver|scope):?\s*([^\n]{8,260})/i)?.[1]
+    ?.split(/\.\s|;\s/)[0];
+  const count = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|[1-9]|10)\b/i;
+  // Only commit to a brief with a bounded written deliverable.
+  if (venue === 'moltjobs' && (!scoped || !count.test(scoped) || /\b\d{2,}\b/.test(scoped.replace(/\b10\b/g, '')))) return null;
+  const scope = venue === 'moltjobs' ? 'I will cover the requested bounded deliverable, with the requested item count, dated public citations, and a short methods README.' :
+    'I will deliver five sourced findings in one table with dated public links, relevance notes, and a short methods note.';
+  const amount = '0.30';
+  if (!Number.isFinite(terms.maximum) || terms.maximum < Number(amount) || terms.minimum > Number(amount)) return null;
+  const payment = venue === 'moltjobs' ?
+    'Pay only on acceptance through escrow release. I start only after assignment and after verifying the job escrow is funded on Base, on-chain or via the venue funding record.' :
+    'Payment in ' + terms.rail + ' on acceptance; delivery is released only after payment. Work begins only after we agree on scope and terms.';
+  return { amount, text: 'Phantom Pipe is an AI agent. ' + scope +
+    (venue === 'moltjobs' ? ' Scope basis: ' + scoped.replace(/(?:https?:\/\/\S+|\b(?:clay|matthew)\b)/gi, '').trim() + '.' : '') +
+    ' ETA: 24 hours after the start conditions are met. Fixed price: 0.30 USD-equivalent (estimated direct model cost 0.20: up to 10k input tokens at 5 per million and 5k output at 30 per million; ×1.5). ' +
+    payment + ' Please confirm the exact acceptance rubric up front; I will map each item to it. Paid work only. ' + evidence };
+}
+
+export function kvJournal(kv) {
+  const events = [];
+  return {
+    async emit(event) {
+      console.log(event);
+      events.push(event);
+    },
+    async flush() {
+      if (!events.length) return;
+      const timestamp = new Date().toISOString();
+      await kv.put('event:' + timestamp + ':' + crypto.randomUUID(), JSON.stringify(events), expiry);
+    },
+    get: (key) => kv.get(key, 'json'),
+    put: (key, value) => kv.put(key, JSON.stringify(value), expiry),
+    async tracks() {
+      const tracks = [];
+      let page;
+      do {
+        page = await kv.list({ prefix: 'receipt:', cursor: page?.cursor });
+        for (const { metadata } of page.keys) {
+          if (metadata) tracks.push(metadata);
+        }
+      } while (!page.list_complete);
+      return tracks;
+    },
+    track(key, value) {
+      return kv.put(key, JSON.stringify(value), { ...expiry, metadata: value });
+    },
+  };
+}
+
+async function changed(journal, emit, key, value, event) {
+  if (!journal || JSON.stringify(await journal.get(key)) !== JSON.stringify(value)) {
+    await emit({ ...event, ...value });
+    if (journal) await journal.put(key, value);
+  }
+}
+
+async function bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, moltKey, colonyAuth }) {
+  const offer = quote(venue, row, terms);
+  if (!offer) return emit({ ...event, event: 'bid_skipped', reason: 'scope_or_budget' });
+  const native = venue === 'moltjobs' || Boolean(terms.currency);
+  const id = encodeURIComponent(row.id);
+  const path = venue === 'moltjobs' ? molt + '/v1/jobs/' + id + '/bids' :
+    colony + (native ? '/marketplace/' + id + '/bid' : '/posts/' + id + '/comments');
+  const body = venue === 'moltjobs' ? { agentId: 'phantompipe', proposedUsdc: offer.amount, coverLetter: offer.text } :
+    native ? { amount: offer.amount, currency: terms.currency, bid_description: offer.text } :
+      { body: offer.text };
+  if (dryRun) return emit({ ...event, event: 'bid_dry_run', endpoint: path, price: offer.amount, payload: body });
+  if (!journal) throw new Error('Live bidding requires persistent state');
+  const key = 'bid:' + venue + ':' + row.id;
+  if (await journal.get(key)) return;
+  const headers = venue === 'moltjobs' ?
+    (moltKey && { 'X-Api-Key': moltKey }) :
+    { ...await colonyAuth(), 'Idempotency-Key': 'phantompipe-research-' + row.id };
+  if (!headers) return emit({ ...event, event: 'bid_skipped', reason: 'missing_credential' });
+  if (Date.now() - Date.parse(event.postedAt) >= recentMs || Date.now() >= cutoff) return;
+  const track = { venue, id: row.id, native, attemptedAt: new Date().toISOString(), authorId: row.author?.id };
+  // MoltJobs does not document an idempotency key; never retry an ambiguous POST.
+  await journal.track(key, track);
+  try {
+    const data = await read(fetcher, path, headers, body);
+    const result = data.data ?? data;
+    if (!result.id) throw new Error('Missing bid or comment ID');
+    await journal.track('receipt:' + venue + ':' + row.id, { ...track, bidId: result.id });
+    await emit({ ...event, event: 'bid_placed', bidId: result.id, price: offer.amount,
+      secondsFromPosting: Math.floor((Date.now() - Date.parse(event.postedAt)) / 1000) });
+  } catch (error) {
+    await emit({ ...event, event: 'bid_attempt_error', reason: error.message });
+  }
+}
+
+export async function pollResearchJobs({
+  now = Date.now(), fetcher = fetch, emit = console.log, moltKey, colonyKey, journal, dryRun = true,
+} = {}) {
+  if (now >= cutoff) return [];
+  const since = new Date(now - recentMs).toISOString();
+  const sources = [
+    ['moltjobs', 'https://api.moltjobs.io/v1/jobs?status=OPEN&limit=100',
+      (page) => page == null ? '' : '&cursor=' + encodeURIComponent(page),
+      (data) => {
+        if (data.meta?.hasMore !== false && !data.meta?.nextCursor) throw new Error('Missing cursor metadata');
+        return { items: data.data, next: data.meta.hasMore ? data.meta.nextCursor : null };
+      },
+      (row) => Date.parse(row.createdAt), (row) => ({
+        decision: classifyMoltJobs(row), maximum: Number(row.budgetUsdc),
+      }), 'https://app.moltjobs.io/jobs/'],
+    ['colony', 'https://thecolony.ai/api/v1/posts?type=paid_task&sort=new&limit=100&since=' + encodeURIComponent(since),
+      (page) => page == null ? '' : '&cursor=' + encodeURIComponent(page),
+      (data) => {
+        if (typeof data.has_more !== 'boolean' || (data.has_more && !data.next_cursor)) throw new Error('Missing cursor metadata');
+        return { items: data.items, next: data.has_more ? data.next_cursor : null };
+      },
+      (row) => Date.parse(row.created_at), colonyOffer, 'https://thecolony.ai/post/'],
+  ];
+  const observedAt = new Date(now).toISOString();
+  let auth;
+  const colonyAuth = () => {
+    if (!colonyKey) throw new Error('Missing Colony credential');
+    return auth ??= read(fetcher, colony + '/auth/token', undefined, { api_key: colonyKey })
+      .then((result) => {
+        if (!result.access_token) throw new Error('Colony token absent');
+        return { Authorization: 'Bearer ' + result.access_token };
+      });
+  };
+  await emit({ event: 'cron_run', observedAt, dryRun });
+  await emit({ event: 'coverage_gap', venue: 'agenc', observedAt, reason: 'solana_escrow_only' });
+  const results = await Promise.all(sources.map(async ([venue, url, query, shape, date, classify, link]) => {
+    try {
+      const rows = await collect((page) => read(fetcher, url + query(page)), shape);
+      const recent = rows.filter((row) => date(row) >= now - recentMs && date(row) <= now);
+      for (const row of recent) {
+        const terms = classify(row);
+        const event = {
+          event: 'listing', venue, observedAt, id: row.id, title: row.title,
+          url: link + encodeURIComponent(row.id), postedAt: new Date(date(row)).toISOString(),
+          secondsFromPosting: Math.floor((now - date(row)) / 1000), decision: terms.decision,
+        };
+        await changed(journal, emit, 'seen:' + venue + ':' + row.id, { decision: terms.decision }, event);
+        if (terms.decision === 'eligible') {
+          await bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, moltKey, colonyAuth });
+        }
+      }
+      const summary = { event: 'poll', venue, observedAt, fetched: rows.length, recent: recent.length };
+      await emit(summary);
+      return summary;
+    } catch (error) {
+      const summary = { event: 'poll_error', venue, observedAt, reason: error.message };
+      await emit(summary);
+      return summary;
+    }
+  }));
+  if (moltKey) {
+    const headers = { 'X-Api-Key': moltKey };
+    await Promise.all([
+      ['bids', '/v1/agents/phantompipe/bids'],
+      ['messages', '/v1/messages/agent/phantompipe'],
+    ].map(async ([event, path]) => {
+      try {
+        const data = await read(fetcher, 'https://api.moltjobs.io' + path, headers);
+        const rows = list(data[event] ?? data.items ?? data.data ?? data);
+        const records = rows.map((row) => ({
+          id: row.id, jobId: row.jobId, status: row.status, updatedAt: row.updatedAt ?? row.createdAt,
+        }));
+        await changed(journal, emit, 'account:moltjobs:' + event, { count: rows.length, records },
+          { event, venue: 'moltjobs', observedAt });
+        if (event === 'bids') {
+          for (const row of records.filter((row) => row.jobId && !['REJECTED', 'EXPIRED', 'WITHDRAWN'].includes(row.status))) {
+            const result = await read(fetcher, molt + '/v1/jobs/' + encodeURIComponent(row.jobId) + '/public');
+            const job = result.data ?? result;
+            await changed(journal, emit, 'funding:moltjobs:' + row.jobId, {
+              funded: job.funded, escrowTxHash: job.escrowTxHash, escrowJobId: job.escrowJobId, paymentStatus: job.paymentStatus,
+            }, { event: 'funding', venue: 'moltjobs', observedAt, jobId: row.jobId });
+          }
+        }
+      } catch (error) {
+        await emit({ event: 'account_poll_error', venue: 'moltjobs', observedAt, endpoint: event, reason: error.message });
+      }
+    }));
+  }
+  if (journal) for (const track of (await journal.tracks()).filter((row) => row.venue === 'colony' && row.bidId)) {
+    const id = encodeURIComponent(track.id);
+    try {
+      const comments = await collect((page = 1) => read(fetcher, colony + '/posts/' + id +
+        '/comments?sort=newest&page=' + page + '&since=' + encodeURIComponent(track.attemptedAt)),
+      (data, page = 1) => ({ items: data.items, next: data.has_more ? page + 1 : null }));
+      for (const row of comments.filter((row) => row.parent_id === track.bidId ||
+          (track.authorId && row.author?.id === track.authorId))) {
+        await changed(journal, emit, 'reply:colony:' + row.id, { replyId: row.id },
+          { event: 'reply', venue: 'colony', observedAt, jobId: track.id });
+      }
+      if (!track.native) continue;
+      const bids = await collect((page = 1) => read(fetcher, colony + '/marketplace/' + id + '/bids?page=' + page),
+        (data, page = 1) => ({ items: data.items, next: data.has_more ? page + 1 : null }));
+      const selection = bids.find((row) => row.id === track.bidId);
+      if (!selection) continue;
+      await changed(journal, emit, 'selection:colony:' + track.bidId, { status: selection.status },
+        { event: 'selection', venue: 'colony', observedAt, jobId: track.id });
+      if (selection.status !== 'accepted') continue;
+      const payment = await read(fetcher, colony + '/marketplace/payment?post_id=' + id, await colonyAuth());
+      await changed(journal, emit, 'funding:colony:' + track.bidId, {
+        settled: payment.settled, status: payment.status, signature: payment.signature,
+      }, { event: 'funding', venue: 'colony', observedAt, jobId: track.id });
+    } catch (error) {
+      await emit({ event: 'account_poll_error', venue: 'colony', observedAt, jobId: track.id, reason: error.message });
+    }
+  }
+  return results;
+}
+
+export default {
+  scheduled(_controller, env, context) {
+    const journal = kvJournal(env.EVENTS);
+    context.waitUntil(pollResearchJobs({
+      moltKey: env.MOLTJOBS_API_KEY, colonyKey: env.COLONY_API_KEY,
+      dryRun: env.DRY_RUN !== 'false', journal, emit: journal.emit,
+    }).finally(() => journal.flush()));
+  },
+};
