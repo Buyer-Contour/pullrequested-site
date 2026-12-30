@@ -666,7 +666,7 @@ async function charge(request, env, {
       const cdpRequest = proof.units === units
         ? cdpSettlementInput(proof, x402Offer(resourceUrl, units, description, discovery, request.method), version)
         : undefined;
-      return await settle(env, { ...terms, scope: paymentScope, ...attribution, amount, result, proof, cdpRequest, filter, version, free: isFree });
+      return await settle(env, { ...terms, scope: paymentScope, ...attribution, amount, result, proof, cdpRequest, filter, version, free: isFree, deferredLookup: deferLookup });
     }
     if (x402Only) {
       const offer = x402Offer(resourceUrl, units, description, discovery, request.method);
@@ -1077,7 +1077,7 @@ export class PayPerCallLedger {
     };
     const cdp = version ? this.cdpRail() : null;
     const rail = version ? this.baseRail() : null;
-    const knownAttempt = (oncePerOrder || perPayment || recoverX402) && mapped && saved;
+    const knownAttempt = (oncePerOrder || perPayment || recoverX402 || (deferredLookup && saved?.paid)) && mapped && saved;
     if (version && !historicalBase && !knownAttempt && (saved || !isFree)) {
       if (!rail && !cdp) return fail('base_settlement_unavailable', 503, sourceAt);
       if (!saved?.cdpPending && !cdp && await rail.authorizationUsed(proof)) {
