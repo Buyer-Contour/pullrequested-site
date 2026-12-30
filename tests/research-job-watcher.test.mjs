@@ -125,6 +125,13 @@ test('Colony does not quote closed tasks or tasks that decline further bids', as
   assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['open']);
 });
 
+test('Colony does not treat a minimum source count as a monetary floor', async () => {
+  const events = await colonyDryRun([{
+    id: 'source-count', body: 'Seeking quotes for competitor research. Budget 5 USDC on Base. Include at least 3 sources.',
+  }]);
+  assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['source-count']);
+});
+
 test('live only attempts a job once and records the real response ID and elapsed time', async () => {
   const timestamp = Date.now() - 45_000;
   const state = new Map();

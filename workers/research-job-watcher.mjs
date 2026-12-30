@@ -97,7 +97,7 @@ function colonyOffer(row) {
   if (budgets.length !== 1) return { decision: 'no_explicit_approved_budget' };
   const [, lower, upper, currency] = budgets[0];
   const rail = /tempo/i.test(currency) ? 'Tempo MPP' : 'Base USDC';
-  const minima = [...text.matchAll(/\b(?:minimum(?:\s+(?:bid|budget|price))?|at\s+least)\s*(?:[:=]\s*|is\s+)?(\d+(?:\.\d+)?)/gi)];
+  const minima = [...text.matchAll(/\b(?:minimum(?:\s+(?:bid|budget|price))?|at\s+least)\s*(?:[:=]\s*|is\s+)?(\d+(?:\.\d+)?)\s*(?:USDC|OUSD|USD|Base|Tempo)\b/gi)];
   const minimum = Math.max(upper ? Number(lower) : 0, ...minima.map((match) => Number(match[1])));
   return { decision: 'eligible', rail, minimum, maximum: Number(upper ?? lower) };
 }
