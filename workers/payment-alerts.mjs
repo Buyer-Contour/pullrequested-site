@@ -53,7 +53,10 @@ export function notifyPayment(ctx, env, getEvent) {
   const failed = () => console.warn('Payment alert delivery failed');
   try {
     ctx.waitUntil(Promise.resolve().then(async () => {
-      const { scope, rail, funders, deposits, units, query, companies, transaction, receipt, manualReview, network, currency } = await getEvent();
+      const {
+        scope, rail, funders, deposits, units, query, companies, transaction, receipt, manualReview, network, currency,
+        keyIdentifier, requestedAt, dueBy,
+      } = await getEvent();
       const endpoint = scope.split(':', 1)[0];
       if (!endpoints.has(endpoint) || !paymentRails.has(rail)) return;
       const refund = rail === 'prepaid_refund';
@@ -69,8 +72,11 @@ export function notifyPayment(ctx, env, getEvent) {
         amount: formatUnits(amount, 6), currency: currency ?? (rail === 'mpp' ? 'OUSD' : 'USDC'),
         endpoint, ...alertFilter(endpoint, scope, query, companies), timestamp,
         ...(network && { network }),
-        ...(refund && { request_id: receipt, refund_address: payers[0], network: network ?? 'eip155:8453', status: 'queued' }),
-        ...(refund && manualReview && { manual_review_required: true }),
+        ...(refund && {
+          request_id: receipt, key_identifier: keyIdentifier, requested_at: requestedAt, due_by: dueBy,
+          network: network ?? 'eip155:8453', status: 'queued',
+          ...(manualReview ? { requested_funding_wallet: payers[0], manual_review_required: true } : { funding_wallet: payers[0] }),
+        }),
       };
       const url = 'https://api.agentmail.to/v0/inboxes/' + encodeURIComponent(fromInbox) + '/messages/send';
       const response = await fetch(url, {
@@ -89,6 +95,12 @@ export function notifyPayment(ctx, env, getEvent) {
         }),
       });
       if (!response.ok) failed();
+      else if (refund) {
+        const result = await response.json().catch(() => null);
+        console.info('Refund alert accepted by AgentMail', {
+          request_id: receipt, message_id: typeof result?.message_id === 'string' ? result.message_id : null,
+        });
+      }
     }).catch(failed));
   } catch {
     failed();

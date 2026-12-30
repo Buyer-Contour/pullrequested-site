@@ -314,7 +314,8 @@ export async function handlePrepaid(request, env) {
       if (quoteTopUp && request.body) return error('prepaid_quote_requires_empty_body', 400);
       return await prepaidRequest(env, '/prepaid/create', { keyHash, requestedUnits });
     }
-    const keyHash = await prepaidKeyHash(request.headers.get('Authorization'));
+    const authorization = request.headers.get('Authorization');
+    const keyHash = await prepaidKeyHash(authorization);
     if (!keyHash) return error('invalid_prepaid_key', 401);
     if (path === '/prepaid/cap') {
       const capUnits = (await smallJson(request))?.cap_units;
@@ -344,7 +345,9 @@ export async function handlePrepaid(request, env) {
       if (![baseNetwork, env.MPP_NETWORK === 'moderato' ? prepaidMppTestNetwork : prepaidMppNetwork].includes(network)) {
         return error('invalid_refund_network', 400);
       }
-      return await prepaidRequest(env, path, { keyHash, refundAddress: refundAddress.toLowerCase(), network });
+      return await prepaidRequest(env, path, {
+        keyHash, keyIdentifier: 'pp_…' + authorization.slice(-4), refundAddress: refundAddress.toLowerCase(), network,
+      });
     }
     if (path === '/prepaid/top-up') {
       hash = (await smallJson(request))?.tx_hash;
@@ -770,9 +773,10 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
         return error('no_refundable_balance', 409);
       }
       const requestId = crypto.randomUUID();
+      const requestedAt = Date.now();
       const refund = {
         request_id: requestId, status: 'queued', buyer_id: id, network, currency: network === baseNetwork ? 'USDC' : 'OUSD',
-        refund_address: refundAddress, amount_usdc: usdc(units), requested_at: new Date().toISOString(),
+        refund_address: refundAddress, amount_usdc: usdc(units), requested_at: new Date(requestedAt).toISOString(),
         ...(network !== baseNetwork && { amount_ousd: usdc(units) }),
         ...(manualReview && { manual_review_required: true }),
       };
@@ -783,6 +787,8 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       current.latestRefunds = { ...current.latestRefunds, [bucket]: requestId };
       kv.put(accountKey, current);
       event = { rail: 'prepaid_refund', scope: '/api/prepaid/refund', receipt: requestId, units, funders: [refundAddress],
+        keyIdentifier: input.keyIdentifier, requestedAt: refund.requested_at,
+        dueBy: new Date(requestedAt + cappedCreditRefund.arrives_within_hours * 3_600_000).toISOString(),
         manualReview, ...(network !== baseNetwork && { network, currency: 'OUSD' }) };
       return json(refund, 202);
     });

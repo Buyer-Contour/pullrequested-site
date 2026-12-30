@@ -3967,9 +3967,11 @@ test('refund requests reserve only unused USDC, are private to the buyer, and al
   const { env, dbs, request, alertJobs } = fixture();
   env.AGENTMAIL_API_KEY = 'test-only AgentMail key';
   env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const messageId = '<refund-alert@example.test>';
+  const info = t.mock.method(console, 'info', () => {});
   const alert = t.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(url, alertUrl);
-    return new Response(null, { status: 200 });
+    return Response.json({ message_id: messageId });
   });
   const create = () => request('/api/prepaid/keys?amount=0.10', { method: 'POST' }).then((response) => response.json());
   const { key, buyer_id, deposit } = await create();
@@ -4022,9 +4024,18 @@ test('refund requests reserve only unused USDC, are private to the buyer, and al
   await Promise.all(alertJobs);
   assert.equal(alert.mock.callCount(), 1);
   const mail = JSON.parse(alert.mock.calls[0].arguments[1].body);
+  assert.equal(mail.to, 'dane@phantompipe.com');
   assert.equal(mail.subject, 'Phantom Pipe prepaid refund queued: 0.0985 USDC');
   assert.match(mail.text, new RegExp(queued.request_id));
   assert.ok(!mail.text.includes(key) && !mail.text.includes('do not send this to the operator'));
+  const details = JSON.parse(mail.text.split('```')[1].slice(5));
+  assert.equal(details.key_identifier, 'pp_…' + key.slice(-4));
+  assert.equal(details.funding_wallet, from);
+  assert.equal(details.requested_at, queued.requested_at);
+  assert.equal(Date.parse(details.due_by) - Date.parse(details.requested_at), 48 * 3_600_000);
+  assert.deepEqual(info.mock.calls.map(({ arguments: args }) => args), [
+    ['Refund alert accepted by AgentMail', { request_id: queued.request_id, message_id: messageId }],
+  ]);
 });
 
 test('wallets sharing a prepaid key get only their tracked share or a legacy review', async () => {
