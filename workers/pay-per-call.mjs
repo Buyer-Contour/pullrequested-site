@@ -476,7 +476,8 @@ async function charge(request, env, {
       const dailySnapshot = replaySnapshot ?? (deferLookup && !perPayment && !oncePerOrder && !perBlock && !scopeForResult ? new Date().toISOString().slice(0, 10) : undefined);
       let proof;
       const tempoAttempt = (proof) => ({
-        ...terms, ...attribution, amount, proof, filter, authorization, url: request.url, deferredLookup: true,
+        ...terms, ...attribution, amount, proof, filter, authorization, url: request.url,
+        deferredLookup: !challenge.meta?.source_retrieved_at,
       });
       if ((perPayment || deferLookup) && !scopeForResult && pull && !amountForResult && BigInt(challenge.request.amount) === BigInt(usdUnits(amount))) {
         proof = await tempoPull(credential, config);
