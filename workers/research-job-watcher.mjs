@@ -181,7 +181,7 @@ const positiveUnits = (value) => typeof value === 'string' && /^[0-9]+$/.test(va
 
 function taskmarketScreen(row, now) {
   if (row.chainId !== tempo) return 'unsupported_rail';
-  if (row.status !== 'open' || row.submissionWindowOpen !== true ||
+  if (row.status !== 'open' || (row.mode !== 'campaign' && row.submissionWindowOpen !== true) ||
       !deadlineInWindow(row.expiryTime, now)) return 'closed_or_late';
   if (!Array.isArray(row.verifiedBy) || row.verifiedBy.length ||
       !Array.isArray(row.identity) || row.identity.length || row.hasAccessPassword ||
@@ -199,6 +199,10 @@ async function taskmarketOffer(row, now, fetcher, health) {
   if (detail.id !== row.id) throw new Error('Unexpected task detail');
   const rejected = taskmarketScreen(detail, now);
   if (rejected) return { decision: rejected };
+  if (!Array.isArray(detail.pendingActions) ||
+      !detail.pendingActions.some(({ role, action }) => role === 'worker' && action === 'enter')) {
+    return { decision: 'closed_or_late' };
+  }
   const campaign = detail.campaign;
   if (campaign?.campaignType !== 'open' || campaign.phase !== 'open' || campaign.paused !== false ||
       campaign.settler !== null || detail.evaluator || detail.hookContract || detail.hooks?.length ||

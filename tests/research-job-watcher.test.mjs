@@ -230,7 +230,7 @@ const deadline = '2027-01-01T12:00:00Z';
 const deskBounty = { ticketId: 1, title: 'Answer a product question', question: 'How do I export my settings?',
   bountyUsd: 2, payoutNetwork: 'base', judge: 'rubric', decidesAt: deadline, acceptance: 'Name the export menu.' };
 const tempoTask = { id: 'campaign', title: 'Write a product FAQ', description: 'Explain the export menu.',
-  chainId: 4217, status: 'open', submissionWindowOpen: true, mode: 'campaign',
+  chainId: 4217, status: 'open', submissionWindowOpen: false, mode: 'campaign',
   reward: '1000000', escrowTxHash: '0x' + '1'.repeat(64),
   createdAt: funded.createdAt, expiryTime: deadline, verifiedBy: [], identity: [] };
 const openCampaign = { campaignType: 'open', phase: 'open', paused: false, settler: null,
@@ -262,7 +262,7 @@ function publicPoll({ desk = { bounties: [], contests: [] }, tasks = [], details
         const id = url.pathname.split('/').at(-1);
         assert.ok(Object.hasOwn(details, id), 'unexpected detail read: ' + id);
         return Response.json({ ...tempoTask, id, escrow: { booked: '1000000', tracked: true },
-          campaign: openCampaign, ...details[id] });
+          campaign: openCampaign, pendingActions: [{ role: 'worker', action: 'enter' }], ...details[id] });
       }
       if (url.hostname === 'thecolony.ai') return Response.json({ items: [], has_more: false });
       return Response.json({ data: [], meta: { hasMore: false } });
@@ -299,12 +299,13 @@ test('Taskmarket watches only backed non-TAP campaigns with platform auto-settle
   const { run, events, urls } = publicPoll({
     tasks: [tempoTask, ...Object.entries({
       tap: { verifiedBy: ['tap:identity:verified'] }, card: { description: 'Card required.' },
-      manual: { mode: 'bounty', evaluator: '0x1', hookContract: '0x2', payoutGate: {} },
+      manual: { mode: 'bounty', submissionWindowOpen: true, evaluator: '0x1', hookContract: '0x2', payoutGate: {} },
       stale: { createdAt: '2026-12-30T12:00:00Z' }, late: { expiryTime: '2027-01-03T00:00:00Z' },
-      closedWindow: { submissionWindowOpen: false }, blank: { description: '' },
+      closedWindow: { mode: 'bounty', submissionWindowOpen: false }, closedEntry: {}, blank: { description: '' },
       onBase: { chainId: 8453 }, unfunded: {}, custom: {}, changed: {}, second: {},
     }).map(([id, extra]) => ({ ...tempoTask, id, ...extra }))],
-    details: { campaign: {}, second: {}, unfunded: { escrow: { tracked: false, booked: '1000000' } },
+    details: { campaign: {}, second: {}, closedEntry: { pendingActions: [] },
+      unfunded: { escrow: { tracked: false, booked: '1000000' } },
       custom: { campaign: { ...openCampaign, settler: '0x1' } }, changed: { verifiedBy: ['tap:identity:verified'] } },
   });
   await run();
@@ -313,6 +314,7 @@ test('Taskmarket watches only backed non-TAP campaigns with platform auto-settle
   assert.deepEqual(listings.map(({ id, decision }) => [id, decision]), [
     ['campaign', 'eligible'], ['tap', 'worker_requirement'], ['card', 'worker_requirement'],
     ['manual', 'no_automatic_approval'], ['late', 'closed_or_late'], ['closedWindow', 'closed_or_late'],
+    ['closedEntry', 'closed_or_late'],
     ['blank', 'excluded_scope'], ['onBase', 'unsupported_rail'],
     ['unfunded', 'missing_budget'], ['custom', 'no_automatic_approval'], ['changed', 'worker_requirement'],
     ['second', 'eligible'],
