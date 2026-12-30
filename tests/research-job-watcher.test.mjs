@@ -141,6 +141,17 @@ test('Colony treats a qualified refusal as a price floor, not a closed task', as
   assert.deepEqual(events.filter((event) => event.event === 'bid_skipped').map((event) => event.id), ['higher']);
 });
 
+test('Colony applies bare explicit bid minimums and dollar-denominated refusals', async () => {
+  const request = 'Seeking quotes for competitor research. Budget 5 USDC on Base. ';
+  const events = await colonyDryRun([
+    { id: 'bare', body: request + 'Minimum bid: 1.' },
+    { id: 'dollar', body: request + 'Not accepting bids below $1.' },
+    { id: 'in-range', body: request + 'Not accepting bids below $0.25.' },
+  ]);
+  assert.deepEqual(events.filter((event) => event.event === 'bid_skipped').map((event) => event.id), ['bare', 'dollar']);
+  assert.deepEqual(events.filter((event) => event.event === 'bid_dry_run').map((event) => event.id), ['in-range']);
+});
+
 test('Colony reads current budgets after a comma or in a Markdown bullet', async () => {
   const events = await colonyDryRun([
     { id: 'comma', body: 'Seeking quotes for competitor research, budget 5 USDC on Base.' },

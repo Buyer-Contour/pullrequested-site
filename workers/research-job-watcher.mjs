@@ -71,7 +71,8 @@ export function classifyMoltJobs(job) {
 }
 
 const colonyBidRefusal = /\b(?:no\s+longer\s+accepting|not\s+accepting)\s+(?:any\s+)?(?:bids?|quotes?|proposals?|submissions?)\b/i;
-const colonyPriceFloor = /^(?:below|under|less\s+than)\s+(\d+(?:\.\d+)?)\s*(?:USDC|OUSD|USD|Base|Tempo)\b/i;
+const colonyPriceFloor = /^(?:below|under|less\s+than)\s+(\$\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:USDC|OUSD|USD|Base|Tempo)\b)/i;
+const explicitMinimumBid = /\bminimum\s+bid\s*(?:[:=]\s*|is\s+)?\$?\s*(\d+(?:\.\d+)?)(?!\w|\.\d)/gi;
 
 function colonyOffer(row) {
   const text = (row.title ?? '') + '\n' + (row.body ?? '');
@@ -84,13 +85,16 @@ function colonyOffer(row) {
       /\b(?:(?:bids?|bidding|submissions?|(?:this\s+)?task)\s+(?:(?:is|are|has|have)\s+)?(?:now\s+)?closed|closed\s+to\s+bids?)\b(?=[ \t]*(?:$|[.!?\n]))/i.test(text)) {
     return { decision: 'closed_to_bids' };
   }
-  const refusalMinimum = Math.max(0, ...refused.map((suffix) => Number(suffix.match(colonyPriceFloor)?.[1] ?? 0)));
+  const refusalMinimum = Math.max(0, ...refused.map((suffix) => parseFloat(
+    suffix.match(colonyPriceFloor)?.[1]?.replace(/^\$\s*/, '') ?? '0',
+  )));
+  const explicitMinimum = Math.max(refusalMinimum, ...[...text.matchAll(explicitMinimumBid)].map((match) => Number(match[1])));
   if (row.price) {
     const network = row.price.network?.toLowerCase();
     if ((network === 'base' && row.price.symbol?.toUpperCase() === 'USDC') ||
         (network === 'tempo' && /^(USDC|OUSD)$/i.test(row.price.symbol ?? ''))) {
       return { decision: 'eligible', rail: network === 'base' ? 'Base USDC' : 'Tempo MPP',
-        minimum: Math.max(Number(row.price.minimum), refusalMinimum), maximum: Number(row.price.maximum), currency: row.price.currency };
+        minimum: Math.max(Number(row.price.minimum), explicitMinimum), maximum: Number(row.price.maximum), currency: row.price.currency };
     }
     return { decision: 'unsupported_rail' };
   }
@@ -106,7 +110,7 @@ function colonyOffer(row) {
   const [, lower, upper, currency] = budgets[0];
   const rail = /tempo/i.test(currency) ? 'Tempo MPP' : 'Base USDC';
   const minima = [...text.matchAll(/\b(?:minimum(?:\s+(?:bid|budget|price))?|at\s+least)\s*(?:[:=]\s*|is\s+)?(\d+(?:\.\d+)?)\s*(?:USDC|OUSD|USD|Base|Tempo)\b/gi)];
-  const minimum = Math.max(upper ? Number(lower) : 0, refusalMinimum, ...minima.map((match) => Number(match[1])));
+  const minimum = Math.max(upper ? Number(lower) : 0, explicitMinimum, ...minima.map((match) => Number(match[1])));
   return { decision: 'eligible', rail, minimum, maximum: Number(upper ?? lower) };
 }
 
