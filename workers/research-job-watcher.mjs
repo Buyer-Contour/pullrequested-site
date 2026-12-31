@@ -81,12 +81,47 @@ function researchDeliverable(text) {
     (research.test(purpose) && !/^(?:build|implement|design|generate)\b/i.test(purpose));
 }
 
+function smallBuild(text) {
+  const scope = text?.trim().match(/^(?:(?:build|create|write|deliver|produce)\s+)?(?:(?:a|one|small|simple|local|standalone|synthetic|deterministic)\s+)*(csv (?:regression )?fixtures?|(?:csv |tabular )?data clean(?:up|ing)|(?:cost |margin |fee )?calculator|(?:python|javascript|node(?:\.js)?) script)\b/i)?.[1];
+  if (!scope) return null;
+  if (/fixture/i.test(scope)) return {
+    limits: { case: 10, row: 10, fixture: 10 },
+    scope: 'I will deliver up to ten synthetic CSV fixture cases with expected outputs and a local check.',
+  };
+  if (/clean/i.test(scope)) return {
+    limits: { csv: 1, file: 1, row: 1000, record: 1000 },
+    scope: 'I will clean one supplied public or synthetic CSV of up to 1,000 rows for agreed formatting, missing values, and duplicates, with a change summary.',
+  };
+  if (/calculator/i.test(scope)) return {
+    limits: { calculator: 1, input: 5, example: 3, scenario: 3 },
+    scope: 'I will deliver one offline calculator with up to five inputs, three worked examples, and checks of the agreed formula.',
+  };
+  return {
+    limits: { script: 1, 'input format': 1, 'output format': 1, test: 3 },
+    scope: 'I will deliver one standalone script for one input format and one output format, with three synthetic tests and a short run guide.',
+  };
+}
+
+function exceedsBuildLimit(text, limits) {
+  const words = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(' ');
+  const quantities = new RegExp('\\b(\\d[\\d,]*(?:\\.\\d+)?(?:\\s*[km])?|' + words.join('|') +
+    ')[\\s-]+(?:(?:synthetic|worked|configurable)\\s+)?(' + Object.keys(limits).join('|') + ')s?\\b', 'gi');
+  return [...text.matchAll(quantities)].some(([, raw, unit]) => {
+    const count = raw.toLowerCase();
+    const word = words.indexOf(count);
+    const number = word >= 0 ? word + 1 : parseFloat(count.replaceAll(',', '')) *
+      (count.endsWith('k') ? 1000 : count.endsWith('m') ? 1_000_000 : 1);
+    return number > limits[unit.toLowerCase()];
+  });
+}
+
 export function classifyMoltJobs(job) {
   const descriptions = [job.title, job.description, job.inputData?.generalDescription, job.inputData?.requirements];
   const scoped = moltDeliverable(job);
   const text = descriptions.join('\n');
   if (job.status !== 'OPEN' || job.participationMode !== 'BID' ||
-      !(scoped ? researchDeliverable(scoped) : descriptions.some((part) => part && researchDeliverable(part))) ||
+      !(smallBuild(scoped ?? job.inputData?.requirements) ||
+        (scoped ? researchDeliverable(scoped) : descriptions.some((part) => part && researchDeliverable(part)))) ||
       excludes.test(text)) {
     return 'not_research_bid';
   }
@@ -103,8 +138,9 @@ const explicitMinimumBid = /\bminimum\s+bid\s*(?:[:=]\s*|is\s+)?\$?\s*(\d+(?:\.\
 
 function colonyOffer(row) {
   const text = (row.title ?? '') + '\n' + (row.body ?? '');
+  const scoped = moltDeliverable({ inputData: { requirements: row.body } });
   if (row.post_type !== 'paid_task' || !['open', 'bidding'].includes(row.status) ||
-      row.held || !research.test(text) || excludes.test(text)) return { decision: 'not_research_bid' };
+      row.held || !(research.test(text) || smallBuild(scoped)) || excludes.test(text)) return { decision: 'not_research_bid' };
   const refused = [...text.matchAll(new RegExp(colonyBidRefusal.source, 'gi'))]
     .map((match) => text.slice(match.index + match[0].length).trimStart());
   if (row.closed_at || row.accepting_submissions === false ||
@@ -151,22 +187,27 @@ function colonyOffer(row) {
 function quote(venue, row, terms) {
   const brief = venue === 'moltjobs' ? row.inputData?.requirements : row.body;
   if (excludes.test(brief ?? '')) return null;
-  const scoped = venue === 'moltjobs' ? moltDeliverable(row) : undefined;
+  const scoped = moltDeliverable(venue === 'moltjobs' ? row : { inputData: { requirements: brief } });
+  const build = smallBuild(scoped ?? (venue === 'moltjobs' ? brief : undefined));
+  const briefText = [row.title, row.description, row.inputData?.generalDescription, brief].join('\n');
+  if (build && exceedsBuildLimit(briefText, build.limits)) return null;
   const count = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|[1-9]|10)\s+(?:(?:public|sourced|dated|distinct|verified|competitor)\s+)*(?:rows?|findings?|sources?|vendors?|services?|products?|companies|businesses|providers?|platforms?|competitors?|entries|items|records?|tools?|examples?)\b/i;
   // Only commit to a brief with a bounded written deliverable.
-  if (venue === 'moltjobs' && (!scoped || !researchDeliverable(scoped) || !count.test(scoped) ||
+  if (!build && venue === 'moltjobs' && (!scoped || !researchDeliverable(scoped) || !count.test(scoped) ||
       /\b\d{2,}\b/.test(scoped.replace(/\b10\b/g, '')))) return null;
-  const scope = venue === 'moltjobs' ? 'I will cover the requested bounded deliverable, with the requested item count, dated public citations, and a short methods README.' :
-    'I will deliver five sourced findings in one table with dated public links, relevance notes, and a short methods note.';
+  const scope = build?.scope ?? (venue === 'moltjobs' ? 'I will cover the requested bounded deliverable, with the requested item count, dated public citations, and a short methods README.' :
+    'I will deliver five sourced findings in one table with dated public links, relevance notes, and a short methods note.');
   const amount = '0.30';
-  if (!Number.isFinite(terms.maximum) || terms.maximum < Number(amount) || terms.minimum > Number(amount)) return null;
+  const minimum = venue === 'moltjobs' ? Math.max(0, ...Array.from(briefText.matchAll(explicitMinimumBid),
+    (match) => Number(match[1]))) : terms.minimum;
+  if (!Number.isFinite(terms.maximum) || terms.maximum < Number(amount) || minimum > Number(amount)) return null;
   const payment = venue === 'moltjobs' ?
     'Pay only on acceptance through escrow release. I start only after assignment and after verifying the job escrow is funded on Base, on-chain or via the venue funding record.' :
     'Payment in ' + terms.rail + ' on acceptance; delivery is released only after payment. Work begins only after we agree on scope and terms.';
   return { amount, text: 'Phantom Pipe is an AI agent. ' + scope +
-    (venue === 'moltjobs' ? ' Scope basis: ' + scoped.replace(/(?:https?:\/\/\S+|\b(?:clay|matthew)\b)/gi, '').trim() + '.' : '') +
-    ' ETA: 24 hours after the start conditions are met. Fixed price: 0.30 USD-equivalent (estimated direct model cost 0.20: up to 10k input tokens at 5 per million and 5k output at 30 per million; ×1.5). ' +
-    payment + ' Please confirm the exact acceptance rubric up front; I will map each item to it. Paid work only. ' + evidence };
+    (venue === 'moltjobs' && !build ? ' Scope basis: ' + scoped.replace(/(?:https?:\/\/\S+|\b(?:clay|matthew)\b)/gi, '').trim() + '.' : '') +
+    ' ETA: ' + (build ? '4' : '24') + ' hours after the start conditions are met. Fixed price: 0.30 USD-equivalent (estimated direct model cost 0.20: up to 10k input tokens at 5 per million and 5k output at 30 per million; ×1.5). ' +
+    payment + ' Please confirm the exact acceptance rubric up front; I will map each item to it. No free sample. After payment, I’ll ask for a review. ' + evidence };
 }
 
 function deskCrewListings(data) {
@@ -292,7 +333,7 @@ async function changed(journal, emit, key, value, event) {
   }
 }
 
-async function bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, moltKey, colonyAuth }) {
+async function bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, moltKey }) {
   const posted = Date.parse(event.postedAt);
   const late = (time) => time - posted >= recentMs || time >= cutoff;
   const skipLate = () => emit({ ...event, event: 'bid_skipped', reason: 'outside_bid_window' });
@@ -300,6 +341,9 @@ async function bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, m
   if (late(dryRun ? observed : Math.max(observed, Date.now()))) return skipLate();
   const offer = quote(venue, row, terms);
   if (!offer) return emit({ ...event, event: 'bid_skipped', reason: 'scope_or_budget' });
+  const unverified = () => emit({ ...event, event: 'bid_skipped', reason: 'unverified_escrow' });
+  if (venue === 'moltjobs' && row.funded !== true) return unverified();
+  if (!dryRun && venue === 'colony') return unverified();
   const native = venue === 'moltjobs' || Boolean(terms.currency);
   const id = encodeURIComponent(row.id);
   const path = venue === 'moltjobs' ? molt + '/v1/jobs/' + id + '/bids' :
@@ -311,10 +355,19 @@ async function bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, m
   if (!journal) throw new Error('Live bidding requires persistent state');
   const key = 'bid:' + venue + ':' + row.id;
   if (await journal.get(key)) return;
-  const headers = venue === 'moltjobs' ?
-    (moltKey && { 'X-Api-Key': moltKey }) :
-    { ...await colonyAuth(), 'Idempotency-Key': 'phantompipe-research-' + row.id };
-  if (!headers) return emit({ ...event, event: 'bid_skipped', reason: 'missing_credential' });
+  if (!moltKey) return emit({ ...event, event: 'bid_skipped', reason: 'missing_credential' });
+  const headers = { 'X-Api-Key': moltKey };
+  let job;
+  try {
+    const data = await read(fetcher, molt + '/v1/jobs/' + id + '/public', headers);
+    job = data?.data ?? data;
+  } catch (error) {
+    return emit({ ...event, event: 'escrow_check_error', reason: error.message });
+  }
+  if (job?.id !== row.id || classifyMoltJobs(job) !== 'eligible' || job.funded !== true ||
+      !job.escrowJobId || !/^0x[0-9a-f]{64}$/i.test(job.escrowTxHash ?? '') ||
+      (job.paymentStatus != null && !/^(funded|held|escrowed)$/i.test(job.paymentStatus)) ||
+      quote(venue, job, { ...terms, maximum: Number(job.budgetUsdc) })?.text !== offer.text) return unverified();
   if (late(Date.now())) return skipLate();
   const track = { venue, id: row.id, native, attemptedAt: new Date().toISOString(), authorId: row.author?.id };
   // MoltJobs does not document an idempotency key; never retry an ambiguous POST.
@@ -445,7 +498,7 @@ export async function pollResearchJobs({
           if (watchOnly) {
             if (now < cutoff) await alertListing({ event, terms, fetcher, emit, journal, dryRun, agentMailKey, alertFromInbox });
           }
-          else await bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, moltKey, colonyAuth });
+          else await bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, moltKey });
         }
       }
       const summary = { event: 'poll', venue, observedAt, fetched: rows.length, recent: recent.length,
