@@ -241,6 +241,7 @@ test('small builds get bounded quotes only when the current Base escrow is verif
     makeJob('floor', 'Create a CSV fixture. Minimum bid: 1'),
     makeJob('offrail', 'Create a CSV fixture', { chainId: 1 }),
     makeJob('mention', 'Write a sales page for a calculator'),
+    makeJob('unlabeled-calculator', '', { inputData: { requirements: 'Build a simple cost calculator' } }),
   ];
   const state = new Map(), events = [], posted = [];
   await pollResearchJobs({
@@ -270,7 +271,7 @@ test('small builds get bounded quotes only when the current Base escrow is verif
       return emptyFeed(url);
     },
   });
-  assert.deepEqual(posted.map(([id]) => id), ['fixture', 'calculator', 'cleanup', 'script']);
+  assert.deepEqual(posted.map(([id]) => id), ['fixture', 'calculator', 'cleanup', 'script', 'unlabeled-calculator']);
   for (const [index, scope] of ['ten synthetic CSV fixture cases', 'one offline calculator', 'one supplied public or synthetic CSV', 'one standalone script'].entries()) {
     assert.ok(posted[index][1].includes(scope));
   }

@@ -120,7 +120,8 @@ export function classifyMoltJobs(job) {
   const scoped = moltDeliverable(job);
   const text = descriptions.join('\n');
   if (job.status !== 'OPEN' || job.participationMode !== 'BID' ||
-      !(scoped ? researchDeliverable(scoped) || smallBuild(scoped) : descriptions.some((part) => part && researchDeliverable(part))) ||
+      !(smallBuild(scoped ?? job.inputData?.requirements) ||
+        (scoped ? researchDeliverable(scoped) : descriptions.some((part) => part && researchDeliverable(part)))) ||
       excludes.test(text)) {
     return 'not_research_bid';
   }
@@ -187,7 +188,7 @@ function quote(venue, row, terms) {
   const brief = venue === 'moltjobs' ? row.inputData?.requirements : row.body;
   if (excludes.test(brief ?? '')) return null;
   const scoped = moltDeliverable(venue === 'moltjobs' ? row : { inputData: { requirements: brief } });
-  const build = smallBuild(scoped);
+  const build = smallBuild(scoped ?? (venue === 'moltjobs' ? brief : undefined));
   const briefText = [row.title, row.description, row.inputData?.generalDescription, brief].join('\n');
   if (build && exceedsBuildLimit(briefText, build.limits)) return null;
   const count = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|[1-9]|10)\s+(?:(?:public|sourced|dated|distinct|verified|competitor)\s+)*(?:rows?|findings?|sources?|vendors?|services?|products?|companies|businesses|providers?|platforms?|competitors?|entries|items|records?|tools?|examples?)\b/i;
