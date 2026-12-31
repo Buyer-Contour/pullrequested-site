@@ -10,7 +10,7 @@ import { paidNext, paidRouteId } from './next-routes.mjs';
 import { expireOutsidePayers, listOutsidePayers, outsidePaidCallTotal, outsidePaidCallTotalPath, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { cappedCreditRefund, creditPrepaidMppTopUp, depositAmountUnits, finalizePrepaidRefund, finalizeRefundPath, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit, weeklyCapOffer } from './prepaid.mjs';
+import { approvalTokenHash, cappedCreditRefund, creditPrepaidMppTopUp, creditWeeklyCapMppApproval, depositAmountUnits, finalizePrepaidRefund, finalizeRefundPath, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit, weeklyCapMppApprovalPath, weeklyCapOffer } from './prepaid.mjs';
 import { operatorQuote } from './operator-quotes.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
@@ -202,7 +202,7 @@ function standingOrderFields(quote) {
     daily_cap_usdc: quote.daily_cap_usdc, weekly_cap_usdc: quote.weekly_hard_cap_usdc,
     optional_quote_parameters: ['expires_at', 'max_price_per_call_usdc'],
     refund: cappedCreditRefund,
-    instructions: 'Get a capped quote, create the key, and share only the returned approval link. One Base USDC deposit funds calls without per-call approval.',
+    instructions: 'Get a capped quote, create the key, and share only the returned approval link. One Base USDC deposit or Tempo MPP payment funds calls without per-call approval; expiring caps give the operator 24 hours to renew or refund before auto-refunding.',
   } };
 }
 
@@ -273,6 +273,39 @@ function prepaidMppTerms(keyHash, units, secretKey) {
     description: 'Phantom Pipe prepaid top-up',
     scope: prepaidMppTopUpPath + ':' + createHmac('sha256', secretKey).update(keyHash).digest('hex'),
   };
+}
+
+function weeklyCapMppTerms(approvalHash, units, secretKey) {
+  return {
+    amount: formatUnits(BigInt(units), 6),
+    description: 'Phantom Pipe spend-cap approval',
+    scope: weeklyCapMppApprovalPath + ':' + createHmac('sha256', secretKey).update(approvalHash).digest('hex'),
+  };
+}
+
+export async function handleWeeklyCapMppApproval(request, env) {
+  if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, { Allow: 'POST' });
+  try {
+    const approvalHash = await approvalTokenHash(request.headers.get('Authorization'));
+    if (!approvalHash) return json({ error: 'invalid_prepaid_approval' }, 401);
+    const quoteResponse = await prepaidRequest(env, '/prepaid/weekly-cap/approval-mpp-quote', { approvalHash });
+    if (!quoteResponse.ok) return quoteResponse;
+    const { units } = await quoteResponse.json();
+    const authorization = request.headers.get('Payment-Authorization');
+    if (authorization !== null) {
+      return await prepaidRequest(env, '/prepaid/weekly-cap/approval-mpp', { approvalHash, units, authorization });
+    }
+    const { config, payment } = createPayment(env, true, false, true);
+    const quote = await payment.charge({
+      ...weeklyCapMppTerms(approvalHash, units, config.secretKey), expires: new Date(Date.now() + challengeMs),
+    })(request);
+    return json({ error: 'payment_required', amount_ousd: formatUnits(BigInt(units), 6),
+      network: config.testnet ? prepaidMppTestNetwork : prepaidMppNetwork, currency: 'OUSD',
+      next_step: 'Retry this POST with the same approval Bearer token and the signed Payment credential in Payment-Authorization.',
+    }, 402, { 'WWW-Authenticate': quote.challenge.headers.get('WWW-Authenticate') });
+  } catch {
+    return json({ error: 'prepaid_unavailable' }, 503);
+  }
 }
 
 export async function handlePrepaidMppTopUp(request, env) {
@@ -852,6 +885,7 @@ export class PayPerCallLedger {
     if (request.method === 'POST' && path.startsWith('/prepaid/')) {
       const input = await request.json();
       if (path === '/prepaid/mpp-top-up') return this.settlePrepaidMppTopUp(input);
+      if (path === '/prepaid/weekly-cap/approval-mpp') return this.settlePrepaidMppTopUp({ ...input, approval: true });
       const purchase = (key) => handlePrepaidLedger(this.storage, path, input, (...args) => verifyBaseDeposit(this.env, ...args),
         (event) => notifyPayment(this.ctx, this.env, () => event), key,
         (payer, funders, debitWallets, receipt) => this.recordPaidCall({
@@ -946,14 +980,16 @@ export class PayPerCallLedger {
     return json(snapshot);
   }
 
-  async settlePrepaidMppTopUp({ keyHash, units, authorization }) {
+  async settlePrepaidMppTopUp({ keyHash, approvalHash, units, authorization, approval = false }) {
     const pending = () => json({ error: 'prepaid_mpp_receipt_pending',
       next_step: 'Retry the same signed credential; do not send another payment.' }, 503, { 'Retry-After': '5' });
     const failed = () => json({ error: 'top_up_failed',
-      next_step: 'The Tempo transaction reverted. Request a new challenge with the same Bearer key and no Payment-Authorization header.' }, 409);
+      next_step: 'The Tempo transaction reverted. Request a new challenge with the same Bearer token and no Payment-Authorization header.' }, 409);
     try {
       const { config, payment } = createPayment(this.env, true, false, true);
-      const terms = prepaidMppTerms(keyHash, units, config.secretKey);
+      const terms = approval
+        ? weeklyCapMppTerms(approvalHash, units, config.secretKey)
+        : prepaidMppTerms(keyHash, units, config.secretKey);
       const network = config.testnet ? prepaidMppTestNetwork : prepaidMppNetwork;
       let credential;
       try {
@@ -968,16 +1004,18 @@ export class PayPerCallLedger {
       const { challenge } = credential;
       const hash = (await tempoPaymentHash(credential, config))?.toLowerCase();
       if (!hash) return json({ error: 'invalid_payment_credential' }, 400);
-      const credit = (confirmed) => this.storage.transactionSync(() =>
-        creditPrepaidMppTopUp(this.storage.kv, keyHash, hash, network, challenge.id, confirmed));
+      const credit = (confirmed) => this.storage.transactionSync(() => approval
+        ? creditWeeklyCapMppApproval(this.storage.kv, approvalHash, hash, network, challenge.id, confirmed)
+        : creditPrepaidMppTopUp(this.storage.kv, keyHash, hash, network, challenge.id, confirmed));
       const respond = (outcome) => {
+        if (outcome.alreadyApproved) return json({ error: 'prepaid_already_approved' }, 409);
         if (outcome.conflict) return json({ error: 'payment_replayed' }, 409);
         if (!outcome.result) return pending();
         if (outcome.event) notifyPayment(this.ctx, this.env, () => outcome.event);
         return json(outcome.result, 200, { 'Payment-Receipt': outcome.receipt });
       };
       const prior = credit();
-      if (prior.conflict || prior.result) return respond(prior);
+      if (prior.alreadyApproved || prior.conflict || prior.result) return respond(prior);
       const recover = () => confirmedTempoPaymentDetails(credential, hash, config, { allowLateSettlement: true, reportRevert: true });
       const confirmed = await recover();
       if (confirmed?.reverted) return failed();
@@ -990,11 +1028,11 @@ export class PayPerCallLedger {
         const status = await tempoReceiptStatusAfter(hash, expiredAfter, config);
         if (status === 'reverted') return failed();
         if (status === 'absent') return json({ error: 'top_up_expired',
-          next_step: 'Request a new challenge with the same Bearer key and no Payment-Authorization header. Retrying the same credential still credits a matching transfer if it appears later.',
+          next_step: 'Request a new challenge with the same Bearer token and no Payment-Authorization header. Retrying the same credential still credits a matching transfer if it appears later.',
         }, 409);
       }
       if (!proof || proof.validBefore * 1000 <= now || quoteExpiry <= now) return pending();
-      const retry = new Request('https://phantompipe.com' + prepaidMppTopUpPath, {
+      const retry = new Request('https://phantompipe.com' + (approval ? weeklyCapMppApprovalPath : prepaidMppTopUpPath), {
         method: 'POST', headers: { 'Payment-Authorization': authorization },
       });
       const paid = await payment.charge(terms)(retry);

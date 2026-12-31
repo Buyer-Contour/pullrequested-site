@@ -12,14 +12,53 @@ async function approval(init) {
   return data;
 }
 
-function showApproved() {
-  byId('payment').hidden = true;
-  write('status', orderExpired() ? 'Funded, but spending has expired. Ask your agent to request a refund for unused credit.'
-    : 'Approved and funded. Your agent can now use its capped key. Do not send another transfer.');
+function renderTerms(terms) {
+  write('route', terms.route);
+  write('rows', terms.expected_rows_per_day ?? 'Not specified');
+  write('dedup', terms.dedup_key ?? 'Not specified');
+  write('weekly', terms.weekly_cap_usdc + ' USDC');
+  write('daily', terms.daily_cap_usdc + ' USDC');
+  write('max-per-call', terms.max_price_per_call_usdc ? terms.max_price_per_call_usdc + ' USDC' : 'No separate limit');
+  write('spend-expiry', terms.expires_at ? timestamp(terms.expires_at) : 'No spend expiry');
+  write('balance', (terms.balance_usdc ?? '0') + ' USDC');
+  const showDeadline = Boolean(terms.decision_deadline);
+  byId('decision-label').hidden = !showDeadline;
+  byId('decision-deadline').hidden = !showDeadline;
+  if (showDeadline) write('decision-deadline', timestamp(terms.decision_deadline));
+  if (terms.refund?.timing) write('refund-timing', terms.refund.timing);
+  byId('terms').hidden = false;
 }
 
-let spendExpiry;
-const orderExpired = () => Date.now() >= spendExpiry;
+function showApproved(terms) {
+  renderTerms(terms);
+  byId('payment').hidden = true;
+  byId('expiry-choice').hidden = true;
+  byId('refund-receipt').hidden = true;
+
+  if (terms.expiry_state === 'awaiting_decision') {
+    write('choice-deadline', timestamp(terms.decision_deadline));
+    write('choice-balance', (terms.balance_usdc ?? '0') + ' USDC');
+    byId('expiry-choice').hidden = false;
+    write('status', 'Spending has expired. Choose below to renew or refund unused credit before the deadline.');
+    return;
+  }
+  if (terms.expiry_state === 'refunded' || terms.expiry_state === 'auto_refunded') {
+    const ids = (terms.expiry_refunds ?? []).map((item) => item.request_id + ' (' + item.amount_usdc + ' USDC to ' + item.refund_address + ')');
+    write('refund-receipt-text', (terms.expiry_state === 'auto_refunded'
+      ? 'The 24-hour decision window closed, so unused credit was automatically queued for refund: '
+      : 'Unused credit is queued for refund to the original funding wallet: ') + (ids.join(', ') || 'queued') + '. Refunds arrive within 48 hours.');
+    byId('refund-receipt').hidden = false;
+    write('status', terms.expiry_state === 'auto_refunded'
+      ? 'Expired and automatically queued for refund.'
+      : 'Expired and queued for refund.');
+    return;
+  }
+  if (terms.expiry_state === 'expired') {
+    write('status', 'Spending has expired with no remaining credit.');
+    return;
+  }
+  write('status', 'Approved and funded. Your agent can now use its capped key. Do not send another transfer.');
+}
 
 async function load() {
   if (!/^pa_[a-f0-9]{64}$/.test(token)) {
@@ -27,17 +66,8 @@ async function load() {
     return;
   }
   const terms = await approval();
-  write('route', terms.route);
-  write('rows', terms.expected_rows_per_day ?? 'Not specified');
-  write('dedup', terms.dedup_key ?? 'Not specified');
-  write('weekly', terms.weekly_cap_usdc + ' USDC');
-  write('daily', terms.daily_cap_usdc + ' USDC');
-  write('max-per-call', terms.max_price_per_call_usdc ? terms.max_price_per_call_usdc + ' USDC' : 'No separate limit');
-  spendExpiry = terms.expires_at ? Date.parse(terms.expires_at) : Infinity;
-  write('spend-expiry', terms.expires_at ? timestamp(terms.expires_at) : 'No spend expiry');
-  write('refund-timing', terms.refund.timing);
-  byId('terms').hidden = false;
-  if (terms.approved) return showApproved();
+  renderTerms(terms);
+  if (terms.approved) return showApproved(terms);
 
   const deposit = terms.deposit;
   const now = Date.now();
@@ -62,16 +92,37 @@ async function load() {
   else setTimeout(() => { if (!byId('payment').hidden) expireTransfer(); }, remaining);
 }
 
+async function submitExpiryAction(action) {
+  byId('renew-btn').disabled = true;
+  byId('refund-btn').disabled = true;
+  write('status', action === 'renew' ? 'Renewing spend cap…' : 'Queueing refund to the original funding wallet…');
+  try {
+    const updated = await approval({
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+    });
+    showApproved(updated);
+  } catch (error) {
+    write('status', error.message);
+  } finally {
+    byId('renew-btn').disabled = false;
+    byId('refund-btn').disabled = false;
+  }
+}
+
+byId('renew-btn').addEventListener('click', () => submitExpiryAction('renew'));
+byId('refund-btn').addEventListener('click', () => submitExpiryAction('refund'));
+
 byId('claim').addEventListener('submit', async (event) => {
   event.preventDefault();
   byId('confirm').disabled = true;
   write('status', 'Checking your transfer on Base…');
   try {
-    await approval({
+    const updated = await approval({
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tx_hash: byId('tx').value }),
     });
-    showApproved();
+    showApproved(updated);
   } catch (error) {
     write('status', error.message);
   } finally {

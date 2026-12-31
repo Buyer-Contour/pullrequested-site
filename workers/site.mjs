@@ -34,8 +34,8 @@ import { nextRouteDescription } from './next-routes.mjs';
 import { contestDisqualificationPath, contestEntryPaths, contestHouseEntryPath, contestPaths, contestPayoutPath, disqualifyContestEntries, handleContest, readContestPayouts, resolveContests, submitContestHouseEntry } from './forecast-cup.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
 import { handlePayerCheck, payerCheckDescription, payerCheckPath } from './payer-check.mjs';
-import { chargeForResult, copyPaidRequestContext, finalizeRefund, handlePrepaidMppTopUp, isPaidRouteSample, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
-import { capPath, finalizeRefundPath, handlePrepaid, prepaidMppTopUpPath, readWeeklyCapQuote } from './prepaid.mjs';
+import { chargeForResult, copyPaidRequestContext, finalizeRefund, handlePrepaidMppTopUp, handleWeeklyCapMppApproval, isPaidRouteSample, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, readInternalRouteRequests, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
+import { capPath, finalizeRefundPath, handlePrepaid, prepaidMppTopUpPath, readWeeklyCapQuote, sweepExpiredPrepaidCaps, weeklyCapMppApprovalPath } from './prepaid.mjs';
 import { handleRouteRequest, internalRouteRequestsPath, routeRequestPath } from './route-requests.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { referralTag, requestReferralTags } from './referral-tags.mjs';
@@ -182,7 +182,7 @@ function asset(request, env, path, personalized) {
 
 const paidPaths = new Set([
   ...x402Manifest.resources.map(({ path }) => path).filter((path) => path.startsWith('/api/mpp/')),
-  listAuditPath, listingOrderPath, prepaidMppTopUpPath,
+  listAuditPath, listingOrderPath, prepaidMppTopUpPath, weeklyCapMppApprovalPath,
 ]);
 const getOnlyPaidPaths = new Set([
   companiesPath, usBusinessesPath, brRestaurantsPath, businessReachabilityPath, fundedJobsPath, payerCheckPath,
@@ -191,7 +191,7 @@ const getOnlyPaidPaths = new Set([
 ]);
 
 function paymentCorsMethods(pathname) {
-  if (pathname === prepaidMppTopUpPath) return ['POST'];
+  if (pathname === prepaidMppTopUpPath || pathname === weeklyCapMppApprovalPath) return ['POST'];
   if (paidPaths.has(pathname)) return getOnlyPaidPaths.has(pathname) ? ['GET'] : ['GET', 'POST'];
   for (const path of [walletWatchPath, protectionPath, barBodiesPath]) {
     if (!pathname.startsWith(path + '/')) continue;
@@ -233,7 +233,7 @@ async function taggedDiscovery(response, headers, url) {
 
 const site = {
   async scheduled(_event, env) {
-    await Promise.all([saveRouteHealth(env), resolveContests(env), refreshFundedJobs(env)]);
+    await Promise.all([saveRouteHealth(env), resolveContests(env), refreshFundedJobs(env), sweepExpiredPrepaidCaps(env)]);
   },
   async fetch(request, env, ctx, mcpRequest) {
     const url = new URL(request.url);
@@ -350,6 +350,7 @@ const site = {
     if (pathname === retreatReportsPath || pathname.startsWith(retreatReportsPath + '/')) return handleRetreatReports(request, env);
     if (pathname.startsWith(barBodiesPath + '/')) return handleBarBody(request, env, pathname.slice(barBodiesPath.length + 1));
     if (pathname === prepaidMppTopUpPath) return handlePrepaidMppTopUp(request, env);
+    if (pathname === weeklyCapMppApprovalPath) return handleWeeklyCapMppApproval(request, env);
     if (pathname.startsWith('/api/prepaid/')) {
       const prepaid = await handlePrepaid(request, env);
       if (prepaid) return prepaid;

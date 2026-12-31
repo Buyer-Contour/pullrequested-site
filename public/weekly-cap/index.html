@@ -18,7 +18,7 @@
   <main class="wrap">
     <article class="api-docs" aria-labelledby="heading">
       <header class="notes-intro">
-        <p class="eyebrow">Operator approval · Base USDC</p>
+        <p class="eyebrow">Operator approval · Base USDC or Tempo MPP</p>
         <h1 id="heading">Approve a <em>weekly spend cap.</em></h1>
         <p class="lede">Fund your agent once. Its key pays only for the approved route without another signature and won't spend above the approved limits.</p>
       </header>
@@ -34,10 +34,24 @@
             <dt>Daily limit</dt><dd id="daily"></dd>
             <dt>Maximum per call</dt><dd id="max-per-call"></dd>
             <dt>Spending expires</dt><dd id="spend-expiry"></dd>
+            <dt>Remaining credit</dt><dd id="balance"></dd>
+            <dt id="decision-label" hidden>Decision deadline</dt><dd id="decision-deadline" hidden></dd>
           </dl>
-          <p>Spend resets at midnight UTC each day and on Mondays at midnight UTC each week. Unused credit doesn't expire. There's no recurring wallet charge; spending stops if credit runs out.</p>
+          <p>Spend resets at midnight UTC each day and on Mondays at midnight UTC each week. There's no recurring wallet charge; spending stops if credit runs out.</p>
           <p id="refund-timing"></p>
-          <p>Your agent can <a href="/docs/#prepaid-refunds">request a refund</a> with the prepaid key. The refund goes to the wallet that funded the credit, on the original network.</p>
+          <p>Your agent can also <a href="/docs/#prepaid-refunds">request a refund</a> at any time with the prepaid key. Refunds go to the wallet that funded the credit, on the original network.</p>
+        </div>
+        <div id="expiry-choice" hidden>
+          <h2>Spending expired — choose what happens to unused credit</h2>
+          <p>You have until <strong id="choice-deadline"></strong> to renew spending with the same limits or refund the remaining <strong id="choice-balance"></strong> to the original funding wallet. If you do nothing, leftover credit is automatically queued for refund after that deadline.</p>
+          <p>
+            <button class="button" id="renew-btn" type="button">Renew spending</button>
+            <button class="button" id="refund-btn" type="button">Refund unused credit</button>
+          </p>
+        </div>
+        <div id="refund-receipt" hidden>
+          <h2>Refund queued</h2>
+          <p id="refund-receipt-text"></p>
         </div>
         <div id="payment" hidden>
           <div id="transfer">

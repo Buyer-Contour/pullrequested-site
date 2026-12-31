@@ -976,11 +976,11 @@
     },
     "/api/prepaid/weekly-cap/approval": {
       "get": {
-        "summary": "Read operator approval terms and the pending deposit quote",
+        "summary": "Read operator approval terms, expiry state, and pending deposit quote",
         "security": [{ "PrepaidApproval": [] }],
         "responses": {
           "200": {
-            "description": "Approval terms with deposit instructions if not yet approved.",
+            "description": "Approval terms with deposit instructions if not yet approved, or expiry choices when awaiting decision.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1000,30 +1000,58 @@
         }
       },
       "post": {
-        "summary": "Confirm the finalized Base USDC transfer and approve the cap",
+        "summary": "Confirm Base USDC approval transfer, or choose renew or refund at cap expiry",
         "security": [{ "PrepaidApproval": [] }],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": ["tx_hash"],
-                "properties": { "tx_hash": { "type": "string", "pattern": "^0x[0-9a-fA-F]{64}$" } }
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["tx_hash"],
+                    "properties": { "tx_hash": { "type": "string", "pattern": "^0x[0-9a-fA-F]{64}$" } }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["action"],
+                    "properties": {
+                      "action": { "enum": ["renew", "refund"] },
+                      "expires_at": { "type": "string", "format": "date-time", "description": "Optional new future UTC expiry timestamp when action is renew." }
+                    }
+                  }
+                ]
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Approved and funded; retrying the same hash is safe.",
+            "description": "Updated cap terms after approval, renewal, or queued expiry refund.",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PrepaidCapTerms" } } }
           },
-          "400": { "description": "Invalid transaction hash or no matching deposit." },
+          "400": { "description": "Invalid transaction hash, invalid expiry timestamp, or no matching deposit." },
           "401": { "description": "Invalid approval token." },
-          "409": { "description": "The transfer is not finalized, has been claimed, or the claim window has closed." },
+          "409": { "description": "The transfer is not finalized, has been claimed, the claim window has closed, or the cap is not eligible for the requested expiry action." },
           "429": { "description": "Too many claim attempts." },
           "503": { "description": "Base RPC or approval service unavailable." }
+        }
+      }
+    },
+    "/api/prepaid/weekly-cap/approval/mpp": {
+      "post": {
+        "summary": "Fund and approve a weekly spend cap with Tempo MPP OUSD",
+        "security": [{ "PrepaidApproval": [] }],
+        "responses": {
+          "200": {
+            "description": "Approved and funded via Tempo MPP; returns updated cap terms and Payment-Receipt header.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PrepaidCapTerms" } } }
+          },
+          "401": { "description": "Invalid approval token." },
+          "402": { "description": "Tempo MPP pull challenge for the weekly cap deposit amount." },
+          "409": { "description": "Cap already approved, payment replayed, or expired." },
+          "503": { "description": "Tempo RPC or approval service unavailable." }
         }
       }
     },
@@ -16194,12 +16222,15 @@
       },
       "CappedCreditRefund": {
         "type": "object",
-        "required": ["trigger", "refunded_to", "processing", "arrives_within_hours", "request", "status", "timing"],
+        "required": ["trigger", "refunded_to", "processing", "arrives_within_hours", "expiry_decision_window_hours", "expiry_choices", "expiry_default", "request", "status", "timing"],
         "properties": {
-          "trigger": { "const": "on_request", "description": "Spending expiry and cap resets do not trigger refunds." },
+          "trigger": { "const": "on_request_or_expiry", "description": "Expiring caps offer a 24-hour renew-or-refund choice before auto-refunding; cap resets do not trigger refunds." },
           "refunded_to": { "const": "original_funding_wallet" },
           "processing": { "const": "manual" },
-          "arrives_within_hours": { "type": "integer", "const": 48, "description": "Maximum hours from the buyer's refund request until the refund arrives in the funding wallet." },
+          "arrives_within_hours": { "type": "integer", "const": 48, "description": "Maximum hours from the refund request or auto-expiry queue until the refund arrives in the funding wallet." },
+          "expiry_decision_window_hours": { "type": "integer", "const": 24 },
+          "expiry_choices": { "type": "array", "items": { "enum": ["renew", "refund"] } },
+          "expiry_default": { "const": "auto_refund" },
           "request": { "const": "POST /api/prepaid/refund", "description": "Use the prepaid Bearer key and the original funding wallet address." },
           "status": { "type": "string", "description": "Check queue status using the request ID and the same key. Queued is not a payout confirmation." },
           "timing": { "type": "string" }
@@ -16215,6 +16246,10 @@
           "weekly_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
           "daily_cap_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
           "expires_at": { "type": "string", "format": "date-time" },
+          "decision_deadline": { "type": "string", "format": "date-time" },
+          "expiry_state": { "enum": ["pending_approval", "active", "awaiting_decision", "refunded", "auto_refunded", "expired"] },
+          "balance_usdc": { "type": "string" },
+          "expiry_refunds": { "type": "array", "items": { "type": "object" } },
           "max_price_per_call_usdc": { "$ref": "#/components/schemas/PrepaidLimit" },
           "approved": { "type": "boolean" },
           "reset": { "const": "Monday 00:00 UTC (week); 00:00 UTC (day)" }
