@@ -1014,6 +1014,7 @@ export class PayPerCallLedger {
         if (outcome.conflict) return json({ error: 'payment_replayed' }, 409);
         if (!outcome.result) return pending();
         if (outcome.event) notifyPayment(this.ctx, this.env, () => outcome.event);
+        for (const extra of outcome.extraEvents ?? []) notifyPayment(this.ctx, this.env, () => extra);
         return json(outcome.result, 200, { 'Payment-Receipt': outcome.receipt });
       };
       const prior = credit();

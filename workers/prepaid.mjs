@@ -824,6 +824,8 @@ export function creditPrepaidMppTopUp(kv, keyHash, hash, network, challengeId, p
   saveFundingWallets(kv, account, network + ':' + hash, deposits);
   addFunding(account.funderBalances, [{ from: funderKey(network, payer), units }]);
   account.balanceUnits = String(BigInt(account.balanceUnits) + BigInt(units));
+  const extraEvents = account.cap?.expiryOutcome
+    ? queueAllAccountRefunds(kv, account, { reason: 'auto_expiry_refund', now: Date.now() }).events : [];
   const topUp = { tx_hash: hash, credited_usdc: usdc(units), network, currency_paid: 'OUSD', funding_wallet: payer };
   kv.put(accountKey, account);
   kv.put(receiptKey, topUp);
@@ -831,6 +833,7 @@ export function creditPrepaidMppTopUp(kv, keyHash, hash, network, challengeId, p
   return {
     result: { ...topUp, ...balance(account, kv) }, receipt,
     event: { rail: 'prepaid_top_up', scope: prepaidMppTopUpPath, transaction: hash, deposits, network, currency: 'OUSD' },
+    extraEvents,
   };
 }
 
@@ -871,6 +874,8 @@ export function creditWeeklyCapMppApproval(kv, approvalHash, hash, network, chal
       kv.put(capExpiryKey(id), { buyerId: id, expiresAt: account.cap.expiresAt, decisionDeadline: capDecisionDeadline(account.cap) });
     }
   }
+  const extraEvents = account.cap.expiryOutcome
+    ? queueAllAccountRefunds(kv, account, { reason: 'auto_expiry_refund', now: Date.now() }).events : [];
   const topUp = {
     tx_hash: hash, credited_usdc: usdc(units), network, currency_paid: 'OUSD', funding_wallet: payer,
     ...(firstApproval && { weekly_cap_approval: { route: capTerms(account.cap).route, approved_at: new Date().toISOString() } }),
@@ -881,6 +886,7 @@ export function creditWeeklyCapMppApproval(kv, approvalHash, hash, network, chal
   return {
     result: { ...topUp, ...capTerms(account.cap, account, kv), balance_usdc: usdc(account.balanceUnits) }, receipt,
     event: { rail: 'prepaid_top_up', scope: weeklyCapMppApprovalPath, transaction: hash, deposits, network, currency: 'OUSD' },
+    extraEvents,
   };
 }
 
@@ -1211,14 +1217,12 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     return response;
   }
   if (path === '/prepaid/top-up') {
-    if (!input.approvalHash) account = maybeAutoRefundExpiredCap(storage, accountKey, notify, Date.now());
     if (input.approvalHash && account.cap.approvalTx && account.cap.approvalTx !== input.hash) {
       return error('prepaid_already_approved', 409);
     }
     if (!input.approvalHash && account.cap && !account.cap.approvalTx) return error('prepaid_weekly_cap_pending', 403);
     const receiptKey = topUpPrefix + id + ':' + input.hash;
     const prior = kv.get(receiptKey);
-    if (!input.approvalHash && !prior && account.cap?.expiryOutcome) return error('prepaid_cap_already_refunded', 409);
     const fundersKey = topUpFundersKey(id, input.hash);
     if (prior && kv.get(fundersKey)) return json(input.approvalHash ? capTerms(account.cap) : { ...prior, ...balance(account) });
     const claimAt = Math.floor(Date.now() / 1000);
@@ -1234,6 +1238,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     if (deposit.pending) return error('deposit_not_finalized', 409);
     if (!deposit.logs.length) return error('no_matching_deposit', 400);
     let event;
+    let refundEvents = [];
     const response = storage.transactionSync(() => {
       const current = kv.get(accountKey);
       if (input.approvalHash && current.cap.approvalTx && current.cap.approvalTx !== input.hash) {
@@ -1272,15 +1277,21 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
           });
         }
       }
+      let extraEvents = [];
+      if (!input.approvalHash && current.cap?.expiryOutcome) {
+        extraEvents = queueAllAccountRefunds(kv, current, { reason: 'auto_expiry_refund', now: Date.now() }).events;
+      }
       const topUp = { tx_hash: input.hash, credited_usdc: usdc(units), log_indices: logs.map(({ index }) => index),
         ...(input.approvalHash && { weekly_cap_approval: { route: capTerms(current.cap).route, approved_at: new Date().toISOString() } }) };
       for (const key of keys) kv.put(key, id);
       kv.put(accountKey, current);
       kv.put(receiptKey, topUp);
       event = { rail: 'prepaid_top_up', scope: '/api/prepaid/top-up', transaction: input.hash, deposits: logs };
-      return json(input.approvalHash ? capTerms(current.cap) : { ...topUp, ...balance(current) });
+      refundEvents = extraEvents;
+      return json(input.approvalHash ? capTerms(current.cap) : { ...topUp, ...balance(current, kv) });
     });
     if (event) notify?.(event);
+    for (const refundEvent of refundEvents) notify?.(refundEvent);
     return response;
   }
   if (path !== '/prepaid/purchase') return error('not_found', 404);
