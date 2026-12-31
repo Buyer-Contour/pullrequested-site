@@ -233,6 +233,8 @@ test('small builds get bounded quotes only when the current Base escrow is verif
     makeJob('fixture', 'Create a CSV regression fixture'),
     makeJob('calculator', 'Build a simple cost calculator'),
     makeJob('cleanup', 'Deliver CSV data cleanup'),
+    makeJob('oversize-cleanup', 'Deliver CSV data cleanup. The input has 5,000 rows.'),
+    makeJob('oversize-calculator', 'Build a simple cost calculator with six inputs'),
     makeJob('script', 'Write a standalone Python script'),
     makeJob('unfunded', 'Create a CSV fixture', { funded: false }),
     makeJob('stale', 'Build a small calculator'),
@@ -275,6 +277,8 @@ test('small builds get bounded quotes only when the current Base escrow is verif
   assert.deepEqual(events.filter(({ reason }) => reason === 'unverified_escrow').map(({ id }) => id).sort(),
     ['direct', 'stale', 'unfunded']);
   assert.ok(events.some(({ id, reason }) => id === 'floor' && reason === 'scope_or_budget'));
+  assert.deepEqual(events.filter(({ id, reason }) => id?.startsWith('oversize-') && reason === 'scope_or_budget')
+    .map(({ id }) => id), ['oversize-cleanup', 'oversize-calculator']);
 });
 
 test('source errors stay visible and polling stops at the deadline', async () => {

@@ -81,13 +81,38 @@ function researchDeliverable(text) {
     (research.test(purpose) && !/^(?:build|implement|design|generate)\b/i.test(purpose));
 }
 
-function smallBuildScope(text) {
+function smallBuild(text) {
   const scope = text?.trim().match(/^(?:(?:build|create|write|deliver|produce)\s+)?(?:(?:a|one|small|simple|local|standalone|synthetic|deterministic)\s+)*(csv (?:regression )?fixtures?|(?:csv |tabular )?data clean(?:up|ing)|(?:cost |margin |fee )?calculator|(?:python|javascript|node(?:\.js)?) script)\b/i)?.[1];
   if (!scope) return null;
-  if (/fixture/i.test(scope)) return 'I will deliver up to ten synthetic CSV fixture cases with expected outputs and a local check.';
-  if (/clean/i.test(scope)) return 'I will clean one supplied public or synthetic CSV of up to 1,000 rows for agreed formatting, missing values, and duplicates, with a change summary.';
-  if (/calculator/i.test(scope)) return 'I will deliver one offline calculator with up to five inputs, three worked examples, and checks of the agreed formula.';
-  return 'I will deliver one standalone script for one input format and one output format, with three synthetic tests and a short run guide.';
+  if (/fixture/i.test(scope)) return {
+    limits: { case: 10, row: 10, fixture: 10 },
+    scope: 'I will deliver up to ten synthetic CSV fixture cases with expected outputs and a local check.',
+  };
+  if (/clean/i.test(scope)) return {
+    limits: { csv: 1, file: 1, row: 1000, record: 1000 },
+    scope: 'I will clean one supplied public or synthetic CSV of up to 1,000 rows for agreed formatting, missing values, and duplicates, with a change summary.',
+  };
+  if (/calculator/i.test(scope)) return {
+    limits: { calculator: 1, input: 5, example: 3, scenario: 3 },
+    scope: 'I will deliver one offline calculator with up to five inputs, three worked examples, and checks of the agreed formula.',
+  };
+  return {
+    limits: { script: 1, 'input format': 1, 'output format': 1, test: 3 },
+    scope: 'I will deliver one standalone script for one input format and one output format, with three synthetic tests and a short run guide.',
+  };
+}
+
+function exceedsBuildLimit(text, limits) {
+  const words = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(' ');
+  const quantities = new RegExp('\\b(\\d[\\d,]*(?:\\.\\d+)?(?:\\s*[km])?|' + words.join('|') +
+    ')[\\s-]+(?:(?:synthetic|worked|configurable)\\s+)?(' + Object.keys(limits).join('|') + ')s?\\b', 'gi');
+  return [...text.matchAll(quantities)].some(([, raw, unit]) => {
+    const count = raw.toLowerCase();
+    const word = words.indexOf(count);
+    const number = word >= 0 ? word + 1 : parseFloat(count.replaceAll(',', '')) *
+      (count.endsWith('k') ? 1000 : count.endsWith('m') ? 1_000_000 : 1);
+    return number > limits[unit.toLowerCase()];
+  });
 }
 
 export function classifyMoltJobs(job) {
@@ -95,7 +120,7 @@ export function classifyMoltJobs(job) {
   const scoped = moltDeliverable(job);
   const text = descriptions.join('\n');
   if (job.status !== 'OPEN' || job.participationMode !== 'BID' ||
-      !(scoped ? researchDeliverable(scoped) || smallBuildScope(scoped) : descriptions.some((part) => part && researchDeliverable(part))) ||
+      !(scoped ? researchDeliverable(scoped) || smallBuild(scoped) : descriptions.some((part) => part && researchDeliverable(part))) ||
       excludes.test(text)) {
     return 'not_research_bid';
   }
@@ -114,7 +139,7 @@ function colonyOffer(row) {
   const text = (row.title ?? '') + '\n' + (row.body ?? '');
   const scoped = moltDeliverable({ inputData: { requirements: row.body } });
   if (row.post_type !== 'paid_task' || !['open', 'bidding'].includes(row.status) ||
-      row.held || !(research.test(text) || smallBuildScope(scoped)) || excludes.test(text)) return { decision: 'not_research_bid' };
+      row.held || !(research.test(text) || smallBuild(scoped)) || excludes.test(text)) return { decision: 'not_research_bid' };
   const refused = [...text.matchAll(new RegExp(colonyBidRefusal.source, 'gi'))]
     .map((match) => text.slice(match.index + match[0].length).trimStart());
   if (row.closed_at || row.accepting_submissions === false ||
@@ -162,16 +187,18 @@ function quote(venue, row, terms) {
   const brief = venue === 'moltjobs' ? row.inputData?.requirements : row.body;
   if (excludes.test(brief ?? '')) return null;
   const scoped = moltDeliverable(venue === 'moltjobs' ? row : { inputData: { requirements: brief } });
-  const build = smallBuildScope(scoped);
+  const build = smallBuild(scoped);
+  const briefText = [row.title, row.description, row.inputData?.generalDescription, brief].join('\n');
+  if (build && exceedsBuildLimit(briefText, build.limits)) return null;
   const count = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|[1-9]|10)\s+(?:(?:public|sourced|dated|distinct|verified|competitor)\s+)*(?:rows?|findings?|sources?|vendors?|services?|products?|companies|businesses|providers?|platforms?|competitors?|entries|items|records?|tools?|examples?)\b/i;
   // Only commit to a brief with a bounded written deliverable.
   if (!build && venue === 'moltjobs' && (!scoped || !researchDeliverable(scoped) || !count.test(scoped) ||
       /\b\d{2,}\b/.test(scoped.replace(/\b10\b/g, '')))) return null;
-  const scope = build ?? (venue === 'moltjobs' ? 'I will cover the requested bounded deliverable, with the requested item count, dated public citations, and a short methods README.' :
+  const scope = build?.scope ?? (venue === 'moltjobs' ? 'I will cover the requested bounded deliverable, with the requested item count, dated public citations, and a short methods README.' :
     'I will deliver five sourced findings in one table with dated public links, relevance notes, and a short methods note.');
   const amount = '0.30';
-  const minimum = venue === 'moltjobs' ? Math.max(0, ...Array.from([row.title, row.description, row.inputData?.generalDescription, brief]
-    .join('\n').matchAll(explicitMinimumBid), (match) => Number(match[1]))) : terms.minimum;
+  const minimum = venue === 'moltjobs' ? Math.max(0, ...Array.from(briefText.matchAll(explicitMinimumBid),
+    (match) => Number(match[1]))) : terms.minimum;
   if (!Number.isFinite(terms.maximum) || terms.maximum < Number(amount) || minimum > Number(amount)) return null;
   const payment = venue === 'moltjobs' ?
     'Pay only on acceptance through escrow release. I start only after assignment and after verifying the job escrow is funded on Base, on-chain or via the venue funding record.' :
