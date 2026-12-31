@@ -205,8 +205,11 @@ test('live only attempts a job once and records the real response ID and elapsed
         return Response.json({ data: { id: 'bid-id' } });
       }
       if (url.includes('/v1/jobs?')) return Response.json({ data: [
-        { ...funded, funded: false, createdAt: new Date(timestamp).toISOString() },
+        { ...funded, createdAt: new Date(timestamp).toISOString() },
       ], meta: { hasMore: false } });
+      if (url.endsWith('/v1/jobs/molt/public')) {
+        return Response.json({ data: { ...funded, createdAt: new Date(timestamp).toISOString() } });
+      }
       if (url.includes('thecolony.ai')) return Response.json({ items: [], has_more: false });
       return Response.json({ data: [] });
     },
@@ -218,6 +221,60 @@ test('live only attempts a job once and records the real response ID and elapsed
   const bid = events.find((event) => event.event === 'bid_placed');
   assert.equal(bid.bidId, 'bid-id');
   assert.ok(bid.secondsFromPosting >= 45);
+});
+
+test('small builds get bounded quotes only when the current Base escrow is verified', async () => {
+  const timestamp = Date.now() - 45_000;
+  const makeJob = (id, scope, fields = {}) => ({
+    ...funded, id, title: 'Small build', createdAt: new Date(timestamp).toISOString(),
+    inputData: { requirements: 'Deliverable: ' + scope }, ...fields,
+  });
+  const jobs = [
+    makeJob('fixture', 'Create a CSV regression fixture'),
+    makeJob('calculator', 'Build a simple cost calculator'),
+    makeJob('cleanup', 'Deliver CSV data cleanup'),
+    makeJob('script', 'Write a standalone Python script'),
+    makeJob('unfunded', 'Create a CSV fixture', { funded: false }),
+    makeJob('stale', 'Build a small calculator'),
+    makeJob('floor', 'Create a CSV fixture. Minimum bid: 1'),
+    makeJob('offrail', 'Create a CSV fixture', { chainId: 1 }),
+    makeJob('mention', 'Write a sales page for a calculator'),
+  ];
+  const state = new Map(), events = [], posted = [];
+  await pollResearchJobs({
+    dryRun: false, moltKey: 'fixture',
+    journal: { get: (key) => state.get(key), put: (key, value) => state.set(key, value),
+      track: (key, value) => state.set(key, value), tracks: () => [] },
+    emit: (event) => events.push(event),
+    fetcher: async (input, options) => {
+      const url = new URL(input);
+      if (url.pathname === '/v1/jobs') return Response.json({ data: jobs, meta: { hasMore: false } });
+      if (url.hostname === 'thecolony.ai') {
+        assert.equal(options.method, undefined);
+        return Response.json({ items: [{ id: 'direct', post_type: 'paid_task', status: 'open',
+          body: 'Seeking bids. Deliverable: Create a CSV fixture. Budget 5 USDC on Base.',
+          created_at: new Date(timestamp).toISOString() }], has_more: false });
+      }
+      const job = jobs.find((row) => url.pathname.split('/')[3] === row.id);
+      if (url.pathname.endsWith('/public')) return Response.json({ data: job.id === 'stale' ?
+        { ...job, escrowTxHash: null } : job });
+      if (options.method === 'POST') {
+        const { proposedUsdc, coverLetter } = JSON.parse(options.body);
+        assert.equal(proposedUsdc, '0.30');
+        assert.match(coverLetter, /ETA: 4 hours.*×1\.5/);
+        posted.push([job.id, coverLetter]);
+        return Response.json({ id: 'bid-' + job.id });
+      }
+      return emptyFeed(url);
+    },
+  });
+  assert.deepEqual(posted.map(([id]) => id), ['fixture', 'calculator', 'cleanup', 'script']);
+  for (const [index, scope] of ['ten synthetic CSV fixture cases', 'one offline calculator', 'one supplied public or synthetic CSV', 'one standalone script'].entries()) {
+    assert.ok(posted[index][1].includes(scope));
+  }
+  assert.deepEqual(events.filter(({ reason }) => reason === 'unverified_escrow').map(({ id }) => id).sort(),
+    ['direct', 'stale', 'unfunded']);
+  assert.ok(events.some(({ id, reason }) => id === 'floor' && reason === 'scope_or_budget'));
 });
 
 test('source errors stay visible and polling stops at the deadline', async () => {
