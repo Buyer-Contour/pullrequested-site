@@ -350,10 +350,27 @@ export const additionalAcceptanceRoutes = [
     docs_url: offer.fixed_price_services.url, acceptance_test: offer.fixed_price_services.acceptance_test },
   { id: 'prepaid-mpp-top-up', name: 'Tempo MPP prepaid top-up', url: prepaidTopUp.url,
     docs_url: prepaidTopUp.docs_url, acceptance_test: prepaidTopUp.acceptance_test },
+  { id: 'weekly-cap-mpp-approval', name: 'Tempo MPP weekly-cap approval',
+    url: 'https://phantompipe.com/api/prepaid/weekly-cap/approval/mpp',
+    docs_url: 'https://phantompipe.com/docs/#weekly-cap',
+    acceptance_test: 'https://phantompipe.com/api/health/acceptance?route=weekly-cap-mpp-approval' },
   routeRequestOffer,
 ];
 
 function additionalAcceptance(route) {
+  if (route.id === 'weekly-cap-mpp-approval') {
+    const request = { method: 'POST', url: route.url, headers: { Authorization: 'Bearer <approval token>' } };
+    return {
+      id: route.id, request,
+      prerequisites: ['Create a weekly-cap key first. Pass its approval token in Authorization and the signed Tempo credential in Payment-Authorization on the paid retry.'],
+      challenge: challenge(request, object({ error: literal('payment_required'), amount_ousd: decimal,
+        network: literal(prepaidTopUp.network), currency: literal(prepaidTopUp.currency) }),
+        { content_type: 'application/json', request }),
+      paid: { ...delivery(object({ route: text, weekly_cap_usdc: decimal, daily_cap_usdc: decimal, approved: literal(true), balance_usdc: decimal }),
+        { route: '/api/mpp/csv-clean', weekly_cap_usdc: '0.010500', daily_cap_usdc: '0.001500', approved: true, balance_usdc: '0.010500' }),
+        headers: { 'Payment-Receipt': { contentEncoding: 'base64' } } },
+    };
+  }
   if (route.id === 'prepaid-mpp-top-up') {
     const request = { method: 'POST', url: route.url + '?amount=' + prepaidTopUp.min_amount,
       headers: { Authorization: 'Bearer <prepaid key>' } };

@@ -382,13 +382,16 @@ test('all paid site routes publish the same operator quote and a preset cap requ
     const preset = await response.json();
     assert.deepEqual(preset.operator_quote, quote);
     assert.deepEqual(preset.refund, {
-      trigger: 'on_request',
+      trigger: 'on_request_or_expiry',
       refunded_to: 'original_funding_wallet',
       processing: 'manual',
       arrives_within_hours: 48,
+      expiry_decision_window_hours: 24,
+      expiry_choices: ['renew', 'refund'],
+      expiry_default: 'auto_refund',
       request: 'POST /api/prepaid/refund',
       status: 'GET /api/prepaid/refund?request_id=<request_id>',
-      timing: 'Unused credit is refunded manually to the funding wallet within 48 hours of the refund request. Expiry and cap resets do not trigger refunds.',
+      timing: 'At spend-cap expiry, the operator has 24 hours on the approval link to renew or refund unused credit; otherwise leftover credit is automatically queued for refund to the original funding wallet and arrives within 48 hours. Cap resets do not trigger refunds.',
     });
     assert.deepEqual(preset.create.body, {
       route, weekly_cap_usdc: quote.weekly_hard_cap_usdc, daily_cap_usdc: quote.daily_cap_usdc,
@@ -516,4 +519,193 @@ test('a non-UK preset can be funded and can spend only within its route and cap'
   assert.ok((await call(route + ':one')).headers.has('Prepaid-Receipt'));
   const account = [...values.entries()].find(([id]) => id.startsWith('prepaid:account:'))[1];
   assert.equal(account.balanceUnits, '6000');
+});
+
+test('expiring spend cap offers renew-or-refund during the 24h window and prevents double refunds', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-30T10:00:00Z') });
+  const expiresAt = '2026-12-30T11:00:00.000Z';
+  const values = new Map();
+  const events = [];
+  const storage = {
+    kv: {
+      get: (key) => structuredClone(values.get(key)),
+      put: (key, value) => values.set(key, structuredClone(value)),
+      delete: (key) => values.delete(key),
+      list: ({ prefix }) => new Map([...values.entries()].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v)])),
+    },
+    transactionSync: (callback) => callback(),
+  };
+  const env = {
+    UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
+    PAY_PER_CALL_STATE: { getByName: () => ({
+      fetch: (url, init) => handlePrepaidLedger(storage, new URL(url).pathname, JSON.parse(init.body), async (_, reservation) => ({
+        logs: [{ from, index: 0, units: 10_500, start: reservation(10_500).start }],
+      }), (event) => events.push(event)),
+    }) },
+  };
+  const post = (path, body, headers) => site.fetch(new Request(origin + path, { method: 'POST', body: JSON.stringify(body), headers }), env);
+  const created = await post(weeklyCapOffer.create, {
+    route: '/api/mpp/csv-clean', weekly_cap_usdc: '0.0105', daily_cap_usdc: '0.003', expires_at: expiresAt,
+  });
+  assert.equal(created.status, 201);
+  const { key, approval_url } = await created.json();
+  const approvalHeaders = { Authorization: 'Bearer ' + new URL(approval_url).hash.slice(1) };
+  assert.equal((await post(weeklyCapOffer.approval, { tx_hash: hash }, approvalHeaders)).status, 200);
+
+  const call = (scope) => chargeForResult(new Request(origin + '/api/mpp/csv-clean', {
+    headers: { Authorization: 'Bearer ' + key },
+  }), env, { scope, amount: '0.0015', description: 'CSV clean', result: { cleaned_csv: 'a\n1\n' } });
+  assert.ok((await call('/api/mpp/csv-clean:one')).headers.has('Prepaid-Receipt'));
+
+  // At expiry, within 24h decision window: spend is refused and approval link shows awaiting_decision
+  t.mock.timers.setTime(Date.parse(expiresAt));
+  const refused = await call('/api/mpp/csv-clean:two');
+  assert.equal(refused.status, 403);
+  const refusedBody = await refused.json();
+  assert.equal(refusedBody.error, 'prepaid_cap_expired');
+  assert.equal(refusedBody.weekly_cap.expiry_state, 'awaiting_decision');
+  assert.equal(refusedBody.weekly_cap.decision_deadline, '2026-12-31T11:00:00.000Z');
+
+  const terms = await (await site.fetch(new Request(origin + weeklyCapOffer.approval, { headers: approvalHeaders }), env)).json();
+  assert.equal(terms.expiry_state, 'awaiting_decision');
+  assert.equal(terms.balance_usdc, '0.009000');
+  assert.equal(terms.expiry_choices.renew.body.action, 'renew');
+  assert.equal(terms.expiry_choices.refund.body.action, 'refund');
+  assert.equal(terms.expiry_choices.default_outcome, 'auto_refund');
+
+  // Operator chooses renew -> extends expiry and spending resumes
+  const renewed = await post(weeklyCapOffer.approval, { action: 'renew' }, approvalHeaders);
+  assert.equal(renewed.status, 200);
+  const renewedBody = await renewed.json();
+  assert.equal(renewedBody.expiry_state, 'active');
+  assert.equal(renewedBody.expires_at, '2026-12-30T12:00:00.000Z');
+  assert.ok((await call('/api/mpp/csv-clean:two')).headers.has('Prepaid-Receipt'));
+
+  // At the new expiry, operator chooses refund -> queues refund for remaining 0.007500 USDC
+  t.mock.timers.setTime(Date.parse('2026-12-30T12:00:00.000Z'));
+  const refunded = await post(weeklyCapOffer.approval, { action: 'refund' }, approvalHeaders);
+  assert.equal(refunded.status, 202);
+  const refundedBody = await refunded.json();
+  assert.equal(refundedBody.expiry_state, 'refunded');
+  assert.equal(refundedBody.balance_usdc, '0.000000');
+  assert.equal(refundedBody.expiry_refunds.length, 1);
+  assert.equal(refundedBody.expiry_refunds[0].amount_usdc, '0.007500');
+  assert.equal(refundedBody.expiry_refunds[0].refund_address, from.toLowerCase());
+  assert.equal(refundedBody.expiry_refunds[0].status, 'queued');
+  assert.equal(refundedBody.expiry_refunds[0].trigger, 'operator_refund');
+
+  // Refund status is readable via GET /api/prepaid/refund and cannot be double-refunded
+  const statusRes = await site.fetch(new Request(origin + '/api/prepaid/refund?request_id=' + refundedBody.expiry_refunds[0].request_id, {
+    headers: { Authorization: 'Bearer ' + key },
+  }), env);
+  assert.equal(statusRes.status, 200);
+  assert.equal((await statusRes.json()).amount_usdc, '0.007500');
+  assert.equal((await post(weeklyCapOffer.approval, { action: 'refund' }, approvalHeaders)).status, 202);
+  assert.equal((await post(weeklyCapOffer.approval, { action: 'renew' }, approvalHeaders)).status, 409);
+  assert.equal(events.filter((e) => e.rail === 'prepaid_refund').length, 1);
+});
+
+test('expiring spend cap auto-refunds after the 24h decision window via scheduled sweep or lazy read', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-30T10:00:00Z') });
+  const expiresAt = '2026-12-30T11:00:00.000Z';
+  const values = new Map();
+  const events = [];
+  const storage = {
+    kv: {
+      get: (key) => structuredClone(values.get(key)),
+      put: (key, value) => values.set(key, structuredClone(value)),
+      delete: (key) => values.delete(key),
+      list: ({ prefix }) => new Map([...values.entries()].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v)])),
+    },
+    transactionSync: (callback) => callback(),
+  };
+  const env = {
+    UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
+    PAY_PER_CALL_STATE: { getByName: () => ({
+      fetch: (url, init) => handlePrepaidLedger(storage, new URL(url).pathname, JSON.parse(init.body), async (_, reservation) => ({
+        logs: [{ from, index: 0, units: 10_500, start: reservation(10_500).start }],
+      }), (event) => events.push(event)),
+    }) },
+  };
+  const post = (path, body, headers) => site.fetch(new Request(origin + path, { method: 'POST', body: JSON.stringify(body), headers }), env);
+  const created = await post(weeklyCapOffer.create, {
+    route: '/api/mpp/csv-clean', weekly_cap_usdc: '0.0105', daily_cap_usdc: '0.0015', expires_at: expiresAt,
+  });
+  const { key, approval_url } = await created.json();
+  const approvalHeaders = { Authorization: 'Bearer ' + new URL(approval_url).hash.slice(1) };
+  assert.equal((await post(weeklyCapOffer.approval, { tx_hash: hash }, approvalHeaders)).status, 200);
+
+  // Advance past expiry + 24h decision window
+  t.mock.timers.setTime(Date.parse('2026-12-31T11:00:01.000Z'));
+  const swept = await handlePrepaidLedger(storage, '/prepaid/sweep-expired-caps', {}, undefined, (e) => events.push(e));
+  assert.equal(swept.status, 200);
+  const sweptBody = await swept.json();
+  assert.equal(sweptBody.refunded, 1);
+  assert.equal(events.filter((e) => e.rail === 'prepaid_refund').length, 1);
+
+  // Second sweep is a no-op
+  const sweptAgain = await (await handlePrepaidLedger(storage, '/prepaid/sweep-expired-caps', {}, undefined, (e) => events.push(e))).json();
+  assert.equal(sweptAgain.refunded, 0);
+  assert.equal(events.filter((e) => e.rail === 'prepaid_refund').length, 1);
+
+  // Approval link and balance reflect auto_refunded and zero balance
+  const terms = await (await site.fetch(new Request(origin + weeklyCapOffer.approval, { headers: approvalHeaders }), env)).json();
+  assert.equal(terms.expiry_state, 'auto_refunded');
+  assert.equal(terms.balance_usdc, '0.000000');
+  assert.equal(terms.expiry_refunds[0].trigger, 'auto_expiry_refund');
+  assert.equal(terms.expiry_refunds[0].amount_usdc, '0.010500');
+
+  const bal = await (await site.fetch(new Request(origin + '/api/prepaid/balance', {
+    headers: { Authorization: 'Bearer ' + key },
+  }), env)).json();
+  assert.equal(bal.balance, '0.000000');
+  assert.equal(bal.weekly_cap.expiry_state, 'auto_refunded');
+});
+
+test('Tempo MPP weekly-cap approval funds the cap and auto-refunds to the Tempo payer wallet on expiry', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-30T10:00:00Z') });
+  const expiresAt = '2026-12-30T11:00:00.000Z';
+  const tempoPayer = '0x2222222222222222222222222222222222222222';
+  const values = new Map();
+  const storage = {
+    kv: {
+      get: (key) => structuredClone(values.get(key)),
+      put: (key, value) => values.set(key, structuredClone(value)),
+      delete: (key) => values.delete(key),
+      list: ({ prefix }) => new Map([...values.entries()].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v)])),
+    },
+    transactionSync: (callback) => callback(),
+  };
+  const env = {
+    UK_COMPANY_LOOKUPS: { limit: async () => ({ success: true }) },
+    PAY_PER_CALL_STATE: { getByName: () => ({
+      fetch: (url, init) => handlePrepaidLedger(storage, new URL(url).pathname, JSON.parse(init.body)),
+    }) },
+  };
+  const post = (path, body, headers) => site.fetch(new Request(origin + path, { method: 'POST', body: JSON.stringify(body), headers }), env);
+  const created = await post(weeklyCapOffer.create, {
+    route: '/api/mpp/csv-clean', weekly_cap_usdc: '0.0105', daily_cap_usdc: '0.0015', expires_at: expiresAt,
+  });
+  const { approval_url } = await created.json();
+  const approvalToken = new URL(approval_url).hash.slice(1);
+  const { approvalTokenHash, creditWeeklyCapMppApproval } = await import('../workers/prepaid.mjs');
+  const approvalHash = await approvalTokenHash('Bearer ' + approvalToken);
+  const outcome = creditWeeklyCapMppApproval(storage.kv, approvalHash, hash, 'eip155:4217', 'chal-1', {
+    payer: tempoPayer, units: 10_500, timestamp: '2026-12-30T10:01:00.000Z',
+  });
+  assert.equal(outcome.result.approved, true);
+  assert.equal(outcome.result.balance_usdc, '0.010500');
+  assert.equal(outcome.result.expiry_state, 'active');
+
+  // After expiry + 24h, lazy read on GET /approval auto-queues refund on Tempo (eip155:4217)
+  t.mock.timers.setTime(Date.parse('2026-12-31T11:00:01.000Z'));
+  const terms = await (await site.fetch(new Request(origin + weeklyCapOffer.approval, {
+    headers: { Authorization: 'Bearer ' + approvalToken },
+  }), env)).json();
+  assert.equal(terms.expiry_state, 'auto_refunded');
+  assert.equal(terms.balance_usdc, '0.000000');
+  assert.equal(terms.expiry_refunds.length, 1);
+  assert.equal(terms.expiry_refunds[0].network, 'eip155:4217');
+  assert.equal(terms.expiry_refunds[0].refund_address, tempoPayer);
+  assert.equal(terms.expiry_refunds[0].amount_usdc, '0.010500');
 });

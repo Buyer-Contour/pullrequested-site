@@ -7,20 +7,28 @@ import { companiesPath, companiesPrice } from './uk-company-query.mjs';
 import { minimumOperatorCap, operatorQuote, operatorQuoteLine } from './operator-quotes.mjs';
 
 export const capPath = '/cap/';
+export const capExpiryDecisionWindowHours = 24;
+const capExpiryDecisionWindowMs = capExpiryDecisionWindowHours * 60 * 60 * 1000;
+export const weeklyCapMppApprovalPath = '/api/prepaid/weekly-cap/approval/mpp';
+export const sweepExpiredCapsPath = '/prepaid/sweep-expired-caps';
 export const cappedCreditRefund = {
-  trigger: 'on_request',
+  trigger: 'on_request_or_expiry',
   refunded_to: 'original_funding_wallet',
   processing: 'manual',
   arrives_within_hours: 48,
+  expiry_decision_window_hours: capExpiryDecisionWindowHours,
+  expiry_choices: ['renew', 'refund'],
+  expiry_default: 'auto_refund',
   request: 'POST /api/prepaid/refund',
   status: 'GET /api/prepaid/refund?request_id=<request_id>',
-  timing: 'Unused credit is refunded manually to the funding wallet within 48 hours of the refund request. Expiry and cap resets do not trigger refunds.',
+  timing: 'At spend-cap expiry, the operator has 24 hours on the approval link to renew or refund unused credit; otherwise leftover credit is automatically queued for refund to the original funding wallet and arrives within 48 hours. Cap resets do not trigger refunds.',
 };
 
 export const weeklyCapOffer = {
   route: companiesPath,
   create: '/api/prepaid/weekly-cap',
   approval: '/api/prepaid/weekly-cap/approval',
+  mpp_approval: weeklyCapMppApprovalPath,
   operator_page: 'https://phantompipe.com/weekly-cap/',
   docs_url: 'https://phantompipe.com/docs/#weekly-cap',
   minimum_cap_usdc: companiesPrice,
@@ -76,6 +84,12 @@ export const prepaidMppTopUpOffer = {
   docs_url: 'https://phantompipe.com/docs/standing-order/#tempo-mpp',
   acceptance_test: 'https://phantompipe.com/api/health/acceptance?route=prepaid-mpp-top-up',
 };
+export const weeklyCapMppApprovalOffer = {
+  url: 'https://phantompipe.com' + weeklyCapMppApprovalPath,
+  method: 'POST', network: prepaidMppNetwork, currency: 'OUSD',
+  approval_header: 'Authorization', credential_header: 'Payment-Authorization',
+  docs_url: 'https://phantompipe.com/docs/#weekly-cap',
+};
 export const prepaidOffer = {
   recommended: true,
   scheme: 'Bearer',
@@ -130,7 +144,10 @@ export const prepaidRecovery = {
   prepaid_daily_cap_exceeded: 'Stop paid calls for this UTC day. Check the next quote before retrying.',
   prepaid_weekly_cap_exceeded: 'Stop paid calls until Monday 00:00 UTC. Adding funds does not increase your cap.',
   prepaid_weekly_cap_route_mismatch: 'This capped key can only spend on the route shown in its operator approval.',
-  prepaid_cap_expired: 'Ask your operator for a new approval. Unused credit on this key is refundable.',
+  prepaid_cap_expired: 'Spending has expired. Have your operator open the approval link to renew or refund within 24 hours; otherwise unused credit is automatically queued for refund.',
+  prepaid_cap_no_expiry: 'This capped key has no spend expiry to renew.',
+  prepaid_cap_already_refunded: 'Unused credit on this capped key has already been queued or refunded.',
+  invalid_approval_action: 'POST {"tx_hash":"0x…"} to confirm a Base USDC deposit, {"action":"renew","expires_at":"…"} to extend an expiring cap, or {"action":"refund"} to refund unused credit.',
   prepaid_call_price_exceeded: 'Do not pay per call automatically. Ask your operator to review the quoted price.',
   daily_cap_reached: 'Wait until resets_at before retrying. Read GET /api/prepaid/cap-hits with the same Bearer key.',
   daily_cap_spend_tracking_pending: 'Earlier spend on this key may be untracked. Retry at resets_at or create a new key.',
@@ -175,10 +192,21 @@ export async function prepaidKeyHash(authorization) {
   return tokenHash(match[1]);
 }
 
+export async function approvalTokenHash(authorization) {
+  const match = /^Bearer (pa_[a-f0-9]{64})$/.exec(authorization ?? '');
+  return match ? tokenHash(match[1]) : null;
+}
+
 export function prepaidRequest(env, path, input) {
   return env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName).fetch('https://results.internal' + path, {
     method: 'POST', body: JSON.stringify(input),
   });
+}
+
+export async function sweepExpiredPrepaidCaps(env) {
+  if (!env.PAY_PER_CALL_STATE) return null;
+  const response = await prepaidRequest(env, sweepExpiredCapsPath, {});
+  return response.ok ? response.json() : null;
 }
 
 async function smallJson(request) {
@@ -203,6 +231,16 @@ async function smallJson(request) {
   }
 }
 
+function parseFutureUtc(value, now = Date.now()) {
+  const parsed = typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value)
+    ? Date.parse(value) : NaN;
+  if (!Number.isFinite(parsed) || parsed <= now ||
+      new Date(parsed).toISOString().replace('.000Z', 'Z') !== value.replace('.000Z', 'Z')) {
+    return null;
+  }
+  return parsed;
+}
+
 function validateCap(route, weekly, daily, expiresAt, maxPrice) {
   const minimum = minimumOperatorCap(route);
   if (!minimum) return error('invalid_prepaid_cap_route', 400);
@@ -216,17 +254,17 @@ function validateCap(route, weekly, daily, expiresAt, maxPrice) {
     }, 400);
   }
   if (!weeklyUnits || !dailyUnits || dailyUnits > weeklyUnits) return error('invalid_prepaid_cap', 400);
-  const expiry = typeof expiresAt === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(expiresAt)
-    ? Date.parse(expiresAt) : NaN;
-  if (expiresAt !== undefined && (!Number.isFinite(expiry) || expiry <= Date.now() ||
-      new Date(expiry).toISOString().replace('.000Z', 'Z') !== expiresAt.replace('.000Z', 'Z'))) {
+  const now = Date.now();
+  const expiry = expiresAt !== undefined ? parseFutureUtc(expiresAt, now) : undefined;
+  if (expiresAt !== undefined && expiry === null) {
     return error('invalid_prepaid_cap_expiry', 400);
   }
   const maxPriceUnits = positiveUnits(maxPrice);
   if (maxPrice !== undefined && (!maxPriceUnits || maxPriceUnits < minimumUnits || maxPriceUnits > dailyUnits)) {
     return error('invalid_prepaid_max_call_price', 400);
   }
-  return { route, weeklyUnits, dailyUnits, ...(expiresAt !== undefined && { expiresAt: expiry }),
+  return { route, weeklyUnits, dailyUnits,
+    ...(expiry !== undefined && { expiresAt: expiry, windowMs: Math.max(60_000, expiry - now), decisionWindowMs: capExpiryDecisionWindowMs }),
     ...(maxPriceUnits && { maxPriceUnits }) };
 }
 
@@ -266,7 +304,7 @@ export function readWeeklyCapQuote(request, pathname) {
         ...(maxPrice.length && { max_price_per_call_usdc: maxPrice[0] }),
       },
     },
-    instructions: 'The agent creates the capped key and keeps it private. Forward only approval_url; the operator funds it by sending the exact quoted native Base USDC deposit and confirming the transfer there. The deposit may be slightly higher than the spend cap; unused credit is refundable.',
+    instructions: 'The agent creates the capped key and keeps it private. Forward only approval_url; the operator funds it with one Base USDC deposit or Tempo MPP OUSD payment on that link. If expires_at is set, the operator has 24 hours after expiry to renew or refund unused credit before it automatically queues for refund.',
   }), { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=300' } });
 }
 
@@ -291,11 +329,21 @@ export async function handlePrepaid(request, env) {
       });
     }
     if (path === '/prepaid/weekly-cap/approval') {
-      const match = /^Bearer (pa_[a-f0-9]{64})$/.exec(request.headers.get('Authorization') ?? '');
-      if (!match) return error('invalid_prepaid_approval', 401);
-      const approvalHash = await tokenHash(match[1]);
+      const approvalHash = await approvalTokenHash(request.headers.get('Authorization'));
+      if (!approvalHash) return error('invalid_prepaid_approval', 401);
       if (request.method === 'GET') return await prepaidRequest(env, path, { approvalHash });
-      const hash = (await smallJson(request))?.tx_hash;
+      const body = await smallJson(request);
+      if (body?.action === 'renew') {
+        if (body.expires_at !== undefined && parseFutureUtc(body.expires_at) === null) {
+          return error('invalid_prepaid_cap_expiry', 400);
+        }
+        return await prepaidRequest(env, '/prepaid/weekly-cap/renew', { approvalHash, expiresAt: body.expires_at });
+      }
+      if (body?.action === 'refund') {
+        return await prepaidRequest(env, '/prepaid/weekly-cap/refund', { approvalHash });
+      }
+      if (body?.action !== undefined) return error('invalid_approval_action', 400);
+      const hash = body?.tx_hash;
       if (typeof hash !== 'string' || !hashPattern.test(hash)) return error('invalid_top_up', 400);
       const limits = await Promise.all(['prepaid-claim-ip:' + ip, 'prepaid-claim-approval:' + approvalHash]
         .map((key) => env.UK_COMPANY_LOOKUPS.limit({ key })));
@@ -496,18 +544,54 @@ function capWindows(cap, now = Date.now()) {
   };
 }
 
-function capTerms(cap) {
+const capExpiryPrefix = 'prepaid:cap-expiry:';
+const capExpiryKey = (id) => capExpiryPrefix + id;
+
+function capDecisionDeadline(cap) {
+  return cap.expiresAt + (cap.decisionWindowMs ?? capExpiryDecisionWindowMs);
+}
+
+function capExpiryState(account, now = Date.now()) {
+  const cap = account?.cap;
+  if (!cap || cap.expiresAt === undefined) return null;
+  const deadline = capDecisionDeadline(cap);
+  let state;
+  if (!cap.approvalTx) state = 'pending_approval';
+  else if (cap.expiryOutcome === 'refunded') state = 'refunded';
+  else if (cap.expiryOutcome === 'auto_refunded') state = 'auto_refunded';
+  else if (now < cap.expiresAt) state = 'active';
+  else if (BigInt(account.balanceUnits) === 0n) state = 'expired';
+  else if (now < deadline) state = 'awaiting_decision';
+  else state = 'auto_refund_due';
+  return { state, deadline };
+}
+
+function defaultRenewExpiry(cap, now = Date.now()) {
+  const duration = Number.isFinite(cap.windowMs) && cap.windowMs >= 60_000 ? cap.windowMs : 7 * 86_400_000;
+  return Math.max(now, cap.expiresAt ?? now) + duration;
+}
+
+function capTerms(cap, account, kv, now = Date.now()) {
+  const expiry = account ? capExpiryState(account, now) : null;
+  const refunds = expiry && cap.expiryRefundIds?.length && kv
+    ? cap.expiryRefundIds.map((rid) => kv.get(prepaidRefundPrefix + rid)).filter(Boolean)
+    : null;
   return {
     route: cap.route ?? companiesPath, weekly_cap_usdc: usdc(cap.weeklyUnits), daily_cap_usdc: usdc(cap.dailyUnits),
     approved: !!cap.approvalTx, reset: weeklyCapOffer.reset,
     ...(cap.expiresAt !== undefined && { expires_at: new Date(cap.expiresAt).toISOString() }),
+    ...(expiry && {
+      decision_deadline: new Date(expiry.deadline).toISOString(),
+      expiry_state: expiry.state,
+    }),
+    ...(refunds?.length && { expiry_refunds: refunds }),
     ...(cap.maxPriceUnits !== undefined && { max_price_per_call_usdc: usdc(cap.maxPriceUnits) }),
   };
 }
 
-function capStatus(cap, windows = capWindows(cap)) {
+function capStatus(cap, windows = capWindows(cap), account, kv, now = Date.now()) {
   return {
-    ...capTerms(cap),
+    ...capTerms(cap, account, kv, now),
     day_start: windows.dayStart, week_start: windows.weekStart,
     daily_remaining_usdc: usdc(cap.dailyUnits - windows.dailySpent),
     weekly_remaining_usdc: usdc(cap.weeklyUnits - windows.weeklySpent),
@@ -530,12 +614,121 @@ function standingOrderStatus(account, day = utcDayStart(Date.now())) {
   };
 }
 
-function balance(account) {
+function balance(account, kv, now = Date.now()) {
   return {
     buyer_id: account.id, currency: 'USDC', balance: usdc(account.balanceUnits),
-    ...(account.cap && { weekly_cap: capStatus(account.cap) }),
-    ...(account.standingOrder && { standing_order: standingOrderStatus(account) }),
+    ...(account.cap && { weekly_cap: capStatus(account.cap, capWindows(account.cap, now), account, kv, now) }),
+    ...(account.standingOrder && { standing_order: standingOrderStatus(account, utcDayStart(now)) }),
   };
+}
+
+function queueAllAccountRefunds(kv, account, { reason, now = Date.now() }) {
+  const balanceUnits = BigInt(account.balanceUnits);
+  if (balanceUnits <= 0n) return { refunds: [], events: [] };
+  const buckets = [];
+  const manualReviewBase = !account.funderBalances || account.legacyRefundReview === true;
+  let trackedNonBase = 0n;
+  for (const [key, rawAmount] of Object.entries(account.funderBalances ?? {})) {
+    const units = BigInt(rawAmount ?? 0);
+    if (units <= 0n) continue;
+    const colon = key.lastIndexOf(':');
+    if (colon === -1) {
+      if (!manualReviewBase) buckets.push({ bucket: key, network: baseNetwork, refundAddress: key, units, manualReview: false });
+    } else {
+      trackedNonBase += units;
+      buckets.push({
+        bucket: key, network: key.slice(0, colon), refundAddress: key.slice(colon + 1), units, manualReview: false,
+      });
+    }
+  }
+  if (manualReviewBase) {
+    const baseUnits = balanceUnits - trackedNonBase;
+    if (baseUnits > 0n) {
+      const refundAddress = account.fundingWallets?.[0] ?? zeroAddress;
+      buckets.push({ bucket: refundAddress, network: baseNetwork, refundAddress, units: baseUnits, manualReview: true });
+    }
+  }
+  const refunds = [];
+  const events = [];
+  const dueBy = new Date(now + cappedCreditRefund.arrives_within_hours * 3_600_000).toISOString();
+  const requestedAtIso = new Date(now).toISOString();
+  const scope = '/api/prepaid/refund';
+  for (const item of buckets) {
+    const requestId = crypto.randomUUID();
+    const refund = {
+      request_id: requestId, status: 'queued', buyer_id: account.id, network: item.network,
+      currency: item.network === baseNetwork ? 'USDC' : 'OUSD',
+      refund_address: item.refundAddress, amount_usdc: usdc(item.units),
+      requested_at: requestedAtIso, trigger: reason,
+      ...(item.network !== baseNetwork && { amount_ousd: usdc(item.units) }),
+      ...(item.manualReview && { manual_review_required: true }),
+    };
+    kv.put(prepaidRefundPrefix + requestId, refund);
+    account.latestRefunds = { ...account.latestRefunds, [item.bucket]: requestId };
+    refunds.push(refund);
+    events.push({
+      rail: 'prepaid_refund', scope, receipt: requestId, units: item.units, funders: [item.refundAddress],
+      keyIdentifier: 'cap:' + account.id.slice(0, 8), requestedAt: requestedAtIso, dueBy,
+      manualReview: item.manualReview, ...(item.network !== baseNetwork && { network: item.network, currency: 'OUSD' }),
+    });
+  }
+  if (account.funderBalances) {
+    for (const key of Object.keys(account.funderBalances)) account.funderBalances[key] = '0';
+  }
+  account.balanceUnits = '0';
+  if (account.cap) {
+    account.cap.expiryOutcome = reason === 'auto_expiry_refund' ? 'auto_refunded' : 'refunded';
+    account.cap.expiryRefundIds = [...(account.cap.expiryRefundIds ?? []), ...refunds.map(({ request_id }) => request_id)];
+  }
+  kv.delete?.(capExpiryKey(account.id));
+  kv.put('prepaid:account:' + account.id, account);
+  return { refunds, events };
+}
+
+function maybeAutoRefundExpiredCap(storage, accountKey, notify, now = Date.now()) {
+  const { kv } = storage;
+  const current = kv.get(accountKey);
+  if (!current || capExpiryState(current, now)?.state !== 'auto_refund_due') return current;
+  let events = [];
+  const updated = storage.transactionSync(() => {
+    const fresh = kv.get(accountKey);
+    if (!fresh || capExpiryState(fresh, now)?.state !== 'auto_refund_due') return fresh;
+    const queued = queueAllAccountRefunds(kv, fresh, { reason: 'auto_expiry_refund', now });
+    events = queued.events;
+    return fresh;
+  });
+  for (const event of events) notify?.(event);
+  return updated;
+}
+
+export function sweepExpiredCaps(storage, notify, now = Date.now()) {
+  const { kv } = storage;
+  if (!kv.list) return { swept: 0, refunded: 0 };
+  const entries = [...kv.list({ prefix: capExpiryPrefix })];
+  let swept = 0;
+  let refunded = 0;
+  for (const [key, entry] of entries) {
+    if (!entry || now < entry.decisionDeadline) continue;
+    let events = [];
+    const didRefund = storage.transactionSync(() => {
+      const account = kv.get('prepaid:account:' + entry.buyerId);
+      if (!account || !account.cap || account.cap.expiresAt === undefined || !account.cap.approvalTx || account.cap.expiryOutcome) {
+        kv.delete?.(key);
+        return false;
+      }
+      if (now < capDecisionDeadline(account.cap)) return false;
+      if (BigInt(account.balanceUnits) === 0n) {
+        kv.delete?.(key);
+        return false;
+      }
+      events = queueAllAccountRefunds(kv, account, { reason: 'auto_expiry_refund', now }).events;
+      return events.length > 0;
+    });
+    swept++;
+    if (didRefund) refunded++;
+    for (const event of events) notify?.(event);
+  }
+  return { swept, refunded };
 }
 
 const buyerSampleKey = (id) => 'prepaid:sample:' + id;
@@ -610,6 +803,10 @@ function debitFunding(balances, balanceUnits, units) {
   return untrackedUnits === 0n ? wallets : [];
 }
 
+function capClosedForCredit(cap, now) {
+  return Boolean(cap && (cap.expiryOutcome || (cap.expiresAt !== undefined && now >= capDecisionDeadline(cap))));
+}
+
 export function creditPrepaidMppTopUp(kv, keyHash, hash, network, challengeId, payment) {
   const id = kv.get('prepaid:key:' + keyHash);
   const accountKey = 'prepaid:account:' + id;
@@ -631,13 +828,71 @@ export function creditPrepaidMppTopUp(kv, keyHash, hash, network, challengeId, p
   saveFundingWallets(kv, account, network + ':' + hash, deposits);
   addFunding(account.funderBalances, [{ from: funderKey(network, payer), units }]);
   account.balanceUnits = String(BigInt(account.balanceUnits) + BigInt(units));
+  const creditNow = Date.now();
+  const extraEvents = capClosedForCredit(account.cap, creditNow)
+    ? queueAllAccountRefunds(kv, account, { reason: 'auto_expiry_refund', now: creditNow }).events : [];
   const topUp = { tx_hash: hash, credited_usdc: usdc(units), network, currency_paid: 'OUSD', funding_wallet: payer };
   kv.put(accountKey, account);
   kv.put(receiptKey, topUp);
   kv.put(identityKey, { id, challengeId, receipt });
   return {
-    result: { ...topUp, ...balance(account) }, receipt,
+    result: { ...topUp, ...balance(account, kv) }, receipt,
     event: { rail: 'prepaid_top_up', scope: prepaidMppTopUpPath, transaction: hash, deposits, network, currency: 'OUSD' },
+    extraEvents,
+  };
+}
+
+export function creditWeeklyCapMppApproval(kv, approvalHash, hash, network, challengeId, payment) {
+  const id = kv.get('prepaid:approval:' + approvalHash);
+  const accountKey = 'prepaid:account:' + id;
+  const account = id && kv.get(accountKey);
+  if (!account || !account.cap) return {};
+  const receiptKey = topUpPrefix + id + ':' + network + ':' + hash;
+  const identityKey = 'prepaid:mpp-credit:' + network + ':' + hash;
+  const identity = kv.get(identityKey);
+  if (identity && (identity.id !== id || identity.challengeId !== challengeId)) return { conflict: true };
+  const prior = kv.get(receiptKey);
+  if (prior) {
+    return {
+      result: { ...prior, ...capTerms(account.cap, account, kv), balance_usdc: usdc(account.balanceUnits) },
+      receipt: identity.receipt,
+    };
+  }
+  if (!payment) {
+    if (account.cap.approvalTx && account.cap.approvalTx !== hash) return { alreadyApproved: true };
+    return {};
+  }
+  const { payer, units, receipt } = payment;
+  if (!account.funderBalances) {
+    account.funderBalances = {};
+    account.legacyRefundReview = true;
+  }
+  const deposits = [{ from: payer, units }];
+  saveFundingWallets(kv, account, network + ':' + hash, deposits);
+  addFunding(account.funderBalances, [{ from: funderKey(network, payer), units }]);
+  account.balanceUnits = String(BigInt(account.balanceUnits) + BigInt(units));
+  const firstApproval = !account.cap.approvalTx;
+  if (firstApproval) {
+    account.cap.approvalTx = hash;
+    account.cap.approvalNetwork = network;
+    if (account.cap.expiresAt !== undefined) {
+      kv.put(capExpiryKey(id), { buyerId: id, expiresAt: account.cap.expiresAt, decisionDeadline: capDecisionDeadline(account.cap) });
+    }
+  }
+  const creditNow = Date.now();
+  const extraEvents = capClosedForCredit(account.cap, creditNow)
+    ? queueAllAccountRefunds(kv, account, { reason: 'auto_expiry_refund', now: creditNow }).events : [];
+  const topUp = {
+    tx_hash: hash, credited_usdc: usdc(units), network, currency_paid: 'OUSD', funding_wallet: payer,
+    ...(firstApproval && { weekly_cap_approval: { route: capTerms(account.cap).route, approved_at: new Date().toISOString() } }),
+  };
+  kv.put(accountKey, account);
+  kv.put(receiptKey, topUp);
+  kv.put(identityKey, { id, challengeId, receipt });
+  return {
+    result: { ...topUp, ...capTerms(account.cap, account, kv), balance_usdc: usdc(account.balanceUnits) }, receipt,
+    event: { rail: 'prepaid_top_up', scope: weeklyCapMppApprovalPath, transaction: hash, deposits, network, currency: 'OUSD' },
+    extraEvents,
   };
 }
 
@@ -734,6 +989,7 @@ function reserveDeposit(kv, now, requestedUnits) {
 
 export async function handlePrepaidLedger(storage, path, input, verifyDeposit, notify, orderKey, recordPurchase) {
   const { kv } = storage;
+  if (path === sweepExpiredCapsPath) return json(sweepExpiredCaps(storage, notify));
   if (path === '/prepaid/create') {
     const key = input.keyHash ? null : randomToken('pp_');
     const keyHash = input.keyHash ?? await prepaidKeyHash('Bearer ' + key);
@@ -774,17 +1030,104 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
   const id = input.approvalHash
     ? kv.get('prepaid:approval:' + input.approvalHash) : kv.get('prepaid:key:' + input.keyHash);
   const accountKey = 'prepaid:account:' + id;
-  const account = id && kv.get(accountKey);
+  let account = id && kv.get(accountKey);
   if (!account) return error(input.approvalHash ? 'invalid_prepaid_approval' : 'invalid_prepaid_key', 401);
-  if (path === '/prepaid/weekly-cap/approval') {
-    const terms = capTerms(account.cap);
-    const { expected_rows_per_day, dedup_key } = operatorQuote(terms.route);
-    return json({ ...terms, expected_rows_per_day, dedup_key, refund: cappedCreditRefund,
-      ...(!account.cap.approvalTx && { deposit: depositInstructions(account.deposit, account.cap.expiresAt) }) });
+  if (path === '/prepaid/weekly-cap/approval-mpp-quote') {
+    if (!account.cap) return error('invalid_prepaid_approval', 401);
+    if (!input.retry) {
+      if (account.cap.approvalTx) return error('prepaid_already_approved', 409);
+      const now = Date.now();
+      if (account.cap.expiresAt !== undefined && now >= account.cap.expiresAt) return error('prepaid_cap_expired', 409);
+    }
+    return json({ units: Math.max(firstDepositUnits, account.cap.weeklyUnits) });
   }
-  if (path === '/prepaid/balance') return json(balance(account));
+  if (path === '/prepaid/weekly-cap/approval') {
+    const now = Date.now();
+    account = maybeAutoRefundExpiredCap(storage, accountKey, notify, now);
+    const terms = capTerms(account.cap, account, kv, now);
+    const { expected_rows_per_day, dedup_key } = operatorQuote(terms.route);
+    const awaitingDecision = terms.expiry_state === 'awaiting_decision';
+    return json({
+      ...terms, expected_rows_per_day, dedup_key, refund: cappedCreditRefund,
+      ...(account.cap.approvalTx
+        ? { balance_usdc: usdc(account.balanceUnits) }
+        : { deposit: depositInstructions(account.deposit, account.cap.expiresAt), mpp_approval: weeklyCapMppApprovalOffer }),
+      ...(awaitingDecision && {
+        expiry_choices: {
+          renew: {
+            method: 'POST', url: 'https://phantompipe.com' + weeklyCapOffer.approval,
+            body: { action: 'renew', expires_at: new Date(defaultRenewExpiry(account.cap, now)).toISOString() },
+          },
+          refund: {
+            method: 'POST', url: 'https://phantompipe.com' + weeklyCapOffer.approval,
+            body: { action: 'refund' },
+          },
+          decision_deadline: terms.decision_deadline,
+          default_outcome: 'auto_refund',
+        },
+      }),
+    });
+  }
+  if (path === '/prepaid/weekly-cap/renew') {
+    const now = Date.now();
+    account = maybeAutoRefundExpiredCap(storage, accountKey, notify, now);
+    return storage.transactionSync(() => {
+      const current = kv.get(accountKey);
+      if (!current?.cap) return error('invalid_prepaid_approval', 401);
+      if (!current.cap.approvalTx) return error('prepaid_weekly_cap_pending', 409);
+      if (current.cap.expiresAt === undefined) return error('prepaid_cap_no_expiry', 409);
+      if (current.cap.expiryOutcome === 'refunded' || current.cap.expiryOutcome === 'auto_refunded') {
+        return error('prepaid_cap_already_refunded', 409);
+      }
+      const nextExpiry = input.expiresAt !== undefined
+        ? parseFutureUtc(input.expiresAt, now)
+        : defaultRenewExpiry(current.cap, now);
+      if (nextExpiry === null) return error('invalid_prepaid_cap_expiry', 400);
+      current.cap.expiresAt = nextExpiry;
+      current.cap.windowMs = Math.max(60_000, nextExpiry - now);
+      current.cap.decisionWindowMs = current.cap.decisionWindowMs ?? capExpiryDecisionWindowMs;
+      current.cap.renewedCount = (current.cap.renewedCount ?? 0) + 1;
+      current.cap.lastRenewedAt = now;
+      delete current.cap.expiryOutcome;
+      kv.put(capExpiryKey(current.id), {
+        buyerId: current.id, expiresAt: nextExpiry, decisionDeadline: capDecisionDeadline(current.cap),
+      });
+      kv.put(accountKey, current);
+      return json({ ...capTerms(current.cap, current, kv, now), balance_usdc: usdc(current.balanceUnits), renewed: true });
+    });
+  }
+  if (path === '/prepaid/weekly-cap/refund') {
+    const now = Date.now();
+    account = maybeAutoRefundExpiredCap(storage, accountKey, notify, now);
+    let events = [];
+    const response = storage.transactionSync(() => {
+      const current = kv.get(accountKey);
+      if (!current?.cap) return error('invalid_prepaid_approval', 401);
+      if (!current.cap.approvalTx) return error('prepaid_weekly_cap_pending', 409);
+      if (current.cap.expiryOutcome === 'refunded' || current.cap.expiryOutcome === 'auto_refunded') {
+        const terms = capTerms(current.cap, current, kv, now);
+        return json({ ...terms, balance_usdc: usdc(current.balanceUnits), refunds: terms.expiry_refunds ?? [] }, 202);
+      }
+      if (BigInt(current.balanceUnits) <= 0n) return error('no_refundable_balance', 409);
+      const queued = queueAllAccountRefunds(kv, current, { reason: 'operator_refund', now });
+      events = queued.events;
+      return json({
+        ...capTerms(current.cap, current, kv, now), balance_usdc: usdc(current.balanceUnits), refunds: queued.refunds,
+      }, 202);
+    });
+    for (const event of events) notify?.(event);
+    return response;
+  }
+  if (path === '/prepaid/balance') {
+    const now = Date.now();
+    account = maybeAutoRefundExpiredCap(storage, accountKey, notify, now);
+    return json(balance(account, kv, now));
+  }
   if (path === '/prepaid/mpp-eligible') {
-    return account.cap && !account.cap.approvalTx ? error('prepaid_weekly_cap_pending', 403) : new Response(null, { status: 204 });
+    account = maybeAutoRefundExpiredCap(storage, accountKey, notify, Date.now());
+    if (account.cap && !account.cap.approvalTx) return error('prepaid_weekly_cap_pending', 403);
+    if (!input.retry && account.cap?.expiryOutcome) return error('prepaid_cap_already_refunded', 409);
+    return new Response(null, { status: 204 });
   }
   if (path === '/prepaid/cap') {
     return storage.transactionSync(() => {
@@ -827,6 +1170,8 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     return refund?.buyer_id === id ? json(refund) : error('refund_request_not_found', 404);
   }
   if (path === '/prepaid/refund') {
+    const now = Date.now();
+    account = maybeAutoRefundExpiredCap(storage, accountKey, notify, now);
     const { refundAddress, network = baseNetwork } = input;
     const bucket = funderKey(network, refundAddress);
     let event;
@@ -860,6 +1205,13 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
       else if (current.funderBalances) current.funderBalances = Object.fromEntries(otherRailBalances);
       current.balanceUnits = String(balanceUnits - units);
       current.latestRefunds = { ...current.latestRefunds, [bucket]: requestId };
+      if (current.cap?.expiresAt !== undefined && BigInt(current.balanceUnits) === 0n) {
+        kv.delete?.(capExpiryKey(id));
+        if (requestedAt >= current.cap.expiresAt && !current.cap.expiryOutcome) {
+          current.cap.expiryOutcome = 'refunded';
+          current.cap.expiryRefundIds = [...(current.cap.expiryRefundIds ?? []), requestId];
+        }
+      }
       kv.put(accountKey, current);
       event = { rail: 'prepaid_refund', scope: '/api/prepaid/refund', receipt: requestId, units, funders: [refundAddress],
         keyIdentifier: input.keyIdentifier, requestedAt: refund.requested_at,
@@ -892,6 +1244,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     if (deposit.pending) return error('deposit_not_finalized', 409);
     if (!deposit.logs.length) return error('no_matching_deposit', 400);
     let event;
+    let refundEvents = [];
     const response = storage.transactionSync(() => {
       const current = kv.get(accountKey);
       if (input.approvalHash && current.cap.approvalTx && current.cap.approvalTx !== input.hash) {
@@ -922,16 +1275,30 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
         current.legacyRefundReview = true;
       }
       addFunding(current.funderBalances, logs);
-      if (input.approvalHash) current.cap.approvalTx = input.hash;
+      if (input.approvalHash) {
+        current.cap.approvalTx = input.hash;
+        if (current.cap.expiresAt !== undefined) {
+          kv.put(capExpiryKey(id), {
+            buyerId: id, expiresAt: current.cap.expiresAt, decisionDeadline: capDecisionDeadline(current.cap),
+          });
+        }
+      }
+      let extraEvents = [];
+      const creditNow = Date.now();
+      if (!input.approvalHash && capClosedForCredit(current.cap, creditNow)) {
+        extraEvents = queueAllAccountRefunds(kv, current, { reason: 'auto_expiry_refund', now: creditNow }).events;
+      }
       const topUp = { tx_hash: input.hash, credited_usdc: usdc(units), log_indices: logs.map(({ index }) => index),
         ...(input.approvalHash && { weekly_cap_approval: { route: capTerms(current.cap).route, approved_at: new Date().toISOString() } }) };
       for (const key of keys) kv.put(key, id);
       kv.put(accountKey, current);
       kv.put(receiptKey, topUp);
       event = { rail: 'prepaid_top_up', scope: '/api/prepaid/top-up', transaction: input.hash, deposits: logs };
-      return json(input.approvalHash ? capTerms(current.cap) : { ...topUp, ...balance(current) });
+      refundEvents = extraEvents;
+      return json(input.approvalHash ? capTerms(current.cap) : { ...topUp, ...balance(current, kv) });
     });
     if (event) notify?.(event);
+    for (const refundEvent of refundEvents) notify?.(refundEvent);
     return response;
   }
   if (path !== '/prepaid/purchase') return error('not_found', 404);
@@ -947,6 +1314,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     if (!ready) return error('sample_funding_history_unavailable', 503, { 'Retry-After': '5' });
   }
   let event;
+  let autoRefundEvents = [];
   const response = storage.transactionSync(() => {
     const account = kv.get(accountKey);
     const purchased = kv.get(key);
@@ -970,15 +1338,25 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     const cap = account.cap;
     const now = Date.now();
     if (cap && !sample) {
+      if (capExpiryState(account, now)?.state === 'auto_refund_due') {
+        const queued = queueAllAccountRefunds(kv, account, { reason: 'auto_expiry_refund', now });
+        autoRefundEvents = queued.events;
+      }
       const windows = capWindows(cap, now);
-      const status = capStatus(cap, windows);
+      const status = capStatus(cap, windows, account, kv, now);
       const debit = Number(units);
       const refusal = !cap.approvalTx ? 'prepaid_weekly_cap_pending'
         : cap.expiresAt !== undefined && now >= cap.expiresAt ? 'prepaid_cap_expired'
         : cap.maxPriceUnits !== undefined && debit > cap.maxPriceUnits ? 'prepaid_call_price_exceeded'
         : debit > cap.weeklyUnits - windows.weeklySpent ? 'prepaid_weekly_cap_exceeded'
         : debit > cap.dailyUnits - windows.dailySpent ? 'prepaid_daily_cap_exceeded' : null;
-      if (refusal) return json({ error: refusal, quoted_usdc: usdc(units), weekly_cap: status }, 403);
+      if (refusal) {
+        return json({
+          error: refusal,
+          ...(Object.hasOwn(prepaidRecovery, refusal) && { next_step: prepaidRecovery[refusal] }),
+          quoted_usdc: usdc(units), weekly_cap: status,
+        }, 403);
+      }
       account.cap = { ...cap, ...windows, dailySpent: windows.dailySpent + debit, weeklySpent: windows.weeklySpent + debit };
     }
     const day = utcDayStart(now);
@@ -1017,6 +1395,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     };
     return json(result, 200, { 'Prepaid-Receipt': receipt });
   });
+  for (const autoEvent of autoRefundEvents) notify?.(autoEvent);
   if (event) {
     recordPurchase?.(id, event.funders, event.debitWallets, event.receipt);
     notify?.(event);
