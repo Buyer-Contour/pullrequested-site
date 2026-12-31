@@ -1017,9 +1017,11 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
   if (!account) return error(input.approvalHash ? 'invalid_prepaid_approval' : 'invalid_prepaid_key', 401);
   if (path === '/prepaid/weekly-cap/approval-mpp-quote') {
     if (!account.cap) return error('invalid_prepaid_approval', 401);
-    if (account.cap.approvalTx) return error('prepaid_already_approved', 409);
-    const now = Date.now();
-    if (account.cap.expiresAt !== undefined && now >= account.cap.expiresAt) return error('prepaid_cap_expired', 409);
+    if (!input.retry) {
+      if (account.cap.approvalTx) return error('prepaid_already_approved', 409);
+      const now = Date.now();
+      if (account.cap.expiresAt !== undefined && now >= account.cap.expiresAt) return error('prepaid_cap_expired', 409);
+    }
     return json({ units: Math.max(firstDepositUnits, account.cap.weeklyUnits) });
   }
   if (path === '/prepaid/weekly-cap/approval') {

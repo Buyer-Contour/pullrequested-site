@@ -288,10 +288,12 @@ export async function handleWeeklyCapMppApproval(request, env) {
   try {
     const approvalHash = await approvalTokenHash(request.headers.get('Authorization'));
     if (!approvalHash) return json({ error: 'invalid_prepaid_approval' }, 401);
-    const quoteResponse = await prepaidRequest(env, '/prepaid/weekly-cap/approval-mpp-quote', { approvalHash });
+    const authorization = request.headers.get('Payment-Authorization');
+    const quoteResponse = await prepaidRequest(env, '/prepaid/weekly-cap/approval-mpp-quote', {
+      approvalHash, retry: authorization !== null,
+    });
     if (!quoteResponse.ok) return quoteResponse;
     const { units } = await quoteResponse.json();
-    const authorization = request.headers.get('Payment-Authorization');
     if (authorization !== null) {
       return await prepaidRequest(env, '/prepaid/weekly-cap/approval-mpp', { approvalHash, units, authorization });
     }
