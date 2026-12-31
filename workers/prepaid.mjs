@@ -803,6 +803,10 @@ function debitFunding(balances, balanceUnits, units) {
   return untrackedUnits === 0n ? wallets : [];
 }
 
+function capClosedForCredit(cap, now) {
+  return Boolean(cap && (cap.expiryOutcome || (cap.expiresAt !== undefined && now >= capDecisionDeadline(cap))));
+}
+
 export function creditPrepaidMppTopUp(kv, keyHash, hash, network, challengeId, payment) {
   const id = kv.get('prepaid:key:' + keyHash);
   const accountKey = 'prepaid:account:' + id;
@@ -824,8 +828,9 @@ export function creditPrepaidMppTopUp(kv, keyHash, hash, network, challengeId, p
   saveFundingWallets(kv, account, network + ':' + hash, deposits);
   addFunding(account.funderBalances, [{ from: funderKey(network, payer), units }]);
   account.balanceUnits = String(BigInt(account.balanceUnits) + BigInt(units));
-  const extraEvents = account.cap?.expiryOutcome
-    ? queueAllAccountRefunds(kv, account, { reason: 'auto_expiry_refund', now: Date.now() }).events : [];
+  const creditNow = Date.now();
+  const extraEvents = capClosedForCredit(account.cap, creditNow)
+    ? queueAllAccountRefunds(kv, account, { reason: 'auto_expiry_refund', now: creditNow }).events : [];
   const topUp = { tx_hash: hash, credited_usdc: usdc(units), network, currency_paid: 'OUSD', funding_wallet: payer };
   kv.put(accountKey, account);
   kv.put(receiptKey, topUp);
@@ -874,8 +879,9 @@ export function creditWeeklyCapMppApproval(kv, approvalHash, hash, network, chal
       kv.put(capExpiryKey(id), { buyerId: id, expiresAt: account.cap.expiresAt, decisionDeadline: capDecisionDeadline(account.cap) });
     }
   }
-  const extraEvents = account.cap.expiryOutcome
-    ? queueAllAccountRefunds(kv, account, { reason: 'auto_expiry_refund', now: Date.now() }).events : [];
+  const creditNow = Date.now();
+  const extraEvents = capClosedForCredit(account.cap, creditNow)
+    ? queueAllAccountRefunds(kv, account, { reason: 'auto_expiry_refund', now: creditNow }).events : [];
   const topUp = {
     tx_hash: hash, credited_usdc: usdc(units), network, currency_paid: 'OUSD', funding_wallet: payer,
     ...(firstApproval && { weekly_cap_approval: { route: capTerms(account.cap).route, approved_at: new Date().toISOString() } }),
@@ -1278,8 +1284,9 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
         }
       }
       let extraEvents = [];
-      if (!input.approvalHash && current.cap?.expiryOutcome) {
-        extraEvents = queueAllAccountRefunds(kv, current, { reason: 'auto_expiry_refund', now: Date.now() }).events;
+      const creditNow = Date.now();
+      if (!input.approvalHash && capClosedForCredit(current.cap, creditNow)) {
+        extraEvents = queueAllAccountRefunds(kv, current, { reason: 'auto_expiry_refund', now: creditNow }).events;
       }
       const topUp = { tx_hash: input.hash, credited_usdc: usdc(units), log_indices: logs.map(({ index }) => index),
         ...(input.approvalHash && { weekly_cap_approval: { route: capTerms(current.cap).route, approved_at: new Date().toISOString() } }) };
