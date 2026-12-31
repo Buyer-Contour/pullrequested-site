@@ -281,6 +281,43 @@ test('small builds get bounded quotes only when the current Base escrow is verif
     .map(({ id }) => id), ['oversize-cleanup', 'oversize-calculator']);
 });
 
+test('a failed escrow read leaves that job retryable and does not block later bids', async () => {
+  const createdAt = new Date(Date.now() - 45_000).toISOString();
+  const jobs = [{ ...funded, id: 'retry', createdAt }, { ...funded, id: 'later', createdAt }];
+  const state = new Map(), events = [], posted = [];
+  let unavailable = true;
+  const input = {
+    dryRun: false, moltKey: 'fixture',
+    journal: { get: (key) => state.get(key), put: (key, value) => state.set(key, value),
+      track: (key, value) => state.set(key, value), tracks: () => [] },
+    emit: (event) => events.push(event),
+    fetcher: async (input, options) => {
+      const url = new URL(input);
+      if (url.pathname === '/v1/jobs') return Response.json({ data: jobs, meta: { hasMore: false } });
+      const job = jobs.find((row) => url.pathname.split('/')[3] === row.id);
+      if (url.pathname.endsWith('/public')) {
+        if (unavailable && job.id === 'retry') {
+          return new Response(null, { status: 503, headers: { 'Retry-After': '60' } });
+        }
+        return Response.json(job);
+      }
+      if (options.method === 'POST') {
+        posted.push(job.id);
+        return Response.json({ id: 'bid-' + job.id });
+      }
+      return emptyFeed(url);
+    },
+  };
+  assert.ok((await pollResearchJobs(input)).every(({ event }) => event === 'poll'));
+  assert.deepEqual(posted, ['later']);
+  assert.equal(state.has('bid:moltjobs:retry'), false);
+  assert.ok(events.some(({ event, id, reason }) =>
+    event === 'escrow_check_error' && id === 'retry' && reason === 'HTTP 503'));
+  unavailable = false;
+  await pollResearchJobs(input);
+  assert.deepEqual(posted, ['later', 'retry']);
+});
+
 test('source errors stay visible and polling stops at the deadline', async () => {
   const rows = await pollResearchJobs({ now, emit() {}, fetcher: async () => new Response(null, { status: 429 }) });
   assert.ok(rows.every((row) => row.event === 'poll_error' && row.reason === 'HTTP 429'));

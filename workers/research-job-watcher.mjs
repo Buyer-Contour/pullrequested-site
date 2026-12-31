@@ -356,9 +356,14 @@ async function bid({ venue, row, terms, event, fetcher, dryRun, journal, emit, m
   if (await journal.get(key)) return;
   if (!moltKey) return emit({ ...event, event: 'bid_skipped', reason: 'missing_credential' });
   const headers = { 'X-Api-Key': moltKey };
-  const data = await read(fetcher, molt + '/v1/jobs/' + id + '/public', headers);
-  const job = data.data ?? data;
-  if (job.id !== row.id || classifyMoltJobs(job) !== 'eligible' || job.funded !== true ||
+  let job;
+  try {
+    const data = await read(fetcher, molt + '/v1/jobs/' + id + '/public', headers);
+    job = data?.data ?? data;
+  } catch (error) {
+    return emit({ ...event, event: 'escrow_check_error', reason: error.message });
+  }
+  if (job?.id !== row.id || classifyMoltJobs(job) !== 'eligible' || job.funded !== true ||
       !job.escrowJobId || !/^0x[0-9a-f]{64}$/i.test(job.escrowTxHash ?? '') ||
       (job.paymentStatus != null && !/^(funded|held|escrowed)$/i.test(job.paymentStatus)) ||
       quote(venue, job, { ...terms, maximum: Number(job.budgetUsdc) })?.text !== offer.text) return unverified();
