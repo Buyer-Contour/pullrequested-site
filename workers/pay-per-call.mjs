@@ -318,9 +318,9 @@ export async function handlePrepaidMppTopUp(request, env) {
     const amounts = new URL(request.url).searchParams.getAll('amount');
     const units = amounts.length <= 1 && depositAmountUnits(amounts[0] ?? prepaidMppTopUpOffer.default_amount);
     if (!units) return json({ error: 'invalid_deposit_amount', next_step: prepaidRecovery.invalid_deposit_amount }, 400);
-    const eligible = await prepaidRequest(env, '/prepaid/mpp-eligible', { keyHash });
-    if (!eligible.ok) return eligible;
     const authorization = request.headers.get('Payment-Authorization');
+    const eligible = await prepaidRequest(env, '/prepaid/mpp-eligible', { keyHash, retry: authorization !== null });
+    if (!eligible.ok) return eligible;
     if (authorization !== null) {
       return await prepaidRequest(env, '/prepaid/mpp-top-up', { keyHash, units, authorization });
     }

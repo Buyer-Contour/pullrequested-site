@@ -1112,7 +1112,9 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     return json(balance(account, kv, now));
   }
   if (path === '/prepaid/mpp-eligible') {
-    return account.cap && !account.cap.approvalTx ? error('prepaid_weekly_cap_pending', 403) : new Response(null, { status: 204 });
+    if (account.cap && !account.cap.approvalTx) return error('prepaid_weekly_cap_pending', 403);
+    if (!input.retry && account.cap?.expiryOutcome) return error('prepaid_cap_already_refunded', 409);
+    return new Response(null, { status: 204 });
   }
   if (path === '/prepaid/cap') {
     return storage.transactionSync(() => {
@@ -1214,6 +1216,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     if (!input.approvalHash && account.cap && !account.cap.approvalTx) return error('prepaid_weekly_cap_pending', 403);
     const receiptKey = topUpPrefix + id + ':' + input.hash;
     const prior = kv.get(receiptKey);
+    if (!input.approvalHash && !prior && account.cap?.expiryOutcome) return error('prepaid_cap_already_refunded', 409);
     const fundersKey = topUpFundersKey(id, input.hash);
     if (prior && kv.get(fundersKey)) return json(input.approvalHash ? capTerms(account.cap) : { ...prior, ...balance(account) });
     const claimAt = Math.floor(Date.now() / 1000);
