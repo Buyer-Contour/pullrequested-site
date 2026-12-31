@@ -4053,6 +4053,104 @@ test('refund requests reserve only unused USDC, are private to the buyer, and al
   assert.deepEqual(info.mock.calls.map(({ arguments: args }) => args), [
     ['Refund alert accepted by AgentMail', { request_id: queued.request_id, message_id: messageId }],
   ]);
+  const reminder = await request('/api/internal/prepaid/refunds/check-alerts', {
+    method: 'POST', headers: { Authorization: 'Bearer test-export-token' },
+    body: JSON.stringify({
+      request_id: queued.request_id, now: new Date(Date.parse(queued.requested_at) + 24 * 3_600_000).toISOString(),
+    }),
+  });
+  assert.deepEqual(await reminder.json(), { reminders: 1, overdue: 0, failed: 0 });
+  const reminderMail = JSON.parse(alert.mock.calls[1].arguments[1].body);
+  assert.equal(JSON.parse(reminderMail.text.split('```')[1].slice(5)).key_identifier, 'pp_…' + key.slice(-4));
+  assert.ok(!reminderMail.text.includes(key));
+  assert.deepEqual(await (await request(statusUrl, { headers })).json(), queued);
+});
+
+test('hourly prepaid refund alerts respect deadline boundaries, retry failures, and deduplicate concurrent runs', async (t) => {
+  const { env, dbs, request } = fixture();
+  env.AGENTMAIL_API_KEY = 'test-only AgentMail key';
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  const path = '/api/internal/prepaid/refunds/check-alerts';
+  const requested = Date.UTC(2026, 11, 31, 10);
+  const iso = (hours, ms = 0) => new Date(requested + hours * 3_600_000 + ms).toISOString();
+  const admin = { Authorization: 'Bearer test-export-token' };
+  const run = (body, headers = admin) => request(path, { method: 'POST', headers, body: JSON.stringify(body) });
+  assert.equal((await run({}, {})).status, 401);
+  assert.equal((await request(path, { headers: admin })).status, 405);
+  assert.equal((await run({ now: iso(24) })).status, 400);
+  const id = '91a8ef06-f768-413c-a21b-92887ea8044b';
+  const refundedId = '11111111-1111-1111-1111-111111111111';
+  const key = 'prepaid:refund:' + id;
+  assert.equal((await run({ request_id: id, now: iso(24) })).status, 404);
+  const db = dbs.get('company-payment-ledger');
+  const queued = { request_id: id, status: 'queued', buyer_id: '1234567890', network: 'eip155:4217', currency: 'OUSD',
+    refund_address: from, amount_usdc: '0.005001', amount_ousd: '0.005001', requested_at: iso(0) };
+  db.kv.put(key, queued);
+  db.kv.put('prepaid:refund:' + refundedId, { ...queued, request_id: refundedId, status: 'refunded' });
+  for (let i = 0; i < 100; i++) db.kv.put('prepaid:refund:0' + i, { status: 'refunded' });
+  const check = async (now, request_id = id) => {
+    const response = await run({ request_id, now });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const empty = { reminders: 0, overdue: 0, failed: 0 };
+  const reminder = { ...empty, reminders: 1 };
+  const mails = [];
+  let fail = true;
+  let release;
+  let entered;
+  const pending = new Promise((resolve) => { entered = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  t.mock.method(console, 'info', () => {});
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url !== alertUrl) return new Response(null, { status: 503 });
+    mails.push(JSON.parse(init.body));
+    if (fail) return new Response(null, { status: 503 });
+    entered();
+    await gate;
+    return Response.json({ message_id: '<follow-up@example.test>' });
+  });
+  assert.deepEqual(await check(iso(24, -1)), empty);
+  assert.deepEqual(await check(iso(49), refundedId), empty);
+  assert.deepEqual(await check(iso(24)), { ...empty, failed: 1 });
+  assert.equal(db.kv.get('prepaid:refund-alert:' + id), undefined);
+  assert.match(mails[0].subject, /24h reminder/);
+  assert.equal(JSON.parse(mails[0].text.split('```')[1].slice(5)).hours_remaining, 24);
+
+  fail = false;
+  const first = check(iso(48));
+  await pending;
+  const second = check(iso(48));
+  await new Promise(setImmediate);
+  assert.equal(mails.length, 2);
+  release();
+  assert.deepEqual(await Promise.all([first, second]), [reminder, empty]);
+  const { amount, currency, network, request_id, key_identifier, requested_at, due_by, status,
+    funding_wallet, alert_type, hours_remaining } = JSON.parse(mails[1].text.split('```')[1].slice(5));
+  assert.deepEqual({ amount, currency, network, request_id, key_identifier, requested_at, due_by, status,
+    funding_wallet, alert_type, hours_remaining }, {
+    amount: '0.005001', currency: 'OUSD', network: queued.network,
+    request_id: id, key_identifier: 'buyer:12345678', requested_at: iso(0), due_by: iso(48), status: 'queued',
+    funding_wallet: from, alert_type: 'reminder', hours_remaining: 0,
+  });
+  assert.equal(mails[1].to, 'dane@phantompipe.com');
+  assert.ok(db.kv.get('prepaid:refund-alert:' + id).reminded_at);
+
+  t.mock.method(Date, 'now', () => Date.parse(iso(48, 1)));
+  const getByName = env.PAY_PER_CALL_STATE.getByName;
+  t.mock.method(env.PAY_PER_CALL_STATE, 'getByName', (name) => name === 'route-health-probe'
+    ? { fetch: async () => Response.json({
+      bare: { http_status: 402, mpp: true, x402: true }, example: { status: 'ok', http_status: 402 },
+    }) }
+    : getByName(name));
+  await site.scheduled({}, env);
+  assert.equal(mails.length, 3);
+  assert.match(mails[2].subject, /OVERDUE: 0\.005001 OUSD/);
+  assert.equal(JSON.parse(mails[2].text.split('```')[1].slice(5)).alert_type, 'overdue');
+  assert.ok(db.kv.get('prepaid:refund-alert:' + id).overdue_alerted_at);
+  assert.deepEqual(await check(iso(49)), empty);
+  assert.equal(mails.length, 3);
 });
 
 test('operators can finalize a prepaid refund only with a verified, unused payout', async (t) => {

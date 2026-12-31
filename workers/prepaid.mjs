@@ -5,6 +5,7 @@ import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { baseNetwork, basePayTo, baseRpcTransport, baseUsdc, usdUnits } from './pay-per-call-x402.mjs';
 import { companiesPath, companiesPrice } from './uk-company-query.mjs';
 import { minimumOperatorCap, operatorQuote, operatorQuoteLine } from './operator-quotes.mjs';
+import { sendPaymentAlert } from './payment-alerts.mjs';
 
 export const capPath = '/cap/';
 export const capExpiryDecisionWindowHours = 24;
@@ -73,6 +74,9 @@ const claimGrace = 60 * 60;
 export const payPerCallLedgerName = 'company-payment-ledger';
 export const prepaidRefundPrefix = 'prepaid:refund:';
 export const finalizeRefundPath = '/api/internal/prepaid/refunds/finalize';
+export const refundAlertsPath = '/api/internal/prepaid/refunds/check-alerts';
+const refundAlertKey = (id) => 'prepaid:refund-alert:' + id;
+const hourMs = 3_600_000;
 export const prepaidMppTopUpPath = '/api/prepaid/top-up/mpp';
 export const prepaidMppNetwork = 'eip155:4217';
 export const prepaidMppTestNetwork = 'eip155:42431';
@@ -207,6 +211,12 @@ export async function sweepExpiredPrepaidCaps(env) {
   if (!env.PAY_PER_CALL_STATE) return null;
   const response = await prepaidRequest(env, sweepExpiredCapsPath, {});
   return response.ok ? response.json() : null;
+}
+
+export async function runPrepaidRefundAlerts(env) {
+  if (!env.PAY_PER_CALL_STATE || !env.AGENTMAIL_API_KEY) return;
+  const response = await prepaidRequest(env, refundAlertsPath, {});
+  if (!response.ok || (await response.json()).failed) throw new Error('Prepaid refund alert check failed');
 }
 
 async function smallJson(request) {
@@ -525,6 +535,68 @@ export async function finalizePrepaidRefund(request, storage, env) {
   });
 }
 
+export async function checkPrepaidRefundAlerts(request, storage, env) {
+  const input = await smallJson(request);
+  const id = input?.request_id;
+  const now = input?.now === undefined ? Date.now() :
+    typeof input.now === 'string' ? Date.parse(input.now) : NaN;
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      (id !== undefined && (typeof id !== 'string' || !refundIdPattern.test(id))) ||
+      !Number.isFinite(now) || (input.now !== undefined && !id)) {
+    return error('invalid_refund_alert_check', 400);
+  }
+  const { kv } = storage;
+  if (id && !kv.get(prepaidRefundPrefix + id)) return error('refund_request_not_found', 404);
+  const counts = { reminders: 0, overdue: 0, failed: 0 };
+  if (!env.AGENTMAIL_API_KEY) return error('refund_alerts_unavailable', 503);
+  async function check(key) {
+    const refund = kv.get(key);
+    if (refund?.status !== 'queued') return;
+    const requested = Date.parse(refund.requested_at);
+    if (!Number.isFinite(requested) || now < requested + 24 * hourMs) return;
+    const due = requested + cappedCreditRefund.arrives_within_hours * hourMs;
+    const overdue = now > due;
+    const marker = overdue ? 'overdue_alerted_at' : 'reminded_at';
+    const metadataKey = refundAlertKey(refund.request_id);
+    const metadata = kv.get(metadataKey);
+    if (metadata?.[marker]) return;
+    try {
+      const sent = await sendPaymentAlert(env, {
+        rail: 'prepaid_refund', scope: '/api/prepaid/refund', receipt: refund.request_id,
+        funders: [refund.refund_address], units: usdUnits(refund.amount_ousd ?? refund.amount_usdc),
+        manualReview: refund.manual_review_required, network: refund.network, currency: refund.currency,
+        keyIdentifier: metadata?.keyIdentifier ?? 'buyer:' + refund.buyer_id.slice(0, 8),
+        requestedAt: refund.requested_at, dueBy: new Date(due).toISOString(),
+        refundAlert: overdue ? 'overdue' : 'reminder', hoursRemaining: Math.max(0, (due - now) / hourMs),
+      });
+      if (!sent) {
+        counts.failed++;
+        return;
+      }
+    } catch {
+      console.warn('Refund alert delivery failed', { request_id: refund.request_id });
+      counts.failed++;
+      return;
+    }
+    storage.transactionSync(() => {
+      kv.put(metadataKey, { ...kv.get(metadataKey), [marker]: new Date().toISOString() });
+    });
+    counts[overdue ? 'overdue' : 'reminders']++;
+  }
+  if (id) await check(prepaidRefundPrefix + id);
+  else {
+    let startAfter;
+    for (;;) {
+      const keys = [...kv.list({ prefix: prepaidRefundPrefix, ...(startAfter && { startAfter }), limit: 100 })]
+        .map(([key]) => key);
+      for (const key of keys) await check(key);
+      if (keys.length < 100) break;
+      startAfter = keys.at(-1);
+    }
+  }
+  return json(counts);
+}
+
 function utcDayStart(now) {
   const day = new Date(now);
   day.setUTCHours(0, 0, 0, 0);
@@ -664,11 +736,13 @@ function queueAllAccountRefunds(kv, account, { reason, now = Date.now() }) {
       ...(item.manualReview && { manual_review_required: true }),
     };
     kv.put(prepaidRefundPrefix + requestId, refund);
+    const keyIdentifier = 'cap:' + account.id.slice(0, 8);
+    kv.put(refundAlertKey(requestId), { keyIdentifier });
     account.latestRefunds = { ...account.latestRefunds, [item.bucket]: requestId };
     refunds.push(refund);
     events.push({
       rail: 'prepaid_refund', scope, receipt: requestId, units: item.units, funders: [item.refundAddress],
-      keyIdentifier: 'cap:' + account.id.slice(0, 8), requestedAt: requestedAtIso, dueBy,
+      keyIdentifier, requestedAt: requestedAtIso, dueBy,
       manualReview: item.manualReview, ...(item.network !== baseNetwork && { network: item.network, currency: 'OUSD' }),
     });
   }
@@ -1201,6 +1275,9 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
         ...(manualReview && { manual_review_required: true }),
       };
       kv.put(prepaidRefundPrefix + requestId, refund);
+      if (/^pp_…[a-f0-9]{4}$/.test(input.keyIdentifier ?? '')) {
+        kv.put(refundAlertKey(requestId), { keyIdentifier: input.keyIdentifier });
+      }
       if (!manualReview) current.funderBalances[bucket] = '0';
       else if (current.funderBalances) current.funderBalances = Object.fromEntries(otherRailBalances);
       current.balanceUnits = String(balanceUnits - units);
