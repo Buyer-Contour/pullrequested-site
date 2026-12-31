@@ -1112,6 +1112,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     return json(balance(account, kv, now));
   }
   if (path === '/prepaid/mpp-eligible') {
+    account = maybeAutoRefundExpiredCap(storage, accountKey, notify, Date.now());
     if (account.cap && !account.cap.approvalTx) return error('prepaid_weekly_cap_pending', 403);
     if (!input.retry && account.cap?.expiryOutcome) return error('prepaid_cap_already_refunded', 409);
     return new Response(null, { status: 204 });
@@ -1210,6 +1211,7 @@ export async function handlePrepaidLedger(storage, path, input, verifyDeposit, n
     return response;
   }
   if (path === '/prepaid/top-up') {
+    if (!input.approvalHash) account = maybeAutoRefundExpiredCap(storage, accountKey, notify, Date.now());
     if (input.approvalHash && account.cap.approvalTx && account.cap.approvalTx !== input.hash) {
       return error('prepaid_already_approved', 409);
     }
