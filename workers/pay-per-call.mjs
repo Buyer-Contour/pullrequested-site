@@ -10,7 +10,7 @@ import { paidNext, paidRouteId } from './next-routes.mjs';
 import { expireOutsidePayers, listOutsidePayers, outsidePaidCallTotal, outsidePaidCallTotalPath, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { approvalTokenHash, cappedCreditRefund, creditPrepaidMppTopUp, creditWeeklyCapMppApproval, depositAmountUnits, finalizePrepaidRefund, finalizeRefundPath, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, verifyBaseDeposit, weeklyCapMppApprovalPath, weeklyCapOffer } from './prepaid.mjs';
+import { approvalTokenHash, cappedCreditRefund, checkPrepaidRefundAlerts, creditPrepaidMppTopUp, creditWeeklyCapMppApproval, depositAmountUnits, finalizePrepaidRefund, finalizeRefundPath, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, refundAlertsPath, verifyBaseDeposit, weeklyCapMppApprovalPath, weeklyCapOffer } from './prepaid.mjs';
 import { operatorQuote } from './operator-quotes.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
@@ -68,11 +68,11 @@ export async function readLedgerExport(request, env) {
   }
 }
 
-export async function finalizeRefund(request, env) {
+export async function prepaidRefundOperatorAction(request, env) {
   const denied = ledgerTokenError(request, env);
   if (denied) return denied;
   if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, { Allow: 'POST' });
-  const forwarded = new Request('https://results.internal' + finalizeRefundPath, request);
+  const forwarded = new Request('https://results.internal' + new URL(request.url).pathname, request);
   forwarded.headers.delete('Authorization');
   try {
     return await env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName).fetch(forwarded);
@@ -765,6 +765,7 @@ export class PayPerCallLedger {
     this.storage = ctx.storage;
     this.env = env;
     this.paymentQueue = Promise.resolve();
+    this.refundAlertQueue = Promise.resolve();
   }
 
   baseRail() {
@@ -844,6 +845,11 @@ export class PayPerCallLedger {
     }
     if (path === ledgerExportPath) return exportLedgerPage(request, this.storage, this.env);
     if (path === finalizeRefundPath && request.method === 'POST') return finalizePrepaidRefund(request, this.storage, this.env);
+    if (path === refundAlertsPath && request.method === 'POST') {
+      const next = this.refundAlertQueue.then(() => checkPrepaidRefundAlerts(request, this.storage, this.env));
+      this.refundAlertQueue = next.catch(() => {});
+      return next;
+    }
     if (path === followOnStatsPath) return listFollowOns(request, this.storage);
     if (path === outsidePayerStatsPath) return listOutsidePayers(request, this.storage, this.env);
     if (path === outsidePaidCallTotalPath) return json(outsidePaidCallTotal(this.storage, this.env));
