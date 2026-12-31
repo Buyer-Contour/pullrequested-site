@@ -126,7 +126,7 @@ test('funded jobs serves all tools with dated comparisons and preserves unknowns
 });
 
 test('both new MCPs publish the actual two-rail challenge and exclude non-outside challenge traffic', async (t) => {
-  const { request, post, call } = harness({
+  const { request, post, call, stores } = harness({
     MPP_NETWORK: 'tempo', MPP_PAY_TO: '0x0000000000000000000000000000000000000001',
     MPP_SECRET_KEY: 'test-only secret with more than 32 bytes', BASE_SETTLER_PRIVATE_KEY: 'test-only',
     PAYMENTS_STATE: { getByName: () => ({}) },
@@ -177,16 +177,28 @@ test('both new MCPs publish the actual two-rail challenge and exclude non-outsid
     assert.match(retry_hint, /^Retry as a single \(unbatched\) tools\/call with one HTTP header:/);
     assert.equal(JSON.parse(result.content[0].text).retry_hint, retry_hint);
     assert.match(payment_retry.instruction, /^Retry as a single \(unbatched\) tools\/call/);
+    const credential = 'test-batch-signature-do-not-record';
     const blocked = await post(slug, batch, {
-      ...outside, 'Payment-Signature': 'not-a-proof', 'MCP-Protocol-Version': '2025-03-26',
+      ...outside, 'Payment-Signature': credential, 'MCP-Protocol-Version': '2025-03-26',
     });
-    assert.match((await blocked.json())[0].result.structuredContent.error, /single tool call/);
+    const body = await blocked.json();
+    assert.match(body[0].result.structuredContent.error, /single tool call/);
+    assert.ok(!JSON.stringify(body).includes(credential));
+    const legacy = 'test-legacy-payment-do-not-record';
+    const rejected = await call(slug, name, args, { ...outside, 'X-Payment': legacy });
+    assert.equal(rejected.isError, true);
+    assert.ok(!JSON.stringify(rejected).includes(legacy));
     const stats = await (await request('/api/internal/' + slug + '-mcp-stats', { headers: auth })).json();
     assert.equal(stats.paid_tool_challenges, 1);
+    assert.equal(stats.paid_tool_bare_challenges, 1);
+    assert.equal(stats.paid_tool_rejected_attempts, 2);
     assert.equal(stats.distinct_outside_paid_tool_challengers, 1);
     assert.equal(stats.paid_tool_payments, 0);
     assert.equal(stats.distinct_outside_paid_tool_payers, 0);
     assert.deepEqual(stats.excluded, { internal: 2, crawler: 1, missing_ip: 0 });
+    const stored = JSON.stringify([...stores.get(slug)]);
+    assert.ok(!stored.includes(credential));
+    assert.ok(!stored.includes(legacy));
   }
   assert.equal((await call(usdc, 'live_wallet_check', {})).isError, true);
   assert.equal((await call(usdc, 'live_wallet_check', { address: 'invalid' })).data.status, 400);

@@ -137,7 +137,7 @@ test('the standard MCP client discovers four read-only tools and calls the audit
 });
 
 test('audit live funded jobs returns an attributable two-rail challenge; repeated calls count one caller', async () => {
-  const { request } = harness({
+  const { request, data: storage } = harness({
     MPP_NETWORK: 'tempo', MPP_PAY_TO: '0x0000000000000000000000000000000000000001',
     MPP_SECRET_KEY: 'test-only secret with more than 32 bytes', BASE_SETTLER_PRIVATE_KEY: 'test-only',
     PAYMENTS_STATE: { getByName: () => ({}) },
@@ -161,11 +161,21 @@ test('audit live funded jobs returns an attributable two-rail challenge; repeate
     assert.doesNotMatch(data.retry_hint, /stripe/i);
     assert.equal(data.markets, undefined);
   }
+  const credential = 'test-mpp-credential-do-not-record';
+  for (const headers of [outside, { ...outside, 'X-Phantompipe-Internal': '1' }, { ...outside, 'User-Agent': 'Googlebot' }]) {
+    const result = await call(request, 'live_funded_jobs', {}, { headers: { ...headers, Authorization: 'Payment ' + credential } });
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.status, 400);
+    assert.ok(!JSON.stringify(result).includes(credential));
+  }
   const stats = await (await request(statsEndpoint, { headers: auth })).json();
   assert.equal(stats.paid_tool_challenges, 2);
+  assert.equal(stats.paid_tool_bare_challenges, 2);
+  assert.equal(stats.paid_tool_rejected_attempts, 1);
   assert.equal(stats.distinct_outside_paid_tool_challengers, 1);
   assert.equal(stats.distinct_outside_tool_callers, 0);
   assert.equal(stats.paid_tool_payments, 0);
+  assert.ok(!JSON.stringify([...storage]).includes(credential));
 });
 
 test('audit summary and methodology keep reported funding, verified escrow and settlement separate', async () => {
