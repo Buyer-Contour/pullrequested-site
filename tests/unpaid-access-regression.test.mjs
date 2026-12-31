@@ -142,11 +142,11 @@ test('every listed paid Worker route returns a challenge or method refusal witho
     await assertChallenge(await request(path + '?' + new URLSearchParams(query), env), 'GET ' + path + ' with inputs');
     await assertChallenge(await request(path, env, jsonPost(query)), 'POST ' + path + ' with inputs');
   }
-  for (const id of ['funded-jobs', 'chain-tip', 'treasury-curve', 'bitcoin-optech', 'list-audit']) {
+  for (const id of ['funded-jobs', 'chain-tip', 'treasury-curve', 'bitcoin-optech', 'venue-audit', 'list-audit']) {
     const path = '/api/mpp/' + id;
     assert.equal((await request(path + '?limit=1', env)).status, 400, path);
   }
-  for (const id of ['chain-tip', 'treasury-curve', 'bitcoin-optech']) {
+  for (const id of ['chain-tip', 'treasury-curve', 'bitcoin-optech', 'venue-audit']) {
     const response = await request('/api/mpp/' + id, env, {
       method: 'OPTIONS', headers: { Origin: 'https://consumer.example', 'Access-Control-Request-Method': 'GET' },
     });

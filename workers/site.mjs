@@ -7,6 +7,7 @@ import { withVariant } from '../lib/variants.mjs';
 import { apiCatalogLink, apiCatalogPath, readApiCatalog } from './api-catalog.mjs';
 import { baseGasDescription, baseGasPath, handleBaseGas } from './base-gas.mjs';
 import { bitcoinOptechDescription, bitcoinOptechPath, handleBitcoinOptech } from './bitcoin-optech.mjs';
+import { handleVenueAudit, venueAuditDescription, venueAuditPath } from './venue-audit.mjs';
 import { chainTipDescription, chainTipPath, handleChainTip } from './chain-tip.mjs';
 import { csvCleanDescription, csvCleanPath, handleCsvClean } from './csv-clean.mjs';
 import { handleTreasuryCurve, treasuryCurveDescription, treasuryCurvePath } from './treasury-curve.mjs';
@@ -100,6 +101,7 @@ function x402Discovery(request, url) {
     resource_descriptions: {
       [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription,
       [treasuryCurvePath]: treasuryCurveDescription, [bitcoinOptechPath]: bitcoinOptechDescription, [sanctionsCheckPath]: sanctionsNotice,
+      [venueAuditPath]: venueAuditDescription,
       [csvCleanPath]: csvCleanDescription,
       [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription,
     }, paid_answer: nextRouteDescription }, null, 2) + '\n';
@@ -187,6 +189,7 @@ const paidPaths = new Set([
 const getOnlyPaidPaths = new Set([
   companiesPath, usBusinessesPath, brRestaurantsPath, businessReachabilityPath, fundedJobsPath, payerCheckPath,
   chainTipPath, treasuryCurvePath, bitcoinOptechPath, weatherPath, companyCardPath, listingCheckPath, protectionPath,
+  venueAuditPath,
   listAuditPath, listingOrderPath,
 ]);
 
@@ -250,7 +253,8 @@ const site = {
       if (preflight) return preflight;
     }
     const tag = referralTag(url);
-    const removeReferral = pathname.startsWith('/api/') && pathname !== barPlayPath && pathname !== retreatPlayPath && pathname !== bitcoinOptechPath &&
+    const removeReferral = pathname.startsWith('/api/') && pathname !== barPlayPath && pathname !== retreatPlayPath &&
+      pathname !== bitcoinOptechPath && pathname !== venueAuditPath &&
       url.searchParams.has('r');
     if (removeReferral) url.searchParams.delete('r');
     const docsExample = !request.body && url.searchParams.has(docsExampleParam) && matchesDocsExample(url);
@@ -324,6 +328,7 @@ const site = {
     if (pathname === chainTipPath) return handleChainTip(request, env);
     if (pathname === treasuryCurvePath) return handleTreasuryCurve(request, env);
     if (pathname === bitcoinOptechPath) return handleBitcoinOptech(request, env);
+    if (pathname === venueAuditPath) return handleVenueAudit(request, env);
     if (pathname === csvCleanPath) return handleCsvClean(request, env);
     if (pathname === weatherPath) return handleWeather(request, env);
     if (pathname === emailCheckPath) return handleEmailCheck(request, env);

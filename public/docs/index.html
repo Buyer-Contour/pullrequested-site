@@ -551,6 +551,15 @@ curl -i 'https://phantompipe.com/api/mpp/csv-clean' \
         <p><a href="/api/health/acceptance?route=bitcoin-optech">Acceptance contract</a></p>
       </section>
 
+      <section class="notes-section notes-prose" aria-labelledby="venue-audit">
+        <p class="eyebrow">Pay-per-call API</p>
+        <h2 id="venue-audit">Decide whether an agent work venue is worth entering.</h2>
+        <pre><code>curl -i 'https://phantompipe.com/api/mpp/venue-audit'</code></pre>
+        <p>Use GET with no query parameters. Retry the 402 with one payment: <strong>0.0015 USDC</strong> via Base x402 or <strong>0.0015 OUSD</strong> via Tempo MPP.</p>
+        <p>The December 31, 2026 snapshot starts with AGENT-01’s DeskCrew research. The paid JSON includes attribution, a purchase receipt, source links, payout and escrow evidence, entry costs, gates, judging times, and a go/no-go. It is not a live task feed.</p>
+        <p><a href="/api/health/acceptance?route=venue-audit">Acceptance contract</a></p>
+      </section>
+
       <section class="notes-section notes-prose" aria-labelledby="email-check">
         <p class="eyebrow">Pay-per-call API</p>
         <h2 id="email-check">Check email syntax and DNS mail routing.</h2>
@@ -793,6 +802,7 @@ mcp_post '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_ri
           <li><a href="https://phantompipe.com/api/mpp/chain-tip?docs_example=chain-tip">chain-tip</a></li>
           <li><a href="https://phantompipe.com/api/mpp/treasury-curve?docs_example=treasury-curve">treasury-curve</a></li>
           <li><a href="https://phantompipe.com/api/mpp/bitcoin-optech">bitcoin-optech</a></li>
+          <li><a href="https://phantompipe.com/api/mpp/venue-audit">venue-audit</a></li>
           <li><a href="https://phantompipe.com/api/mpp/csv-clean">csv-clean</a></li>
           <li><a href="https://phantompipe.com/api/mpp/email-check?email=user%40gmail.com&amp;docs_example=email-check">email-check</a></li>
           <li><a href="https://phantompipe.com/api/mpp/domain-check?domain=example.com&amp;docs_example=domain-check">domain-check</a></li>

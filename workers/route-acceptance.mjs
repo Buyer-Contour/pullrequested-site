@@ -7,6 +7,7 @@ import { bitcoinOptechDiscovery, bitcoinOptechLimit, bitcoinOptechNewsletterUrl,
   bitcoinOptechPrice, bitcoinOptechPublisher, bitcoinOptechSource } from './bitcoin-optech.mjs';
 import { csvCleanDiscovery } from './csv-clean.mjs';
 import { fundedJobsDiscovery, fundedJobsPrice } from './funded-jobs.mjs';
+import { venueAuditDiscovery, venueAuditPrice } from './venue-audit.mjs';
 import { fundedJobVenues } from './funded-jobs-sources.mjs';
 import { protectionPrice } from './listing-protection.mjs';
 import { classifyPayer, payerConfidences } from './payer-classifications.mjs';
@@ -184,6 +185,17 @@ const paid = {
     ({ newsletters }) => newsletters.every(({ date, url }, index) => url.endsWith('/' + date.replaceAll('-', '/') + '/') &&
       (index === 0 || newsletters[index - 1].date > date)));
   },
+  'venue-audit': () => {
+    const schema = venueAuditDiscovery.outputSchema;
+    const rows = list(object({
+      ...Object.fromEntries(schema.properties.venues.items.required.map((key) => [key, field({}, () => true)])),
+      name: text, live_url: https, dead_url_warning: https, checked_at: date, purchase_tx: https, open_bounties: nonnegativeInteger,
+      source_attribution: object({ name: text, handle: text, platform: text, url: https }), sources: list(https),
+    }));
+    const rule = object({ checked_at: date, amount_usd: literal(venueAuditPrice), venues: rows });
+    return where(field(schema, rule.accepts), 'Each venue is dated no later than the snapshot.',
+      ({ checked_at, venues }) => venues.every((venue) => Date.parse(venue.checked_at) <= Date.parse(checked_at)));
+  },
   'email-check': () => answer({ syntax_valid: literal(true), domain_exists: literal(true), verdict: text,
     mx_records: list(object({ exchange: text })) }),
   'csv-clean': () => {
@@ -280,6 +292,7 @@ function paidExample(route) {
   if (route.id === 'chain-tip') return chainTipDiscovery.outputExample;
   if (route.id === 'treasury-curve') return treasuryCurveDiscovery.outputExample;
   if (route.id === 'bitcoin-optech') return bitcoinOptechDiscovery.outputExample;
+  if (route.id === 'venue-audit') return venueAuditDiscovery.outputExample;
   if (route.id === 'csv-clean') return csvCleanDiscovery.outputExample;
   if (route.id === 'br-new-restaurants') return paidExamples[route.id];
   if (route.id !== 'payer-check') return { source_retrieved_at: retrievedAt, ...paidExamples[route.id] };

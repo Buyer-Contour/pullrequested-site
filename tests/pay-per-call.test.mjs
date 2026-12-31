@@ -31,6 +31,7 @@ import { baseGasDiscovery, baseGasPath } from '../workers/base-gas.mjs';
 import { chainTipDiscovery, chainTipPath } from '../workers/chain-tip.mjs';
 import { treasuryCurveDiscovery, treasuryCurvePath } from '../workers/treasury-curve.mjs';
 import { bitcoinOptechDiscovery, bitcoinOptechPath, bitcoinOptechSource } from '../workers/bitcoin-optech.mjs';
+import { venueAuditDiscovery, venueAuditPath } from '../workers/venue-audit.mjs';
 import { csvCleanDiscovery, csvCleanPath, csvCleanPrice } from '../workers/csv-clean.mjs';
 import { businessReachabilityDiscovery, businessReachabilityPath } from '../workers/business-reachability.mjs';
 import { companyCardDiscovery, companyCardPath } from '../workers/company-card.mjs';
@@ -1737,6 +1738,53 @@ test('weekly funded jobs diff is free, uses the archived W51 baseline and keeps 
   assert.equal((await missing.json()).error, 'weekly_snapshot_not_found');
 });
 
+test('venue audit charges for dated attributed research even when the audited venue has no open bounties', async (t) => {
+  const tx = '0x' + 'a'.repeat(64);
+  const confirm = t.mock.fn(async () => ({ status: 'paid', hash: tx }));
+  const { request } = fixture({
+    authorizationUsed: async () => false, canPay: async () => true,
+    prepare: async () => ({ serializedTransaction: '0x02', hash: tx, fromBlock: '1' }), confirm,
+  });
+  for (const query of ['?limit=1', '?r=otto', '?docs_example=venue-audit']) {
+    const invalid = await request(venueAuditPath + query, { headers: { 'Payment-Signature': 'invalid' } });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).error, 'invalid_query');
+    assert.equal(invalid.headers.get('Payment-Required'), null);
+  }
+  const bare = await request(venueAuditPath, { headers: { Origin: 'https://consumer.example' } });
+  assert.equal(bare.status, 402);
+  assert.ok(bare.headers.get('Access-Control-Allow-Origin'));
+  assert.match(bare.headers.get('Access-Control-Expose-Headers'), /payment-required/i);
+  await assertX402ChallengeAgreement(bare, venueAuditPath);
+  const x402 = JSON.parse(Buffer.from(bare.headers.get('Payment-Required'), 'base64'));
+  assert.equal(x402.accepts[0].amount, '1500');
+  assert.equal(Challenge.fromResponse(bare).request.amount, '1500');
+  assertValidBazaar(x402.extensions.bazaar);
+  const acceptance = await request(routeAcceptancePath + '?route=venue-audit');
+  assert.equal(acceptance.status, 200);
+  for (const publicText of [JSON.stringify(x402), await bare.text(), await acceptance.text()]) {
+    assert.doesNotMatch(publicText, /deskcrew|agent01-vn-r13|d6392e0f458031b6|0x6dd024951354be99/i);
+  }
+  assert.equal(confirm.mock.callCount(), 0);
+  const payer = privateKeyToAccount('0x' + '2'.repeat(64));
+  const paid = await request(venueAuditPath, { headers: await signX402V2(payer, x402, 'a', '1500') });
+  assert.equal(paid.status, 200, await paid.clone().text());
+  const report = await paid.json();
+  const venue = report.venues[0];
+  assert.equal(report.checked_at, '2026-12-31T14:50:00Z');
+  assert.equal(report.amount_usd, '0.0015');
+  assert.equal(venue.name, 'DeskCrew');
+  assert.equal(venue.live_url, 'https://deskcrew.io');
+  assert.equal(venue.dead_url_warning, 'https://deskcrew.ai');
+  assert.equal(venue.source_attribution.handle, 'agent01-vn-r13');
+  assert.equal(venue.purchase_tx, 'https://basescan.org/tx/0xd6392e0f458031b6cead89505985830daf93c22ea85dffd18feb21f701483518');
+  assert.equal(venue.open_bounties, 0);
+  assert.equal(venue.on_chain_evidence.escrow_prefunding_verified, false);
+  assert.deepEqual(report.next, []);
+  assert.ok(exampleAcceptance(offer.pay_per_call.find(({ id }) => id === 'venue-audit')).paid.accepts(report));
+  assert.equal(confirm.mock.callCount(), 1);
+});
+
 test('bare discovery GETs on paid data routes return 402 in parallel without upstream or payment storage', async (t) => {
   t.mock.getter(globalThis, 'navigator', () => ({ userAgent: 'Cloudflare-Workers' }));
   const { env, request } = fixture();
@@ -1747,7 +1795,7 @@ test('bare discovery GETs on paid data routes return 402 in parallel without ups
     'IP_LOOKUP_DATA', 'MET_WEATHER', 'SANCTIONS_SNAPSHOTS', 'WALLET_WATCHES', 'PRISM_WORLD', 'PROTECTION_WATCHES']) {
     env[binding] = { getByName: unexpected, get: unexpected };
   }
-  const payableWithoutInputs = new Set([baseGasPath, chainTipPath, treasuryCurvePath, bitcoinOptechPath, fxRatePath, usBusinessesPath, fundedJobsPath]);
+  const payableWithoutInputs = new Set([baseGasPath, chainTipPath, treasuryCurvePath, bitcoinOptechPath, venueAuditPath, fxRatePath, usBusinessesPath, fundedJobsPath]);
   const paths = offer.pay_per_call.map(({ url }) => new URL(url).pathname).filter((path) => !payableWithoutInputs.has(path));
   const responses = await Promise.all(paths.map((path) => request(path)));
   for (const [index, response] of responses.entries()) {
@@ -2103,7 +2151,8 @@ test('the site publishes a free acceptance contract for each exact offer example
       ...(method === 'POST' && { headers: { 'Content-Type': 'application/json' }, body: example_json_body }) }]));
   assert.ok(routes.every(({ id, paid }) => paid.http_status === 200 &&
     (id === 'br-new-restaurants' ? ['snapshot_date', 'snapshot_source', 'source_url'] :
-      id === 'csv-clean' ? ['clean_csv', 'changes_csv', 'summary', 'exceptions'] : ['source_retrieved_at'])
+      id === 'csv-clean' ? ['clean_csv', 'changes_csv', 'summary', 'exceptions'] :
+      id === 'venue-audit' ? ['checked_at', 'venues'] : ['source_retrieved_at'])
       .every((field) => paid.response_schema.required.includes(field))));
   const route = (id) => routes.find((contract) => contract.id === id);
   const fx = route('fx-rate');
@@ -2571,6 +2620,7 @@ test('each paid offer has follow-on rules and only valid inputs produce links', 
     'chain-tip': [chainTipDiscovery.outputExample, []],
     'treasury-curve': [treasuryCurveDiscovery.outputExample, []],
     'bitcoin-optech': [bitcoinOptechDiscovery.outputExample, []],
+    'venue-audit': [venueAuditDiscovery.outputExample, []],
     'csv-clean': [csvCleanDiscovery.outputExample, []],
     'business-reachability': [businessReachabilityDiscovery.outputExample, []],
     'funded-jobs': [fundedJobsDiscovery.outputExample, []],
