@@ -652,7 +652,7 @@ function queueAllAccountRefunds(kv, account, { reason, now = Date.now() }) {
   const events = [];
   const dueBy = new Date(now + cappedCreditRefund.arrives_within_hours * 3_600_000).toISOString();
   const requestedAtIso = new Date(now).toISOString();
-  const scope = reason === 'auto_expiry_refund' ? '/api/prepaid/weekly-cap/auto-refund' : weeklyCapOffer.approval;
+  const scope = '/api/prepaid/refund';
   for (const item of buckets) {
     const requestId = crypto.randomUUID();
     const refund = {
