@@ -839,7 +839,6 @@ export function creditWeeklyCapMppApproval(kv, approvalHash, hash, network, chal
   const accountKey = 'prepaid:account:' + id;
   const account = id && kv.get(accountKey);
   if (!account || !account.cap) return {};
-  if (account.cap.approvalTx && account.cap.approvalTx !== hash) return { alreadyApproved: true };
   const receiptKey = topUpPrefix + id + ':' + network + ':' + hash;
   const identityKey = 'prepaid:mpp-credit:' + network + ':' + hash;
   const identity = kv.get(identityKey);
@@ -851,7 +850,10 @@ export function creditWeeklyCapMppApproval(kv, approvalHash, hash, network, chal
       receipt: identity.receipt,
     };
   }
-  if (!payment) return {};
+  if (!payment) {
+    if (account.cap.approvalTx && account.cap.approvalTx !== hash) return { alreadyApproved: true };
+    return {};
+  }
   const { payer, units, receipt } = payment;
   if (!account.funderBalances) {
     account.funderBalances = {};
@@ -861,14 +863,17 @@ export function creditWeeklyCapMppApproval(kv, approvalHash, hash, network, chal
   saveFundingWallets(kv, account, network + ':' + hash, deposits);
   addFunding(account.funderBalances, [{ from: funderKey(network, payer), units }]);
   account.balanceUnits = String(BigInt(account.balanceUnits) + BigInt(units));
-  account.cap.approvalTx = hash;
-  account.cap.approvalNetwork = network;
-  if (account.cap.expiresAt !== undefined) {
-    kv.put(capExpiryKey(id), { buyerId: id, expiresAt: account.cap.expiresAt, decisionDeadline: capDecisionDeadline(account.cap) });
+  const firstApproval = !account.cap.approvalTx;
+  if (firstApproval) {
+    account.cap.approvalTx = hash;
+    account.cap.approvalNetwork = network;
+    if (account.cap.expiresAt !== undefined) {
+      kv.put(capExpiryKey(id), { buyerId: id, expiresAt: account.cap.expiresAt, decisionDeadline: capDecisionDeadline(account.cap) });
+    }
   }
   const topUp = {
     tx_hash: hash, credited_usdc: usdc(units), network, currency_paid: 'OUSD', funding_wallet: payer,
-    weekly_cap_approval: { route: capTerms(account.cap).route, approved_at: new Date().toISOString() },
+    ...(firstApproval && { weekly_cap_approval: { route: capTerms(account.cap).route, approved_at: new Date().toISOString() } }),
   };
   kv.put(accountKey, account);
   kv.put(receiptKey, topUp);
