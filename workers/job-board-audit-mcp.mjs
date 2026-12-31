@@ -1,6 +1,6 @@
 import { asOf, boardSummaries, listings } from './job-board-audit-data.mjs';
 import { ledgerTokenError } from './pay-per-call.mjs';
-import { callPaidDataTool, fundedJobsPaidTool } from './paid-data-mcp.mjs';
+import { callPaidDataTool, fundedJobsPaidTool, hasPaidDataToolProof } from './paid-data-mcp.mjs';
 
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const boards = boardSummaries.map(({ board }) => board);
@@ -186,10 +186,16 @@ async function dispatch(message, request, env, ctx, config, batched = false) {
     const tool = tools.find(({ name }) => name === params?.name);
     if (!tool) return toolResult(id, { error: unknownTool }, true);
     const args = Object.hasOwn(params, 'arguments') ? params.arguments : {};
-    if (!validArgs(args, tool.inputSchema)) return toolResult(id, { error: 'Invalid tool arguments.' }, true);
-    if (tool === paidTool?.tool) {
+    const isPaid = tool === paidTool?.tool;
+    const hasProof = isPaid && hasPaidDataToolProof(request);
+    if (!validArgs(args, tool.inputSchema)) {
+      if (hasProof) await track(request, env, ctx, tool.name, config, undefined, undefined, 'rejected');
+      return toolResult(id, { error: 'Invalid tool arguments.' }, true);
+    }
+    if (isPaid) {
       const { data, isError, event, receipt } = await callPaidDataTool(paidTool, args, request, env, batched);
-      if (event) await track(request, env, ctx, tool.name, config, event, receipt);
+      const attempt = hasProof && isError ? 'rejected' : !hasProof && data.status === 402 ? 'bare' : undefined;
+      if (event || attempt) await track(request, env, ctx, tool.name, config, event, receipt, attempt);
       return toolResult(id, data, isError);
     }
     const data = callTool(tool.name, args);
@@ -203,7 +209,7 @@ async function dispatch(message, request, env, ctx, config, batched = false) {
 const crawler = /bot\b|spider|crawl|preview|headlesschrome|facebookexternalhit|uptimerobot|pingdom|statuscake/i;
 const statsStub = (env, slug) => env.JOB_BOARD_AUDIT_STATS?.getByName(slug);
 
-async function track(request, env, ctx, tool, { slug, label }, event, receipt) {
+async function track(request, env, ctx, tool, { slug, label }, event, receipt, attempt) {
   const stub = statsStub(env, slug);
   if (!stub) return;
   const ip = request.headers.get('CF-Connecting-IP');
@@ -213,8 +219,9 @@ async function track(request, env, ctx, tool, { slug, label }, event, receipt) {
     (request.headers.has('Authorization') && !ledgerTokenError(request, env));
   const excluded = internal ? 'internal' : crawler.test(ua) ? 'crawler' : ip ? null : 'missing_ip';
   const recording = stub.fetch('https://audit-stats.internal/record', {
-    method: 'POST', body: JSON.stringify({ tool, excluded, event,
-      ...(excluded === null && { ip, ua: ua.slice(0, 256), receipt }) }),
+    method: 'POST', body: JSON.stringify(attempt && !event ? { excluded, attempt } : {
+      tool, excluded, event, attempt, ...(excluded === null && { ip, ua: ua.slice(0, 256), receipt }),
+    }),
   }).then((result) => {
     if (!result.ok) console.error(label + ' MCP telemetry write failed.');
   }).catch(() => console.error(label + ' MCP telemetry write failed.'));
@@ -242,6 +249,7 @@ const emptyStats = () => ({
   total_calls: 0, total_tool_calls: 0, outside_calls: 0, by_tool: {}, by_method: {},
   excluded: { internal: 0, crawler: 0, missing_ip: 0 },
   paid_tool_challenges: 0, paid_tool_payments: 0,
+  paid_tool_bare_challenges: 0, paid_tool_rejected_attempts: 0,
 });
 const callerPrefix = 'caller:';
 const digest = async (value) => {
@@ -266,7 +274,17 @@ export class JobBoardAuditStats {
       }, { headers: { 'Cache-Control': 'no-store' } });
     }
     if (path !== '/record' || request.method !== 'POST') return new Response(null, { status: 404 });
-    const { tool, excluded, ip, ua, event, receipt } = await request.json();
+    const { tool, excluded, ip, ua, event, receipt, attempt } = await request.json();
+    const attemptCounter = attempt === 'rejected' ? 'paid_tool_rejected_attempts' :
+      attempt === 'bare' ? 'paid_tool_bare_challenges' : null;
+    if (attemptCounter && !event) {
+      if (!excluded) {
+        const stats = this.kv.get('totals') ?? emptyStats();
+        stats[attemptCounter] = (stats[attemptCounter] ?? 0) + 1;
+        this.kv.put('totals', stats);
+      }
+      return new Response(null, { status: 204 });
+    }
     let hash;
     if (!excluded) {
       let salt = this.kv.get('salt');
@@ -285,6 +303,7 @@ export class JobBoardAuditStats {
     if (excluded) stats.excluded[excluded]++;
     else {
       stats.outside_calls++;
+      if (attemptCounter) stats[attemptCounter] = (stats[attemptCounter] ?? 0) + 1;
       if (!isChallenge) {
         const counts = isTool ? stats.by_tool : stats.by_method;
         counts[tool] = (counts[tool] ?? 0) + 1;

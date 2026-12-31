@@ -3,6 +3,7 @@ import { requestReferralTags, withReferralTag } from './referral-tags.mjs';
 import { handleWalletCheck, walletCheckPath, walletCheckPrice } from './wallet-check.mjs';
 
 const proofs = ['Payment-Signature', 'X-Payment', 'Authorization'];
+export const hasPaidDataToolProof = (request) => proofs.some((header) => request.headers.has(header));
 const challenges = ['Payment-Required', 'WWW-Authenticate', 'Retry-After'];
 const receipts = ['Payment-Response', 'X-Payment-Response', 'Payment-Receipt'];
 function retryHint(headers, url, batched) {
