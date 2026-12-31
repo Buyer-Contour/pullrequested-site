@@ -23,14 +23,14 @@ GET [new UK software companies](/api/mpp/uk-new-companies?sic=62012): **0.0015 B
 GET /api/mpp/uk-new-companies?sic=62012,62020&town=London,Manchester,Birmingham&date=2026-12-10&limit=500
 Dedup by `company_number`; `&since=<next_since>` skips old rows (empty is free).
 
-[Standing orders](https://phantompipe.com/docs/standing-order/): POST /api/prepaid/weekly-cap; share only approval_url. Refunds within 48h.
+[Orders](https://phantompipe.com/docs/standing-order/): POST /api/prepaid/weekly-cap. Share only approval_url; refunds within 48h.
 
-[Brazil restaurants](/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 via Base x402/prepaid or Tempo MPP; free if empty or Cotia `sample=true`.
+[Brazil restaurants](/api/mpp/br-new-restaurants?city=Cotia&state=SP): 0.75 (Base x402/prepaid, Tempo MPP); empty or Cotia `sample=true` is free.
 
-[Jobs](/api/mpp/funded-jobs) 0.006; 0.0015: [Tip](/api/mpp/chain-tip), [Yields](/api/mpp/treasury-curve), [Optech](/api/mpp/bitcoin-optech), [CSV](/docs/#csv-clean).
-Free MCPs: [Audit](/mcp/job-board-audit), [Weekly](/mcp/funded-jobs-weekly), [USDC](/mcp/usdc-routes).
+[Jobs](/api/mpp/funded-jobs) 0.006; 0.0015: [Venues](/api/mpp/venue-audit), [Tip](/api/mpp/chain-tip), [Yields](/api/mpp/treasury-curve), [Optech](/api/mpp/bitcoin-optech), [CSV](/docs/#csv-clean).
+Free MCP: [Audit](/mcp/job-board-audit), [Weekly](/mcp/funded-jobs-weekly), [USDC](/mcp/usdc-routes).
 
-[Reachability: BR CNPJ/WhatsApp](/docs/#business-reachability) $0.024.
+[BR CNPJ/WhatsApp](/docs/#business-reachability) $0.024.
 
 ## HTTP 402 → sign → retry
 

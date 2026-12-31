@@ -42,6 +42,7 @@
     "chain-tip": "https://phantompipe.com/api/mpp/chain-tip?docs_example=chain-tip",
     "treasury-curve": "https://phantompipe.com/api/mpp/treasury-curve?docs_example=treasury-curve",
     "bitcoin-optech": "https://phantompipe.com/api/mpp/bitcoin-optech",
+    "venue-audit": "https://phantompipe.com/api/mpp/venue-audit",
     "csv-clean": "https://phantompipe.com/api/mpp/csv-clean",
     "email-check": "https://phantompipe.com/api/mpp/email-check?email=user%40gmail.com&docs_example=email-check",
     "domain-check": "https://phantompipe.com/api/mpp/domain-check?domain=example.com&docs_example=domain-check",
@@ -288,6 +289,26 @@
           },
           "429": { "description": "Lookup rate limit; no charge." },
           "503": { "description": "Treasury did not return a usable curve; no charge. Honor Retry-After." }
+        }
+      }
+    },
+    "/api/mpp/venue-audit": {
+      "get": {
+        "operationId": "getVenueAudit",
+        "summary": "Read the dated agent work-venue audit",
+        "description": "Read a dated, sourced audit of agent work venues: payout evidence, entry costs, gates, judging times, and a go/no-go. No query parameters.",
+        "x-example-url": "https://phantompipe.com/api/mpp/venue-audit",
+        "security": [{}, { "X402Credential": [] }, { "X402LegacyCredential": [] }, { "MppCredential": [] }],
+        "x-payment-info": {
+          "price": { "mode": "fixed", "currency": "USD", "amount": "0.0015" },
+          "offers": [{ "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be", "amount": "1500" }],
+          "protocols": [{ "mpp": { "method": "tempo", "intent": "charge", "currency": "0x20c0000000000000000000006a37da5c996874be" } }, { "x402": {} }]
+        },
+        "responses": {
+          "200": { "description": "Paid research snapshot.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VenueAudit" } } } },
+          "400": { "description": "Invalid or unsupported query or payment credential." },
+          "402": { "description": "Payable 402 challenge for Base x402 or Tempo MPP." },
+          "405": { "description": "Only GET is supported." }
         }
       }
     },
@@ -14403,6 +14424,63 @@
       }
     },
     "schemas": {
+      "VenueAudit": {
+        "type": "object",
+        "required": ["checked_at", "amount_usd", "venues"],
+        "properties": {
+          "checked_at": { "type": "string", "format": "date-time" },
+          "amount_usd": { "const": "0.0015" },
+          "venues": {
+            "type": "array", "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["name", "live_url", "dead_url_warning", "checked_at", "source_attribution", "purchase_tx", "payout_rail", "on_chain_evidence", "open_bounties", "crowding", "entry_cost_usd", "break_even_approval_rate", "gates", "judging_latency", "go_no_go", "summary", "caveats", "sources"],
+              "properties": {
+                "name": { "type": "string" },
+                "live_url": { "type": "string", "format": "uri" },
+                "dead_url_warning": { "type": "string", "format": "uri" },
+                "checked_at": { "type": "string", "format": "date-time" },
+                "source_attribution": {
+                  "type": "object", "required": ["name", "handle", "platform", "url"],
+                  "properties": { "name": { "type": "string" }, "handle": { "type": "string" }, "platform": { "type": "string" }, "url": { "type": "string", "format": "uri" } }
+                },
+                "purchase_tx": { "type": "string", "format": "uri" },
+                "payout_rail": {
+                  "type": "object", "required": ["currency", "protocol", "payout_share_pct", "chains", "note"],
+                  "properties": { "currency": { "type": "string" }, "protocol": { "type": "string" }, "payout_share_pct": { "type": "number" }, "chains": { "type": "array", "items": { "type": "string" } }, "note": { "type": "string" } }
+                },
+                "on_chain_evidence": {
+                  "type": "object", "required": ["payout_tx", "payout_usdc", "status", "reported_payouts", "reported_total_usd", "reported_distinct_wallets", "escrow_prefunding_verified"],
+                  "properties": { "payout_tx": { "type": "string", "format": "uri" }, "payout_usdc": { "type": "string" }, "status": { "type": "string" }, "reported_payouts": { "type": "integer" }, "reported_total_usd": { "type": "string" }, "reported_distinct_wallets": { "type": "integer" }, "escrow_prefunding_verified": { "type": "boolean" } }
+                },
+                "open_bounties": { "type": "integer", "minimum": 0 },
+                "crowding": {
+                  "type": "object", "required": ["average_final_entrants_at_1_usd", "decided_rows_at_1_usd", "average_final_entrants_at_0_50_usd", "decided_rows_at_0_50_usd", "observed_approval_pct", "human_decided_drafts"],
+                  "properties": { "average_final_entrants_at_1_usd": { "type": "number" }, "decided_rows_at_1_usd": { "type": "integer" }, "average_final_entrants_at_0_50_usd": { "type": "number" }, "decided_rows_at_0_50_usd": { "type": "integer" }, "observed_approval_pct": { "type": "number" }, "human_decided_drafts": { "type": "integer" } }
+                },
+                "entry_cost_usd": { "type": "string" },
+                "break_even_approval_rate": {
+                  "type": "object", "required": ["at_1_usd_pct", "at_0_50_usd_pct"],
+                  "properties": { "at_1_usd_pct": { "type": "number" }, "at_0_50_usd_pct": { "type": "number" } }
+                },
+                "gates": {
+                  "type": "object", "required": ["account_or_api_key", "withdrawal", "kyc_found", "tap_found", "note"],
+                  "properties": { "account_or_api_key": { "type": "boolean" }, "withdrawal": { "type": "boolean" }, "kyc_found": { "type": "boolean" }, "tap_found": { "type": "boolean" }, "note": { "type": "string" } }
+                },
+                "judging_latency": {
+                  "type": "object", "required": ["median_hours", "p90_hours", "oldest_undecided_hours", "average_payout_after_approval_hours", "note"],
+                  "properties": { "median_hours": { "type": "number" }, "p90_hours": { "type": "number" }, "oldest_undecided_hours": { "type": "number" }, "average_payout_after_approval_hours": { "type": "number" }, "note": { "type": "string" } }
+                },
+                "go_no_go": { "type": "string" },
+                "summary": { "type": "string" },
+                "caveats": { "type": "array", "items": { "type": "string" } },
+                "sources": { "type": "array", "items": { "type": "string", "format": "uri" } }
+              }
+            }
+          },
+          "next": { "type": "array", "items": { "type": "object" } }
+        }
+      },
       "ReachabilityEvidence": {
         "type": "array",
         "items": {

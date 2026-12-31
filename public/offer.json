@@ -681,6 +681,22 @@
       "payment": {"protocol":"MPP","network":"Tempo","currency":"OUSD","amount":"0.0015"}
     },
     {
+      "id": "venue-audit",
+      "name": "Agent work-venue viability audit",
+      "description": "Read a dated, sourced audit of agent work venues: payout evidence, entry costs, gates, judging times, and a go/no-go.",
+      "method": "GET",
+      "url": "https://phantompipe.com/api/mpp/venue-audit",
+      "docs_url": "https://phantompipe.com/docs/#venue-audit",
+      "example_url": "https://phantompipe.com/api/mpp/venue-audit",
+      "docs_example_url": "https://phantompipe.com/api/mpp/venue-audit",
+      "acceptance_test": "https://phantompipe.com/api/health/acceptance?route=venue-audit",
+      "weekly_cap": null,
+      "discovery": "A bare GET returns a payable 402. No query parameters. Retry the same URL with one payment credential.",
+      "data_source": "Purchased and attributed research with public evidence",
+      "alternative_payment": {"protocol":"x402","scheme":"exact","network":"eip155:8453","currency":"USDC","amount":"0.0015"},
+      "payment": {"protocol":"MPP","network":"Tempo","currency":"OUSD","amount":"0.0015"}
+    },
+    {
       "id": "csv-clean",
       "operator_quote": {"line":"Expected rows/day: one cleaned file plus exception log per daily budget; dedup: normalized CSV and cleaning settings; weekly hard cap: 0.0105 USDC; https://phantompipe.com/cap/csv-clean","expected_rows_per_day":"one cleaned file plus exception log per daily budget","dedup_key":"normalized CSV and cleaning settings","weekly_hard_cap_usdc":"0.0105","daily_cap_usdc":"0.0015","weekly_cap_url":"https://phantompipe.com/cap/csv-clean"},
       "name": "CSV cleanup and exception log",

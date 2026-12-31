@@ -443,6 +443,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
   const { chainTipPath, chainTipPrice } = await import('../workers/chain-tip.mjs');
   const { treasuryCurvePath, treasuryCurvePrice } = await import('../workers/treasury-curve.mjs');
   const { bitcoinOptechPath, bitcoinOptechPrice } = await import('../workers/bitcoin-optech.mjs');
+  const { venueAuditPath, venueAuditPrice } = await import('../workers/venue-audit.mjs');
   const { csvCleanPath, csvCleanPrice } = await import('../workers/csv-clean.mjs');
   const { emailCheckPath, emailCheckPrice } = await import('../workers/email-check.mjs');
   const { domainCheckPath, domainCheckPrice } = await import('../workers/domain-check.mjs');
@@ -485,6 +486,7 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     ['GET', chainTipPath],
     ['GET', treasuryCurvePath],
     ['GET', bitcoinOptechPath],
+    ['GET', venueAuditPath],
     ['POST', csvCleanPath],
     ['GET', emailCheckPath],
     ['GET', sanctionsCheckPath],
@@ -542,6 +544,8 @@ test('x402 manifest lists paid lookups with live Base terms and the free resourc
     { ...paid.payment, amount: usdUnits(treasuryCurvePrice), amount_usdc: treasuryCurvePrice });
   assert.deepEqual(manifest.resources.find(({ path }) => path === bitcoinOptechPath).payment,
     { ...paid.payment, amount: usdUnits(bitcoinOptechPrice), amount_usdc: bitcoinOptechPrice });
+  assert.deepEqual(manifest.resources.find(({ path }) => path === venueAuditPath).payment,
+    { ...paid.payment, amount: usdUnits(venueAuditPrice), amount_usdc: venueAuditPrice });
   assert.equal(gasResource.url, gas.example_url);
   assert.deepEqual(gasResource.payment, { ...paid.payment, amount: usdUnits(baseGasPrice), amount_usdc: baseGasPrice });
   for (const url of [gas.url, gas.example_url, gas.docs_url]) {

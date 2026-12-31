@@ -17,6 +17,7 @@ import { baseGasDescription, baseGasDiscovery, baseGasPath, baseGasPrice } from 
 import { chainTipDescription, chainTipPath } from '../workers/chain-tip.mjs';
 import { treasuryCurveDescription, treasuryCurvePath } from '../workers/treasury-curve.mjs';
 import { bitcoinOptechDescription, bitcoinOptechPath } from '../workers/bitcoin-optech.mjs';
+import { venueAuditDescription, venueAuditPath } from '../workers/venue-audit.mjs';
 import { csvCleanDescription, csvCleanDiscovery, csvCleanPath, csvCleanPrice } from '../workers/csv-clean.mjs';
 import { secFilingsDiscovery, secFilingsPath, secFilingsPrice } from '../workers/sec-filings.mjs';
 import { webReadDiscovery, webReadExample, webReadPath, webReadPrice } from '../workers/web-read.mjs';
@@ -1077,6 +1078,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
     [chainTipPath, '1500'],
     [treasuryCurvePath, '1500'],
     [bitcoinOptechPath, '1500'],
+    [venueAuditPath, '1500'],
     [csvCleanPath, '1500'],
     ['/api/mpp/rival-changes', '10000', 'changed_field'],
     ['/api/mpp/capybara-exit', '1505'],
@@ -1097,7 +1099,16 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   const { paid_answer, docs_examples, resource_descriptions, ...resourcesResponse } = await discovery.json();
   assert.deepEqual(docs_examples, offer.pay_per_call.map(({ docs_example_url }) => docs_example_url));
   assert.match(paid_answer, /Paid answers include next:/);
-  assert.deepEqual(resource_descriptions, { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [treasuryCurvePath]: treasuryCurveDescription, [bitcoinOptechPath]: bitcoinOptechDescription, [csvCleanPath]: csvCleanDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription });
+  assert.deepEqual(resource_descriptions, { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [treasuryCurvePath]: treasuryCurveDescription, [bitcoinOptechPath]: bitcoinOptechDescription, [csvCleanPath]: csvCleanDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription, [venueAuditPath]: venueAuditDescription });
+  assert.equal(resources.find(({ path }) => path === venueAuditPath).description, resource_descriptions[venueAuditPath]);
+  const venueBindings = { ...env, MPP_NETWORK: 'tempo', MPP_PAY_TO: basePayTo,
+    MPP_SECRET_KEY: 'test-only venue audit challenge key', BASE_SETTLER_PRIVATE_KEY: 'test-only',
+    PAY_PER_CALL_STATE: { getByName: () => ({ fetch: async (_url, init) => {
+      assert.equal(init.method, 'POST');
+      assert.equal(JSON.parse(init.body).result, null);
+      return new Response(null, { status: 204 });
+    } }) } };
+  assert.equal((await site.fetch(new Request(origin + venueAuditPath), venueBindings)).status, 402);
   assert.deepEqual(resourcesResponse, { version: x402Version, resources: resources.map(({ path, url }) => url ?? origin + path) });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
