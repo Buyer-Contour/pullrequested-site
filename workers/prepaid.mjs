@@ -73,9 +73,10 @@ const claimGrace = 60 * 60;
 
 export const payPerCallLedgerName = 'company-payment-ledger';
 export const prepaidRefundPrefix = 'prepaid:refund:';
+export const autoRefundKey = (id) => 'prepaid:refund-auto:' + id;
 export const finalizeRefundPath = '/api/internal/prepaid/refunds/finalize';
 export const refundAlertsPath = '/api/internal/prepaid/refunds/check-alerts';
-const refundAlertKey = (id) => 'prepaid:refund-alert:' + id;
+export const refundAlertKey = (id) => 'prepaid:refund-alert:' + id;
 const hourMs = 3_600_000;
 export const prepaidMppTopUpPath = '/api/prepaid/top-up/mpp';
 export const prepaidMppNetwork = 'eip155:4217';
@@ -479,9 +480,10 @@ async function verifyRefundPayout(env, refund, hash) {
   try {
     receipt = await rpc.getTransactionReceipt({ hash });
   } catch (cause) {
-    if (cause instanceof TransactionReceiptNotFoundError) return false;
+    if (cause instanceof TransactionReceiptNotFoundError) return null;
     throw cause;
   }
+  if (baseRefund && receipt.blockNumber > (await rpc.getBlock({ blockTag: 'finalized' })).number) return;
   if (receipt.status !== 'success' || receipt.transactionHash.toLowerCase() !== hash) return false;
   const token = baseRefund ? baseUsdc : tempoOusd;
   const wallets = internalPaymentPayers(env);
@@ -491,24 +493,27 @@ async function verifyRefundPayout(env, refund, hash) {
   }).some(({ args: { from, to, value } }) =>
     value === amount && isAddressEqual(to, refund.refund_address) && !isAddressEqual(from, to) &&
     wallets.has(from.toLowerCase()))) return false;
-  if (baseRefund && receipt.blockNumber > (await rpc.getBlock({ blockTag: 'finalized' })).number) return false;
   const block = await rpc.getBlock({ blockNumber: receipt.blockNumber });
+  if (block.hash !== receipt.blockHash) return;
   const requestedAt = Date.parse(refund.requested_at);
-  return block.hash === receipt.blockHash && (block.timestampMillis != null
+  return block.timestampMillis != null
     ? Number(block.timestampMillis) >= requestedAt
-    : Number(block.timestamp) >= Math.floor(requestedAt / 1000));
+    : Number(block.timestamp) >= Math.floor(requestedAt / 1000);
 }
 
-export async function finalizePrepaidRefund(request, storage, env) {
+export async function finalizePrepaidRefund(request, storage, env, eligibleForAutopay) {
   const input = await smallJson(request);
   if (typeof input?.request_id !== 'string' || input.request_id.length !== 36 || !refundIdPattern.test(input.request_id) ||
       typeof input.payout_tx !== 'string' || input.payout_tx.length !== 66 || !hashPattern.test(input.payout_tx)) {
     return error('invalid_refund_finalization', 400);
   }
-  const { request_id } = input;
-  const payout_tx = input.payout_tx.toLowerCase();
+  return completePrepaidRefund(storage, env, input.request_id, input.payout_tx.toLowerCase(), eligibleForAutopay);
+}
+
+export async function completePrepaidRefund(storage, env, request_id, payout_tx, eligibleForAutopay) {
   const refundKey = prepaidRefundPrefix + request_id;
   const payoutKey = 'prepaid:refund-payout:' + payout_tx;
+  const claimKey = autoRefundKey(request_id);
   const { kv } = storage;
   const blocked = (refund) => {
     if (!refund) return error('refund_request_not_found', 404);
@@ -516,19 +521,65 @@ export async function finalizePrepaidRefund(request, storage, env) {
     if (refund.status !== 'queued') return error('refund_already_finalized', 409);
     if (kv.get(payoutKey)) return error('refund_payout_already_used', 409);
   };
-  const refund = kv.get(refundKey);
-  const denied = blocked(refund);
-  if (denied) return denied;
+  let manualClaim;
+  const refund = storage.transactionSync(() => {
+    const current = kv.get(refundKey);
+    const denied = blocked(current);
+    if (denied) return denied;
+    if (eligibleForAutopay) {
+      const claim = kv.get(claimKey);
+      if (['in_flight', 'submitted'].includes(claim?.status) && claim.payout_tx !== payout_tx) {
+        return error('refund_payout_already_claimed', 409);
+      }
+      if (claim?.status === 'manual_submitted') {
+        manualClaim = claim;
+      } else if (!claim && eligibleForAutopay(current, env)) {
+        manualClaim = { status: 'manual_submitted', payout_tx, claimed_at: new Date().toISOString() };
+        kv.put(claimKey, manualClaim);
+      }
+    }
+    return current;
+  });
+  if (refund instanceof Response) return refund;
+  const sameManualClaim = () => {
+    const claim = kv.get(claimKey);
+    return manualClaim && claim?.status === 'manual_submitted' && claim.payout_tx === manualClaim.payout_tx &&
+      claim.claimed_at === manualClaim.claimed_at;
+  };
+  const replacing = manualClaim && manualClaim.payout_tx !== payout_tx;
+  const claimedPayoutBelongsToAnotherRefund = () => {
+    const owner = kv.get('prepaid:refund-payout:' + manualClaim.payout_tx);
+    return owner !== undefined && owner !== request_id;
+  };
+  const clearManualClaim = () => {
+    if (!replacing && sameManualClaim()) kv.delete(claimKey);
+  };
+  let verified;
   try {
-    if (!await verifyRefundPayout(env, refund, payout_tx)) return error('refund_payout_unverified', 422);
+    if (replacing && !claimedPayoutBelongsToAnotherRefund()) {
+      const prior = await verifyRefundPayout(env, refund, manualClaim.payout_tx);
+      if (prior !== null && prior !== false && !claimedPayoutBelongsToAnotherRefund()) {
+        return error('refund_payout_already_claimed', 409);
+      }
+    }
+    verified = await verifyRefundPayout(env, refund, payout_tx);
   } catch {
     return error('refund_payout_verification_unavailable', 503);
   }
   return storage.transactionSync(() => {
     const current = kv.get(refundKey);
     const denied = blocked(current);
-    if (denied) return denied;
+    if (denied) {
+      if (!denied.ok) clearManualClaim();
+      return denied;
+    }
+    if (!verified) {
+      if (verified === false) clearManualClaim();
+      return error('refund_payout_unverified', 422);
+    }
+    if (manualClaim && !sameManualClaim()) return error('refund_payout_already_claimed', 409);
     const finalized = { ...current, status: 'refunded', payout_tx, refunded_at: new Date().toISOString() };
+    if (manualClaim) kv.put(claimKey, { ...manualClaim, status: 'refunded', payout_tx });
     kv.put(payoutKey, request_id);
     kv.put(refundKey, finalized);
     return json(finalized);

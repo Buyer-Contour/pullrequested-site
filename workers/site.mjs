@@ -37,6 +37,7 @@ import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
 import { handlePayerCheck, payerCheckDescription, payerCheckPath } from './payer-check.mjs';
 import { chargeForResult, copyPaidRequestContext, handlePrepaidMppTopUp, handleWeeklyCapMppApproval, isPaidRouteSample, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, prepaidRefundOperatorAction, readInternalRouteRequests, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
 import { capPath, finalizeRefundPath, handlePrepaid, prepaidMppTopUpPath, readWeeklyCapQuote, refundAlertsPath, runPrepaidRefundAlerts, sweepExpiredPrepaidCaps, weeklyCapMppApprovalPath } from './prepaid.mjs';
+import { runInternalRefunds } from './prepaid-refund-autopay.mjs';
 import { handleRouteRequest, internalRouteRequestsPath, routeRequestPath } from './route-requests.mjs';
 import { quoteStatus, submitQuote, wantsQuoteReceipt, wasQuoteForwarded } from './quote-intake.mjs';
 import { referralTag, requestReferralTags } from './referral-tags.mjs';
@@ -237,7 +238,7 @@ async function taggedDiscovery(response, headers, url) {
 const site = {
   async scheduled(_event, env) {
     await Promise.all([saveRouteHealth(env), resolveContests(env), refreshFundedJobs(env),
-      sweepExpiredPrepaidCaps(env), runPrepaidRefundAlerts(env)]);
+      sweepExpiredPrepaidCaps(env), runPrepaidRefundAlerts(env), runInternalRefunds(env)]);
   },
   async fetch(request, env, ctx, mcpRequest) {
     const url = new URL(request.url);

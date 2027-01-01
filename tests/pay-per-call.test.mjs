@@ -54,7 +54,8 @@ import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger, probePaidRoute } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc, parseX402 } from '../workers/pay-per-call-x402.mjs';
 import { cdpFacilitatorUrl, signCdpJwt } from '../workers/pay-per-call-cdp.mjs';
-import { handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../workers/prepaid.mjs';
+import { autoRefundKey, handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../workers/prepaid.mjs';
+import { refundPayoutRail } from '../workers/prepaid-refund-autopay.mjs';
 import { tokenCheckDiscovery, tokenCheckExample, tokenCheckPath } from '../workers/token-check.mjs';
 import { SecEdgar, secFilingsDiscovery, secFilingsPath } from '../workers/sec-filings.mjs';
 import { webReadDiscovery, webReadExample, webReadPath } from '../workers/web-read.mjs';
@@ -1606,7 +1607,7 @@ function fixture(baseRail) {
       },
     },
   };
-  return { env, dbs, alertJobs, request: (path, init) => site.fetch(new Request(origin + path, init), env) };
+  return { env, dbs, objects, alertJobs, request: (path, init) => site.fetch(new Request(origin + path, init), env) };
 }
 
 test('funded jobs publishes payable challenges, replays an x402 receipt, and serves the weekly snapshot without payment', async (t) => {
@@ -4201,6 +4202,278 @@ test('hourly prepaid refund alerts respect deadline boundaries, retry failures, 
   assert.ok(db.kv.get('prepaid:refund-alert:' + id).overdue_alerted_at);
   assert.deepEqual(await check(iso(49)), empty);
   assert.equal(mails.length, 3);
+});
+
+test('hourly auto-refunds only pay the same-network test payer once and require on-chain verification', async (t) => {
+  const { env, dbs, objects, request } = fixture();
+  env.AGENTMAIL_API_KEY = 'test-only';
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  env.PAYMENT_ALERT_IGNORE_PAYERS = from;
+  const base = 'eip155:8453';
+  const tempo = 'eip155:4217';
+  assert.equal(refundPayoutRail({}, base).enabled, false);
+  assert.equal(refundPayoutRail({ MPP_NETWORK: 'moderato', TEMPO_WALLET_PRIVATE_KEY: 'fake' }, tempo).enabled, false);
+  const name = 'company-payment-ledger';
+  const getByName = env.PAY_PER_CALL_STATE.getByName;
+  getByName(name);
+  t.mock.method(env.PAY_PER_CALL_STATE, 'getByName', (key) => key === 'route-health-probe'
+    ? { fetch: async () => Response.json({
+      bare: { http_status: 402, mpp: true, x402: true }, example: { status: 'ok', http_status: 402 },
+    }) }
+    : getByName(key));
+  const { kv } = dbs.get(name);
+  const refundKey = (id) => 'prepaid:refund:' + id;
+  const queue = (number, fields = {}) => {
+    const request_id = '11111111-1111-1111-1111-' + String(number).padStart(12, '0');
+    kv.put(refundKey(request_id), {
+      request_id, buyer_id: 'testbuyer', status: 'queued', refund_address: internalPayer,
+      network: base, currency: 'USDC', amount_usdc: '0.010000',
+      requested_at: new Date(Date.now() - 60_000).toISOString(), ...fields,
+    });
+    return request_id;
+  };
+  const eligible = queue(1);
+  const noFunds = queue(2, { amount_usdc: '0.003000' });
+  const uncertain = queue(3, { network: tempo, currency: 'OUSD', refund_address: tempoInternalPayer, amount_ousd: '0.004000' });
+  const interrupted = queue(4, { amount_usdc: '0.004000' });
+  kv.put(autoRefundKey(interrupted), { status: 'in_flight', claimed_at: new Date().toISOString() });
+  const skipped = [
+    queue(5, { refund_address: from }), queue(6, { refund_address: tempoInternalPayer }),
+    queue(7, { network: tempo, currency: 'OUSD', amount_ousd: '0.004000' }),
+    queue(8, { amount_usdc: '0.010001' }), queue(9, { manual_review_required: true }),
+    queue(10, { status: 'refunded' }), queue(11, { network: 'eip155:42431', currency: 'OUSD', refund_address: tempoInternalPayer }),
+  ];
+  const disabledTempo = queue(12, { network: tempo, currency: 'OUSD', refund_address: tempoInternalPayer, amount_ousd: '0.005000' });
+  const prepFailed = queue(13, { amount_usdc: '0.002000' });
+  const manual = queue(14, { amount_usdc: '0.001000' });
+  const tempoTx = '0x' + '9'.repeat(64);
+  const manualTx = '0x' + '7'.repeat(64);
+  const rejectedTx = '0x' + '6'.repeat(64);
+  const finalize = (request_id, payout_tx) => request('/api/internal/prepaid/refunds/finalize', {
+    method: 'POST', headers: { Authorization: 'Bearer test-export-token' },
+    body: JSON.stringify({ request_id, payout_tx }),
+  });
+  const attempts = [];
+  const broadcasts = [];
+  let tempoEnabled = false;
+  let baseFinalized = false;
+  let uncertainMined = false;
+  let release;
+  let entered;
+  const preparing = new Promise((resolve) => { entered = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  t.mock.method(objects.get(name), 'refundPayoutRail', (network) => ({
+    enabled: network === base || tempoEnabled,
+    async prepare(to, units) {
+      attempts.push([network, to, units]);
+      const id = units === 10_000n ? eligible : units === 3_000n ? noFunds : units === 2_000n ? prepFailed : uncertain;
+      assert.equal(kv.get(autoRefundKey(id)).status, 'in_flight');
+      if (id === noFunds) return null;
+      if (id === prepFailed) throw new Error('Signer unavailable');
+      if (id === eligible) { entered(); await gate; }
+      const hash = id === eligible ? tx : tempoTx;
+      return { hash, async broadcast() {
+        assert.equal(kv.get(autoRefundKey(id)).payout_tx, hash);
+        broadcasts.push(hash);
+        if (id === uncertain) throw new Error('Ambiguous RPC error');
+        return hash;
+      } };
+    },
+    async observe(hash) {
+      return hash === tx ? (baseFinalized ? 'ready' : 'confirming') : (uncertainMined ? 'ready' : 'missing');
+    },
+  }));
+  const alerts = [];
+  let failedMail = false;
+  t.mock.method(console, 'info', () => {});
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    if (input === alertUrl) {
+      const { subject, text } = JSON.parse(init.body);
+      assert.match(subject, /manual payout review/);
+      const event = JSON.parse(text.split('```')[1].slice(5));
+      alerts.push(event);
+      if (event.request_id === noFunds && !failedMail) {
+        failedMail = true;
+        return new Response(null, { status: 503 });
+      }
+      return Response.json({ message_id: '<manual-review@example.test>' });
+    }
+    const onBase = new URL(input).hostname === 'base.example';
+    const { id, method, params } = await new Request(input, init).json();
+    const recipient = onBase ? internalPayer : tempoInternalPayer;
+    const hash = method === 'eth_getTransactionReceipt' ? params[0] : onBase ? tx : tempoTx;
+    const result = {
+      eth_chainId: onBase ? '0x2105' : '0x1079',
+      eth_getTransactionReceipt: {
+        transactionHash: hash, status: hash === rejectedTx ? '0x0' : '0x1', blockHash,
+        blockNumber: hash === manualTx ? '0x2' : '0x1', logs: [{
+          address: onBase ? baseUsdc : tempoOusd, logIndex: '0x0',
+          topics: encodeEventTopics({ abi: transfer, eventName: 'Transfer', args: { from: basePayTo, to: recipient } }),
+          data: encodeAbiParameters([{ type: 'uint256' }], [hash === manualTx ? 1_000n : onBase ? 10_000n : 4_000n]),
+        }],
+      },
+      eth_getBlockByNumber: {
+        hash: blockHash, number: numberToHex(baseFinalized ? 2 : 1), timestamp: numberToHex(Math.floor(Date.now() / 1000)),
+      },
+    };
+    assert.ok(Object.hasOwn(result, method), method);
+    return Response.json({ jsonrpc: '2.0', id, result: result[method] });
+  });
+  const sweep = () => site.scheduled({}, env);
+  assert.equal((await finalize(manual, rejectedTx)).status, 422);
+  assert.equal(kv.get(autoRefundKey(manual)), undefined);
+  assert.equal((await finalize(manual, manualTx)).status, 422);
+  assert.equal(kv.get(autoRefundKey(manual)).status, 'manual_submitted');
+  assert.equal((await finalize(manual, rejectedTx)).status, 409);
+  const first = sweep();
+  await preparing;
+  assert.equal((await finalize(eligible, manualTx)).status, 409);
+  const overlapping = sweep();
+  await new Promise(setImmediate);
+  assert.deepEqual(attempts, [[base, internalPayer, 10_000n]]);
+  release();
+  await Promise.all([first, overlapping]);
+  assert.equal(kv.get(refundKey(eligible)).status, 'queued');
+  assert.equal(kv.get(autoRefundKey(eligible)).status, 'submitted');
+  assert.ok(kv.get(autoRefundKey(noFunds)).alerted_at);
+  assert.equal(alerts.filter(({ request_id }) => request_id === noFunds).length, 2);
+  assert.equal(alerts.find(({ request_id }) => request_id === interrupted).payout_problem, 'payout_interrupted');
+  assert.equal(alerts.find(({ request_id }) => request_id === prepFailed).payout_problem, 'payout_preparation_failed');
+  assert.equal(kv.get(autoRefundKey(disabledTempo)), undefined);
+  for (const id of skipped) assert.equal(kv.get(autoRefundKey(id)), undefined);
+  assert.equal(kv.get(autoRefundKey(manual)).payout_tx, manualTx);
+
+  baseFinalized = true;
+  assert.equal((await finalize(manual, manualTx)).status, 200);
+  assert.equal(kv.get(refundKey(manual)).payout_tx, manualTx);
+  tempoEnabled = true;
+  for (const cap of ['0.010001', 'not-a-price']) {
+    env.PREPAID_AUTO_REFUND_MAX = cap;
+    await sweep();
+    assert.equal(kv.get(autoRefundKey(uncertain)), undefined);
+    assert.equal(kv.get(autoRefundKey(disabledTempo)), undefined);
+  }
+  env.PREPAID_AUTO_REFUND_MAX = '0.004';
+  await sweep();
+  assert.equal(kv.get(refundKey(eligible)).payout_tx, tx);
+  assert.equal(kv.get(refundKey(eligible)).status, 'refunded');
+  assert.equal(kv.get(autoRefundKey(uncertain)).status, 'manual_review');
+  const warning = alerts.find(({ request_id }) => request_id === uncertain);
+  assert.equal(warning.payout_problem, 'broadcast_uncertain');
+  assert.equal(warning.transaction, tempoTx);
+  assert.equal(kv.get(autoRefundKey(disabledTempo)), undefined);
+  const exported = await request('/api/internal/ledger-export?prefix=prepaid:refund:', {
+    headers: { Authorization: 'Bearer test-export-token' },
+  });
+  const { entries } = await exported.json();
+  assert.equal(entries.find(({ value }) => value.request_id === uncertain).value.auto_payout.payout_tx, tempoTx);
+
+  uncertainMined = true;
+  env.PREPAID_AUTO_REFUND_MAX = '0';
+  await sweep();
+  assert.equal(kv.get(refundKey(uncertain)).payout_tx, tempoTx);
+  assert.equal(kv.get(refundKey(uncertain)).status, 'refunded');
+  assert.deepEqual(broadcasts, [tx, tempoTx]);
+  assert.deepEqual(attempts, [
+    [base, internalPayer, 10_000n], [base, internalPayer, 3_000n], [base, internalPayer, 2_000n], [tempo, tempoInternalPayer, 4_000n],
+  ]);
+  assert.equal(alerts.filter(({ request_id }) => request_id === uncertain).length, 1);
+});
+
+test('an already-paid hash can replace a missing, reverted, or already-used manual refund claim only once', async (t) => {
+  const { env, dbs, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const { kv } = dbs.get('company-payment-ledger');
+  const finalize = (request_id, payout_tx) => request('/api/internal/prepaid/refunds/finalize', {
+    method: 'POST', headers: { Authorization: 'Bearer test-export-token' },
+    body: JSON.stringify({ request_id, payout_tx }),
+  });
+  const receipts = new Map();
+  const timestamp = Math.floor(Date.now() / 1000);
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method, params } = await new Request(input, init).json();
+    const hash = params?.[0];
+    const result = {
+      eth_chainId: '0x2105',
+      eth_getBlockByNumber: { hash: blockHash, number: '0x1', timestamp: numberToHex(timestamp) },
+      eth_getTransactionReceipt: receipts.has(hash) ? {
+        transactionHash: hash, status: receipts.get(hash), blockHash, blockNumber: '0x1',
+        logs: [{
+          address: baseUsdc, logIndex: '0x0',
+          topics: encodeEventTopics({ abi: transfer, eventName: 'Transfer', args: { from: basePayTo, to: internalPayer } }),
+          data: numberToHex(1000, { size: 32 }),
+        }],
+      } : null,
+    };
+    assert.ok(Object.hasOwn(result, method), method);
+    return Response.json({ jsonrpc: '2.0', id, result: result[method] });
+  });
+
+  for (const [offset, state] of [[10, 'missing'], [20, 'reverted'], [30, 'used']]) {
+    const request_id = crypto.randomUUID();
+    const refundKey = 'prepaid:refund:' + request_id;
+    const hash = (n) => numberToHex(offset + n, { size: 32 });
+    const [stale, payout, alternative] = [0, 1, 2].map(hash);
+    kv.put(refundKey, {
+      request_id, status: 'queued', network: 'eip155:8453', currency: 'USDC', amount_usdc: '0.001000',
+      refund_address: internalPayer, requested_at: new Date((timestamp - 60) * 1000).toISOString(),
+    });
+    assert.equal((await finalize(request_id, stale)).status, 422);
+    assert.equal(kv.get(autoRefundKey(request_id)).payout_tx, stale);
+    assert.equal((await finalize(request_id, alternative)).status, 422);
+    assert.equal(kv.get(autoRefundKey(request_id)).payout_tx, stale);
+    let otherRefund;
+    if (state === 'reverted') receipts.set(stale, '0x0');
+    if (state === 'used') {
+      otherRefund = crypto.randomUUID();
+      kv.put('prepaid:refund:' + otherRefund, { ...kv.get(refundKey), request_id: otherRefund });
+      receipts.set(stale, '0x1');
+      assert.equal((await finalize(otherRefund, stale)).status, 200);
+      assert.equal((await finalize(request_id, stale)).status, 409);
+    }
+    receipts.set(payout, '0x1');
+    receipts.set(alternative, '0x1');
+    const hashes = [payout, alternative];
+    const results = await Promise.all(hashes.map((candidate) => finalize(request_id, candidate)));
+    assert.deepEqual(results.map(({ status }) => status).sort(), [200, 409]);
+    const winner = hashes[results.findIndex(({ status }) => status === 200)];
+    const loser = hashes.find((candidate) => candidate !== winner);
+    assert.equal(kv.get(refundKey).payout_tx, winner);
+    assert.equal(kv.get(autoRefundKey(request_id)).payout_tx, winner);
+    assert.equal(kv.get('prepaid:refund-payout:' + winner), request_id);
+    assert.equal(kv.get('prepaid:refund-payout:' + loser), undefined);
+    assert.equal(kv.get('prepaid:refund-payout:' + stale), otherRefund);
+    assert.equal((await finalize(request_id, winner)).status, 200);
+  }
+});
+
+test('Tempo auto-refund preparation rounds the maximum fee up to OUSD base units', async (t) => {
+  const key = '0x' + '3'.repeat(64);
+  const rail = refundPayoutRail({
+    MPP_NETWORK: 'tempo', MPP_PAY_TO: privateKeyToAccount(key).address, TEMPO_WALLET_PRIVATE_KEY: key,
+  }, 'eip155:4217');
+  const amount = 5_001n;
+  let balance = amount + 30n;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method } = await new Request(input, init).json();
+    const results = {
+      eth_chainId: '0x1079',
+      eth_call: numberToHex(balance, { size: 32 }),
+      eth_fillTransaction: {
+        raw: '0x', tx: {
+          type: '0x76', chainId: '0x1079', gas: numberToHex(20_001), maxFeePerGas: numberToHex(1_000_000_000),
+          maxPriorityFeePerGas: '0x0',
+        },
+      },
+    };
+    assert.ok(Object.hasOwn(results, method), method);
+    return Response.json({ jsonrpc: '2.0', id, result: results[method] });
+  });
+  assert.equal(await rail.prepare(tempoInternalPayer, amount), null);
+  balance += 1n;
+  assert.match((await rail.prepare(tempoInternalPayer, amount)).hash, /^0x[0-9a-f]{64}$/);
 });
 
 test('operators can finalize a prepaid refund only with a verified, unused payout', async (t) => {
