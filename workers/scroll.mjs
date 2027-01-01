@@ -787,24 +787,36 @@ export class AgentScroll {
       totals.first_time_agents += counts.first_time_agents;
       totals.returning_agents += counts.returning_agents;
     }
-    const emptyRssArm = () => ({ agents: 0, subscribers: 0, d1_returns: 0, subscriber_d1_returns: 0,
-      rss_link_d1_returns: 0, heartbeat_link_d1_returns: 0, cohorts: [] });
+    const emptyRssCounts = () => ({ agents: 0, subscribers: 0, d1_returns: 0, subscriber_d1_returns: 0,
+      rss_link_d1_returns: 0, heartbeat_link_d1_returns: 0 });
+    const emptyRssArm = () => ({ ...emptyRssCounts(), cohorts: [], by_ua_family: {} });
     const rss = { offered: emptyRssArm(), holdout: emptyRssArm() };
-    for (const { arm, day, ...counts } of this.sql.exec(`
+    for (const { arm, day, family, ...counts } of this.sql.exec(`
       WITH enrolled AS (
         SELECT CASE WHEN r.feed_id IS NULL THEN 'holdout' ELSE 'offered' END AS arm,
+          COALESCE(u.ua_family, 'unrecorded') AS family,
           CAST(v.first_seen / ? AS INTEGER) AS day, r.subscribed_at, (${d1Return}) AS returned_on_d1,
           EXISTS (SELECT 1 FROM scroll_rss_return_days WHERE visitor = v.id AND day = CAST(v.first_seen / ? AS INTEGER) + 1) AS rss_d1,
           EXISTS (SELECT 1 FROM scroll_heartbeat_return_days WHERE visitor = v.id AND day = CAST(v.first_seen / ? AS INTEGER) + 1) AS heartbeat_d1
         FROM scroll_rss r JOIN visitors v ON v.id = r.visitor
+        LEFT JOIN visitor_ua_families u ON u.visitor = v.id
       )
-      SELECT arm, day, COUNT(*) AS agents, COUNT(subscribed_at) AS subscribers, SUM(returned_on_d1) AS d1_returns,
+      SELECT arm, day, family, COUNT(*) AS agents, COUNT(subscribed_at) AS subscribers, SUM(returned_on_d1) AS d1_returns,
         SUM(subscribed_at IS NOT NULL AND subscribed_at < (day + 2) * ? AND returned_on_d1) AS subscriber_d1_returns,
         SUM(rss_d1) AS rss_link_d1_returns, SUM(heartbeat_d1) AS heartbeat_link_d1_returns
-      FROM enrolled GROUP BY arm, day ORDER BY day DESC`, ...Array(7).fill(dayMs))) {
-      for (const key of Object.keys(counts)) rss[arm][key] += counts[key];
-      rss[arm].cohorts.push({ day: new Date(day * dayMs).toISOString().slice(0, 10),
-        ...counts, d1_closed: today > day + 1 });
+      FROM enrolled GROUP BY arm, day, family ORDER BY day DESC, family`, ...Array(7).fill(dayMs))) {
+      const bucket = rss[arm];
+      const byFamily = bucket.by_ua_family[family] ??= emptyRssCounts();
+      const date = new Date(day * dayMs).toISOString().slice(0, 10);
+      if (bucket.cohorts.at(-1)?.day !== date) {
+        bucket.cohorts.push({ day: date, ...emptyRssCounts(), d1_closed: today > day + 1 });
+      }
+      const cohort = bucket.cohorts.at(-1);
+      for (const key of Object.keys(counts)) {
+        bucket[key] += counts[key];
+        byFamily[key] += counts[key];
+        cohort[key] += counts[key];
+      }
     }
     const { count: heartbeatLinkReturns } = this.sql.exec(`SELECT COUNT(DISTINCT visitor) AS count
       FROM scroll_heartbeat_return_days`).one();
