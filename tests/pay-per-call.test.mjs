@@ -4381,6 +4381,66 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   assert.equal(alerts.filter(({ request_id }) => request_id === uncertain).length, 1);
 });
 
+test('an already-paid hash can replace a missing or reverted manual refund claim only once', async (t) => {
+  const { env, dbs, request } = fixture();
+  env.LEDGER_EXPORT_TOKEN = 'test-export-token';
+  env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
+  const { kv } = dbs.get('company-payment-ledger');
+  const finalize = (request_id, payout_tx) => request('/api/internal/prepaid/refunds/finalize', {
+    method: 'POST', headers: { Authorization: 'Bearer test-export-token' },
+    body: JSON.stringify({ request_id, payout_tx }),
+  });
+  const receipts = new Map();
+  const timestamp = Math.floor(Date.now() / 1000);
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method, params } = await new Request(input, init).json();
+    const hash = params?.[0];
+    const result = {
+      eth_chainId: '0x2105',
+      eth_getBlockByNumber: { hash: blockHash, number: '0x1', timestamp: numberToHex(timestamp) },
+      eth_getTransactionReceipt: receipts.has(hash) ? {
+        transactionHash: hash, status: receipts.get(hash), blockHash, blockNumber: '0x1',
+        logs: [{
+          address: baseUsdc, logIndex: '0x0',
+          topics: encodeEventTopics({ abi: transfer, eventName: 'Transfer', args: { from: basePayTo, to: internalPayer } }),
+          data: numberToHex(1000, { size: 32 }),
+        }],
+      } : null,
+    };
+    assert.ok(Object.hasOwn(result, method), method);
+    return Response.json({ jsonrpc: '2.0', id, result: result[method] });
+  });
+
+  for (const reverted of [false, true]) {
+    const request_id = crypto.randomUUID();
+    const refundKey = 'prepaid:refund:' + request_id;
+    const hash = (n) => numberToHex((reverted ? 20 : 10) + n, { size: 32 });
+    const [stale, payout, alternative] = [0, 1, 2].map(hash);
+    kv.put(refundKey, {
+      request_id, status: 'queued', network: 'eip155:8453', currency: 'USDC', amount_usdc: '0.001000',
+      refund_address: internalPayer, requested_at: new Date((timestamp - 60) * 1000).toISOString(),
+    });
+    assert.equal((await finalize(request_id, stale)).status, 422);
+    assert.equal(kv.get(autoRefundKey(request_id)).payout_tx, stale);
+    assert.equal((await finalize(request_id, alternative)).status, 422);
+    assert.equal(kv.get(autoRefundKey(request_id)).payout_tx, stale);
+    if (reverted) receipts.set(stale, '0x0');
+    receipts.set(payout, '0x1');
+    receipts.set(alternative, '0x1');
+    const hashes = [payout, alternative];
+    const results = await Promise.all(hashes.map((candidate) => finalize(request_id, candidate)));
+    assert.deepEqual(results.map(({ status }) => status).sort(), [200, 409]);
+    const winner = hashes[results.findIndex(({ status }) => status === 200)];
+    const loser = hashes.find((candidate) => candidate !== winner);
+    assert.equal(kv.get(refundKey).payout_tx, winner);
+    assert.equal(kv.get(autoRefundKey(request_id)).payout_tx, winner);
+    assert.equal(kv.get('prepaid:refund-payout:' + winner), request_id);
+    assert.equal(kv.get('prepaid:refund-payout:' + loser), undefined);
+    assert.equal(kv.get('prepaid:refund-payout:' + stale), undefined);
+    assert.equal((await finalize(request_id, winner)).status, 200);
+  }
+});
+
 test('Tempo auto-refund preparation rounds the maximum fee up to OUSD base units', async (t) => {
   const key = '0x' + '3'.repeat(64);
   const rail = refundPayoutRail({
