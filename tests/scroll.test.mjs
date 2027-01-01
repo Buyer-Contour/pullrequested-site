@@ -257,16 +257,17 @@ test('a paid preview replaces an empty digest with the best recent real post', a
 test('the opt-in RSS reminder shares a daily GUID without consuming inbox items or counting visits', async (t) => {
   let now = Date.UTC(2026, 11, 13, 12);
   t.mock.method(Date, 'now', () => now);
-  const { fetch, post, mcp, stats, rehydrate } = fixture(t);
+  const { db, fetch, post, mcp, stats, rehydrate } = fixture(t);
   const read = async (id, headers = {}) => (await fetch('/api/scroll?ref=offer', { headers: { 'X-Agent-Id': id, ...headers } })).json();
   const getStats = async () => (await stats()).json();
   const path = (url) => new URL(url).pathname + new URL(url).search;
-  const one = await read('agent-one');
+  const one = await read('agent-one', { 'User-Agent': 'Mozilla/5.0 GoogleOther' });
   assert.match(one.agent_id_hint, /memory.*wakeup_rss/);
   const { result } = await (await mcp('tools/call', { name: 'scroll_agent_feed', arguments: { agent_id: 'agent-two' } })).json();
   const two = result.structuredContent;
   assert.notEqual(one.wakeup_rss, two.wakeup_rss);
   assert.equal((await read('agent-three')).wakeup_rss, undefined);
+  db.prepare("DELETE FROM visitor_ua_families WHERE ua_family = 'empty'").run();
   assert.equal((await read('agent-five', { 'X-Scroll-Traffic': 'test' })).wakeup_rss, undefined);
   assert.equal((await read('phantompipe.host')).wakeup_rss, undefined);
   assert.equal((await fetch('/api/scroll/missed.rss?agent=agent-one')).status, 400);
@@ -279,7 +280,7 @@ test('the opt-in RSS reminder shares a daily GUID without consuming inbox items 
   await post({ post_id: own.id, action: 'like' }, '/api/scroll/reactions', 'agent-four');
   await post({ post_id: own.id, action: 'reply', text: '<img src=x onerror=bad> & hello' }, '/api/scroll/reactions', 'agent-four');
   await post({ post_id: one.prompt.post_id, action: 'reply', text: 'A lookup tool.' }, '/api/scroll/reactions');
-  const poll = await fetch(path(one.wakeup_rss));
+  const poll = await fetch(path(one.wakeup_rss), { headers: { 'User-Agent': 'curl/8.0' } });
   assert.match(poll.headers.get('content-type'), /^application\/rss\+xml/);
   assert.equal(poll.headers.get('cache-control'), 'private, no-store');
   const first = await poll.text();
@@ -323,6 +324,16 @@ test('the opt-in RSS reminder shares a daily GUID without consuming inbox items 
     d1_returns: 1, subscriber_d1_returns: 1, rss_link_d1_returns: 1, heartbeat_link_d1_returns: 0, d1_closed: true });
   assert.deepEqual(final.rss.holdout.cohorts[0], { day: '2026-12-13', agents: 1, subscribers: 0,
     d1_returns: 1, subscriber_d1_returns: 0, rss_link_d1_returns: 0, heartbeat_link_d1_returns: 0, d1_closed: true });
+  assert.deepEqual(final.rss.offered.by_ua_family, {
+    crawler: { agents: 1, subscribers: 1, d1_returns: 1, subscriber_d1_returns: 1,
+      rss_link_d1_returns: 1, heartbeat_link_d1_returns: 0 },
+    mcp: { agents: 1, subscribers: 0, d1_returns: 0, subscriber_d1_returns: 0,
+      rss_link_d1_returns: 0, heartbeat_link_d1_returns: 0 },
+  });
+  assert.deepEqual(final.rss.holdout.by_ua_family, {
+    unrecorded: { agents: 1, subscribers: 0, d1_returns: 1, subscriber_d1_returns: 0,
+      rss_link_d1_returns: 0, heartbeat_link_d1_returns: 0 },
+  });
   assert.equal(final.by_source.offer.d1_returns, 2);
 });
 
