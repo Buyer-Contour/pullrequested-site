@@ -10,8 +10,8 @@ import { paidNext, paidRouteId } from './next-routes.mjs';
 import { expireOutsidePayers, listOutsidePayers, outsidePaidCallTotal, outsidePaidCallTotalPath, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
-import { approvalTokenHash, cappedCreditRefund, checkPrepaidRefundAlerts, creditPrepaidMppTopUp, creditWeeklyCapMppApproval, depositAmountUnits, finalizePrepaidRefund, finalizeRefundPath, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, refundAlertsPath, verifyBaseDeposit, weeklyCapMppApprovalPath, weeklyCapOffer } from './prepaid.mjs';
-import { autoRefundKey, autoRefundPath, refundPayoutRail, sweepInternalRefunds } from './prepaid-refund-autopay.mjs';
+import { approvalTokenHash, autoRefundKey, cappedCreditRefund, checkPrepaidRefundAlerts, creditPrepaidMppTopUp, creditWeeklyCapMppApproval, depositAmountUnits, finalizePrepaidRefund, finalizeRefundPath, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, refundAlertsPath, verifyBaseDeposit, weeklyCapMppApprovalPath, weeklyCapOffer } from './prepaid.mjs';
+import { autoRefundPath, payoutEligibility, refundPayoutRail, sweepInternalRefunds } from './prepaid-refund-autopay.mjs';
 import { operatorQuote } from './operator-quotes.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
@@ -854,7 +854,9 @@ export class PayPerCallLedger {
       return new Response(null, { status: 405 });
     }
     if (path === ledgerExportPath) return exportLedgerPage(request, this.storage, this.env);
-    if (path === finalizeRefundPath && request.method === 'POST') return finalizePrepaidRefund(request, this.storage, this.env);
+    if (path === finalizeRefundPath && request.method === 'POST') {
+      return finalizePrepaidRefund(request, this.storage, this.env, payoutEligibility);
+    }
     if (path === autoRefundPath && request.method === 'POST') {
       const next = this.refundPayoutQueue.then(() =>
         sweepInternalRefunds(this.storage, this.env, (network) => this.refundPayoutRail(network), (run) => this.queuePayment(run)));

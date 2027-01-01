@@ -10,11 +10,10 @@ import { tempoOusd } from '../lib/payments/mpp.mjs';
 import { sendPaymentAlert } from './payment-alerts.mjs';
 import { baseNetwork, basePayTo, baseUsdc, usdUnits } from './pay-per-call-x402.mjs';
 import {
-  cappedCreditRefund, completePrepaidRefund, prepaidMppNetwork, prepaidRefundPrefix, prepaidRequest, refundAlertKey,
+  autoRefundKey, cappedCreditRefund, completePrepaidRefund, prepaidMppNetwork, prepaidRefundPrefix, prepaidRequest, refundAlertKey,
 } from './prepaid.mjs';
 
 export const autoRefundPath = '/prepaid/auto-refunds';
-export const autoRefundKey = (id) => 'prepaid:refund-auto:' + id;
 const hourMs = 3_600_000;
 const maxUnits = 10_000n;
 const abi = parseAbi([
@@ -26,7 +25,7 @@ const rails = {
   [prepaidMppNetwork]: { chain: tempo, currency: 'OUSD', amount: 'amount_ousd', payer: tempoTestPayer, token: tempoOusd },
 };
 
-function payoutEligibility(refund, env) {
+export function payoutEligibility(refund, env) {
   if (refund?.status !== 'queued' || refund.manual_review_required) return;
   const rail = rails[refund.network];
   if (!rail || refund.currency !== rail.currency || refund.refund_address?.toLowerCase() !== rail.payer) return;
@@ -120,6 +119,7 @@ export async function sweepInternalRefunds(storage, env, makeRail, queuePayment)
     const key = autoRefundKey(id);
     const refundKey = prepaidRefundPrefix + id;
     let state = kv.get(key);
+    if (state?.status === 'manual_submitted') return;
     if (!state) {
       if (!payoutEligibility(refund, env)) return;
       const rail = makeRail(refund.network);

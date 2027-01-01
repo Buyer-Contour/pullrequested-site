@@ -54,8 +54,8 @@ import { paymentState } from '../workers/payment-state.mjs';
 import { chargeForResult, PayPerCallLedger, probePaidRoute } from '../workers/pay-per-call.mjs';
 import { basePayTo, baseUsdc, parseX402 } from '../workers/pay-per-call-x402.mjs';
 import { cdpFacilitatorUrl, signCdpJwt } from '../workers/pay-per-call-cdp.mjs';
-import { handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../workers/prepaid.mjs';
-import { autoRefundKey, refundPayoutRail } from '../workers/prepaid-refund-autopay.mjs';
+import { autoRefundKey, handlePrepaidLedger, prepaidKeyHash, verifyBaseDeposit } from '../workers/prepaid.mjs';
+import { refundPayoutRail } from '../workers/prepaid-refund-autopay.mjs';
 import { tokenCheckDiscovery, tokenCheckExample, tokenCheckPath } from '../workers/token-check.mjs';
 import { SecEdgar, secFilingsDiscovery, secFilingsPath } from '../workers/sec-filings.mjs';
 import { webReadDiscovery, webReadExample, webReadPath } from '../workers/web-read.mjs';
@@ -4245,7 +4245,14 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   ];
   const disabledTempo = queue(12, { network: tempo, currency: 'OUSD', refund_address: tempoInternalPayer, amount_ousd: '0.005000' });
   const prepFailed = queue(13, { amount_usdc: '0.002000' });
+  const manual = queue(14, { amount_usdc: '0.001000' });
   const tempoTx = '0x' + '9'.repeat(64);
+  const manualTx = '0x' + '7'.repeat(64);
+  const rejectedTx = '0x' + '6'.repeat(64);
+  const finalize = (request_id, payout_tx) => request('/api/internal/prepaid/refunds/finalize', {
+    method: 'POST', headers: { Authorization: 'Bearer test-export-token' },
+    body: JSON.stringify({ request_id, payout_tx }),
+  });
   const attempts = [];
   const broadcasts = [];
   let tempoEnabled = false;
@@ -4293,26 +4300,35 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
       return Response.json({ message_id: '<manual-review@example.test>' });
     }
     const onBase = new URL(input).hostname === 'base.example';
-    const { id, method } = await new Request(input, init).json();
+    const { id, method, params } = await new Request(input, init).json();
     const recipient = onBase ? internalPayer : tempoInternalPayer;
-    const hash = onBase ? tx : tempoTx;
+    const hash = method === 'eth_getTransactionReceipt' ? params[0] : onBase ? tx : tempoTx;
     const result = {
       eth_chainId: onBase ? '0x2105' : '0x1079',
       eth_getTransactionReceipt: {
-        transactionHash: hash, status: '0x1', blockHash, blockNumber: '0x1', logs: [{
+        transactionHash: hash, status: hash === rejectedTx ? '0x0' : '0x1', blockHash,
+        blockNumber: hash === manualTx ? '0x2' : '0x1', logs: [{
           address: onBase ? baseUsdc : tempoOusd, logIndex: '0x0',
           topics: encodeEventTopics({ abi: transfer, eventName: 'Transfer', args: { from: basePayTo, to: recipient } }),
-          data: encodeAbiParameters([{ type: 'uint256' }], [onBase ? 10_000n : 4_000n]),
+          data: encodeAbiParameters([{ type: 'uint256' }], [hash === manualTx ? 1_000n : onBase ? 10_000n : 4_000n]),
         }],
       },
-      eth_getBlockByNumber: { hash: blockHash, number: '0x1', timestamp: numberToHex(Math.floor(Date.now() / 1000)) },
+      eth_getBlockByNumber: {
+        hash: blockHash, number: numberToHex(baseFinalized ? 2 : 1), timestamp: numberToHex(Math.floor(Date.now() / 1000)),
+      },
     };
     assert.ok(Object.hasOwn(result, method), method);
     return Response.json({ jsonrpc: '2.0', id, result: result[method] });
   });
   const sweep = () => site.scheduled({}, env);
+  assert.equal((await finalize(manual, rejectedTx)).status, 422);
+  assert.equal(kv.get(autoRefundKey(manual)), undefined);
+  assert.equal((await finalize(manual, manualTx)).status, 422);
+  assert.equal(kv.get(autoRefundKey(manual)).status, 'manual_submitted');
+  assert.equal((await finalize(manual, rejectedTx)).status, 409);
   const first = sweep();
   await preparing;
+  assert.equal((await finalize(eligible, manualTx)).status, 409);
   const overlapping = sweep();
   await new Promise(setImmediate);
   assert.deepEqual(attempts, [[base, internalPayer, 10_000n]]);
@@ -4326,8 +4342,11 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   assert.equal(alerts.find(({ request_id }) => request_id === prepFailed).payout_problem, 'payout_preparation_failed');
   assert.equal(kv.get(autoRefundKey(disabledTempo)), undefined);
   for (const id of skipped) assert.equal(kv.get(autoRefundKey(id)), undefined);
+  assert.equal(kv.get(autoRefundKey(manual)).payout_tx, manualTx);
 
   baseFinalized = true;
+  assert.equal((await finalize(manual, manualTx)).status, 200);
+  assert.equal(kv.get(refundKey(manual)).payout_tx, manualTx);
   tempoEnabled = true;
   for (const cap of ['0.010001', 'not-a-price']) {
     env.PREPAID_AUTO_REFUND_MAX = cap;
