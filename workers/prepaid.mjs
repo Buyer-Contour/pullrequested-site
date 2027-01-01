@@ -547,14 +547,20 @@ export async function completePrepaidRefund(storage, env, request_id, payout_tx,
       claim.claimed_at === manualClaim.claimed_at;
   };
   const replacing = manualClaim && manualClaim.payout_tx !== payout_tx;
+  const claimedPayoutBelongsToAnotherRefund = () => {
+    const owner = kv.get('prepaid:refund-payout:' + manualClaim.payout_tx);
+    return owner !== undefined && owner !== request_id;
+  };
   const clearManualClaim = () => {
     if (!replacing && sameManualClaim()) kv.delete(claimKey);
   };
   let verified;
   try {
-    if (replacing) {
+    if (replacing && !claimedPayoutBelongsToAnotherRefund()) {
       const prior = await verifyRefundPayout(env, refund, manualClaim.payout_tx);
-      if (prior !== null && prior !== false) return error('refund_payout_already_claimed', 409);
+      if (prior !== null && prior !== false && !claimedPayoutBelongsToAnotherRefund()) {
+        return error('refund_payout_already_claimed', 409);
+      }
     }
     verified = await verifyRefundPayout(env, refund, payout_tx);
   } catch {

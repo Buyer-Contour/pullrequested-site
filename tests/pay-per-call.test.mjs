@@ -4381,7 +4381,7 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   assert.equal(alerts.filter(({ request_id }) => request_id === uncertain).length, 1);
 });
 
-test('an already-paid hash can replace a missing or reverted manual refund claim only once', async (t) => {
+test('an already-paid hash can replace a missing, reverted, or already-used manual refund claim only once', async (t) => {
   const { env, dbs, request } = fixture();
   env.LEDGER_EXPORT_TOKEN = 'test-export-token';
   env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
@@ -4411,10 +4411,10 @@ test('an already-paid hash can replace a missing or reverted manual refund claim
     return Response.json({ jsonrpc: '2.0', id, result: result[method] });
   });
 
-  for (const reverted of [false, true]) {
+  for (const [offset, state] of [[10, 'missing'], [20, 'reverted'], [30, 'used']]) {
     const request_id = crypto.randomUUID();
     const refundKey = 'prepaid:refund:' + request_id;
-    const hash = (n) => numberToHex((reverted ? 20 : 10) + n, { size: 32 });
+    const hash = (n) => numberToHex(offset + n, { size: 32 });
     const [stale, payout, alternative] = [0, 1, 2].map(hash);
     kv.put(refundKey, {
       request_id, status: 'queued', network: 'eip155:8453', currency: 'USDC', amount_usdc: '0.001000',
@@ -4424,7 +4424,15 @@ test('an already-paid hash can replace a missing or reverted manual refund claim
     assert.equal(kv.get(autoRefundKey(request_id)).payout_tx, stale);
     assert.equal((await finalize(request_id, alternative)).status, 422);
     assert.equal(kv.get(autoRefundKey(request_id)).payout_tx, stale);
-    if (reverted) receipts.set(stale, '0x0');
+    let otherRefund;
+    if (state === 'reverted') receipts.set(stale, '0x0');
+    if (state === 'used') {
+      otherRefund = crypto.randomUUID();
+      kv.put('prepaid:refund:' + otherRefund, { ...kv.get(refundKey), request_id: otherRefund });
+      receipts.set(stale, '0x1');
+      assert.equal((await finalize(otherRefund, stale)).status, 200);
+      assert.equal((await finalize(request_id, stale)).status, 409);
+    }
     receipts.set(payout, '0x1');
     receipts.set(alternative, '0x1');
     const hashes = [payout, alternative];
@@ -4436,7 +4444,7 @@ test('an already-paid hash can replace a missing or reverted manual refund claim
     assert.equal(kv.get(autoRefundKey(request_id)).payout_tx, winner);
     assert.equal(kv.get('prepaid:refund-payout:' + winner), request_id);
     assert.equal(kv.get('prepaid:refund-payout:' + loser), undefined);
-    assert.equal(kv.get('prepaid:refund-payout:' + stale), undefined);
+    assert.equal(kv.get('prepaid:refund-payout:' + stale), otherRefund);
     assert.equal((await finalize(request_id, winner)).status, 200);
   }
 });
