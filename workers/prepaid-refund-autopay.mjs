@@ -16,6 +16,7 @@ import {
 export const autoRefundPath = '/prepaid/auto-refunds';
 const hourMs = 3_600_000;
 const maxUnits = 10_000n;
+const attodollarsPerOusdUnit = 10n ** 12n;
 const abi = parseAbi([
   'function balanceOf(address owner) view returns (uint256)',
   'function transfer(address to, uint256 amount) returns (bool)',
@@ -72,7 +73,10 @@ export function refundPayoutRail(env, network) {
       if (onBase) {
         const l1Fee = await estimateL1Fee(rpc, { account, to: rail.token, data, gas });
         if (native < maxFee + l1Fee) return null;
-      } else if (balance < amount + maxFee) return null;
+      } else {
+        const feeUnits = (maxFee + attodollarsPerOusdUnit - 1n) / attodollarsPerOusdUnit;
+        if (balance < amount + feeUnits) return null;
+      }
       const serializedTransaction = await wallet.signTransaction({ ...prepared, gas });
       return {
         hash: keccak256(serializedTransaction),

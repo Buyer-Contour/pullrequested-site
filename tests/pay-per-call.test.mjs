@@ -4381,6 +4381,33 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   assert.equal(alerts.filter(({ request_id }) => request_id === uncertain).length, 1);
 });
 
+test('Tempo auto-refund preparation rounds the maximum fee up to OUSD base units', async (t) => {
+  const key = '0x' + '3'.repeat(64);
+  const rail = refundPayoutRail({
+    MPP_NETWORK: 'tempo', MPP_PAY_TO: privateKeyToAccount(key).address, TEMPO_WALLET_PRIVATE_KEY: key,
+  }, 'eip155:4217');
+  const amount = 5_001n;
+  let balance = amount + 30n;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { id, method } = await new Request(input, init).json();
+    const results = {
+      eth_chainId: '0x1079',
+      eth_call: numberToHex(balance, { size: 32 }),
+      eth_fillTransaction: {
+        raw: '0x', tx: {
+          type: '0x76', chainId: '0x1079', gas: numberToHex(20_001), maxFeePerGas: numberToHex(1_000_000_000),
+          maxPriorityFeePerGas: '0x0',
+        },
+      },
+    };
+    assert.ok(Object.hasOwn(results, method), method);
+    return Response.json({ jsonrpc: '2.0', id, result: results[method] });
+  });
+  assert.equal(await rail.prepare(tempoInternalPayer, amount), null);
+  balance += 1n;
+  assert.match((await rail.prepare(tempoInternalPayer, amount)).hash, /^0x[0-9a-f]{64}$/);
+});
+
 test('operators can finalize a prepaid refund only with a verified, unused payout', async (t) => {
   const { env, dbs, request } = fixture();
   const route = '/api/prepaid/refund';
