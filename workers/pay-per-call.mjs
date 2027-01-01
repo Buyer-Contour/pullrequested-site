@@ -11,6 +11,7 @@ import { expireOutsidePayers, listOutsidePayers, outsidePaidCallTotal, outsidePa
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
 import { approvalTokenHash, cappedCreditRefund, checkPrepaidRefundAlerts, creditPrepaidMppTopUp, creditWeeklyCapMppApproval, depositAmountUnits, finalizePrepaidRefund, finalizeRefundPath, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, refundAlertsPath, verifyBaseDeposit, weeklyCapMppApprovalPath, weeklyCapOffer } from './prepaid.mjs';
+import { autoRefundKey, autoRefundPath, refundPayoutRail, sweepInternalRefunds } from './prepaid-refund-autopay.mjs';
 import { operatorQuote } from './operator-quotes.mjs';
 import { handleRouteRequestsStorage, internalRouteRequestsPath, routeRequestLink } from './route-requests.mjs';
 import { referralTag, requestReferralTags, withReferralTag } from './referral-tags.mjs';
@@ -142,6 +143,10 @@ function exportRecord(key, value, prefix, kv, internal) {
   if (prefix === 'prepaid:top-up:' || prefix === 'prepaid:purchase:') {
     const funders = prepaidLedgerFunders(kv, key, value, internal);
     if (funders?.length) value = { ...value, outside: !hasInternalPayer(internal, funders) };
+  }
+  if (prefix === prepaidRefundPrefix) {
+    const auto_payout = kv.get(autoRefundKey(value.request_id));
+    if (auto_payout) value = { ...value, auto_payout };
   }
   if (prefix !== 'purchase:') return { key, value };
   const payer = value?.payer ?? /^purchase:(0x[0-9a-f]{40}):/i.exec(key)?.[1];
@@ -766,6 +771,7 @@ export class PayPerCallLedger {
     this.env = env;
     this.paymentQueue = Promise.resolve();
     this.refundAlertQueue = Promise.resolve();
+    this.refundPayoutQueue = Promise.resolve();
   }
 
   baseRail() {
@@ -778,6 +784,10 @@ export class PayPerCallLedger {
 
   baseInspector() {
     return baseReader(this.env);
+  }
+
+  refundPayoutRail(network) {
+    return refundPayoutRail(this.env, network);
   }
 
   queuePayment(run) {
@@ -845,6 +855,12 @@ export class PayPerCallLedger {
     }
     if (path === ledgerExportPath) return exportLedgerPage(request, this.storage, this.env);
     if (path === finalizeRefundPath && request.method === 'POST') return finalizePrepaidRefund(request, this.storage, this.env);
+    if (path === autoRefundPath && request.method === 'POST') {
+      const next = this.refundPayoutQueue.then(() =>
+        sweepInternalRefunds(this.storage, this.env, (network) => this.refundPayoutRail(network), (run) => this.queuePayment(run)));
+      this.refundPayoutQueue = next.catch(() => {});
+      return next;
+    }
     if (path === refundAlertsPath && request.method === 'POST') {
       const next = this.refundAlertQueue.then(() => checkPrepaidRefundAlerts(request, this.storage, this.env));
       this.refundAlertQueue = next.catch(() => {});

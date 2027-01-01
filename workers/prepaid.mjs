@@ -75,7 +75,7 @@ export const payPerCallLedgerName = 'company-payment-ledger';
 export const prepaidRefundPrefix = 'prepaid:refund:';
 export const finalizeRefundPath = '/api/internal/prepaid/refunds/finalize';
 export const refundAlertsPath = '/api/internal/prepaid/refunds/check-alerts';
-const refundAlertKey = (id) => 'prepaid:refund-alert:' + id;
+export const refundAlertKey = (id) => 'prepaid:refund-alert:' + id;
 const hourMs = 3_600_000;
 export const prepaidMppTopUpPath = '/api/prepaid/top-up/mpp';
 export const prepaidMppNetwork = 'eip155:4217';
@@ -505,8 +505,10 @@ export async function finalizePrepaidRefund(request, storage, env) {
       typeof input.payout_tx !== 'string' || input.payout_tx.length !== 66 || !hashPattern.test(input.payout_tx)) {
     return error('invalid_refund_finalization', 400);
   }
-  const { request_id } = input;
-  const payout_tx = input.payout_tx.toLowerCase();
+  return completePrepaidRefund(storage, env, input.request_id, input.payout_tx.toLowerCase());
+}
+
+export async function completePrepaidRefund(storage, env, request_id, payout_tx) {
   const refundKey = prepaidRefundPrefix + request_id;
   const payoutKey = 'prepaid:refund-payout:' + payout_tx;
   const { kv } = storage;
