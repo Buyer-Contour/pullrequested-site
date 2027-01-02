@@ -13,6 +13,7 @@ import {
   capybaraExitPath, capybaraExitPrice, capybaraTipDiscovery, capybaraTipPath,
 } from '../workers/prism-bar.mjs';
 import { prismAgentStats, recordPrismAgent } from '../workers/prism-agents.mjs';
+import { recordPrismReplyTag, recordPrismTraffic } from '../workers/prism-discovery.mjs';
 import site from '../workers/site.mjs';
 
 const start = Date.parse('2026-12-07T22:00:00Z');
@@ -223,6 +224,54 @@ test('Prism second-turn stats split preset and guest-written continuations by so
   assert.deepEqual(metrics(sourceLens), [2, 1, 1]);
   assert.deepEqual(metrics(stats.reply_tags[0].tags['turn-kind']), [2, 1, 1]);
   assert.deepEqual(metrics(stats.reply_tags[0].tags['bar-turn']), [1, 1, undefined]);
+});
+
+test('Prism standup tally is authenticated and reports the last complete UTC day without QA or private data', async () => {
+  const clock = { now: Date.parse('2027-01-02T14:23:00Z') };
+  const { env, object } = capybaraEnv(clock);
+  env.LEDGER_EXPORT_TOKEN = 'local-test-token';
+  const kv = object.storage.kv;
+  const day = Date.parse('2027-01-01T12:00:00Z');
+  for (const [metric, experience, source] of [
+    ['visits', 'retreat', 'mcp'], ['visits', 'bar', 'docs'], ['visits', 'retreat', 'docs'],
+    ['visits', 'bar', '267e7ad1-f846-4791-aad3-108caf3a4365'], ['visits', 'bar', 'https://private.example/'],
+    ['visits', 'bar', 'internal-qa'], ['visits', 'bar', 'qa-site'],
+    ['starts', 'bar', 'unattributed'], ['starts', 'retreat', 'mcp'], ['starts', 'bar', 'internal-qa'],
+    ['second_turns', 'bar', 'unattributed'], ['second_turns', 'retreat', 'mcp'],
+    ['one_click_second_turns', 'bar', 'unattributed'], ['guest_written_second_turns', 'retreat', 'mcp'],
+    ['guest_written_second_turns', 'bar', 'internal-qa'], ['returns', 'retreat', 'mcp'], ['journal', 'bar', 'docs'],
+  ]) recordPrismTraffic(kv, day, experience, source, metric);
+  recordPrismTraffic(kv, clock.now, 'bar', 'today', 'visits');
+  recordPrismTraffic(kv, day - 86_400_000, 'bar', 'older', 'visits');
+  for (const metric of ['previews', 'automated_previews', 'starts', 'second_turns', 'guest_written_second_turns', 'ratings', 'returns']) {
+    recordPrismReplyTag(kv, day, 'db-hidden', metric);
+  }
+  recordPrismReplyTag(kv, day, 'qa-site', 'previews');
+  const path = '/api/internal/prism-stats';
+  const request = (query = '', authorized = true) => site.fetch(new Request('https://phantompipe.com' + path + query,
+    { headers: authorized ? { Authorization: 'Bearer local-test-token' } : {} }), env);
+  assert.equal((await request('?format=tally', false)).status, 401);
+  assert.equal((await request('?format=tally&format=tally')).status, 400);
+  clock.now = day;
+  const untagged = await site.fetch(new Request('https://phantompipe.com/api/prism-bar/play'), env);
+  assert.equal(untagged.status, 200);
+  assert.equal((await untagged.json()).started, false);
+  clock.now = Date.parse('2027-01-02T14:23:00Z');
+  const expected = 'Prism 2027-01-01 UTC (full day, QA excluded): attributed previews 5 (docs 2, mcp 1, other 2); ' +
+    'untagged previews n/a (logs); raw starts 2; ' +
+    'second turns 2 (1 one-click, 1 guest-written); returns 1; ratings n/a (no complete daily counter); ' +
+    'journal signatures 1; postcards queued/delivered n/a (logs); reply-tag events 6; verified outside guests n/a (logs); crawler starts n/a (logs).';
+  const stats = await (await request()).json();
+  assert.equal(stats.standup_tally, expected);
+  assert.equal(stats.days[1].bar['internal-qa'], 1);
+  assert.equal(stats.reply_tags[0].tags['db-hidden'].ratings, 1);
+  const response = await request('?format=tally');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /^text\/plain/);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(await response.text(), expected + '\n');
+  clock.now = Date.parse('2027-01-04T00:00:00Z');
+  assert.match(await (await request('?format=tally')).text(), /^Prism 2027-01-03 UTC .*attributed previews 0; untagged previews n\/a \(logs\); raw starts 0;/);
 });
 
 test('Signed Prism openings reject invalid tokens and remember only activated nonces', async (t) => {

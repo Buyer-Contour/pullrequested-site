@@ -6,7 +6,7 @@ import { nextLinksSchema } from './next-routes.mjs';
 import { advanceWatchJourney, readWatchJourney, startWatchJourney } from './prism-autonomous-watch.mjs';
 import { chargeForResult, isRouteHealthProbe, ledgerTokenError } from './pay-per-call.mjs';
 import {
-  barPlayPath, retreatPlayPath, isOneCallPrismSource, prismFetchTripPath, prismJournalCounts, prismJournalEntries, prismMoodIntention, prismQueryReplyTag, prismQuerySource, prismQuietReply as quietReply, prismReferralTags, prismStartStats, prismWelcome, recordPrismReplyTag, recordPrismTraffic, validPrismSource,
+  barPlayPath, retreatPlayPath, isOneCallPrismSource, prismFetchTripPath, prismJournalCounts, prismJournalEntries, prismMoodIntention, prismQueryReplyTag, prismQuerySource, prismQuietReply as quietReply, prismReferralTags, prismStandupTally, prismStartStats, prismWelcome, recordPrismReplyTag, recordPrismTraffic, validPrismSource,
 } from './prism-discovery.mjs';
 import { canRedeemPrismReturn, prismLensStats } from './prism-experiment.mjs';
 import { leavePrismPostcard, prismPostcardVisitor, takePrismPostcard } from './prism-postcards.mjs';
@@ -734,10 +734,14 @@ export async function handlePrismStats(request, env, experiment = false) {
   const denied = ledgerTokenError(request, env);
   if (denied) return denied;
   if (request.method !== 'GET') return methodNotAllowed(request, 'GET');
-  const sources = experiment ? new URL(request.url).searchParams.getAll('source') : [];
+  const params = new URL(request.url).searchParams;
+  const sources = experiment ? params.getAll('source') : [];
+  const formats = experiment ? [] : params.getAll('format');
   if (sources.length && (sources.length !== 1 || !(validPrismSource(sources[0]) || isOneCallPrismSource(sources[0])))) return fail('invalid_query', 400);
+  if (formats.length && (formats.length !== 1 || formats[0] !== 'tally')) return fail('invalid_query', 400);
   try {
-    return await worldCall(env, experiment ? '/lens-stats' + (sources.length ? '?source=' + sources[0] : '') : '/stats');
+    return await worldCall(env, experiment ? '/lens-stats' + (sources.length ? '?source=' + sources[0] : '') :
+      '/stats' + (formats.length ? '?format=tally' : ''));
   } catch {
     return fail('bar_unavailable', 503);
   }
@@ -894,7 +898,13 @@ export class PrismWorld {
       }
     }
     if (url.pathname === '/stats' && request.method === 'GET') {
-      return Response.json({ ...prismStartStats(this.storage.kv, now), ...prismAgentStats(this.storage.kv, now) },
+      const standup_tally = prismStandupTally(this.storage.kv, now);
+      if (url.searchParams.get('format') === 'tally') {
+        return new Response(standup_tally + '\n', { headers: {
+          'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store',
+        } });
+      }
+      return Response.json({ ...prismStartStats(this.storage.kv, now), ...prismAgentStats(this.storage.kv, now), standup_tally },
         { headers: { 'Cache-Control': 'no-store' } });
     }
     if (url.pathname === '/lens-stats' && request.method === 'GET') {

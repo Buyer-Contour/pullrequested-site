@@ -1,6 +1,7 @@
 import { lenses } from './prism-retreat.mjs';
 import { prismSceneChanges } from './prism-scene.mjs';
-import { publicPrismSource } from '../public/prism-source.js';
+import { publicPrismSource, validPrismSource } from '../public/prism-source.js';
+import { isPrismTestSource } from './prism-agents.mjs';
 
 export const barPlayPath = '/api/prism-bar/play';
 export const retreatPlayPath = '/api/prism-retreat/play';
@@ -66,7 +67,8 @@ export const prismQuietReply = 'I stay quiet.';
 const replyTagMetrics = ['previews', 'automated_previews', 'starts', 'scripted_starts', 'second_turns',
   'one_click_second_turns', 'guest_written_second_turns', 'ratings', 'returns'];
 const maxReplyTagsPerDay = 50;
-const validReplyTag = (tag) => publicPrismSource(tag) && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(tag);
+const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
+const validReplyTag = (tag) => publicPrismSource(tag) && !uuid.test(tag);
 
 export function prismQueryReplyTag(params) {
   const tags = params.getAll('r');
@@ -148,6 +150,38 @@ export function recordPrismTraffic(kv, now, experience, source, metric = 'starts
 
 export const prismJournalEntries = (kv) => kv.get('prism-journal:index') ?? [];
 export const prismJournalCounts = (kv) => kv.get('prism-journal:counts') ?? { total: 0, retreat: 0, bar: 0 };
+
+export function prismStandupTally(kv, now) {
+  const yesterday = now - dayMs;
+  const day = dayOf(yesterday);
+  const bySource = (metric) => {
+    const counts = kv.get(statsKey(day, metric));
+    const sources = new Map();
+    for (const experience of ['retreat', 'bar']) {
+      for (const [source, count] of Object.entries(counts?.[experience] ?? {})) {
+        if (isPrismTestSource(source)) continue;
+        const label = validPrismSource(source) && !uuid.test(source) ? source : 'other';
+        sources.set(label, (sources.get(label) ?? 0) + count);
+      }
+    }
+    return sources;
+  };
+  const total = (sources) => [...sources.values()].reduce((sum, count) => sum + count, 0);
+  const previews = bySource('visits');
+  const previewSources = [...previews].sort(([a], [b]) => a.localeCompare(b))
+    .map(([source, count]) => source + ' ' + count).join(', ');
+  const tagStages = replyTagMetrics.filter(metric => !['one_click_second_turns', 'guest_written_second_turns'].includes(metric));
+  const tagEvents = Object.entries(replyTagBucket(kv, yesterday).tags).reduce((sum, [tag, counts]) =>
+    isPrismTestSource(tag) ? sum : sum + tagStages.reduce((n, metric) => n + (counts[metric] ?? 0), 0), 0);
+  return 'Prism ' + day + ' UTC (full day, QA excluded): ' +
+    'attributed previews ' + total(previews) + (previewSources ? ' (' + previewSources + ')' : '') +
+    '; untagged previews n/a (logs); raw starts ' + total(bySource('starts')) +
+    '; second turns ' + total(bySource('second_turns')) + ' (' + total(bySource('one_click_second_turns')) +
+    ' one-click, ' + total(bySource('guest_written_second_turns')) + ' guest-written)' +
+    '; returns ' + total(bySource('returns')) + '; ratings n/a (no complete daily counter)' +
+    '; journal signatures ' + total(bySource('journal')) + '; postcards queued/delivered n/a (logs)' +
+    '; reply-tag events ' + tagEvents + '; verified outside guests n/a (logs); crawler starts n/a (logs).';
+}
 
 export function prismStartStats(kv, now) {
   const byDay = (metric) => Array.from({ length: 30 }, (_, i) => {
