@@ -8390,6 +8390,38 @@ test('company card separates checked and incomplete lookups when both cards have
   }
 });
 
+test('company card does not treat a truncated Companies House name search as exhaustive', async (t) => {
+  const { env } = fixture();
+  let total = 20;
+  env.SEC_EDGAR = { getByName: () => ({ fetch: async () => Response.json({ status: 'not_found' }) }) };
+  const companiesHouseQueries = [];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    if (url.origin === 'https://sample.co.uk') {
+      return new Response('<title>Sample</title>', { headers: { 'Content-Type': 'text/html' } });
+    }
+    if (url.origin === 'https://api.company-information.service.gov.uk') {
+      const query = url.searchParams.get('q');
+      companiesHouseQueries.push(query);
+      if (query === 'Sample Group PLC') return Response.json({ items: [], total_results: 0 });
+      assert.equal(query, 'Sample PLC');
+      const items = Array.from({ length: 20 }, (_, i) => ({ title: 'OTHER COMPANY ' + i, company_status: 'active' }));
+      return Response.json({ items, total_results: total });
+    }
+    assert.equal(url.origin, 'https://cloudflare-dns.com');
+    return Response.json({ Status: 0, Answer: url.searchParams.get('type') === 'A' ? [{ type: 1, data: '1.1.1.1' }] : [] });
+  });
+  for (const [count, expected] of [[20, 'checked_not_found'], [21, 'not_checked']]) {
+    total = count;
+    const { response, result } = await probePaidRoute((probe) => site.fetch(probe, env),
+      origin + companyCardPath + '?domain=sample.co.uk', 'GET');
+    assert.equal(response.status, 402);
+    assert.equal(result.company, null);
+    assert.equal(result.field_status.company, expected);
+  }
+  assert.deepEqual(companiesHouseQueries, ['Sample PLC', 'Sample Group PLC', 'Sample PLC', 'Sample Group PLC']);
+});
+
 test('company card finds a UK group from a .com brand and screens website or RDAP names for private companies', async (t) => {
   const { env } = fixture();
   const names = [];

@@ -219,7 +219,8 @@ async function findCompaniesHouse(env, name) {
   const exactName = (value) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const matches = (items ?? []).filter((item) => typeof item?.title === 'string' && exactName(item.title) === exactName(name) &&
     (item.company_status === 'active' || (!item.company_status && total <= limit)));
-  if (matches.length !== 1) return { status: matches.length || total > limit ? 'ambiguous' : 'not_found' };
+  if (matches.length !== 1) return { status: matches.length || total > limit ? 'ambiguous' : 'not_found',
+    truncated: !matches.length && total > limit };
   const { title, company_number: id } = matches[0];
   if (typeof id !== 'string' || !/^(?:[0-9]{8}|[A-Z]{2}[0-9]{6})$/.test(id)) throw new Error('invalid_companies_house_id');
   return { status: 'matched', company: { registry: companiesSource, id, name: title, source_url: companiesRegisterUrl + id,
@@ -230,13 +231,15 @@ async function matchCompaniesHouse(env, { name }) {
   const inferred = !ukLegalName(name);
   const queries = inferred ? [name + ' PLC', name + ' Group PLC'] : [name];
   let match;
+  let truncated = false;
   for (const query of queries) {
     match = await findCompaniesHouse(env, query);
     if (match.company) return { ...match, company: { ...match.company,
       match_basis: inferred ? 'inferred_uk_legal_name' : 'unique_registry_name',
       match_confidence: inferred ? 'low' : 'medium' } };
+    truncated ||= match.truncated;
   }
-  return match;
+  return { ...match, truncated };
 }
 
 async function matchRegistry(env, domain, candidates) {
@@ -245,7 +248,7 @@ async function matchRegistry(env, domain, candidates) {
   if (!uk) find.reverse();
   let status = 'not_found';
   let checked = false;
-  let unavailable = false;
+  let incomplete = false;
   for (const search of find) {
     const seen = new Set();
     for (const candidate of candidates) {
@@ -256,16 +259,17 @@ async function matchRegistry(env, domain, candidates) {
         const match = await search(env, candidate);
         if (match.company) return match;
         checked = true;
+        if (match.truncated) incomplete = true;
         if (match.status !== 'not_found') status = match.status;
         if (match.status === 'domain_mismatch' || match.status === 'ambiguous') break;
       } catch {
-        unavailable = true;
+        incomplete = true;
         if (status === 'not_found') status = 'unavailable';
         break;
       }
     }
   }
-  return { status, registryChecked: checked && !unavailable };
+  return { status, registryChecked: checked && !incomplete };
 }
 
 async function companyAndSanctions(env, domain, page, registrantOrganizations, gaps) {
