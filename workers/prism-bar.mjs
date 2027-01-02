@@ -530,7 +530,8 @@ export function createCapybaraRoutes({ charge = chargeForResult, isProbe = isRou
       description: tipping ? 'Tip the Prism bartender after a finished trip' : 'Pay to exit a locked Prism trip early' };
     if (!input) {
       return charge(request, env, { ...terms, amount: tipping ? capybaraTipMin : capybaraExitPrice, scope: path + ':discovery',
-        discoveryOnly: { error: 'rental_required', hint: 'Discovery only. Supply rental_id and rental_token' + (tipping ? ' and amount' : '') + ' without payment credentials to get a payable challenge.' } });
+        discoveryOnly: { error: 'rental_required', omitExampleUrl: true,
+          hint: 'Discovery only. Supply rental_id and rental_token' + (tipping ? ' and amount' : '') + ' without payment credentials to get a payable challenge.' } });
     }
     if (!idPattern.test(input.rental_id ?? '') || !tokenPattern.test(input.rental_token ?? '')) return fail('invalid_rental', 400);
     let amount = capybaraExitPrice;

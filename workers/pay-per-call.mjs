@@ -249,6 +249,14 @@ function x402ChallengeBody(offer) {
   return { ...offer.v2, x402_v1: offer.legacy };
 }
 
+function discoveryExampleUrl(resourceUrl, method, inputs) {
+  const url = new URL(resourceUrl);
+  if (method === 'GET') {
+    for (const [key, value] of Object.entries(inputs)) url.searchParams.set(key, value);
+  }
+  return url.href;
+}
+
 function createPayment(env, pullOnly = false, discoveryOnly = false, prepaidTopUp = false) {
   const config = mppConfig(env);
   if (!config) throw new Error('Missing pay-per-call configuration');
@@ -738,14 +746,21 @@ async function charge(request, env, {
     }) };
     const x402 = x402Enabled ? x402Offer(resourceUrl, units, description, discovery, request.method) : undefined;
     const payInBrowser = x402 && browserPaywall ? resourceUrl : undefined;
+    const exampleMethod = challengeMetadata?.method ?? request.method;
+    const payableExampleUrl = discoveryOnly && !discoveryOnly.omitExampleUrl
+      ? discoveryExampleUrl(resourceUrl, exampleMethod, discovery.queryParams) : undefined;
     const response = await paymentError(challenge.challenge, sourceAt, true, x402,
       source, {
-        hint: discoveryOnly ? (discoveryOnly.hint ?? 'Discovery only. Supply a company domain without credentials to get a payable challenge.')
+        hint: discoveryOnly ? [
+          discoveryOnly.hint ?? 'Discovery only. Supply a company domain without credentials to get a payable challenge.',
+          ...(payableExampleUrl ? [`${exampleMethod} example_url${exampleMethod === 'POST' ? ' with example_input as the request body' : ''} without payment credentials first to get a payable 402 challenge.`] : []),
+          'Do not retry the bare URL with payment credentials.',
+        ].join(' ')
           : !allowPrepaid ? 'Retry the same URL with one Base x402 or Tempo MPP credential.'
           : prepaidError ? paymentRecovery[prepaidError] : request.method === 'POST'
             ? 'Use a refundable prepaid top-up, or pay per call. Retry the same JSON request with only one credential.'
             : 'Use a refundable prepaid top-up, or pay per call. Retry the same URL with only one credential.',
-        ...(discoveryOnly && { discovery_only: true }),
+        ...(discoveryOnly && { discovery_only: true, example_url: payableExampleUrl }),
         ...((discoveryOnly || exposeInputSchema) && { input_schema: discovery.querySchema, example_input: discovery.queryParams }),
         ...(prepaidError && { error: prepaidError, next_step: paymentRecovery[prepaidError] }),
         docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: {

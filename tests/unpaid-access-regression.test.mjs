@@ -13,6 +13,7 @@ const paidRoutes = [
   ...offer.pay_per_call,
   { id: 'list-audit', url: origin + '/api/mpp/list-audit' },
 ];
+const tripDiscoveryPaths = ['/api/mpp/capybara-exit', '/api/mpp/capybara-tip'];
 const mcpPaths = ['/mcp', '/mcp/job-board-audit', '/mcp/funded-jobs-weekly', '/mcp/usdc-routes'];
 const internalRoutes = [
   '/api/internal/ledger-export',
@@ -85,7 +86,7 @@ function paidRouteFixture(t) {
 
 const challengeFields = new Set([
   'accepts', 'amount_usd', 'challengeId', 'change_check', 'changed_fields', 'data_source', 'data_license',
-  'detail', 'discovery_only', 'docs_url', 'error', 'example_input', 'extensions', 'filter', 'free_agent_scroll',
+  'detail', 'discovery_only', 'docs_url', 'error', 'example_input', 'example_url', 'extensions', 'filter', 'free_agent_scroll',
   'hint', 'input_schema', 'list_dates', 'notice', 'operator_quote', 'pay_in_browser', 'payment_options',
   'prepaid', 'quote_expires_at', 'request_a_route', 'resource', 'snapshot_date', 'source_date',
   'source_retrieved_at', 'sources', 'standing_order', 'status', 'title', 'type', 'x402_v1', 'x402Version',
@@ -105,6 +106,13 @@ async function assertChallenge(response, context) {
   const csvDiscovery = body.discovery_only === true && new URL(body.resource.url).pathname === '/api/mpp/csv-clean';
   assert.deepEqual(Object.keys(body).filter((key) => !challengeFields.has(key)),
     csvDiscovery ? ['method', 'content_types'] : [], context);
+  if (body.discovery_only && !tripDiscoveryPaths.includes(new URL(body.resource.url).pathname)) {
+    const resource = new URL(body.resource.url);
+    const example = new URL(body.example_url);
+    assert.equal(example.origin + example.pathname, resource.origin + resource.pathname, context);
+    assert.deepEqual(Object.fromEntries(example.searchParams), csvDiscovery ? {} : body.example_input, context);
+    assert.match(body.hint, /example_url.*without payment credentials first to get a payable 402 challenge/, context);
+  } else assert.equal(body.example_url, undefined, context);
   assert.doesNotMatch(JSON.stringify(body), /Unpaid fixture business/, context);
   if (body.operator_quote) {
     assert.equal(body.standing_order.quote_url, body.operator_quote.weekly_cap_url, context);
@@ -152,6 +160,25 @@ test('every listed paid Worker route returns a challenge or method refusal witho
     });
     assert.equal(response.status, 204);
     assert.equal(await response.text(), '');
+  }
+});
+
+test('Capybara exit and tip discovery require real rental inputs, not a payable example URL', async (t) => {
+  const env = paidRouteFixture(t);
+  for (const path of tripDiscoveryPaths) {
+    const response = await request(path, env);
+    assert.equal(response.status, 402);
+    assert.match(response.headers.get('WWW-Authenticate'), /^Payment /);
+    const paymentRequired = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(paymentRequired.resource.url, origin + path);
+    const body = await response.json();
+    assert.equal(body.discovery_only, true);
+    assert.equal(Object.hasOwn(body, 'example_url'), false);
+    assert.match(body.hint, /Supply rental_id and rental_token/);
+    assert.match(body.hint, /Do not retry the bare URL with payment credentials\.$/);
+    assert.doesNotMatch(body.hint, /example_url/);
+    const contract = await (await request('/api/health/acceptance?route=' + path.split('/').at(-1), env)).json();
+    assert.equal(contract.challenge.response_schema.required.includes('example_url'), false);
   }
 });
 

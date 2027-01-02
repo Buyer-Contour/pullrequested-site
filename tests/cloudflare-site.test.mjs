@@ -1125,6 +1125,8 @@ test('CSV cleanup has payment CORS, a discovery-only GET and a standing-order qu
   const challenge = await response.json();
   assert.equal(challenge.discovery_only, true);
   assert.equal(challenge.method, 'POST');
+  assert.equal(challenge.example_url, origin + csvCleanPath);
+  assert.match(challenge.hint, /POST example_url with example_input as the request body without payment credentials first/);
   assert.equal(challenge.amount_usd, csvCleanPrice);
   assert.equal(challenge.changes_csv, undefined);
   assert.deepEqual(challenge.input_schema, csvCleanDiscovery.querySchema);
@@ -1140,6 +1142,7 @@ test('CSV cleanup has payment CORS, a discovery-only GET and a standing-order qu
   }
   const contract = await (await get('/api/health/acceptance?route=csv-clean')).json();
   assert.equal(contract.discovery.request.method, 'GET');
+  assert.ok(contract.discovery.response_schema.required.includes('example_url'));
   assert.equal(contract.challenge.request.method, 'POST');
   assert.deepEqual(contract.challenge.request.body, csvCleanDiscovery.queryParams);
   assert.equal(contract.challenge.request.headers['Content-Type'], 'application/json');
