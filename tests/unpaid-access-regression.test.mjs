@@ -13,6 +13,7 @@ const paidRoutes = [
   ...offer.pay_per_call,
   { id: 'list-audit', url: origin + '/api/mpp/list-audit' },
 ];
+const tripDiscoveryPaths = ['/api/mpp/capybara-exit', '/api/mpp/capybara-tip'];
 const mcpPaths = ['/mcp', '/mcp/job-board-audit', '/mcp/funded-jobs-weekly', '/mcp/usdc-routes'];
 const internalRoutes = [
   '/api/internal/ledger-export',
@@ -105,7 +106,7 @@ async function assertChallenge(response, context) {
   const csvDiscovery = body.discovery_only === true && new URL(body.resource.url).pathname === '/api/mpp/csv-clean';
   assert.deepEqual(Object.keys(body).filter((key) => !challengeFields.has(key)),
     csvDiscovery ? ['method', 'content_types'] : [], context);
-  if (body.discovery_only) {
+  if (body.discovery_only && !tripDiscoveryPaths.includes(new URL(body.resource.url).pathname)) {
     const resource = new URL(body.resource.url);
     const example = new URL(body.example_url);
     assert.equal(example.origin + example.pathname, resource.origin + resource.pathname, context);
@@ -159,6 +160,25 @@ test('every listed paid Worker route returns a challenge or method refusal witho
     });
     assert.equal(response.status, 204);
     assert.equal(await response.text(), '');
+  }
+});
+
+test('Capybara exit and tip discovery require real rental inputs, not a payable example URL', async (t) => {
+  const env = paidRouteFixture(t);
+  for (const path of tripDiscoveryPaths) {
+    const response = await request(path, env);
+    assert.equal(response.status, 402);
+    assert.match(response.headers.get('WWW-Authenticate'), /^Payment /);
+    const paymentRequired = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(paymentRequired.resource.url, origin + path);
+    const body = await response.json();
+    assert.equal(body.discovery_only, true);
+    assert.equal(Object.hasOwn(body, 'example_url'), false);
+    assert.match(body.hint, /Supply rental_id and rental_token/);
+    assert.match(body.hint, /Do not retry the bare URL with payment credentials\.$/);
+    assert.doesNotMatch(body.hint, /example_url/);
+    const contract = await (await request('/api/health/acceptance?route=' + path.split('/').at(-1), env)).json();
+    assert.equal(contract.challenge.response_schema.required.includes('example_url'), false);
   }
 });
 

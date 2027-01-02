@@ -263,12 +263,13 @@ function challenge(request, rule, options) {
     headers: mppHeaders, response_schema: schema(rule), ...options };
 }
 
-function payPerCallChallenge(request, amount, { discoveryOnly = false, allowPrepaid = true, ...options } = {}) {
+function payPerCallChallenge(request, amount, { discoveryOnly = false, omitExampleUrl = false, allowPrepaid = true, ...options } = {}) {
   return challenge(request, object({
     ...paymentProblem, amount_usd: amount ? literal(amount) : positiveDecimal, docs_url: text,
     payment_options: object({ prepaid: allowPrepaid ? record : literal(null), mpp: record }),
     request_a_route: object({ url: literal(routeRequestLink.url), method: literal(routeRequestLink.method), free: literal(true) }),
-    ...(discoveryOnly && { discovery_only: literal(true), input_schema: record, example_input: record, example_url: https, hint: text }),
+    ...(discoveryOnly && { discovery_only: literal(true), input_schema: record, example_input: record, hint: text,
+      ...(!omitExampleUrl && { example_url: https }) }),
   }), { ...options, optional_headers: { 'Payment-Required': { contentEncoding: 'base64' } } });
 }
 
@@ -315,7 +316,7 @@ function publicAcceptance(route) {
     request,
     docs_example_request: { ...request, url: route.docs_example_url },
     challenge: requirement
-      ? payPerCallChallenge(bareRequest, route.payment.amount, { discoveryOnly: true })
+      ? payPerCallChallenge(bareRequest, route.payment.amount, { discoveryOnly: true, omitExampleUrl: true })
       : payPerCallChallenge(request, route.price_unit === 'company_returned' ? undefined : route.payment.amount, { allowPrepaid: !!route.prepaid,
         ...(freeConditions[route.id] && { condition: freeConditions[route.id] }) }),
     paid: delivery(paid, paidExample(route)),
