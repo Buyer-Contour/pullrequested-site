@@ -8,7 +8,7 @@ import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
 import { followOnStatsPath, legacyFollowOnPath, listFollowOns, recordFollowOn } from './follow-on-stats.mjs';
 import { docsExampleRequests, exampleDiscovery } from './docs-example-queries.mjs';
 import { paidNext, paidRouteId } from './next-routes.mjs';
-import { expireOutsidePayers, listOutsidePayers, outsidePaidCallTotal, outsidePaidCallTotalPath, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
+import { expireOutsidePayers, lastVerifiedPaidDelivery, lastVerifiedPaidDeliveryPath, listOutsidePayers, outsidePaidCallTotal, outsidePaidCallTotalPath, outsidePayerStatsPath, recordOutsidePurchase } from './outside-payer-stats.mjs';
 import { notifyPayment } from './payment-alerts.mjs';
 import { paymentStores } from './payment-state.mjs';
 import { approvalTokenHash, autoRefundKey, cappedCreditRefund, checkPrepaidRefundAlerts, creditPrepaidMppTopUp, creditWeeklyCapMppApproval, depositAmountUnits, finalizePrepaidRefund, finalizeRefundPath, handlePrepaidLedger, payPerCallLedgerName, prepaidKeyHash, prepaidLedgerFunders, prepaidMppNetwork, prepaidMppTestNetwork, prepaidMppTopUpOffer, prepaidMppTopUpPath, prepaidOffer, prepaidRecovery, prepaidRefundPrefix, prepaidRequest, prepaidSteps, refundAlertsPath, verifyBaseDeposit, weeklyCapMppApprovalPath, weeklyCapOffer } from './prepaid.mjs';
@@ -134,6 +134,25 @@ export async function readInternalRouteRequests(request, env) {
     );
   } catch {
     return json({ error: 'route_requests_unavailable' }, 503);
+  }
+}
+
+export async function readLastVerifiedPaidDelivery(env) {
+  if (!env.VERIFIED_DELIVERY_STATE) return null;
+  let timer;
+  try {
+    const read = async () => {
+      const response = await env.VERIFIED_DELIVERY_STATE.getByName(payPerCallLedgerName)
+        .fetch('https://results.internal' + lastVerifiedPaidDeliveryPath);
+      if (!response.ok) return null;
+      const { last_verified_paid_delivery_at: timestamp } = await response.json();
+      return typeof timestamp === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(timestamp) ? timestamp : null;
+    };
+    return await Promise.race([read(), new Promise((resolve) => { timer = setTimeout(resolve, 200, null); })]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -722,7 +741,8 @@ async function charge(request, env, {
       return await settle(env, { ...terms, scope: paymentScope, ...attribution, amount, result, proof, cdpRequest, filter, version, free: isFree, deferredLookup: deferLookup });
     }
     if (x402Only) {
-      const offer = x402Offer(resourceUrl, units, description, discovery, request.method);
+      const offer = x402Offer(resourceUrl, units, description, discovery, request.method,
+        probe ? undefined : await readLastVerifiedPaidDelivery(env));
       const response = json({ error: 'payment_required', ...x402ChallengeBody(offer), docs_url: docsUrl, delivery_record_url }, 402, {
         'Payment-Required': offer.header, ...(browserPaywall && { Vary: 'Accept' }),
       });
@@ -749,7 +769,8 @@ async function charge(request, env, {
     const mpp = { ...mppSteps, amount, ...(pullOnly && {
       steps: ['Sign the Tempo pull challenge; do not send a separate transfer. Retry the same URL with the Payment credential.'],
     }) };
-    const x402 = x402Enabled ? x402Offer(resourceUrl, units, description, discovery, request.method) : undefined;
+    const x402 = x402Enabled ? x402Offer(resourceUrl, units, description, discovery, request.method,
+      probe ? undefined : await readLastVerifiedPaidDelivery(env)) : undefined;
     const directPaymentOptions = { ...(x402 && { x402: { ...x402Steps, amount } }), mpp };
     const prepaidOption = { prepaid: allowPrepaid ? prepaid : null };
     const retryHint = request.method === 'POST' ? 'Retry the same JSON request with only one credential.'
@@ -856,7 +877,7 @@ export class PayPerCallLedger {
     const paid = { paid: true, hash: saved.hash, receipt, result: saved.result };
     this.storage.kv.put(key, paid);
     this.recordPaidCall({ scope, payer: saved.payer, transaction: saved.hash, result: paid.result,
-      docsExample: saved.docsExample, referralTag: saved.referralTag });
+      docsExample: saved.docsExample, referralTag: saved.referralTag, rail: config.testnet ? 'tempo-testnet' : 'mpp' });
     notifyPayment(this.ctx, this.env, () => ({
       rail: 'mpp', scope, funders: [saved.payer], units: saved.challenge.request.amount, transaction: saved.hash,
     }));
@@ -895,6 +916,7 @@ export class PayPerCallLedger {
     if (path === followOnStatsPath) return listFollowOns(request, this.storage);
     if (path === outsidePayerStatsPath) return listOutsidePayers(request, this.storage, this.env);
     if (path === outsidePaidCallTotalPath) return json(outsidePaidCallTotal(this.storage, this.env));
+    if (path === lastVerifiedPaidDeliveryPath && request.method === 'GET') return json(lastVerifiedPaidDelivery(this.storage, this.env));
     if (path === internalRouteRequestsPath) return handleRouteRequestsStorage(request, this.storage);
     if (request.method === 'GET' && (path === walletCheckReportIdPath || isWalletCheckReportPath(path))) {
       return walletCheckReportResponse(this.storage, url, request);
@@ -1014,7 +1036,7 @@ export class PayPerCallLedger {
         this.ctx.waitUntil(payment.then((confirmed) => confirmed && this.env.PAY_PER_CALL_STATE.getByName(payPerCallLedgerName)
           .fetch('https://results.internal' + legacyFollowOnPath, { method: 'POST', body: JSON.stringify({
             scope: snapshot.scope, payer: confirmed.payer, receipt: transaction, transaction, time, docsExample: snapshot.docsExample,
-            referralTag: alert.referralTag,
+            referralTag: alert.referralTag, rail: this.env.MPP_NETWORK === 'tempo' ? 'mpp' : 'tempo-testnet',
           }) })).catch(() => console.warn('Legacy Tempo follow-on purchase counter unavailable')));
         notifyPayment(this.ctx, this.env, async () => {
           const confirmed = await payment;
@@ -1158,7 +1180,8 @@ export class PayPerCallLedger {
       example = docsExample, tag = referralTag, originalRequestId = requestId } = {}) => {
       const transaction = paid.hash ?? (paid.receipt && Receipt.deserialize(paid.receipt).reference);
       this.recordPaidCall({ scope: paidScope, payer, transaction, result: paid.result, docsExample: example,
-        referralTag: tag, requestId: originalRequestId });
+        referralTag: tag, requestId: originalRequestId,
+        rail: paid.version ? 'x402' : this.env.MPP_NETWORK === 'tempo' ? 'mpp' : 'tempo-testnet' });
       notifyPayment(this.ctx, this.env, () => ({
         rail: paid.version ? 'x402' : 'mpp', scope: paidScope, funders: [payer],
         transaction,

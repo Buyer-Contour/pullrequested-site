@@ -65,6 +65,10 @@ name = "PAY_PER_CALL_STATE"
 class_name = "UkCompanyResults"
 
 [[durable_objects.bindings]]
+name = "VERIFIED_DELIVERY_STATE"
+class_name = "UkCompanyResults"
+
+[[durable_objects.bindings]]
 name = "RIVAL_SNAPSHOTS"
 class_name = "RivalSnapshots"
 

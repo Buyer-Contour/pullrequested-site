@@ -77,7 +77,7 @@ function bazaar({ queryParams, querySchema, outputExample, outputSchema }, metho
   };
 }
 
-export function x402Offer(url, units, description, discovery, method = 'GET') {
+export function x402Offer(url, units, description, discovery, method = 'GET', lastVerifiedDelivery) {
   const resource = { url, description, mimeType: 'application/json' };
   const outputSchema = discovery && {
     input: { type: 'http', method, discoverable: true, ...(method === 'POST'
@@ -86,7 +86,8 @@ export function x402Offer(url, units, description, discovery, method = 'GET') {
         [name, { ...field, required: discovery.querySchema.required.includes(name) }])) }) },
     output: { ...discovery.outputSchema, example: discovery.outputExample },
   };
-  const v2 = { x402Version: 2, resource, accepts: [{ ...requirements, network: baseNetwork, amount: units }],
+  const v2 = { x402Version: 2, resource, accepts: [{ ...requirements, network: baseNetwork, amount: units,
+    ...(lastVerifiedDelivery !== undefined && { extra: { ...extra, last_verified_paid_delivery_at: lastVerifiedDelivery } }) }],
     ...(discovery && { extensions: { bazaar: bazaar(discovery, method) } }) };
   return {
     legacy: { x402Version: 1, accepts: [{ ...requirements, network: 'base', maxAmountRequired: units,

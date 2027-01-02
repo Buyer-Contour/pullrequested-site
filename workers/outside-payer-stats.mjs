@@ -5,10 +5,13 @@ import { isDocsExample } from './docs-example-queries.mjs';
 import { listDailyCounts } from './follow-on-stats.mjs';
 import { paidRouteId } from './next-routes.mjs';
 import { classifyPayer } from './payer-classifications.mjs';
+import { likelySamplerWallets } from './payer-bursts.mjs';
 import { operatorForPayer } from './payer-funding.mjs';
 
 export const outsidePayerStatsPath = '/api/internal/outside-payer-stats';
 export const outsidePaidCallTotalPath = '/outside-paid-call-total';
+export const lastVerifiedPaidDeliveryPath = '/last-verified-paid-delivery';
+const deliveryKey = 'outside-payers:last-verified-delivery';
 const dayMs = 86_400_000;
 const windowDays = 7;
 const receiptGraceMs = 3_600_000;
@@ -22,6 +25,25 @@ const day = (time) => new Date(time).toISOString().slice(0, 10);
 const expiry = (date) => Date.parse(date) + (windowDays + 1) * dayMs + receiptGraceMs;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 
+function verifiedDelivery(call, internal) {
+  return call.outside && !call.buyer_id && !hasInternalPayer(internal, walletsFor(call)) &&
+    (!call.rail || ['x402', 'mpp'].includes(call.rail)) && /^0x[0-9a-f]{64}$/i.test(call.tx) &&
+    !isDocsExample(call);
+}
+
+export function lastVerifiedPaidDelivery(storage, env) {
+  const internal = internalPaymentPayers(env);
+  const saved = storage.kv.get(deliveryKey);
+  if (saved && verifiedDelivery(saved, internal)) return { last_verified_paid_delivery_at: saved.ts };
+  let last_verified_paid_delivery_at = null;
+  for (const [, call] of storage.kv.list({ prefix: callPrefix })) {
+    if (verifiedDelivery(call, internal) && (!last_verified_paid_delivery_at || call.ts > last_verified_paid_delivery_at)) {
+      last_verified_paid_delivery_at = call.ts;
+    }
+  }
+  return { last_verified_paid_delivery_at };
+}
+
 function normalizedQuery(route, scope) {
   const query = scope.slice(scope.indexOf(':') + 1);
   if (route === 'uk-new-companies') return query.split(':since:', 1)[0];
@@ -30,7 +52,7 @@ function normalizedQuery(route, scope) {
   return address ? address[1].toLowerCase() : query;
 }
 
-export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, debitWallets, time, transaction, docsExample, referralTag }) {
+export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wallet', funders, debitWallets, time, transaction, docsExample, referralTag, rail }) {
   const now = Date.now();
   time ??= now;
   const route = routes.get(scope?.split(':', 1)[0]) ?? paidRouteId(scope);
@@ -47,14 +69,19 @@ export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wall
   const changePoll = route === 'uk-new-companies' && scope.includes(':since:');
   return storage.transactionSync(() => {
     const { kv } = storage;
-    kv.put(callPrefix + date + ':' + ts.slice(11) + ':' + crypto.randomUUID(), {
+    const call = {
       route, payer: wallets.length === 1 ? wallets[0] : null,
       ...(kind === 'prepaid' && { buyer_id: id, funding_wallets: wallets }),
       ...(debitWallets && { debit_wallets: debitWallets }),
       query_hash: hash(normalizedQuery(route, scope)),
-      ts, outside, ...(transaction && { tx: transaction }), ...(docsExample && { docs_example: true }),
+      ts, outside, ...(transaction && { tx: transaction }), ...(rail && { rail }), ...(docsExample && { docs_example: true }),
       ...(changePoll && { change_poll: true }), ...(referralTag && { referral_tag: referralTag }),
-    });
+    };
+    kv.put(callPrefix + date + ':' + ts.slice(11) + ':' + crypto.randomUUID(), call);
+    if (verifiedDelivery(call, internal)) {
+      const previous = lastVerifiedPaidDelivery(storage, env).last_verified_paid_delivery_at;
+      if (!previous || ts >= previous) kv.put(deliveryKey, call);
+    }
     if (!outside) return expiry(date);
     const today = kv.get(seenKey(date));
     const recent = (previous) => previous && previous.last <= time && time - previous.last <= windowDays * dayMs;
@@ -253,15 +280,18 @@ function sweepWallets(dailyCalls, from) {
   return new Set([...routesByWallet].filter(([, routes]) => routes.size >= sweepThreshold).map(([wallet]) => wallet));
 }
 
-function annotateCall(call, sweeps) {
+function annotateCall(call, sweeps, bursts) {
+  const { rail, ...publicCall } = call;
   const payer_classifications = classificationsFor(call);
   const sweep = walletsFor(call).some((wallet) => sweeps.has(wallet));
   const docs_example = isDocsExample(call);
-  const possible_buyer = call.outside && !sweep && !docs_example && !payer_classifications.length;
-  return { ...call, payer_classifications, sweep, ...(sweep && { sweep_reason: 'paid_5_distinct_routes' }), docs_example, possible_buyer };
+  const burst = walletsFor(call).some((wallet) => bursts.has(wallet));
+  const possible_buyer = call.outside && !sweep && !burst && !docs_example && !payer_classifications.length;
+  return { ...publicCall, payer_classifications, sweep, ...(sweep && { sweep_reason: 'paid_5_distinct_routes' }),
+    ...(burst && { burst, likely_sampler: true }), docs_example, possible_buyer };
 }
 
-function possibleBuyerCounts(dailyCalls, counts, from, sweeps) {
+function possibleBuyerCounts(dailyCalls, counts, from, sweeps, bursts) {
   const rows = new Map(counts.map(({ day, route }) => [day + ':' + route, { payers: new Set(), repeaters: new Set(), calls: 0, repeats: 0 }]));
   const lastPayment = new Map();
   const wallets = new Set();
@@ -269,7 +299,7 @@ function possibleBuyerCounts(dailyCalls, counts, from, sweeps) {
   let repeat_calls = 0;
   for (const [date, calls] of dailyCalls) {
     for (const call of calls.values()) {
-      if (!annotateCall(call, sweeps).possible_buyer) continue;
+      if (!annotateCall(call, sweeps, bursts).possible_buyer) continue;
       const payer = call.buyer_id ?? call.payer;
       const identity = JSON.stringify([call.route, payer]);
       const time = Date.parse(call.ts);
@@ -330,8 +360,16 @@ export async function listOutsidePayers(request, storage, env) {
   const dailyCalls = await readDailyCalls(storage, counts.from, counts.through);
   counts.counts = removeInternalCalls(dailyCalls, counts.counts, internalPaymentPayers(env), storage.kv);
   const sweeps = sweepWallets(dailyCalls, counts.from);
+  const firstCalls = new Map();
+  for (const entries of dailyCalls.values()) {
+    for (const call of entries.values()) {
+      if (call.outside && call.payer && !call.buyer_id && !firstCalls.has(call.payer)) firstCalls.set(call.payer, call);
+    }
+  }
+  const bursts = await likelySamplerWallets([...firstCalls.values()].filter((call) =>
+    call.ts.slice(0, 10) >= counts.from && annotateCall(call, sweeps, new Set()).possible_buyer), env);
   const stats = { ...counts, classified_counts: classifiedCounts(dailyCalls, counts.counts),
-    ...possibleBuyerCounts(dailyCalls, counts.counts, counts.from, sweeps),
+    ...possibleBuyerCounts(dailyCalls, counts.counts, counts.from, sweeps, bursts),
     operator_stats: operatorStats(dailyCalls, counts.counts, counts.from) };
   if (!includeCalls) return Response.json(stats, { headers });
   const page = [];
@@ -344,7 +382,7 @@ export async function listOutsidePayers(request, storage, env) {
     }
     if (page.length > callPageSize) break;
   }
-  const calls = page.slice(0, callPageSize).map(([, call]) => annotateCall(call, sweeps));
+  const calls = page.slice(0, callPageSize).map(([, call]) => annotateCall(call, sweeps, bursts));
   const next_cursor = page.length > callPageSize ? Buffer.from(page[callPageSize - 1][0]).toString('base64url') : null;
   return Response.json({ ...stats, calls, next_cursor }, { headers });
 }

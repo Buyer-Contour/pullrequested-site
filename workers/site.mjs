@@ -1,6 +1,7 @@
 import serverManifest from '../server.json' with { type: 'json' };
 import publicLedger from '../public/ledger.json' with { type: 'json' };
 import x402Manifest from '../public/.well-known/x402.json' with { type: 'json' };
+import { basePayTo } from './pay-per-call-x402.mjs';
 import { paymentPreflight, withPaymentCors } from '../lib/payments/payment-cors.mjs';
 import { projectLogAsset, projectLogFeedTypes, renderProjectLogFeed } from '../lib/project-log-feed.mjs';
 import { withVariant } from '../lib/variants.mjs';
@@ -35,7 +36,7 @@ import { nextRouteDescription } from './next-routes.mjs';
 import { contestDisqualificationPath, contestEntryPaths, contestHouseEntryPath, contestPaths, contestPayoutPath, disqualifyContestEntries, handleContest, readContestPayouts, resolveContests, submitContestHouseEntry } from './forecast-cup.mjs';
 import { outsidePayerStatsPath } from './outside-payer-stats.mjs';
 import { handlePayerCheck, payerCheckDescription, payerCheckPath } from './payer-check.mjs';
-import { chargeForResult, copyPaidRequestContext, handlePrepaidMppTopUp, handleWeeklyCapMppApproval, isPaidRouteSample, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, prepaidRefundOperatorAction, readInternalRouteRequests, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
+import { chargeForResult, copyPaidRequestContext, handlePrepaidMppTopUp, handleWeeklyCapMppApproval, isPaidRouteSample, isRouteHealthProbe, ledgerExportPath, ledgerTokenError, PayPerCallLedger, prepaidRefundOperatorAction, readInternalRouteRequests, readLastVerifiedPaidDelivery, readLedgerExport, readOutsidePaidCallTotal, readPaidRouteStats } from './pay-per-call.mjs';
 import { capPath, finalizeRefundPath, handlePrepaid, prepaidMppTopUpPath, readWeeklyCapQuote, refundAlertsPath, runPrepaidRefundAlerts, sweepExpiredPrepaidCaps, weeklyCapMppApprovalPath } from './prepaid.mjs';
 import { runInternalRefunds } from './prepaid-refund-autopay.mjs';
 import { handleRouteRequest, internalRouteRequestsPath, routeRequestPath } from './route-requests.mjs';
@@ -89,7 +90,16 @@ export { JobBoardAuditStats } from './job-board-audit-mcp.mjs';
 const handleRivalChanges = createRivalChanges({ charge: chargeForResult, isReadOnly: isRouteHealthProbe });
 const capybaras = createCapybaraRoutes({ charge: chargeForResult, isProbe: isRouteHealthProbe });
 
-function x402Discovery(request, url) {
+async function x402Discovery(request, url, env) {
+  const payment = { payTo: basePayTo, last_verified_paid_delivery_at: request.method === 'HEAD' ? null : await readLastVerifiedPaidDelivery(env) };
+  if (url.pathname.endsWith('.json')) {
+    return new Response(request.method === 'HEAD' ? null : JSON.stringify({ ...x402Manifest, ...payment,
+      resources: x402Manifest.resources.map((resource) => ({ ...resource, ...(resource.payment?.payTo && {
+        payment: { ...resource.payment, last_verified_paid_delivery_at: payment.last_verified_paid_delivery_at },
+      }) })),
+    }), { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'public, max-age=60' } });
+  }
   const resources = x402Manifest.resources.map((resource) => {
     const { pathname, search } = new URL(resource.url ?? resource.path, x402Manifest.url);
     return new URL(pathname + search, url.origin).href;
@@ -99,7 +109,7 @@ function x402Discovery(request, url) {
     return new URL(pathname + search, url.origin).href;
   });
   const body = JSON.stringify({ version: x402Manifest.x402Version, resources, docs_examples,
-    delivery_record_url: x402Manifest.delivery_record_url,
+    delivery_record_url: x402Manifest.delivery_record_url, ...payment,
     resource_descriptions: {
       [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription,
       [treasuryCurvePath]: treasuryCurveDescription, [bitcoinOptechPath]: bitcoinOptechDescription, [sanctionsCheckPath]: sanctionsNotice,
@@ -415,7 +425,7 @@ const site = {
         'Cache-Control': 'no-store',
       } });
     }
-    if (pathname === '/.well-known/x402') return x402Discovery(request, url);
+    if (pathname === '/.well-known/x402' || pathname === '/.well-known/x402.json') return x402Discovery(request, url, env);
     if (pathname === '/ledger.json') {
       const today = new Date().toISOString().slice(0, 10);
       const count = request.method === 'GET' ? await readOutsidePaidCallTotal(env, today) : undefined;
@@ -455,7 +465,7 @@ const site = {
     if (pathname === '/llms.txt' || pathname === '/llms-full.txt' || pathname === '/.well-known/mcp-registry-auth') {
       headers.set('Content-Type', 'text/plain; charset=utf-8');
     }
-    if (['/offer.json', '/openapi.json', '/.well-known/x402.json', '/.well-known/mcp.json'].includes(pathname)) {
+    if (['/offer.json', '/openapi.json', '/.well-known/mcp.json'].includes(pathname)) {
       headers.set('Content-Type', 'application/json; charset=utf-8');
     }
     if (pathname === '/offer.json') headers.set('Access-Control-Allow-Origin', '*');
