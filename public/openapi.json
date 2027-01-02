@@ -9664,10 +9664,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Card; missing sections are null. Pay once per payer, normalized domain and UTC snapshot date.",
+            "description": "Card; missing sections are null. Read field_status for the outcome of each nullable or potentially empty lookup. Pay once per payer, normalized domain and UTC snapshot date.",
             "content": { "application/json": { "schema": {
               "type": "object",
-              "required": ["gaps", "domain", "website", "rdap", "dns", "company", "screened_name", "screened_name_source", "sanctions", "notice", "data_source", "source_retrieved_at", "snapshot_date", "amount_usd"],
+              "required": ["gaps", "domain", "website", "rdap", "dns", "company", "screened_name", "screened_name_source", "sanctions", "field_status", "notice", "data_source", "source_retrieved_at", "snapshot_date", "amount_usd"],
               "properties": {
                 "gaps": { "type": "array", "items": { "type": "string" } },
                 "domain": { "type": "string" },
@@ -9678,6 +9678,26 @@
                 "screened_name": { "type": "string", "description": "Name selected for screening, including when the sanctions source is unavailable." },
                 "screened_name_source": { "enum": ["registry", "website", "rdap", "domain_label"] },
                 "sanctions": { "type": ["object", "null"], "description": "Informational only. A null result means unavailable, not a clean check.", "properties": { "screened_name": { "type": "string" }, "match": { "type": "boolean" }, "matches": { "type": "array", "items": { "type": "object" } }, "list_dates": { "type": "object" }, "sources": { "type": "object" } } },
+                "field_status": {
+                  "type": "object",
+                  "description": "Dotted lookup paths. found: evidence returned; checked_not_found: completed with no usable value or eligible match; not_checked: skipped, unsupported, or incomplete.",
+                  "required": ["website", "website.url", "website.title", "website.description", "website.site_name", "rdap", "rdap.registrar", "rdap.created", "rdap.expires", "dns", "dns.nameservers", "dns.mx", "company", "sanctions", "sanctions.matches", "sanctions.matches[]"],
+                  "propertyNames": { "enum": ["website", "website.url", "website.title", "website.description", "website.site_name", "rdap", "rdap.registrar", "rdap.created", "rdap.expires", "dns", "dns.nameservers", "dns.mx", "company", "sanctions", "sanctions.matches", "sanctions.matches[]"] },
+                  "additionalProperties": { "enum": ["found", "checked_not_found", "not_checked"] },
+                  "properties": {
+                    "sanctions.matches[]": {
+                      "type": "array",
+                      "description": "Program and listed-date statuses in the same order as sanctions.matches.",
+                      "items": {
+                        "type": "object", "required": ["program", "listed_date"], "additionalProperties": false,
+                        "properties": {
+                          "program": { "enum": ["found", "checked_not_found", "not_checked"] },
+                          "listed_date": { "enum": ["found", "checked_not_found", "not_checked"] }
+                        }
+                      }
+                    }
+                  }
+                },
                 "notice": { "type": "string" },
                 "data_source": { "type": "string" },
                 "source_retrieved_at": { "type": "string", "format": "date-time" },

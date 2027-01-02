@@ -4244,6 +4244,7 @@ test('hourly prepaid refund alerts respect deadline boundaries, retry failures, 
 });
 
 test('hourly auto-refunds only pay the same-network test payer once and require on-chain verification', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { env, dbs, objects, request } = fixture();
   env.AGENTMAIL_API_KEY = 'test-only';
   env.LEDGER_EXPORT_TOKEN = 'test-export-token';
@@ -4285,7 +4286,11 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   const disabledTempo = queue(12, { network: tempo, currency: 'OUSD', refund_address: tempoInternalPayer, amount_ousd: '0.005000' });
   const prepFailed = queue(13, { amount_usdc: '0.002000' });
   const manual = queue(14, { amount_usdc: '0.001000' });
+  const sameRun = queue(15, {
+    network: tempo, currency: 'OUSD', refund_address: tempoInternalPayer, amount_ousd: '0.003500',
+  });
   const tempoTx = '0x' + '9'.repeat(64);
+  const sameRunTx = '0x' + '8'.repeat(64);
   const manualTx = '0x' + '7'.repeat(64);
   const rejectedTx = '0x' + '6'.repeat(64);
   const finalize = (request_id, payout_tx) => request('/api/internal/prepaid/refunds/finalize', {
@@ -4294,6 +4299,7 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   });
   const attempts = [];
   const broadcasts = [];
+  const observations = [];
   let tempoEnabled = false;
   let baseFinalized = false;
   let uncertainMined = false;
@@ -4305,12 +4311,13 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
     enabled: network === base || tempoEnabled,
     async prepare(to, units) {
       attempts.push([network, to, units]);
-      const id = units === 10_000n ? eligible : units === 3_000n ? noFunds : units === 2_000n ? prepFailed : uncertain;
+      const id = units === 10_000n ? eligible : units === 3_000n ? noFunds : units === 2_000n ? prepFailed :
+        units === 3_500n ? sameRun : uncertain;
       assert.equal(kv.get(autoRefundKey(id)).status, 'in_flight');
       if (id === noFunds) return null;
       if (id === prepFailed) throw new Error('Signer unavailable');
       if (id === eligible) { entered(); await gate; }
-      const hash = id === eligible ? tx : tempoTx;
+      const hash = id === eligible ? tx : id === sameRun ? sameRunTx : tempoTx;
       return { hash, async broadcast() {
         assert.equal(kv.get(autoRefundKey(id)).payout_tx, hash);
         broadcasts.push(hash);
@@ -4319,6 +4326,9 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
       } };
     },
     async observe(hash) {
+      const previouslyObserved = observations.includes(hash);
+      observations.push(hash);
+      if (hash === sameRunTx) return previouslyObserved ? 'ready' : 'missing';
       return hash === tx ? (baseFinalized ? 'ready' : 'confirming') : (uncertainMined ? 'ready' : 'missing');
     },
   }));
@@ -4349,7 +4359,9 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
         blockNumber: hash === manualTx ? '0x2' : '0x1', logs: [{
           address: onBase ? baseUsdc : tempoOusd, logIndex: '0x0',
           topics: encodeEventTopics({ abi: transfer, eventName: 'Transfer', args: { from: basePayTo, to: recipient } }),
-          data: encodeAbiParameters([{ type: 'uint256' }], [hash === manualTx ? 1_000n : onBase ? 10_000n : 4_000n]),
+          data: encodeAbiParameters([{ type: 'uint256' }], [
+            hash === manualTx ? 1_000n : onBase ? 10_000n : hash === sameRunTx ? 3_500n : 4_000n,
+          ]),
         }],
       },
       eth_getBlockByNumber: {
@@ -4360,6 +4372,10 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
     return Response.json({ jsonrpc: '2.0', id, result: result[method] });
   });
   const sweep = () => site.scheduled({}, env);
+  const advancePoll = async () => {
+    await new Promise(setImmediate);
+    t.mock.timers.tick(2_000);
+  };
   assert.equal((await finalize(manual, rejectedTx)).status, 422);
   assert.equal(kv.get(autoRefundKey(manual)), undefined);
   assert.equal((await finalize(manual, manualTx)).status, 422);
@@ -4372,7 +4388,9 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   await new Promise(setImmediate);
   assert.deepEqual(attempts, [[base, internalPayer, 10_000n]]);
   release();
+  for (let i = 0; i < 5; i++) await advancePoll();
   await Promise.all([first, overlapping]);
+  assert.equal(observations.filter((hash) => hash === tx).length, 7);
   assert.equal(kv.get(refundKey(eligible)).status, 'queued');
   assert.equal(kv.get(autoRefundKey(eligible)).status, 'submitted');
   assert.ok(kv.get(autoRefundKey(noFunds)).alerted_at);
@@ -4394,7 +4412,14 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
     assert.equal(kv.get(autoRefundKey(disabledTempo)), undefined);
   }
   env.PREPAID_AUTO_REFUND_MAX = '0.004';
-  await sweep();
+  const verifying = sweep();
+  await advancePoll();
+  assert.equal(kv.get(refundKey(sameRun)).status, 'queued');
+  assert.equal(kv.get(autoRefundKey(sameRun)).payout_tx, sameRunTx);
+  await verifying;
+  assert.equal(kv.get(refundKey(sameRun)).status, 'refunded');
+  assert.equal(kv.get(refundKey(sameRun)).payout_tx, sameRunTx);
+  assert.equal(observations.filter((hash) => hash === sameRunTx).length, 2);
   assert.equal(kv.get(refundKey(eligible)).payout_tx, tx);
   assert.equal(kv.get(refundKey(eligible)).status, 'refunded');
   assert.equal(kv.get(autoRefundKey(uncertain)).status, 'manual_review');
@@ -4413,9 +4438,10 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   await sweep();
   assert.equal(kv.get(refundKey(uncertain)).payout_tx, tempoTx);
   assert.equal(kv.get(refundKey(uncertain)).status, 'refunded');
-  assert.deepEqual(broadcasts, [tx, tempoTx]);
+  assert.deepEqual(broadcasts, [tx, tempoTx, sameRunTx]);
   assert.deepEqual(attempts, [
     [base, internalPayer, 10_000n], [base, internalPayer, 3_000n], [base, internalPayer, 2_000n], [tempo, tempoInternalPayer, 4_000n],
+    [tempo, tempoInternalPayer, 3_500n],
   ]);
   assert.equal(alerts.filter(({ request_id }) => request_id === uncertain).length, 1);
 });
@@ -8124,6 +8150,11 @@ test('company card bare GET advertises both rails and Bazaar without fetching da
   const { accepts, extensions: { bazaar } } = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
   assert.equal(accepts[0].amount, '5000');
   assertValidBazaar(bazaar);
+  assert.equal(bazaar.info.output.example.field_status['website.description'], 'checked_not_found');
+  const openapi = (await import('../public/openapi.json', { with: { type: 'json' } })).default;
+  const responseSchema = openapi.paths[companyCardPath].get.responses['200'].content['application/json'].schema;
+  assert.ok(responseSchema.required.includes('field_status'));
+  assert.deepEqual(responseSchema.properties.field_status.required, Object.keys(bazaar.info.output.example.field_status));
   assert.doesNotMatch(JSON.stringify(bazaar.schema), /\(\?[=!<]/);
   bazaar.info.input.queryParams.domain = '127.0.0.1';
   assert.equal(validateDiscoveryExtension(bazaar).valid, false);
@@ -8192,12 +8223,28 @@ test('paid company card matches EDGAR and screens its name, retaining evidence a
   assert.equal(body.sanctions.screened_name, body.company.name);
   assert.deepEqual(body.sanctions.list_dates, { ofac_sdn: day, uk_sanctions_list: day });
   assert.equal(body.sanctions.match, false);
+  assert.deepEqual(body.field_status, {
+    website: 'found', 'website.url': 'found', 'website.title': 'found', 'website.description': 'found',
+    'website.site_name': 'checked_not_found', rdap: 'found', 'rdap.registrar': 'found',
+    'rdap.created': 'checked_not_found', 'rdap.expires': 'checked_not_found', dns: 'found',
+    'dns.nameservers': 'found', 'dns.mx': 'checked_not_found', company: 'found',
+    sanctions: 'found', 'sanctions.matches': 'checked_not_found', 'sanctions.matches[]': [],
+  });
   assert.equal(body.next[0].url, origin + '/api/mpp/sec-filings?cik=0000320193');
   assert.equal(sanctions.mock.callCount(), 1);
   const duplicate = await request(companyCardPath + '?domain=apple.com', { headers });
   assert.equal(duplicate.headers.get('Prepaid-Receipt'), receipt);
   assert.deepEqual(await duplicate.json(), body);
   assert.equal(edgarRequests, 2);
+  assert.equal(ledger.get(account).balanceUnits, '5000');
+  const purchaseKey = 'prepaid:purchase:' + buyer_id + ':' + day + ':' + companyCardPath + ':apple.com';
+  const purchase = ledger.get(purchaseKey);
+  const { field_status, ...legacyResult } = purchase.result;
+  ledger.put(purchaseKey, { ...purchase, result: legacyResult });
+  const replay = await request(companyCardPath + '?domain=apple.com', { headers });
+  assert.equal(replay.headers.get('Prepaid-Receipt'), receipt);
+  const replayBody = await replay.json();
+  assert.deepEqual(replayBody, { ...body, field_status: { ...field_status, 'website.site_name': 'not_checked' } });
   assert.equal(ledger.get(account).balanceUnits, '5000');
 });
 
@@ -8260,6 +8307,11 @@ test('company card refuses off-domain redirects and screens the domain label wit
   assert.equal(body.sanctions.match, true);
   assert.equal(body.sanctions.screened_name, 'acme');
   assert.equal(body.screened_name_source, 'domain_label');
+  assert.equal(body.field_status.website, 'not_checked');
+  assert.equal(body.field_status['website.description'], 'not_checked');
+  assert.equal(body.field_status.rdap, 'not_checked');
+  assert.equal(body.field_status['rdap.registrar'], 'not_checked');
+  assert.equal(body.field_status.company, 'not_checked');
   assert.equal(screen.mock.callCount(), 1);
   assert.ok(sources.mock.calls.every(({ arguments: [url] }) => new URL(url).hostname !== 'unrelated.com'));
   hasDns = false;
@@ -8312,9 +8364,88 @@ test('company card uses Companies House for an exact UK legal name and reports s
   assert.equal(body.screened_name_source, 'registry');
   assert.match(body.company.data_license, /Open Government Licence v3/);
   assert.equal(body.sanctions, null);
+  assert.equal(body.field_status.sanctions, 'not_checked');
+  assert.equal(body.field_status['sanctions.matches'], 'not_checked');
   assert.deepEqual(body.gaps, ['rdap_registry_unsupported', 'company_domain_link_unverified', 'sanctions_unavailable']);
   assert.equal(body.next[0].url, origin + '/api/mpp/uk-company?number=01234567');
   assert.equal(registryCalls, 1);
+});
+
+test('company card separates checked and incomplete lookups when both cards have empty sections', async (t) => {
+  const { env } = fixture();
+  let complete = true;
+  env.SEC_EDGAR = { getByName: () => ({ fetch: async () => Response.json({ status: 'not_found' }) }) };
+  env.SANCTIONS_SNAPSHOTS = { getByName: () => ({ fetch: async () => Response.json({ match: true, matches: [
+    { list: 'ofac_sdn', name: 'sample', program: 'Example', listed_date: null, score: 100 },
+    { list: 'uk_sanctions_list', name: 'sample', program: '', listed_date: '2026-12-02', score: 100 },
+  ] }) }) };
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    if (url.origin === 'https://sample.com') {
+      return new Response(complete ? '<html><head></head></html>' : '<head>' + ' '.repeat(96 * 1024), {
+        headers: { 'Content-Type': 'text/html' },
+      });
+    }
+    if (url.origin === 'https://api.company-information.service.gov.uk') {
+      return complete ? Response.json({ items: [], total_results: 0 }) : new Response(null, { status: 503 });
+    }
+    if (url.origin === 'https://rdap.verisign.com') {
+      return complete ? Response.json({ errorCode: 404 }, { status: 404 }) : new Response(null, { status: 503 });
+    }
+    return domainSources(input, init, { dns: (target) => {
+      const replies = { A: [{ type: 1, data: '1.1.1.1' }], NS: [{ type: 2, data: 'ns1.sample.com.' }] };
+      return Response.json({ Status: 0, Answer: replies[target.searchParams.get('type')] });
+    } });
+  });
+  for (complete of [true, false]) {
+    const { response, result } = await probePaidRoute((probe) => site.fetch(probe, env),
+      origin + companyCardPath + '?domain=sample.com', 'GET');
+    assert.equal(response.status, 402);
+    const expected = complete ? 'checked_not_found' : 'not_checked';
+    for (const key of ['website', 'rdap', 'company']) {
+      assert.equal(result[key], null);
+      assert.equal(result.field_status[key], expected);
+    }
+    assert.equal(result.field_status['website.title'], expected);
+    assert.equal(result.field_status['rdap.created'], expected);
+    assert.equal(result.field_status['sanctions.matches'], 'found');
+    assert.deepEqual(result.field_status['sanctions.matches[]'], [
+      { program: 'found', listed_date: 'checked_not_found' },
+      { program: 'checked_not_found', listed_date: 'found' },
+    ]);
+  }
+});
+
+test('company card does not treat a truncated Companies House name search as exhaustive', async (t) => {
+  const { env } = fixture();
+  let total = 20;
+  env.SEC_EDGAR = { getByName: () => ({ fetch: async () => Response.json({ status: 'not_found' }) }) };
+  const companiesHouseQueries = [];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    if (url.origin === 'https://sample.co.uk') {
+      return new Response('<title>Sample</title>', { headers: { 'Content-Type': 'text/html' } });
+    }
+    if (url.origin === 'https://api.company-information.service.gov.uk') {
+      const query = url.searchParams.get('q');
+      companiesHouseQueries.push(query);
+      if (query === 'Sample Group PLC') return Response.json({ items: [], total_results: 0 });
+      assert.equal(query, 'Sample PLC');
+      const items = Array.from({ length: 20 }, (_, i) => ({ title: 'OTHER COMPANY ' + i, company_status: 'active' }));
+      return Response.json({ items, total_results: total });
+    }
+    assert.equal(url.origin, 'https://cloudflare-dns.com');
+    return Response.json({ Status: 0, Answer: url.searchParams.get('type') === 'A' ? [{ type: 1, data: '1.1.1.1' }] : [] });
+  });
+  for (const [count, expected] of [[20, 'checked_not_found'], [21, 'not_checked']]) {
+    total = count;
+    const { response, result } = await probePaidRoute((probe) => site.fetch(probe, env),
+      origin + companyCardPath + '?domain=sample.co.uk', 'GET');
+    assert.equal(response.status, 402);
+    assert.equal(result.company, null);
+    assert.equal(result.field_status.company, expected);
+  }
+  assert.deepEqual(companiesHouseQueries, ['Sample PLC', 'Sample Group PLC', 'Sample PLC', 'Sample Group PLC']);
 });
 
 test('company card finds a UK group from a .com brand and screens website or RDAP names for private companies', async (t) => {
