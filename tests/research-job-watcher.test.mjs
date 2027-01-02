@@ -185,7 +185,7 @@ test('Colony skips budgets that the poster has not approved', async () => {
 });
 
 test('live only attempts a job once and records the real response ID and elapsed time', async (t) => {
-  t.mock.method(Date, 'now', () => now);
+  t.mock.timers.enable({ apis: ['Date'], now });
   const timestamp = Date.now() - 45_000;
   const state = new Map();
   const events = [];
@@ -225,7 +225,7 @@ test('live only attempts a job once and records the real response ID and elapsed
 });
 
 test('small builds get bounded quotes only when the current Base escrow is verified', async (t) => {
-  t.mock.method(Date, 'now', () => now);
+  t.mock.timers.enable({ apis: ['Date'], now });
   const timestamp = Date.now() - 45_000;
   const makeJob = (id, scope, fields = {}) => ({
     ...funded, id, title: 'Small build', createdAt: new Date(timestamp).toISOString(),
@@ -285,7 +285,7 @@ test('small builds get bounded quotes only when the current Base escrow is verif
 });
 
 test('a failed escrow read leaves that job retryable and does not block later bids', async (t) => {
-  t.mock.method(Date, 'now', () => now);
+  t.mock.timers.enable({ apis: ['Date'], now });
   const createdAt = new Date(Date.now() - 45_000).toISOString();
   const jobs = [{ ...funded, id: 'retry', createdAt }, { ...funded, id: 'later', createdAt }];
   const state = new Map(), events = [], posted = [];
