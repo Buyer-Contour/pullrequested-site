@@ -174,8 +174,8 @@ export function prismStandupTally(kv, now) {
   const tagEvents = Object.entries(replyTagBucket(kv, yesterday).tags).reduce((sum, [tag, counts]) =>
     isPrismTestSource(tag) ? sum : sum + tagStages.reduce((n, metric) => n + (counts[metric] ?? 0), 0), 0);
   return 'Prism ' + day + ' UTC (full day, QA excluded): ' +
-    'previews ' + total(previews) + (previewSources ? ' (' + previewSources + ')' : '') +
-    '; raw starts ' + total(bySource('starts')) +
+    'attributed previews ' + total(previews) + (previewSources ? ' (' + previewSources + ')' : '') +
+    '; untagged previews n/a (logs); raw starts ' + total(bySource('starts')) +
     '; second turns ' + total(bySource('second_turns')) + ' (' + total(bySource('one_click_second_turns')) +
     ' one-click, ' + total(bySource('guest_written_second_turns')) + ' guest-written)' +
     '; returns ' + total(bySource('returns')) + '; ratings n/a (no complete daily counter)' +
