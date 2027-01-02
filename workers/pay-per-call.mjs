@@ -1420,7 +1420,7 @@ export class PayPerCallLedger {
 
   async alarm() {
     this.storage.kv.delete('result');
-    const nextCleanup = expireOutsidePayers(this.storage);
+    const nextCleanup = expireOutsidePayers(this.storage, this.env);
     if (nextCleanup) await this.storage.setAlarm(nextCleanup);
   }
 }

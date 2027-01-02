@@ -31,17 +31,19 @@ function verifiedDelivery(call, internal) {
     !isDocsExample(call);
 }
 
-export function lastVerifiedPaidDelivery(storage, env) {
-  const internal = internalPaymentPayers(env);
-  const saved = storage.kv.get(deliveryKey);
-  if (saved && verifiedDelivery(saved, internal)) return { last_verified_paid_delivery_at: saved.ts };
-  let last_verified_paid_delivery_at = null;
-  for (const [, call] of storage.kv.list({ prefix: callPrefix })) {
-    if (verifiedDelivery(call, internal) && (!last_verified_paid_delivery_at || call.ts > last_verified_paid_delivery_at)) {
-      last_verified_paid_delivery_at = call.ts;
-    }
+function latestVerifiedDelivery(kv, internal) {
+  const saved = kv.get(deliveryKey);
+  if (saved && verifiedDelivery(saved, internal)) return saved;
+  let latest;
+  for (const [, call] of kv.list({ prefix: callPrefix })) {
+    if (verifiedDelivery(call, internal) && (!latest || call.ts > latest.ts)) latest = call;
   }
-  return { last_verified_paid_delivery_at };
+  if (latest) kv.put(deliveryKey, latest);
+  return latest;
+}
+
+export function lastVerifiedPaidDelivery(storage, env) {
+  return { last_verified_paid_delivery_at: latestVerifiedDelivery(storage.kv, internalPaymentPayers(env))?.ts ?? null };
 }
 
 function normalizedQuery(route, scope) {
@@ -79,8 +81,8 @@ export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wall
     };
     kv.put(callPrefix + date + ':' + ts.slice(11) + ':' + crypto.randomUUID(), call);
     if (verifiedDelivery(call, internal)) {
-      const previous = lastVerifiedPaidDelivery(storage, env).last_verified_paid_delivery_at;
-      if (!previous || ts >= previous) kv.put(deliveryKey, call);
+      const previous = latestVerifiedDelivery(kv, internal);
+      if (!previous || ts > previous.ts) kv.put(deliveryKey, call);
     }
     if (!outside) return expiry(date);
     const today = kv.get(seenKey(date));
@@ -126,14 +128,19 @@ export function recordOutsidePurchase(storage, env, { scope, payer, kind = 'wall
   });
 }
 
-export function expireOutsidePayers(storage, now = Date.now()) {
+export function expireOutsidePayers(storage, env, now = Date.now()) {
   let next;
+  let deliveryBackfilled = false;
   for (const prefix of [seenPrefix, callPrefix]) {
     for (const [key] of storage.kv.list({ prefix })) {
       const expiresAt = expiry(key.slice(prefix.length, prefix.length + 10));
       if (expiresAt > now) {
         next = Math.min(next ?? expiresAt, expiresAt);
         break;
+      }
+      if (prefix === callPrefix && !deliveryBackfilled) {
+        latestVerifiedDelivery(storage.kv, internalPaymentPayers(env));
+        deliveryBackfilled = true;
       }
       storage.kv.delete(key);
     }
@@ -358,16 +365,30 @@ export async function listOutsidePayers(request, storage, env) {
     return Response.json({ error: 'invalid_cursor' }, { status: 400, headers });
   }
   const dailyCalls = await readDailyCalls(storage, counts.from, counts.through);
-  counts.counts = removeInternalCalls(dailyCalls, counts.counts, internalPaymentPayers(env), storage.kv);
+  const internal = internalPaymentPayers(env);
+  counts.counts = removeInternalCalls(dailyCalls, counts.counts, internal, storage.kv);
   const sweeps = sweepWallets(dailyCalls, counts.from);
-  const firstCalls = new Map();
-  for (const entries of dailyCalls.values()) {
+  const reportWallets = new Set();
+  const noBursts = new Set();
+  for (const [date, entries] of dailyCalls) {
+    if (date < counts.from) continue;
     for (const call of entries.values()) {
-      if (call.outside && call.payer && !call.buyer_id && !firstCalls.has(call.payer)) firstCalls.set(call.payer, call);
+      if (annotateCall(call, sweeps, noBursts).possible_buyer) {
+        for (const wallet of walletsFor(call)) reportWallets.add(wallet);
+      }
     }
   }
-  const bursts = await likelySamplerWallets([...firstCalls.values()].filter((call) =>
-    call.ts.slice(0, 10) >= counts.from && annotateCall(call, sweeps, new Set()).possible_buyer), env);
+  const firstBaseCalls = new Map();
+  if (reportWallets.size) {
+    for (const [, call] of storage.kv.list({ prefix: callPrefix })) {
+      if (!reportWallets.has(call.payer) || firstBaseCalls.has(call.payer) || !call.outside || call.buyer_id ||
+          hasInternalPayer(internal, walletsFor(call)) || (call.rail && call.rail !== 'x402') ||
+          !/^0x[0-9a-f]{64}$/i.test(call.tx) || call.ts.slice(0, 10) > counts.through) continue;
+      firstBaseCalls.set(call.payer, call);
+      if (firstBaseCalls.size === reportWallets.size) break;
+    }
+  }
+  const bursts = await likelySamplerWallets(firstBaseCalls.values(), env);
   const stats = { ...counts, classified_counts: classifiedCounts(dailyCalls, counts.counts),
     ...possibleBuyerCounts(dailyCalls, counts.counts, counts.from, sweeps, bursts),
     operator_stats: operatorStats(dailyCalls, counts.counts, counts.from) };

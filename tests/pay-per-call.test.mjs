@@ -5636,6 +5636,8 @@ test('outside payer stats classify already recorded calls and separate classifie
 });
 
 test('outside payer stats exclude a first-purchase Base USDC burst from possible buyers', async (t) => {
+  const now = Date.parse('2027-01-02T10:00:00Z');
+  t.mock.method(Date, 'now', () => now);
   const { env, request } = fixture();
   env.LEDGER_EXPORT_TOKEN = 'test-export-token';
   const ledger = env.PAY_PER_CALL_STATE.getByName('company-payment-ledger');
@@ -5645,17 +5647,27 @@ test('outside payer stats exclude a first-purchase Base USDC burst from possible
   const transfer = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
   const log = (sender, recipient) => ({ address: baseUsdc, topics: [transfer, topic(sender), topic(recipient)],
     data: '0x' + '1'.padStart(64, '0') });
-  for (const [wallet, transaction] of [[payer, tx], [other, '0x' + '7'.repeat(64)]]) {
+  const hour = 3_600_000;
+  const purchases = [
+    [payer, '0x' + '2'.repeat(64), 'mpp', now - 48 * hour],
+    [payer, '0x' + '3'.repeat(64), 'x402', now - 36 * hour],
+    [payer, tx, 'x402', now - 24 * hour],
+    [payer, '0x' + '4'.repeat(64), 'x402', now],
+    [other, '0x' + '7'.repeat(64), 'x402', now],
+  ];
+  for (const [wallet, transaction, rail, time] of purchases) {
     const result = await ledger.fetch('https://results.internal' + legacyFollowOnPath, {
-      method: 'POST', body: JSON.stringify({ scope: '/api/mpp/wallet-check:buyer query', payer: wallet, transaction, rail: 'x402' }),
+      method: 'POST', body: JSON.stringify({ scope: '/api/mpp/wallet-check:buyer query', payer: wallet, transaction, rail, time }),
     });
     assert.equal(result.status, 204);
   }
+  const firstBase = purchases[1][1];
   const rpc = t.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(url, env.BASE_RPC_URL);
     const { method, params } = JSON.parse(init.body);
     if (method === 'eth_getTransactionReceipt') {
-      if (params[0] !== tx) return new Response(null, { status: 503 });
+      if (params[0] === purchases[4][1]) return new Response(null, { status: 503 });
+      assert.equal(params[0], firstBase);
       return Response.json({ result: { status: '0x1', blockNumber: '0x100', logs: [log(payer, basePayTo)] } });
     }
     if (method === 'eth_blockNumber') return Response.json({ result: '0x200' });
@@ -5666,7 +5678,7 @@ test('outside payer stats exclude a first-purchase Base USDC burst from possible
     return Response.json({ result: [log(payer, basePayTo), ...['3', '4', '5', '6'].map((value) =>
       log(payer, '0x' + value.repeat(40)))] });
   });
-  const stats = async () => (await request(outsidePayerStatsPath + '?include=calls', {
+  const stats = async (day = '2027-01-02') => (await request(outsidePayerStatsPath + '?include=calls&from=' + day, {
     headers: { Authorization: 'Bearer test-export-token' },
   })).json();
   const { calls, possible_buyers } = await stats();
@@ -5675,9 +5687,30 @@ test('outside payer stats exclude a first-purchase Base USDC burst from possible
   assert.equal(calls.find((call) => call.payer === payer).possible_buyer, false);
   assert.equal(calls.find((call) => call.payer === other).possible_buyer, true);
   assert.equal(possible_buyers.paid_calls, 1);
+  assert.equal(possible_buyers.repeat_calls, 0);
   assert.equal(rpc.mock.callCount(), 4);
-  await stats();
+  const wideReport = await stats('2026-12-31');
+  assert.equal(wideReport.calls.filter((call) => call.payer === payer && call.likely_sampler && !call.possible_buyer).length, 4);
+  assert.equal(wideReport.possible_buyers.paid_calls, 1);
   assert.equal(rpc.mock.callCount(), 4);
+});
+
+test('last verified delivery backfills pre-deploy calls before expiry even if nobody reads it first', async (t) => {
+  const { env, dbs, objects } = fixture();
+  t.mock.method(Date, 'now', () => Date.parse('2027-01-02T10:00:00Z'));
+  const name = 'company-payment-ledger';
+  const ledger = env.PAY_PER_CALL_STATE.getByName(name);
+  const { kv } = dbs.get(name);
+  const seed = (ts, payer, id) => kv.put('outside-payers:call:' + ts.slice(0, 10) + ':' + ts.slice(11) + ':' + id,
+    { route: 'wallet-check', payer, ts, outside: true, tx });
+  const expected = '2026-12-21T10:00:00.000Z';
+  seed('2026-12-20T10:00:00.000Z', from, 'older');
+  seed(expected, from, 'latest');
+  seed('2026-12-22T10:00:00.000Z', internalPayer, 'internal');
+  await objects.get(name).alarm();
+  assert.deepEqual([...kv.list({ prefix: 'outside-payers:call:' })], []);
+  assert.deepEqual(await (await ledger.fetch('https://results.internal' + lastVerifiedPaidDeliveryPath)).json(),
+    { last_verified_paid_delivery_at: expected });
 });
 
 test('last verified delivery stays monotonic and excludes examples, internal and Tempo testnet activity', async () => {
