@@ -15,6 +15,9 @@ import {
 
 export const autoRefundPath = '/prepaid/auto-refunds';
 const hourMs = 3_600_000;
+const receiptPollIntervalMs = 2_000;
+const receiptPollRetries = 5;
+const sweepPollBudgetMs = 45_000;
 const maxUnits = 10_000n;
 const attodollarsPerOusdUnit = 10n ** 12n;
 const abi = parseAbi([
@@ -118,11 +121,23 @@ async function alertForReview(kv, env, refund, key, state) {
 
 export async function sweepInternalRefunds(storage, env, makeRail, queuePayment) {
   const { kv } = storage;
+  const pollUntil = Date.now() + sweepPollBudgetMs;
+  async function observePayout(rail, hash, newlySubmitted) {
+    let observed = await rail.observe(hash);
+    for (let retry = 0; newlySubmitted && retry < receiptPollRetries &&
+        (observed === 'missing' || observed === 'confirming') && Date.now() + receiptPollIntervalMs < pollUntil; retry++) {
+      await new Promise((resolve) => setTimeout(resolve, receiptPollIntervalMs));
+      if (Date.now() >= pollUntil) break;
+      observed = await rail.observe(hash);
+    }
+    return observed;
+  }
   async function handle(refund) {
     const id = refund.request_id;
     const key = autoRefundKey(id);
     const refundKey = prepaidRefundPrefix + id;
     let state = kv.get(key);
+    let newlySubmitted = false;
     if (state?.status === 'manual_submitted') return;
     if (!state) {
       if (!payoutEligibility(refund, env)) return;
@@ -158,11 +173,12 @@ export async function sweepInternalRefunds(storage, env, makeRail, queuePayment)
         return pending;
       });
       if (!state) return;
+      newlySubmitted = state.status === 'submitted';
     }
     if (state.payout_tx) {
       const observationExpired = Date.now() >= Date.parse(state.submitted_at) + hourMs;
       try {
-        const observed = await makeRail(refund.network).observe(state.payout_tx);
+        const observed = await observePayout(makeRail(refund.network), state.payout_tx, newlySubmitted);
         if (observed === 'ready') {
           const completed = await completePrepaidRefund(storage, env, id, state.payout_tx);
           if (completed.ok) {
