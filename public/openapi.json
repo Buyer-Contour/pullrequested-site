@@ -1,6 +1,15 @@
 {
   "openapi": "3.1.0",
   "x-payment-challenge-fields": {
+    "delivery_record_url": {
+      "type": "string",
+      "format": "uri",
+      "description": "Independent Settled seller record with dated Base paid-delivery checks; these checks are not outside-buyer revenue."
+    },
+    "payment_options.prepaid.recommended": {
+      "type": "boolean",
+      "description": "False on payable challenges below USD 0.01 that offer prepaid and are not prepaid error recovery. Use the advertised Base x402 or Tempo MPP option for one call; prepaid remains available for batches."
+    },
     "standing_order.refund": {
       "$ref": "#/components/schemas/CappedCreditRefund",
       "description": "Refund timing in HTTP 402 JSON on routes that support capped prepaid keys."
