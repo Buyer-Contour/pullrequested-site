@@ -24,6 +24,14 @@ const date = { type: 'string', format: 'date-time' };
 const nullable = (schema) => ({ anyOf: [schema, { type: 'null' }] });
 const array = (items) => ({ type: 'array', items });
 const object = (properties) => ({ type: 'object', required: Object.keys(properties), properties });
+const status = { enum: ['found', 'checked_not_found', 'not_checked'] };
+const fieldStatusSchema = { ...object({
+  website: status, 'website.url': status, 'website.title': status, 'website.description': status, 'website.site_name': status,
+  rdap: status, 'rdap.registrar': status, 'rdap.created': status, 'rdap.expires': status,
+  dns: status, 'dns.nameservers': status, 'dns.mx': status,
+  company: status, sanctions: status, 'sanctions.matches': status,
+  'sanctions.matches[]': array(object({ program: status, listed_date: status })),
+}), additionalProperties: false };
 const domainInput = { type: 'string', maxLength: 254,
   pattern: '^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.?$',
   not: { anyOf: [{ pattern: '^.{253}[^.]$' }, { pattern: '\\s' }] } };
@@ -39,32 +47,60 @@ const output = object({
       'domain_label_registry_name', 'inferred_uk_legal_name'] }, match_confidence: { enum: ['high', 'medium', 'low'] } })),
   screened_name: str, screened_name_source: { enum: ['registry', 'website', 'rdap', 'domain_label'] },
   sanctions: nullable(object({ screened_name: str, ...sanctionsFields })),
+  field_status: fieldStatusSchema,
   notice: { const: sanctionsNotice }, data_source: { const: source }, source_retrieved_at: date,
   snapshot_date: { type: 'string', format: 'date' }, amount_usd: { const: companyCardPrice },
 });
 const exampleAt = '2026-12-02T12:00:00.000Z';
 const { amount_usd: ignoredExampleAmount, ...sanctionsExample } = sanctionsCheckDiscovery.outputExample;
+const exampleCard = {
+  gaps: ['company_domain_link_unverified'], domain: companyCardExample,
+  website: { url: 'https://www.apple.com/', title: 'Apple', description: null, site_name: 'Apple' },
+  rdap: { registrar: 'CSC Corporate Domains, Inc.', created: '1987-02-19T05:00:00.000Z', expires: null,
+    source_url: 'https://rdap.verisign.com/com/v1/domain/apple.com',
+    terms_url: 'https://www.verisign.com/domain-names/registration-data-access-protocol/terms-service/index.xhtml' },
+  dns: { nameservers: ['a.ns.apple.com'], mx: [], source: { name: 'Cloudflare 1.1.1.1', url: 'https://cloudflare-dns.com/dns-query',
+    terms_url: 'https://developers.cloudflare.com/1.1.1.1/terms-of-use/' } },
+  company: { registry: 'SEC EDGAR', id: '0000320193', name: 'Apple Inc.', source_url: 'https://data.sec.gov/submissions/CIK0000320193.json',
+    data_license: 'US public domain (federal EDGAR metadata only)', source_retrieved_at: exampleAt, match_basis: 'unique_registry_name',
+    match_confidence: 'medium' },
+  screened_name: 'Apple Inc.', screened_name_source: 'registry',
+  sanctions: { screened_name: 'Apple Inc.', ...sanctionsExample },
+  notice: sanctionsNotice, data_source: source, source_retrieved_at: exampleAt, snapshot_date: exampleAt.slice(0, 10),
+  amount_usd: companyCardPrice,
+};
 export const companyCardDiscovery = {
   queryParams: { domain: companyCardExample },
   querySchema: { ...object({ domain: domainInput }), additionalProperties: false },
   outputSchema: { ...output, properties: { ...output.properties, next: nextLinksSchema } },
-  outputExample: {
-    gaps: ['company_domain_link_unverified'], domain: companyCardExample,
-    website: { url: 'https://www.apple.com/', title: 'Apple', description: null, site_name: 'Apple' },
-    rdap: { registrar: 'CSC Corporate Domains, Inc.', created: '1987-02-19T05:00:00.000Z', expires: null,
-      source_url: 'https://rdap.verisign.com/com/v1/domain/apple.com',
-      terms_url: 'https://www.verisign.com/domain-names/registration-data-access-protocol/terms-service/index.xhtml' },
-    dns: { nameservers: ['a.ns.apple.com'], mx: [], source: { name: 'Cloudflare 1.1.1.1', url: 'https://cloudflare-dns.com/dns-query',
-      terms_url: 'https://developers.cloudflare.com/1.1.1.1/terms-of-use/' } },
-    company: { registry: 'SEC EDGAR', id: '0000320193', name: 'Apple Inc.', source_url: 'https://data.sec.gov/submissions/CIK0000320193.json',
-      data_license: 'US public domain (federal EDGAR metadata only)', source_retrieved_at: exampleAt, match_basis: 'unique_registry_name',
-      match_confidence: 'medium' },
-    screened_name: 'Apple Inc.', screened_name_source: 'registry',
-    sanctions: { screened_name: 'Apple Inc.', ...sanctionsExample },
-    notice: sanctionsNotice, data_source: source, source_retrieved_at: exampleAt, snapshot_date: exampleAt.slice(0, 10),
-    amount_usd: companyCardPrice,
-  },
+  outputExample: { ...exampleCard, field_status: fieldStatus(exampleCard, { websiteChecked: true }) },
 };
+
+function fieldStatus({ website, rdap, dns, company, sanctions, gaps },
+  { websiteChecked = false, registryChecked = gaps.includes('registry_not_found') } = {}) {
+  const observed = (value, checked) => (Array.isArray(value) ? value.length > 0 : Boolean(value))
+    ? 'found' : checked ? 'checked_not_found' : 'not_checked';
+  const rdapChecked = Boolean(rdap) || gaps.includes('rdap_not_found');
+  return {
+    website: observed(website, websiteChecked),
+    'website.url': observed(website?.url, websiteChecked),
+    'website.title': observed(website?.title, websiteChecked),
+    'website.description': observed(website?.description, websiteChecked),
+    'website.site_name': observed(website?.site_name, websiteChecked),
+    rdap: observed(rdap, rdapChecked),
+    'rdap.registrar': observed(rdap?.registrar, rdapChecked),
+    'rdap.created': observed(rdap?.created, rdapChecked),
+    'rdap.expires': observed(rdap?.expires, rdapChecked),
+    dns: observed(dns, false),
+    'dns.nameservers': observed(dns?.nameservers, Boolean(dns)),
+    'dns.mx': observed(dns?.mx, Boolean(dns)),
+    company: observed(company, registryChecked),
+    sanctions: observed(sanctions, false),
+    'sanctions.matches': observed(sanctions?.matches, Boolean(sanctions)),
+    'sanctions.matches[]': (sanctions?.matches ?? []).map(({ program, listed_date }) =>
+      ({ program: observed(program, true), listed_date: observed(listed_date, true) })),
+  };
+}
 
 export function normalizeCompanyCardDomain(value) {
   const domain = normalizeDomain(value);
@@ -136,10 +172,12 @@ async function readWebsite(domain) {
     } });
     const contentType = response.headers.get('Content-Type');
     if (response.ok && /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(contentType ?? '')) {
-      const { bytes } = await readBoundedBytes(response.body, 96 * 1024);
-      return websiteMetadata(decodeBoundedText(bytes, contentType), url.href, domain);
+      const { bytes, truncated } = await readBoundedBytes(response.body, 96 * 1024);
+      const html = decodeBoundedText(bytes, contentType);
+      return { page: websiteMetadata(html, url.href, domain), checked: !truncated || /<\/head\s*>/i.test(html) };
     }
     void response.body?.cancel().catch(() => {});
+    if (response.status === 404 || response.status === 410) return { page: null, checked: true };
     const location = response.headers.get('Location');
     if (response.status < 300 || response.status >= 400 || !location) return null;
     const next = new URL(location, url);
@@ -181,7 +219,8 @@ async function findCompaniesHouse(env, name) {
   const exactName = (value) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const matches = (items ?? []).filter((item) => typeof item?.title === 'string' && exactName(item.title) === exactName(name) &&
     (item.company_status === 'active' || (!item.company_status && total <= limit)));
-  if (matches.length !== 1) return { status: matches.length || total > limit ? 'ambiguous' : 'not_found' };
+  if (matches.length !== 1) return { status: matches.length || total > limit ? 'ambiguous' : 'not_found',
+    truncated: !matches.length && total > limit };
   const { title, company_number: id } = matches[0];
   if (typeof id !== 'string' || !/^(?:[0-9]{8}|[A-Z]{2}[0-9]{6})$/.test(id)) throw new Error('invalid_companies_house_id');
   return { status: 'matched', company: { registry: companiesSource, id, name: title, source_url: companiesRegisterUrl + id,
@@ -192,13 +231,15 @@ async function matchCompaniesHouse(env, { name }) {
   const inferred = !ukLegalName(name);
   const queries = inferred ? [name + ' PLC', name + ' Group PLC'] : [name];
   let match;
+  let truncated = false;
   for (const query of queries) {
     match = await findCompaniesHouse(env, query);
     if (match.company) return { ...match, company: { ...match.company,
       match_basis: inferred ? 'inferred_uk_legal_name' : 'unique_registry_name',
       match_confidence: inferred ? 'low' : 'medium' } };
+    truncated ||= match.truncated;
   }
-  return match;
+  return { ...match, truncated };
 }
 
 async function matchRegistry(env, domain, candidates) {
@@ -206,6 +247,8 @@ async function matchRegistry(env, domain, candidates) {
   const find = [matchCompaniesHouse, (env, candidate) => matchEdgar(env, domain, candidate)];
   if (!uk) find.reverse();
   let status = 'not_found';
+  let checked = false;
+  let incomplete = false;
   for (const search of find) {
     const seen = new Set();
     for (const candidate of candidates) {
@@ -215,15 +258,18 @@ async function matchRegistry(env, domain, candidates) {
       try {
         const match = await search(env, candidate);
         if (match.company) return match;
+        checked = true;
+        if (match.truncated) incomplete = true;
         if (match.status !== 'not_found') status = match.status;
         if (match.status === 'domain_mismatch' || match.status === 'ambiguous') break;
       } catch {
+        incomplete = true;
         if (status === 'not_found') status = 'unavailable';
         break;
       }
     }
   }
-  return { status };
+  return { status, registryChecked: checked && !incomplete };
 }
 
 async function companyAndSanctions(env, domain, page, registrantOrganizations, gaps) {
@@ -235,7 +281,7 @@ async function companyAndSanctions(env, domain, page, registrantOrganizations, g
     ...(orgNames.length === 1 ? [{ name: orgNames[0], source: 'rdap' }] : []),
     { name: label, source: 'domain_label' },
   ];
-  const { company = null, status } = await matchRegistry(env, domain, candidates);
+  const { company = null, status, registryChecked } = await matchRegistry(env, domain, candidates);
   if (!company) gaps.push('registry_' + status);
   else if (company.match_basis !== 'registry_website_and_name') gaps.push('company_domain_link_unverified');
   const chosen = company ? { name: company.name, source: 'registry' } : candidates[0];
@@ -247,7 +293,7 @@ async function companyAndSanctions(env, domain, page, registrantOrganizations, g
   } catch {
     gaps.push('sanctions_unavailable');
   }
-  return { company, sanctions, screened_name, screened_name_source: chosen.source };
+  return { registryChecked, company, sanctions, screened_name, screened_name_source: chosen.source };
 }
 
 const fail = (error, status, headers) => failure(error, status, null, headers, source);
@@ -261,19 +307,21 @@ async function buildCard(request, env, domain) {
       (/\.(?:com|net)$/.test(domain) && !(await limiter.limit({ key: 'domain-check:verisign' })).success)) {
     return fail('company_card_rate_limited', 429, { 'Retry-After': '60' });
   }
-  const [{ rdap, dns, registrantOrganizations, gaps }, page] = await Promise.all([
+  const [{ rdap, dns, registrantOrganizations, gaps }, websiteResult] = await Promise.all([
     readDomainFacts(domain), readWebsite(domain).catch(() => null),
   ]);
+  const { page, checked: websiteChecked } = websiteResult ?? {};
   if (!page) gaps.push('website_unavailable');
   if (!page && !rdap && !dns?.nameservers.length && !dns?.mx.length) {
     if (gaps.includes('rdap_not_found') || gaps.includes('dns_nxdomain')) return fail('domain_not_found', 404);
     return fail({ message: 'source_unavailable', details: { charged: false, retry_after_seconds: 30 } },
       503, { 'Retry-After': '30' });
   }
-  const identity = await companyAndSanctions(env, domain, page, registrantOrganizations, gaps);
+  const { registryChecked, ...identity } = await companyAndSanctions(env, domain, page, registrantOrganizations, gaps);
   const observedAt = new Date().toISOString();
-  return { gaps, domain, website: page?.website ?? null, rdap, dns, ...identity, notice: sanctionsNotice,
+  const card = { gaps, domain, website: page?.website ?? null, rdap, dns, ...identity, notice: sanctionsNotice,
     data_source: source, source_retrieved_at: observedAt, snapshot_date: observedAt.slice(0, 10), amount_usd: companyCardPrice };
+  return { ...card, field_status: fieldStatus(card, { websiteChecked, registryChecked }) };
 }
 
 export async function handleCompanyCard(request, env) {
@@ -290,6 +338,13 @@ export async function handleCompanyCard(request, env) {
   let domain;
   try { domain = normalizeCompanyCardDomain(params.get('domain')); }
   catch { return fail('invalid_domain', 400); }
-  return chargeForResult(request, paymentEnv, { ...terms, scope: companyCardPath + ':' + domain,
+  const response = await chargeForResult(request, paymentEnv, { ...terms, scope: companyCardPath + ':' + domain,
     result: () => buildCard(request, env, domain), free: false });
+  if (!response.ok) return response;
+  const card = await response.clone().json();
+  if (card.field_status) return response;
+  void response.body?.cancel().catch(() => {});
+  const headers = new Headers(response.headers);
+  headers.delete('Content-Length');
+  return Response.json({ ...card, field_status: fieldStatus(card) }, { status: response.status, headers });
 }
