@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Challenge, Credential, PaymentRequest, Receipt, Store } from 'mppx';
 import { Mppx, tempo } from 'mppx/server';
 import { formatUnits } from 'viem';
+import x402Manifest from '../public/.well-known/x402.json' with { type: 'json' };
 import { hasInternalPayer, internalPaymentPayers } from '../lib/payments/internal-payers.mjs';
 import { mppConfig, tempoOusd } from '../lib/payments/mpp.mjs';
 import { followOnStatsPath, legacyFollowOnPath, listFollowOns, recordFollowOn } from './follow-on-stats.mjs';
@@ -22,6 +23,7 @@ import { baseReader, baseSettlement, cdpSettlementInput, parseX402, usdUnits, x4
 import { isWalletCheckReportPath, normalizeWalletCheckReference, saveWalletCheckReport, walletCheckReportIdPath, walletCheckReportResponse, walletCheckReportUrl } from './wallet-check-report.mjs';
 
 const challengeMs = 5 * 60_000;
+const { delivery_record_url } = x402Manifest;
 const prepaidTopUpExpiryGraceMs = 10 * 60_000;
 const snapshotMs = 15 * 60_000;
 const upstreamRequestsPerMinute = 80;
@@ -218,14 +220,14 @@ export function failure(error, status, sourceAt = null, headers, source, filter,
     headers = { ...headers, Link: scrollStartLink('402') };
   }
   return json({ ...(status === 402 && { prepaid: prepaidSteps }), ...details, ...(nextStep && { next_step: nextStep }),
-    ...(status === 402 && { request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402'), operator_quote: quote,
+    ...(status === 402 && { delivery_record_url, request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402'), operator_quote: quote,
       ...standingOrderFields(quote) }),
     ...(filter && { filter, snapshot_date: sourceAt?.slice(0, 10) ?? null }),
     data_source: source, source_retrieved_at: sourceAt }, status,
   details.error === 'company_receipt_pending' ? { 'Retry-After': '5', ...headers } : headers);
 }
 
-async function paymentError(response, sourceAt, advertise = false, x402, source, metadata) {
+async function paymentError(response, sourceAt, advertise = false, x402, source, metadata, directPayFirst = false) {
   const headers = new Headers(response.headers);
   headers.delete('Content-Length');
   if (!advertise) headers.delete('WWW-Authenticate');
@@ -235,10 +237,12 @@ async function paymentError(response, sourceAt, advertise = false, x402, source,
   let data = {};
   try { data = await response.json(); } catch {}
   if (x402) headers.set('Payment-Required', x402.header);
-  return new Response(JSON.stringify({ ...(response.status === 402 && metadata?.payment_options?.prepaid !== null &&
-      { prepaid: metadata?.payment_options?.prepaid ?? prepaidSteps }),
-    ...data, ...(x402 && x402ChallengeBody(x402)), ...metadata, ...(response.status === 402 && {
-      request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402'), ...standingOrderFields(metadata?.operator_quote),
+  const prepaid = response.status === 402 && metadata?.payment_options?.prepaid !== null
+    ? { prepaid: metadata?.payment_options?.prepaid ?? prepaidSteps } : {};
+  return new Response(JSON.stringify({
+    ...(directPayFirst ? { hint: metadata.hint, payment_options: metadata.payment_options } : prepaid),
+    ...data, ...(x402 && x402ChallengeBody(x402)), ...metadata, ...(directPayFirst && prepaid), ...(response.status === 402 && {
+      delivery_record_url, request_a_route: routeRequestLink, free_agent_scroll: scrollStartUrl('402'), ...standingOrderFields(metadata?.operator_quote),
     }),
     data_source: source, source_retrieved_at: sourceAt }), {
     status: response.status, headers,
@@ -314,7 +318,7 @@ export async function handleWeeklyCapMppApproval(request, env) {
     const quote = await payment.charge({
       ...weeklyCapMppTerms(approvalHash, units, config.secretKey), expires: new Date(Date.now() + challengeMs),
     })(request);
-    return json({ error: 'payment_required', amount_ousd: formatUnits(BigInt(units), 6),
+    return json({ error: 'payment_required', delivery_record_url, amount_ousd: formatUnits(BigInt(units), 6),
       network: config.testnet ? prepaidMppTestNetwork : prepaidMppNetwork, currency: 'OUSD',
       next_step: 'Retry this POST with the same approval Bearer token and the signed Payment credential in Payment-Authorization.',
     }, 402, { 'WWW-Authenticate': quote.challenge.headers.get('WWW-Authenticate') });
@@ -341,7 +345,7 @@ export async function handlePrepaidMppTopUp(request, env) {
     const quote = await payment.charge({
       ...prepaidMppTerms(keyHash, units, config.secretKey), expires: new Date(Date.now() + challengeMs),
     })(request);
-    return json({ error: 'payment_required', amount_ousd: formatUnits(BigInt(units), 6),
+    return json({ error: 'payment_required', delivery_record_url, amount_ousd: formatUnits(BigInt(units), 6),
       network: config.testnet ? prepaidMppTestNetwork : prepaidMppNetwork, currency: 'OUSD',
       next_step: 'Retry this POST with the same Bearer key and the signed Payment credential in Payment-Authorization.',
     }, 402, { 'WWW-Authenticate': quote.challenge.headers.get('WWW-Authenticate') });
@@ -719,7 +723,7 @@ async function charge(request, env, {
     }
     if (x402Only) {
       const offer = x402Offer(resourceUrl, units, description, discovery, request.method);
-      const response = json({ error: 'payment_required', ...x402ChallengeBody(offer), docs_url: docsUrl }, 402, {
+      const response = json({ error: 'payment_required', ...x402ChallengeBody(offer), docs_url: docsUrl, delivery_record_url }, 402, {
         'Payment-Required': offer.header, ...(browserPaywall && { Vary: 'Accept' }),
       });
       return browserPaywall ? browserPaywall(response, offer.v2) : response;
@@ -736,7 +740,8 @@ async function charge(request, env, {
       });
       if (!saved.ok) return fail('company_lookup_unavailable', 503, sourceAt);
     }
-    const prepaid = { ...prepaidSteps, amount, ...(supportsSample && {
+    const directPayFirst = allowPrepaid && !discoveryOnly && !prepaidError && Number(amount) < 0.01;
+    const prepaid = { ...prepaidSteps, ...(directPayFirst && { recommended: false }), amount, ...(supportsSample && {
       sample: publicSampleHint ? { query: 'sample=true', requires_credited_top_up: false, max_rows: 1, next_step: publicSampleHint }
         : { query: 'sample=true', requires_credited_top_up: true, once_per: ['buyer_id', 'funding_wallet'],
         next_step: 'After a credited top-up, add sample=true to the lookup URL for one free non-empty sample of up to 10 rows.' },
@@ -745,6 +750,10 @@ async function charge(request, env, {
       steps: ['Sign the Tempo pull challenge; do not send a separate transfer. Retry the same URL with the Payment credential.'],
     }) };
     const x402 = x402Enabled ? x402Offer(resourceUrl, units, description, discovery, request.method) : undefined;
+    const directPaymentOptions = { ...(x402 && { x402: { ...x402Steps, amount } }), mpp };
+    const prepaidOption = { prepaid: allowPrepaid ? prepaid : null };
+    const retryHint = request.method === 'POST' ? 'Retry the same JSON request with only one credential.'
+      : 'Retry the same URL with only one credential.';
     const payInBrowser = x402 && browserPaywall ? resourceUrl : undefined;
     const exampleMethod = challengeMetadata?.method ?? request.method;
     const payableExampleUrl = discoveryOnly && !discoveryOnly.omitExampleUrl
@@ -757,18 +766,18 @@ async function charge(request, env, {
           'Do not retry the bare URL with payment credentials.',
         ].join(' ')
           : !allowPrepaid ? 'Retry the same URL with one Base x402 or Tempo MPP credential.'
-          : prepaidError ? paymentRecovery[prepaidError] : request.method === 'POST'
-            ? 'Use a refundable prepaid top-up, or pay per call. Retry the same JSON request with only one credential.'
-            : 'Use a refundable prepaid top-up, or pay per call. Retry the same URL with only one credential.',
+          : prepaidError ? paymentRecovery[prepaidError]
+          : directPayFirst
+            ? `Pay per call directly with ${x402 ? 'one Base x402 or Tempo MPP credential' : 'a Tempo MPP credential'}, or use a refundable prepaid top-up for batch calls. ${retryHint}`
+            : 'Use a refundable prepaid top-up, or pay per call. ' + retryHint,
         ...(discoveryOnly && { discovery_only: true, example_url: payableExampleUrl }),
         ...((discoveryOnly || exposeInputSchema) && { input_schema: discovery.querySchema, example_input: discovery.queryParams }),
         ...(prepaidError && { error: prepaidError, next_step: paymentRecovery[prepaidError] }),
-        docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields, payment_options: {
-          prepaid: allowPrepaid ? prepaid : null, ...(x402Enabled && { x402: { ...x402Steps, amount } }), mpp,
-        },
+        docs_url: docsUrl, pay_in_browser: payInBrowser, amount_usd: amount, changed_fields: result.changed_fields,
+        payment_options: directPayFirst ? { ...directPaymentOptions, ...prepaidOption } : { ...prepaidOption, ...directPaymentOptions },
         ...(quoted && { quote_expires_at: new Date(quoted.expiresAt).toISOString() }),
         filter: result.filter, snapshot_date: result.snapshot_date, sources: result.sources, ...challengeMetadata, operator_quote: operatorTerms,
-      });
+      }, directPayFirst);
     if (payInBrowser) {
       response.headers.set('Vary', 'Accept');
       if (authorization === null) return browserPaywall(response, x402.v2, operatorTerms);

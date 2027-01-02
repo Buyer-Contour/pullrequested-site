@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import offer from '../public/offer.json' with { type: 'json' };
 import openapi from '../public/openapi.json' with { type: 'json' };
+import x402Manifest from '../public/.well-known/x402.json' with { type: 'json' };
 import { fundedJobsExample } from '../workers/funded-jobs-sources.mjs';
 import site from '../workers/site.mjs';
 
@@ -86,7 +87,7 @@ function paidRouteFixture(t) {
 
 const challengeFields = new Set([
   'accepts', 'amount_usd', 'challengeId', 'change_check', 'changed_fields', 'data_source', 'data_license',
-  'detail', 'discovery_only', 'docs_url', 'error', 'example_input', 'example_url', 'extensions', 'filter', 'free_agent_scroll',
+  'delivery_record_url', 'detail', 'discovery_only', 'docs_url', 'error', 'example_input', 'example_url', 'extensions', 'filter', 'free_agent_scroll',
   'hint', 'input_schema', 'list_dates', 'notice', 'operator_quote', 'pay_in_browser', 'payment_options',
   'prepaid', 'quote_expires_at', 'request_a_route', 'resource', 'snapshot_date', 'source_date',
   'source_retrieved_at', 'sources', 'standing_order', 'status', 'title', 'type', 'x402_v1', 'x402Version',
@@ -104,6 +105,7 @@ async function assertChallenge(response, context) {
   assertNoReceipt(response, context);
   const body = await response.json();
   const csvDiscovery = body.discovery_only === true && new URL(body.resource.url).pathname === '/api/mpp/csv-clean';
+  assert.equal(body.delivery_record_url, x402Manifest.delivery_record_url, context);
   assert.deepEqual(Object.keys(body).filter((key) => !challengeFields.has(key)),
     csvDiscovery ? ['method', 'content_types'] : [], context);
   if (body.discovery_only && !tripDiscoveryPaths.includes(new URL(body.resource.url).pathname)) {

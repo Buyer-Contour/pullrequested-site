@@ -111,6 +111,21 @@ function assertPrepaidFirst(body) {
   assert.equal(Object.keys(body)[0], 'prepaid');
   assert.deepEqual(Object.keys(body.payment_options), ['prepaid', 'x402', 'mpp']);
   assert.equal(body.prepaid.recommended, true);
+  assertPrepaidDetails(body);
+}
+
+function assertDirectPayFirst(body, method = 'GET') {
+  assert.deepEqual(Object.keys(body).slice(0, 2), ['hint', 'payment_options']);
+  assert.deepEqual(Object.keys(body.payment_options), ['x402', 'mpp', 'prepaid']);
+  assert.equal(body.prepaid.recommended, false);
+  assert.deepEqual(body.prepaid, body.payment_options.prepaid);
+  assert.match(body.hint, /^Pay per call directly with one Base x402 or Tempo MPP credential, or use a refundable prepaid top-up for batch calls\./);
+  assert.ok(body.hint.endsWith(method === 'POST' ? 'Retry the same JSON request with only one credential.'
+    : 'Retry the same URL with only one credential.'));
+  assertPrepaidDetails(body);
+}
+
+function assertPrepaidDetails(body) {
   assert.equal(body.prepaid.refund.request, 'POST /api/prepaid/refund');
   assert.equal(body.prepaid.create_key, '/api/prepaid/keys');
   assert.equal(body.prepaid.claim_top_up, '/api/prepaid/top-up');
@@ -397,7 +412,7 @@ test('FX latest rates offer payable MPP and x402 challenges on bare GET and POST
     assert.equal(response.status, 402);
     await assertX402ChallengeAgreement(response, fxRatePath);
     const body = await response.json();
-    assertPrepaidFirst(body);
+    assertDirectPayFirst(body, init.method);
     assert.equal(body.discovery_only, undefined);
     assert.deepEqual(body.input_schema, fxLatestDiscovery.querySchema);
     const { request: { recipient, amount } } = Challenge.fromResponse(response);
@@ -416,6 +431,29 @@ test('FX latest rates offer payable MPP and x402 challenges on bare GET and POST
     assert.equal(validateDiscoveryExtension(extension).valid, false);
     assert.equal((await request(fxRatePath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);
   }
+});
+
+test('direct-pay-first challenges only advertise configured payment rails', async () => {
+  const { env, request } = fixture();
+  delete env.BASE_SETTLER_PRIVATE_KEY;
+  const response = await request(baseGasPath);
+  assert.equal(response.status, 402);
+  assert.equal(response.headers.get('Payment-Required'), null);
+  const body = await response.json();
+  assert.deepEqual(Object.keys(body.payment_options), ['mpp', 'prepaid']);
+  assert.equal(body.payment_options.prepaid.recommended, false);
+  assert.match(body.hint, /^Pay per call directly with a Tempo MPP credential/);
+});
+
+test('one-cent payable challenges still lead with prepaid', async () => {
+  const { env } = fixture();
+  const response = await chargeForResult(new Request(origin + baseGasPath), env, {
+    scope: baseGasPath, amount: '0.01', description: 'Base gas snapshot', result: {}, free: false,
+  });
+  assert.equal(response.status, 402);
+  const body = await response.json();
+  assertPrepaidFirst(body);
+  assert.match(body.hint, /^Use a refundable prepaid top-up/);
 });
 
 test('FX conversion Bazaar offers require conversion inputs and describe only conversions', async (t) => {
@@ -1438,10 +1476,10 @@ test('web-read follows redirects manually, converts HTML to clean markdown, and 
     throw new Error('unexpected url: ' + url);
   });
 
-  // Unpaid request returns 402 with prepaid first
+  // Unpaid request returns 402 with direct pay first
   const unpaid = await request(webReadPath + '?' + new URLSearchParams({ url: 'https://example.com/old' }));
   assert.equal(unpaid.status, 402);
-  assertPrepaidFirst(await unpaid.json());
+  assertDirectPayFirst(await unpaid.json());
 
   // Paid GET charges 1500 units and returns clean markdown
   const paid = await request(webReadPath + '?' + new URLSearchParams({ url: 'https://example.com/old' }), {
@@ -3402,7 +3440,7 @@ test('bare US filing lookup advertises all payment rails and source terms withou
   assert.equal(body.pay_in_browser, origin + usBusinessesPath);
   assert.deepEqual(body.filter, { state: null, days: 7, entity_type: null, keyword: null });
   assert.equal(body.payment_options.prepaid.scheme, 'Bearer');
-  assertPrepaidFirst(body);
+  assertDirectPayFirst(body);
   assert.equal(body.payment_options.mpp.amount, '0.0015');
   assert.equal(body.payment_options.x402.amount, '0.0015');
   assert.equal(body.businesses, undefined);
@@ -3885,6 +3923,7 @@ test('Base prepaid deposits credit one buyer once; purchases, empty results, and
   assert.ok(unfunded.headers.has('Payment-Required'));
   const challenge = await unfunded.json();
   assert.equal(challenge.error, 'insufficient_prepaid_balance');
+  assertPrepaidFirst(challenge);
   assert.equal(challenge.prepaid.scheme, 'Bearer');
   assert.equal(challenge.snapshot_date, snapshotDate);
   assert.deepEqual(challenge.filter, { days: 7, sic: ['62012', '62020', '63110', '63120'], towns: ['birmingham', 'london', 'manchester'] });
@@ -6599,7 +6638,7 @@ test('bare Base gas probes advertise both payable rails and Bazaar schemas witho
     assert.deepEqual(bazaar.info.input[key], baseGasDiscovery.queryParams);
     assert.deepEqual(bazaar.schema.properties.output.properties.example, baseGasDiscovery.outputSchema);
     const body = await response.json();
-    assertPrepaidFirst(body);
+    assertDirectPayFirst(body, init.method);
     assert.equal(body.discovery_only, undefined);
     assert.equal(body.payment_options.prepaid.amount, '0.001');
     assert.equal((await request(baseGasPath, { ...init, headers: { 'Payment-Signature': 'invalid' } })).status, 400);

@@ -1068,7 +1068,8 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(await llms.text(), '');
   const discoveryDocument = await get('/.well-known/x402.json');
   assert.equal(discoveryDocument.headers.get('Content-Type'), 'application/json; charset=utf-8');
-  const { resources, x402Version } = await discoveryDocument.json();
+  const { resources, x402Version, delivery_record_url } = await discoveryDocument.json();
+  assert.equal(delivery_record_url, 'https://settled.tools/s/0xd95c1942dce3c8622acdb0436b4bc9e93b3e0765');
   const ukLookup = resources.find(({ path }) => path === '/api/mpp/uk-new-companies');
   assert.match(ukLookup.description, /lead lists of recent UK incorporations from Companies House by SIC code, date range, and optional registered-office town/);
   assert.match(ukLookup.description, /0\.0015 USDC per returned row/);
@@ -1109,7 +1110,7 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
       return new Response(null, { status: 204 });
     } }) } };
   assert.equal((await site.fetch(new Request(origin + venueAuditPath), venueBindings)).status, 402);
-  assert.deepEqual(resourcesResponse, { version: x402Version, resources: resources.map(({ path, url }) => url ?? origin + path) });
+  assert.deepEqual(resourcesResponse, { version: x402Version, delivery_record_url, resources: resources.map(({ path, url }) => url ?? origin + path) });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
 });

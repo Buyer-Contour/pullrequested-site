@@ -99,6 +99,7 @@ function x402Discovery(request, url) {
     return new URL(pathname + search, url.origin).href;
   });
   const body = JSON.stringify({ version: x402Manifest.x402Version, resources, docs_examples,
+    delivery_record_url: x402Manifest.delivery_record_url,
     resource_descriptions: {
       [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription,
       [treasuryCurvePath]: treasuryCurveDescription, [bitcoinOptechPath]: bitcoinOptechDescription, [sanctionsCheckPath]: sanctionsNotice,

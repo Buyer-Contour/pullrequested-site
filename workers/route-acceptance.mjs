@@ -1,4 +1,5 @@
 import offer from '../public/offer.json' with { type: 'json' };
+import x402Manifest from '../public/.well-known/x402.json' with { type: 'json' };
 import { listAuditBrief } from '../lib/payments/list-audit.mjs';
 import { fxLatestDiscovery } from './fx-rate.mjs';
 import { chainTipDiscovery, chainTipPrice, chainTipRpcUrl } from './chain-tip.mjs';
@@ -266,9 +267,10 @@ function challenge(request, rule, options) {
 function payPerCallChallenge(request, amount, { discoveryOnly = false, omitExampleUrl = false, allowPrepaid = true, ...options } = {}) {
   return challenge(request, object({
     ...paymentProblem, amount_usd: amount ? literal(amount) : positiveDecimal, docs_url: text,
+    delivery_record_url: literal(x402Manifest.delivery_record_url), hint: text,
     payment_options: object({ prepaid: allowPrepaid ? record : literal(null), mpp: record }),
     request_a_route: object({ url: literal(routeRequestLink.url), method: literal(routeRequestLink.method), free: literal(true) }),
-    ...(discoveryOnly && { discovery_only: literal(true), input_schema: record, example_input: record, hint: text,
+    ...(discoveryOnly && { discovery_only: literal(true), input_schema: record, example_input: record,
       ...(!omitExampleUrl && { example_url: https }) }),
   }), { ...options, optional_headers: { 'Payment-Required': { contentEncoding: 'base64' } } });
 }
