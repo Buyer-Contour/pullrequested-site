@@ -1097,7 +1097,9 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.equal(discovery.status, 200);
   assert.equal(discovery.headers.get('Content-Type'), 'application/json; charset=utf-8');
   assert.equal(discovery.headers.get('Access-Control-Allow-Origin'), '*');
-  const { paid_answer, docs_examples, resource_descriptions, ...resourcesResponse } = await discovery.json();
+  const { paid_answer, docs_examples, resource_descriptions, payTo, last_verified_paid_delivery_at, ...resourcesResponse } = await discovery.json();
+  assert.equal(payTo, basePayTo);
+  assert.equal(last_verified_paid_delivery_at, null);
   assert.deepEqual(docs_examples, offer.pay_per_call.map(({ docs_example_url }) => docs_example_url));
   assert.match(paid_answer, /Paid answers include next:/);
   assert.deepEqual(resource_descriptions, { [fxRatePath]: fxRateDescription, [baseGasPath]: baseGasDescription, [chainTipPath]: chainTipDescription, [treasuryCurvePath]: treasuryCurveDescription, [bitcoinOptechPath]: bitcoinOptechDescription, [csvCleanPath]: csvCleanDescription, [sanctionsCheckPath]: sanctionsNotice, [counterpartyCheckPath]: sanctionsNotice, [payerCheckPath]: payerCheckDescription, [venueAuditPath]: venueAuditDescription });
@@ -1113,6 +1115,23 @@ test('Cloudflare serves the homepage, quote form, and agent discovery with the e
   assert.deepEqual(resourcesResponse, { version: x402Version, delivery_record_url, resources: resources.map(({ path, url }) => url ?? origin + path) });
   assert.equal(await (await get('/.well-known/x402', { method: 'HEAD' })).text(), '');
   assert.equal((await get('/nonexistent')).status, 404);
+});
+
+test('x402 manifests expose the same live paid delivery timestamp beside payTo', async () => {
+  const timestamp = '2027-01-02T14:25:00.000Z';
+  const bindings = { ...env, VERIFIED_DELIVERY_STATE: { getByName: () => ({
+    async fetch(url) {
+      assert.equal(new URL(url).pathname, '/last-verified-paid-delivery');
+      return Response.json({ last_verified_paid_delivery_at: timestamp });
+    },
+  }) } };
+  for (const path of ['/.well-known/x402', '/.well-known/x402.json']) {
+    const body = await (await site.fetch(new Request(origin + path), bindings)).json();
+    assert.equal(body.payTo, basePayTo);
+    assert.equal(body.last_verified_paid_delivery_at, timestamp);
+    if (path.endsWith('.json')) assert.equal(body.resources[0].payment.last_verified_paid_delivery_at, timestamp);
+    assert.equal(await (await site.fetch(new Request(origin + path, { method: 'HEAD' }), bindings)).text(), '');
+  }
 });
 
 test('CSV cleanup has payment CORS, a discovery-only GET and a standing-order quote', async () => {
