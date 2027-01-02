@@ -268,7 +268,7 @@ function payPerCallChallenge(request, amount, { discoveryOnly = false, allowPrep
     ...paymentProblem, amount_usd: amount ? literal(amount) : positiveDecimal, docs_url: text,
     payment_options: object({ prepaid: allowPrepaid ? record : literal(null), mpp: record }),
     request_a_route: object({ url: literal(routeRequestLink.url), method: literal(routeRequestLink.method), free: literal(true) }),
-    ...(discoveryOnly && { discovery_only: literal(true), input_schema: record, example_input: record }),
+    ...(discoveryOnly && { discovery_only: literal(true), input_schema: record, example_input: record, example_url: https, hint: text }),
   }), { ...options, optional_headers: { 'Payment-Required': { contentEncoding: 'base64' } } });
 }
 

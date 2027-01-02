@@ -8505,7 +8505,10 @@ test('package-check bare GET offers discovery without source fetches or settleme
     assertPrepaidFirst(body);
     assert.equal(body.discovery_only, true);
     assert.deepEqual(body.input_schema, packageCheckDiscovery.querySchema);
-    const { accepts, extensions: { bazaar } } = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(body.example_url, origin + packageCheckPath + packageQuery);
+    assert.match(body.hint, /GET example_url without payment credentials first to get a payable 402 challenge/);
+    const { resource, accepts, extensions: { bazaar } } = JSON.parse(Buffer.from(response.headers.get('Payment-Required'), 'base64'));
+    assert.equal(resource.url, origin + packageCheckPath);
     assert.equal(accepts[0].amount, '1500');
     assert.equal(accepts[0].payTo, basePayTo);
     assertValidBazaar(bazaar);
@@ -8531,6 +8534,12 @@ test('package-check bare GET offers discovery without source fetches or settleme
   }
   assert.equal(fetchMock.mock.callCount(), 0);
   assert.equal(dbs.size, 0);
+  const exampleResponse = await request(packageCheckPath + packageQuery);
+  assert.equal(exampleResponse.status, 402);
+  const example = await exampleResponse.json();
+  assert.equal(example.resource.url, origin + packageCheckPath + packageQuery);
+  assert.equal(example.discovery_only, undefined);
+  assert.equal(example.example_url, undefined);
 });
 
 test('package-check is free on registry misses, redirects or failed advisory pagination', async (t) => {

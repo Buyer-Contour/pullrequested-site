@@ -85,7 +85,7 @@ function paidRouteFixture(t) {
 
 const challengeFields = new Set([
   'accepts', 'amount_usd', 'challengeId', 'change_check', 'changed_fields', 'data_source', 'data_license',
-  'detail', 'discovery_only', 'docs_url', 'error', 'example_input', 'extensions', 'filter', 'free_agent_scroll',
+  'detail', 'discovery_only', 'docs_url', 'error', 'example_input', 'example_url', 'extensions', 'filter', 'free_agent_scroll',
   'hint', 'input_schema', 'list_dates', 'notice', 'operator_quote', 'pay_in_browser', 'payment_options',
   'prepaid', 'quote_expires_at', 'request_a_route', 'resource', 'snapshot_date', 'source_date',
   'source_retrieved_at', 'sources', 'standing_order', 'status', 'title', 'type', 'x402_v1', 'x402Version',
@@ -105,6 +105,13 @@ async function assertChallenge(response, context) {
   const csvDiscovery = body.discovery_only === true && new URL(body.resource.url).pathname === '/api/mpp/csv-clean';
   assert.deepEqual(Object.keys(body).filter((key) => !challengeFields.has(key)),
     csvDiscovery ? ['method', 'content_types'] : [], context);
+  if (body.discovery_only) {
+    const resource = new URL(body.resource.url);
+    const example = new URL(body.example_url);
+    assert.equal(example.origin + example.pathname, resource.origin + resource.pathname, context);
+    assert.deepEqual(Object.fromEntries(example.searchParams), csvDiscovery ? {} : body.example_input, context);
+    assert.match(body.hint, /example_url.*without payment credentials first to get a payable 402 challenge/, context);
+  } else assert.equal(body.example_url, undefined, context);
   assert.doesNotMatch(JSON.stringify(body), /Unpaid fixture business/, context);
   if (body.operator_quote) {
     assert.equal(body.standing_order.quote_url, body.operator_quote.weekly_cap_url, context);

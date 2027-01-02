@@ -152,7 +152,8 @@
               "type": "object", "required": ["amount_usd", "payment_options"],
               "properties": {
                 "amount_usd": { "const": "0.024" }, "payment_options": { "type": "object" },
-                "discovery_only": { "const": true }, "input_schema": { "type": "object" }, "example_input": { "type": "object" }
+                "discovery_only": { "const": true }, "input_schema": { "type": "object" }, "example_input": { "type": "object" },
+                "example_url": { "type": "string", "format": "uri", "description": "On a discovery-only response, GET this URL without payment credentials for a payable challenge." }
               }
             } } }
           },
@@ -5215,6 +5216,11 @@
                     },
                     "example_input": {
                       "type": "object"
+                    },
+                    "example_url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "On a discovery-only response, GET this URL without payment credentials for a payable challenge."
                     },
                     "amount_usd": {
                       "type": "string",
