@@ -4244,6 +4244,7 @@ test('hourly prepaid refund alerts respect deadline boundaries, retry failures, 
 });
 
 test('hourly auto-refunds only pay the same-network test payer once and require on-chain verification', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { env, dbs, objects, request } = fixture();
   env.AGENTMAIL_API_KEY = 'test-only';
   env.LEDGER_EXPORT_TOKEN = 'test-export-token';
@@ -4285,7 +4286,11 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   const disabledTempo = queue(12, { network: tempo, currency: 'OUSD', refund_address: tempoInternalPayer, amount_ousd: '0.005000' });
   const prepFailed = queue(13, { amount_usdc: '0.002000' });
   const manual = queue(14, { amount_usdc: '0.001000' });
+  const sameRun = queue(15, {
+    network: tempo, currency: 'OUSD', refund_address: tempoInternalPayer, amount_ousd: '0.003500',
+  });
   const tempoTx = '0x' + '9'.repeat(64);
+  const sameRunTx = '0x' + '8'.repeat(64);
   const manualTx = '0x' + '7'.repeat(64);
   const rejectedTx = '0x' + '6'.repeat(64);
   const finalize = (request_id, payout_tx) => request('/api/internal/prepaid/refunds/finalize', {
@@ -4294,6 +4299,7 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   });
   const attempts = [];
   const broadcasts = [];
+  const observations = [];
   let tempoEnabled = false;
   let baseFinalized = false;
   let uncertainMined = false;
@@ -4305,12 +4311,13 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
     enabled: network === base || tempoEnabled,
     async prepare(to, units) {
       attempts.push([network, to, units]);
-      const id = units === 10_000n ? eligible : units === 3_000n ? noFunds : units === 2_000n ? prepFailed : uncertain;
+      const id = units === 10_000n ? eligible : units === 3_000n ? noFunds : units === 2_000n ? prepFailed :
+        units === 3_500n ? sameRun : uncertain;
       assert.equal(kv.get(autoRefundKey(id)).status, 'in_flight');
       if (id === noFunds) return null;
       if (id === prepFailed) throw new Error('Signer unavailable');
       if (id === eligible) { entered(); await gate; }
-      const hash = id === eligible ? tx : tempoTx;
+      const hash = id === eligible ? tx : id === sameRun ? sameRunTx : tempoTx;
       return { hash, async broadcast() {
         assert.equal(kv.get(autoRefundKey(id)).payout_tx, hash);
         broadcasts.push(hash);
@@ -4319,6 +4326,9 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
       } };
     },
     async observe(hash) {
+      const previouslyObserved = observations.includes(hash);
+      observations.push(hash);
+      if (hash === sameRunTx) return previouslyObserved ? 'ready' : 'missing';
       return hash === tx ? (baseFinalized ? 'ready' : 'confirming') : (uncertainMined ? 'ready' : 'missing');
     },
   }));
@@ -4349,7 +4359,9 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
         blockNumber: hash === manualTx ? '0x2' : '0x1', logs: [{
           address: onBase ? baseUsdc : tempoOusd, logIndex: '0x0',
           topics: encodeEventTopics({ abi: transfer, eventName: 'Transfer', args: { from: basePayTo, to: recipient } }),
-          data: encodeAbiParameters([{ type: 'uint256' }], [hash === manualTx ? 1_000n : onBase ? 10_000n : 4_000n]),
+          data: encodeAbiParameters([{ type: 'uint256' }], [
+            hash === manualTx ? 1_000n : onBase ? 10_000n : hash === sameRunTx ? 3_500n : 4_000n,
+          ]),
         }],
       },
       eth_getBlockByNumber: {
@@ -4360,6 +4372,10 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
     return Response.json({ jsonrpc: '2.0', id, result: result[method] });
   });
   const sweep = () => site.scheduled({}, env);
+  const advancePoll = async () => {
+    await new Promise(setImmediate);
+    t.mock.timers.tick(2_000);
+  };
   assert.equal((await finalize(manual, rejectedTx)).status, 422);
   assert.equal(kv.get(autoRefundKey(manual)), undefined);
   assert.equal((await finalize(manual, manualTx)).status, 422);
@@ -4372,7 +4388,9 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   await new Promise(setImmediate);
   assert.deepEqual(attempts, [[base, internalPayer, 10_000n]]);
   release();
+  for (let i = 0; i < 5; i++) await advancePoll();
   await Promise.all([first, overlapping]);
+  assert.equal(observations.filter((hash) => hash === tx).length, 7);
   assert.equal(kv.get(refundKey(eligible)).status, 'queued');
   assert.equal(kv.get(autoRefundKey(eligible)).status, 'submitted');
   assert.ok(kv.get(autoRefundKey(noFunds)).alerted_at);
@@ -4394,7 +4412,14 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
     assert.equal(kv.get(autoRefundKey(disabledTempo)), undefined);
   }
   env.PREPAID_AUTO_REFUND_MAX = '0.004';
-  await sweep();
+  const verifying = sweep();
+  await advancePoll();
+  assert.equal(kv.get(refundKey(sameRun)).status, 'queued');
+  assert.equal(kv.get(autoRefundKey(sameRun)).payout_tx, sameRunTx);
+  await verifying;
+  assert.equal(kv.get(refundKey(sameRun)).status, 'refunded');
+  assert.equal(kv.get(refundKey(sameRun)).payout_tx, sameRunTx);
+  assert.equal(observations.filter((hash) => hash === sameRunTx).length, 2);
   assert.equal(kv.get(refundKey(eligible)).payout_tx, tx);
   assert.equal(kv.get(refundKey(eligible)).status, 'refunded');
   assert.equal(kv.get(autoRefundKey(uncertain)).status, 'manual_review');
@@ -4413,9 +4438,10 @@ test('hourly auto-refunds only pay the same-network test payer once and require 
   await sweep();
   assert.equal(kv.get(refundKey(uncertain)).payout_tx, tempoTx);
   assert.equal(kv.get(refundKey(uncertain)).status, 'refunded');
-  assert.deepEqual(broadcasts, [tx, tempoTx]);
+  assert.deepEqual(broadcasts, [tx, tempoTx, sameRunTx]);
   assert.deepEqual(attempts, [
     [base, internalPayer, 10_000n], [base, internalPayer, 3_000n], [base, internalPayer, 2_000n], [tempo, tempoInternalPayer, 4_000n],
+    [tempo, tempoInternalPayer, 3_500n],
   ]);
   assert.equal(alerts.filter(({ request_id }) => request_id === uncertain).length, 1);
 });
